@@ -1,0 +1,15 @@
+# Godot 4 generated files
+.godot/
+*.translation
+export_presets.cfg
+export_credentials/
+
+# Builds
+build/
+*.exe
+*.pck
+*.zip
+
+# OS
+.DS_Store
+Thumbs.db
