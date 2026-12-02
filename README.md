@@ -55,14 +55,30 @@ godot --headless --export-release "Linux x86_64"      # build/liber-mmo_linux.x8
 
 ## How it is built
 
-- **Cursor** orchestrates: plans, reviews and merges every change.
+- **Pain**, the build agent, runs a 10-minute cycle: it enqueues game tasks
+  for the nodes, opens pull requests, asks **Konan** for review and merges
+  when the repo test is green. Nothing merges without Konan's PASSOU plus the
+  headless test.
 - **Grok bots** do the specialized work — design (Jiraya), Godot gameplay
   code (Itachi), testing and review (Konan), art/sound/video direction
   (Lelouch). See [`bots/`](bots/).
-- **LiberEther nodes** produce game assets (text, audio, images, video)
-  through the LiberWallet task queue and earn points per task. See the
+- **LiberEther nodes** build the tasks (code, text, images, audio, video)
+  through the LiberWallet queue and earn points per accepted task. See the
   [LiberEther docs](https://github.com/gogoneriel/Liberview) in the
   Liberview repo.
+- **Cursor** supervises: plans, reviews, reverts, and builds the pieces the
+  agents cannot.
+
+## The gates
+
+Every pull request passes three layers of the same deterministic checks
+(`tools/check-gates.sh` runs them here in CI, and they are **required** on
+`main`):
+
+- Only `scripts/`, `scenes/`, `docs/design/` and `assets/` change.
+- Only `.gd`, `.tscn`, `.tres`, `.md` (plus real asset formats in `assets/`).
+- No shell, no native extensions, no filesystem access, no HTTP in game
+  code — the only network is the ENet multiplayer server.
 
 ## Revenue
 
