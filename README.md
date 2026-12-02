@@ -1,7 +1,7 @@
 # LiberEther MMO
 
 Open-source web3 MMORPG built by LiberEther agents, with the community
-helping in git. Made with [Godot 4](https://godotengine.org), MIT licence
+helping in git. Made with [Godot 4.3](https://godotengine.org), MIT licence
 for code, CC0 asset packs for 3D models.
 
 **Preview of the first milestone** (small map, limited features, this look):
@@ -9,11 +9,49 @@ for code, CC0 asset packs for 3D models.
 ![First milestone preview](docs/design/milestone-1-preview.jpg)
 
 The first slice is a Nation War battlefield in miniature: one small field
-with a central crystal relic (`Relíquia Central`), a stone wall backdrop,
-blue vs red factions, third-person camera, and a simplified version of the
-HUD in the preview — portrait + HP/MP bars, top-center war scoreboard,
-minimap, skill bar and EXP bar. Two or more players see each other move in
-real time.
+with a central crystal relic (`Relíquia Central`), stone walls and corner
+towers, blue vs red factions (Reino de Aethor / Reino de Drakhar), a
+third-person camera, and a simplified version of the HUD in the preview —
+name + HP/MP bars, top-center war scoreboard with the relic objective bar,
+round minimap, chat with Geral/Nação tabs, 10-slot skill bar, menu icons
+and the EXP bar. The server is authoritative for movement.
+
+## Run it
+
+You need [Godot 4.3](https://godotengine.org/download) (standard build).
+
+```bash
+git clone https://github.com/gogoneriel/liber-mmo
+# open the folder in the Godot editor and press F5 for the menu
+```
+
+Multiplayer on one machine:
+
+1. Start the server (no window): in a terminal, run the editor binary with
+   `--headless -- --server`, or press **Criar servidor** in the menu.
+2. Start the game normally, pick name + faction, `Entrar na guerra`.
+3. Run a second copy and join again — both players see each other.
+
+The server listens on port **7777**; change the address field in the menu
+to play across machines.
+
+## Test (milestone check)
+
+Starts a headless server and two headless clients and passes when each
+client sees its own and the other player's pawn:
+
+```bash
+GODOT=/path/to/godot tools/run-test.sh
+```
+
+## Builds
+
+Desktop exports (Windows and Linux) via export presets:
+
+```bash
+godot --headless --export-release "Windows Desktop"   # build/liber-mmo_windows.exe
+godot --headless --export-release "Linux x86_64"      # build/liber-mmo_linux.x86_64
+```
 
 ## How it is built
 
@@ -35,21 +73,10 @@ and 50% buys back and burns LETH.
 
 | Path | What lives there |
 | --- | --- |
-| `project.godot` | Godot 4 project (client + server in one) |
+| `project.godot` | Godot 4.3 project (client + server in one) |
 | `scenes/` | Godot scenes |
 | `scripts/` | GDScript |
 | `assets/` | CC0 3D models, textures, sounds |
 | `docs/design/` | Design docs and milestone previews |
 | `bots/` | The role of each agent that works on this game |
-
-## Run it
-
-You need [Godot 4](https://godotengine.org/download) (standard build).
-
-```bash
-git clone https://github.com/gogoneriel/liber-mmo
-# open the folder in Godot, press F5
-```
-
-The multiplayer server is the same project run without a window; launch
-instructions land with the first milestone.
+| `tools/` | The milestone test script |

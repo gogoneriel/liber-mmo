@@ -1,0 +1,143 @@
+extends Node
+## Autoload "Game": owns the multiplayer peer, the room roster, chat and the
+## relic objective state. The server is authoritative for all of it.
+
+const PORT := 7777
+const MAX_PLAYERS := 32
+const FACTIONS := ["aethor", "drakhar"]
+
+signal players_changed
+signal chat_received(sender_name: String, faction: String, text: String, to_nation: bool)
+
+var is_server := false
+var autotest := false
+var my_name := "Ralph"
+var my_faction := "aethor"
+var server_address := "127.0.0.1"
+## peer id -> { "name": String, "faction": String }
+var players := {}
+
+
+func start_server() -> Error:
+	is_server = true
+	var peer := ENetMultiplayerPeer.new()
+	var err := peer.create_server(PORT, MAX_PLAYERS)
+	if err != OK:
+		return err
+	multiplayer.multiplayer_peer = peer
+	multiplayer.peer_connected.connect(_on_peer_connected)
+	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	print("[game] server listening on port %d" % PORT)
+	return OK
+
+
+func start_client(address: String) -> Error:
+	server_address = address
+	var peer := ENetMultiplayerPeer.new()
+	var err := peer.create_client(address, PORT)
+	if err != OK:
+		return err
+	multiplayer.multiplayer_peer = peer
+	multiplayer.connected_to_server.connect(_on_connected_to_server)
+	multiplayer.connection_failed.connect(_on_connection_failed)
+	multiplayer.server_disconnected.connect(_on_server_disconnected)
+	print("[game] connecting to %s:%d" % [address, PORT])
+	return OK
+
+
+func _on_peer_connected(id: int) -> void:
+	# The roster entry only exists once the client registers (name/faction).
+	pass
+
+
+func _on_peer_disconnected(id: int) -> void:
+	if not multiplayer.is_server():
+		return
+	if players.has(id):
+		players.erase(id)
+	_sync_players()
+	get_tree().call_group("world", "despawn_player", id)
+
+
+func _on_connected_to_server() -> void:
+	register.rpc_id(1, my_name, my_faction)
+
+
+func _on_connection_failed() -> void:
+	print("[game] connection failed")
+	multiplayer.multiplayer_peer = null
+	get_tree().call_group("world", "connection_lost")
+
+
+func _on_server_disconnected() -> void:
+	print("[game] server disconnected")
+	players.clear()
+	players_changed.emit()
+	get_tree().call_group("world", "connection_lost")
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func register(p_name: String, p_faction: String) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	var clean_name := p_name.strip_edges().substr(0, 16)
+	if clean_name.is_empty():
+		clean_name = "Player%d" % sender
+	var faction := p_faction if FACTIONS.has(p_faction) else "aethor"
+	players[sender] = {"name": clean_name, "faction": faction}
+	_sync_players()
+	get_tree().call_group("world", "spawn_player", sender)
+
+
+## Server only: push the roster to every client.
+func _sync_players() -> void:
+	if not multiplayer.is_server():
+		return
+	sync_players.rpc(players)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_players(roster: Dictionary) -> void:
+	players = roster
+	players_changed.emit()
+
+
+## Client side: send a chat line through the server.
+func send_chat(text: String, to_nation: bool) -> void:
+	if multiplayer.multiplayer_peer == null:
+		return
+	submit_chat.rpc_id(1, text.substr(0, 200), to_nation)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func submit_chat(text: String, to_nation: bool) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender) or text.strip_edges().is_empty():
+		return
+	var info: Dictionary = players[sender]
+	for id in players:
+		if to_nation and players[id]["faction"] != info["faction"]:
+			continue
+		receive_chat.rpc_id(id, info["name"], info["faction"], text.strip_edges(), to_nation)
+
+
+@rpc("authority", "call_remote", "reliable")
+func receive_chat(sender_name: String, faction: String, text: String, to_nation: bool) -> void:
+	chat_received.emit(sender_name, faction, text, to_nation)
+
+
+## Share of each faction among connected players (0..1 blue). Server and
+## clients can both compute it from the synced roster.
+func relic_share() -> Dictionary:
+	var blue := 0
+	var red := 0
+	for id in players:
+		if players[id]["faction"] == "aethor":
+			blue += 1
+		else:
+			red += 1
+	var total := blue + red
+	return {"blue": float(blue) / float(total) if total > 0 else 0.5, "blue_count": blue, "red_count": red}
