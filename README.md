@@ -53,6 +53,15 @@ godot --headless --export-release "Windows Desktop"   # build/liber-mmo_windows.
 godot --headless --export-release "Linux x86_64"      # build/liber-mmo_linux.x86_64
 ```
 
+## United vision
+
+[`docs/design/vision.md`](docs/design/vision.md) is the one picture of the game.
+Every brief defers to it: nations, colors, and the six classes. Silhouettes
+are in [`docs/design/classes.md`](docs/design/classes.md); the node queue is
+in [`docs/design/backlog.md`](docs/design/backlog.md). Cursor, the Grok bots,
+and Pain read that same vision, and the live roadmap plus the Pain task feed,
+at `GET https://wallet.liberether.com/api/game-build/roadmap`.
+
 ## How it is built
 
 - **Pain**, the build agent, runs a 10-minute cycle: it enqueues game tasks
