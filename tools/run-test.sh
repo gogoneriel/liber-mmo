@@ -184,6 +184,8 @@ run_scenarios() {
     run_scenario "class-$class" 20 "--class=$class" "-" \
       "selftest: class ok class=$class" || failed=1
   done
+  run_scenario jump 20 "" "-" \
+    "selftest: jump double_ok=1 landed_ok=1" || failed=1
 
   if [ "$failed" -ne 0 ]; then
     exit 1

@@ -215,6 +215,11 @@ func _cond_met(cond: String) -> bool:
 			return mate != null and int(float(mate.state.get("hp", 100.0))) == 75
 		"self_hp_75":
 			return pawn != null and int(float(pawn.state.get("hp", 0.0))) == 75
+		"self_landed":
+			if pawn == null or not notes.has("ground_y"):
+				return false
+			var rel := _server_pos(pawn).y - float(notes["ground_y"])
+			return bool(notes.get("was_air", false)) and absf(rel) <= 0.1
 	return false
 
 
@@ -309,6 +314,19 @@ func _check(name: String) -> Dictionary:
 			return {"pass": true, "line": "", "done": false}
 		"class_final":
 			return _check_class_final()
+		"jump_ground":
+			# Wait until the pawn settled on the floor (rest y is 0.9).
+			var ground_y := _server_pos(me()).y
+			if ground_y > 1.05:
+				return {"pass": false, "line": "", "done": false}
+			notes["ground_y"] = ground_y
+			return {"pass": true, "line": "", "done": false}
+		"jump_final":
+			var max_rel := float(notes.get("max_rel", 0.0))
+			var now_rel := absf(_server_pos(me()).y - float(notes["ground_y"]))
+			if max_rel >= 1.2 and now_rel <= 0.1:
+				return {"pass": true, "line": "selftest: jump double_ok=1 landed_ok=1", "done": true}
+			return {"pass": false, "line": "", "done": true}
 		"ok_exit":
 			return {"pass": true, "line": "", "done": true}
 	return {"pass": false, "line": "", "done": true}
@@ -355,6 +373,13 @@ func _observe() -> void:
 			var drift_pos := _server_pos(victim2)
 			var drift := Vector2(drift_pos.x - death_pos.x, drift_pos.z - death_pos.z).length()
 			notes["max_drift"] = maxf(float(notes.get("max_drift", 0.0)), drift)
+	if scenario == "jump" and notes.has("ground_y"):
+		var jumper := me()
+		if jumper != null:
+			var rel := _server_pos(jumper).y - float(notes["ground_y"])
+			notes["max_rel"] = maxf(float(notes.get("max_rel", 0.0)), rel)
+			if rel > 0.3:
+				notes["was_air"] = true
 
 
 func _press(key: int) -> void:
@@ -431,6 +456,8 @@ func _build_plan() -> void:
 				_plan_wait_encerrada()
 		"class-paladin", "class-warrior", "class-assassin", "class-archer", "class-white_mage", "class-black_mage":
 			_plan_class_check()
+		"jump":
+			_plan_jump()
 		_:
 			_fail()
 
@@ -612,4 +639,18 @@ func _plan_class_check() -> void:
 		{"type": "check", "check": "class_spawn"},
 		{"type": "hold", "key": KEY_W, "moved": 2.0, "timeout": 15.0},
 		{"type": "check", "check": "class_final"},
+	]
+
+
+## The milestone-3 jump addendum: settle, ground jump, one air jump, land.
+## A single jump caps at 1.033 m, so a peak of 1.2 m proves the double.
+func _plan_jump() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait", "time": 1.0},
+		{"type": "check", "check": "jump_ground"},
+		{"type": "tap", "key": KEY_SPACE, "after": 0.35},
+		{"type": "tap", "key": KEY_SPACE, "after": 0.1},
+		{"type": "wait_until", "cond": "self_landed", "timeout": 6.0},
+		{"type": "check", "check": "jump_final"},
 	]

@@ -331,6 +331,16 @@ merge.
 - acceptance: gates clean; `players_seen=2` legacy check unchanged; all
   twelve scenarios pass in budget; unit runner green.
 
+### M3 — jump addendum (owner, 2026-12-03)
+
+- The milestone-2 brief listed the jump as out of scope; the owner asked for
+  Space-jump after playing the build. The contract is the "Salto" addendum in
+  [`milestone-3.md`](milestone-3.md): `scripts/jump_rules.gd` +
+  `scripts/tests/test_jump_rules.gd`, the `server_jump` RPC, gravity 9.8 with
+  the knight offset settle retune, and the `jump` scenario.
+- acceptance: gates clean; unit runner 15/15; the `jump` scenario in budget;
+  the previous twelve scenarios stay green.
+
 ## Changelog
 
 - 2026-12-03 — M3 owner override recorded; cursor builds M2-01…M2-05

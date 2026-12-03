@@ -9,6 +9,14 @@ const PANEL := Color(0.07, 0.07, 0.09, 0.82)
 const PANEL_LINE := Color(0.9, 0.9, 0.95, 0.25)
 const GOLD := Color(1.0, 0.85, 0.4)
 const READY_BORDER := Color(1.0, 0.85, 0.4, 0.4)
+## The milestone-1 slot palette: Golpe brown, the five class slots colored,
+## the inactive 7-0 dark.
+const SLOT_TINTS := [
+	Color(0.32, 0.26, 0.1), Color(0.18, 0.21, 0.35), Color(0.25, 0.14, 0.32),
+	Color(0.33, 0.16, 0.1), Color(0.14, 0.28, 0.21), Color(0.12, 0.23, 0.35),
+	Color(0.07, 0.07, 0.09), Color(0.07, 0.07, 0.09), Color(0.07, 0.07, 0.09),
+	Color(0.07, 0.07, 0.09),
+]
 
 var chat_nation_tab := false
 var minimap: Minimap
@@ -344,7 +352,7 @@ func _build_skill_bar() -> void:
 		var slot := PanelContainer.new()
 		slot.custom_minimum_size = Vector2(50, 50)
 		var style := StyleBoxFlat.new()
-		style.bg_color = Color(0.07, 0.07, 0.09)
+		style.bg_color = SLOT_TINTS[i]
 		style.set_corner_radius_all(8)
 		style.set_border_width_all(1)
 		style.border_color = PANEL_LINE
@@ -378,6 +386,9 @@ func _build_skill_bar() -> void:
 		slot_labels.append(remain_label)
 		slot_styleboxes.append(style)
 		slot_cooldowns.append(float(skill.get("cooldown", 0.0)))
+	# The bar is a plain Control child at an absolute position; without this
+	# line the whole bar is built in memory and never shown (the bug this fixed).
+	add_child(bar)
 
 
 func _refresh_skill_bar() -> void:

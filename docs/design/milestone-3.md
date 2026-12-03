@@ -219,6 +219,40 @@ Testes unitários: módulos estáticos puros, um teste por habilidade em
 `test_status_effects.gd` e `test_skill_engine.gd`. O teste sem cenário
 continua `players_seen=2`.
 
+## Salto — addendum de 2026-12-03
+
+Segunda decisão do dono no mesmo dia: o marco 2 listava o pulo como fora de
+escopo; o dono pediu o salto com Espaço. As regras ficam aqui e travam os
+testes. `docs/design/backlog.md` registra a decisão.
+
+| Constante | Valor |
+| --- | --- |
+| Gravidade | 9,8 m/s², todo frame de simulação, todo peão vivo |
+| Impulso do salto | 4,5 m/s |
+| Pico de um salto | 1,033 m (`impulso² / 2g`) |
+| Tempo no ar | 0,918 s (`2 · impulso / g`) |
+| Salto duplo | 1 salto extra no ar por decolagem (`MAX_AIR_JUMPS = 1`) |
+
+- Tecla **Espaço**, borda de pulso, RPC confiável `server_jump`, no máximo
+  um enfileirado por frame, só o dono do peão. O impulso aplica no frame em
+  que o servidor o aceita.
+- Aceite: vivo, fase `aguardando` ou `em_jogo`, não atordoado, não preso, não
+  polimorfado. No chão, o primeiro salto sempre; no ar, um extra por
+  orçamento. Pousar (`is_on_floor`) zera o orçamento.
+- Controle aéreo total: a intenção continua steerando no ar na mesma
+  velocidade; slow, haste e polymorph multiplicam o movimento aéreo também.
+- Sem efeito em combate: todo teste de acerto é XZ e ignora Y (regra do
+  marco 2). Congelado por CC não steerana, mas continua caindo.
+- Assentamento: com gravidade, o peão pousa da posição de spawn travada
+  (y 1,5) até o repouso em y 0,9 (meia cápsula de 1,8 m; a cápsula segue
+  raio 0,4 e altura 1,8). O cavaleiro desce o offset de −0,9 para −0,3 para
+  o modelo descansar exatamente onde descansa hoje. O pico máximo do salto
+  duplo é ≈ 2,07 m: os muros de 4 m continuam intransponíveis.
+- Cenário `jump` (cliente único, orçamento 20 s): espera o assentamento,
+  registra o y de repouso, toca Espaço, toca Espaço de novo no ar, exige
+  pico − repouso ≥ 1,2 m (um salto simples para no 1,033) e a volta ao chão
+  (≤ 0,1 m). Linha de passe: `selftest: jump double_ok=1 landed_ok=1`.
+
 ## Fora do escopo do milestone 3
 
 - Malhas, animações e VFX novos; sons; números de dano flutuantes.
@@ -246,3 +280,9 @@ stealth hides mesh, tag, and minimap dot from enemies but blocks nothing.
 The five classes without meshes use the KayKit knight with weapon variants
 and stay `mesh=pending`. Six new `class-*` headless scenarios use the exact
 pass lines from classes.md; per-skill unit tests lock every number above.
+
+The 2026-12-03 jump addendum adds Space-jump by a second owner override:
+gravity 9.8, impulse 4.5 (1.033 m peak, 0.918 s airtime), one extra air jump
+per takeoff, total air control, phases and CC like movement, no combat
+effect (hit tests stay XZ-only), and the `jump` scenario proving the double
+jump with `selftest: jump double_ok=1 landed_ok=1`.

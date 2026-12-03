@@ -66,6 +66,8 @@ var died_at := -1.0
 var queued_swing := false
 var queued_cast_slot := -1
 var queued_cast_target := 0
+var queued_jump := false
+var air_jumps_used := 0
 var accepted_swings := 0
 
 ## Client-side hard target (only the owning client uses it).
@@ -185,9 +187,10 @@ func _build_body() -> void:
 
 	knight = KNIGHT_SCENE.instantiate()
 	knight.name = "Knight"
-	# The rig origin sits near the waist of this body. Drop it to the feet.
-	# The mesh natively faces +Z; the root yaw already makes +Z the front.
-	knight.position.y = -0.9
+	# With gravity the capsule rests on the floor at y 0.9 (half its 1.8 m
+	# height), so the rig origin sits at world 0.6 at rest, same as before:
+	# the child offset is -0.3 relative to the resting origin.
+	knight.position.y = -0.3
 	add_child(knight)
 	_apply_gear()
 	anim = knight.find_child("AnimationPlayer", true, false) as AnimationPlayer
@@ -318,7 +321,17 @@ func push_initial_syncs() -> void:
 
 func _physics_process(delta: float) -> void:
 	if Game.preview:
+		# Solo preview: gravity and the jump run locally, like the server does.
+		velocity.y -= JumpRules.GRAVITY * delta
+		if queued_jump:
+			queued_jump = false
+			if JumpRules.can_jump(true, true, false, is_on_floor(), air_jumps_used):
+				var grounded := is_on_floor()
+				velocity.y = JumpRules.JUMP_IMPULSE
+				air_jumps_used = JumpRules.air_jumps_after(grounded, air_jumps_used)
 		_apply_motion(camera_intent(), 1.0)
+		if is_on_floor():
+			air_jumps_used = 0
 	elif not multiplayer.is_server():
 		if remote_has_target:
 			position = position.lerp(remote_target, minf(1.0, delta * 12.0))
@@ -358,7 +371,8 @@ func camera_intent() -> Vector2:
 
 func _apply_motion(dir2: Vector2, speed_mult: float) -> void:
 	var dir := Vector3(dir2.x, 0.0, dir2.y)
-	velocity = dir * SPEED * speed_mult
+	# The vertical component is gravity-and-jump territory; keep it.
+	velocity = Vector3(dir.x * SPEED * speed_mult, velocity.y, dir.z * SPEED * speed_mult)
 	if dir.length() > 0.01:
 		# Movement records yaw so facing (sin, cos) is the travel direction.
 		rotation.y = atan2(dir.x, dir.z)
@@ -381,11 +395,31 @@ func _update_anim() -> void:
 
 func _server_move_step(capped: float, now: float, phase: String) -> void:
 	var statuses: Dictionary = state["statuses"]
-	var factor := StatusEffects.speed_factor(statuses, now)
-	if not alive or factor <= 0.0 or phase == "encerrada":
+	if not alive:
 		velocity = Vector3.ZERO
+		queued_jump = false
+		return
+	# Gravity owns the vertical axis of every living pawn, every frame.
+	velocity.y -= JumpRules.GRAVITY * capped
+	# One queued jump per frame, accepted against the previous frame's floor
+	# state; the impulse applies immediately, before this frame's slide.
+	if queued_jump:
+		queued_jump = false
+		var grounded := is_on_floor()
+		var cc_blocked := not StatusEffects.can_move(statuses, now) or not StatusEffects.can_act(statuses, now)
+		if JumpRules.can_jump(true, phase != "encerrada", cc_blocked, grounded, air_jumps_used):
+			velocity.y = JumpRules.JUMP_IMPULSE
+			air_jumps_used = JumpRules.air_jumps_after(grounded, air_jumps_used)
+	var factor := StatusEffects.speed_factor(statuses, now)
+	if phase == "encerrada" or factor <= 0.0:
+		# Frozen steering still falls: keep gravity moving the pawn.
+		velocity.x = 0.0
+		velocity.z = 0.0
+		move_and_slide()
 	else:
 		_apply_motion(intent, factor)
+	if is_on_floor():
+		air_jumps_used = 0
 	sync_accum += capped
 	if sync_accum >= SYNC_INTERVAL:
 		sync_accum = 0.0
@@ -836,6 +870,11 @@ func _unhandled_input(event: InputEvent) -> void:
 		var key := (event as InputEventKey).keycode
 		if key == KEY_1:
 			server_attack.rpc_id(1)
+		elif key == KEY_SPACE:
+			if Game.preview:
+				queued_jump = true
+			else:
+				server_jump.rpc_id(1)
 		elif key == KEY_TAB:
 			_cycle_target(not Input.is_key_pressed(KEY_SHIFT))
 		else:
@@ -910,6 +949,13 @@ func server_move(dir: Vector2) -> void:
 func server_attack() -> void:
 	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:
 		queued_swing = true
+
+
+## Owning client -> server: one jump edge on SPACE.
+@rpc("any_peer", "call_remote", "reliable")
+func server_jump() -> void:
+	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:
+		queued_jump = true
 
 
 ## Owning client -> server: one cast edge with the client's hard target.
