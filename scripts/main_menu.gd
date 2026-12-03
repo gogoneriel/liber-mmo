@@ -11,7 +11,9 @@ const PANEL := Color(0.07, 0.07, 0.09, 0.9)
 var name_edit: LineEdit
 var address_edit: LineEdit
 var faction_button: Button
+var status_label: Label
 var selected_faction := "aethor"
+var join_waiting := false
 
 
 func _ready() -> void:
@@ -19,6 +21,9 @@ func _ready() -> void:
 	Game.autotest = "--autotest" in args
 	if "--server" in args:
 		_start_server()
+		return
+	if "--preview" in args:
+		_start_preview()
 		return
 	if "--client" in args:
 		var address := "127.0.0.1"
@@ -133,12 +138,24 @@ func _build_menu() -> void:
 	serve.pressed.connect(func() -> void: _start_server())
 	box.add_child(serve)
 
+	var preview := Button.new()
+	preview.text = "Ver o campo"
+	preview.custom_minimum_size = Vector2(0, 40)
+	preview.pressed.connect(_on_preview_pressed)
+	box.add_child(preview)
+
 	var hint := Label.new()
 	hint.text = "Servidor sem janela: godot --headless -- --server"
 	hint.add_theme_font_size_override("font_size", 11)
 	hint.add_theme_color_override("font_color", Color(0.55, 0.6, 0.7))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	box.add_child(hint)
+
+	status_label = Label.new()
+	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	status_label.add_theme_font_size_override("font_size", 13)
+	status_label.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45))
+	box.add_child(status_label)
 
 	panel.add_child(box)
 
@@ -151,12 +168,75 @@ func _field_label(text: String) -> Label:
 	return label
 
 
-func _on_join_pressed() -> void:
+func _remember_player() -> void:
 	Game.my_name = name_edit.text.strip_edges()
 	if Game.my_name.is_empty():
 		Game.my_name = "Ralph"
 	Game.my_faction = selected_faction
-	_join(address_edit.text.strip_edges())
+
+
+func _on_preview_pressed() -> void:
+	_remember_player()
+	_start_preview()
+
+
+func _start_preview() -> void:
+	join_waiting = false
+	multiplayer.multiplayer_peer = null
+	Game.preview = true
+	Game.is_server = false
+	if Game.my_name.is_empty():
+		Game.my_name = "Ralph"
+	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
+
+
+func _on_join_pressed() -> void:
+	_remember_player()
+	Game.preview = false
+	var address := address_edit.text.strip_edges()
+	if address.is_empty():
+		address = "127.0.0.1"
+	var err := Game.start_client(address)
+	if err != OK:
+		_set_status("Servidor não encontrado")
+		return
+	join_waiting = true
+	_set_status("Conectando…")
+	multiplayer.connected_to_server.connect(_on_menu_connected, CONNECT_ONE_SHOT)
+	multiplayer.connection_failed.connect(_on_menu_failed, CONNECT_ONE_SHOT)
+	get_tree().create_timer(5.0).timeout.connect(_on_menu_timeout)
+
+
+func _on_menu_connected() -> void:
+	if not join_waiting:
+		return
+	join_waiting = false
+	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
+
+
+func _on_menu_failed() -> void:
+	_stop_join("Servidor não encontrado")
+
+
+func _on_menu_timeout() -> void:
+	if not join_waiting:
+		return
+	var peer := multiplayer.multiplayer_peer
+	if peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+		_on_menu_connected()
+		return
+	_stop_join("Servidor não encontrado")
+
+
+func _stop_join(message: String) -> void:
+	join_waiting = false
+	multiplayer.multiplayer_peer = null
+	_set_status(message)
+
+
+func _set_status(message: String) -> void:
+	if status_label:
+		status_label.text = message
 
 
 func _select_faction(faction: String) -> void:

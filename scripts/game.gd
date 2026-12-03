@@ -11,6 +11,8 @@ signal chat_received(sender_name: String, faction: String, text: String, to_nati
 
 var is_server := false
 var autotest := false
+## Solo battlefield view from the menu. No peer, so the window always has a camera.
+var preview := false
 var my_name := "Ralph"
 var my_faction := "aethor"
 var server_address := "127.0.0.1"
@@ -19,6 +21,7 @@ var players := {}
 
 
 func start_server() -> Error:
+	preview = false
 	is_server = true
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_server(PORT, MAX_PLAYERS)
@@ -32,15 +35,19 @@ func start_server() -> Error:
 
 
 func start_client(address: String) -> Error:
+	preview = false
 	server_address = address
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_client(address, PORT)
 	if err != OK:
 		return err
 	multiplayer.multiplayer_peer = peer
-	multiplayer.connected_to_server.connect(_on_connected_to_server)
-	multiplayer.connection_failed.connect(_on_connection_failed)
-	multiplayer.server_disconnected.connect(_on_server_disconnected)
+	if not multiplayer.connected_to_server.is_connected(_on_connected_to_server):
+		multiplayer.connected_to_server.connect(_on_connected_to_server)
+	if not multiplayer.connection_failed.is_connected(_on_connection_failed):
+		multiplayer.connection_failed.connect(_on_connection_failed)
+	if not multiplayer.server_disconnected.is_connected(_on_server_disconnected):
+		multiplayer.server_disconnected.connect(_on_server_disconnected)
 	print("[game] connecting to %s:%d" % [address, PORT])
 	return OK
 

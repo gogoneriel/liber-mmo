@@ -292,7 +292,10 @@ func _refresh_scores() -> void:
 	var leader := "Aethor" if share["blue"] >= 0.5 else "Drakhar"
 	relic_label.text = "%d%% (%s)" % [pct, leader]
 	var me = get_tree().get_first_node_in_group("players")
-	if me and me.owner_id == multiplayer.get_unique_id():
+	var local := false
+	if me:
+		local = Game.preview or (multiplayer.multiplayer_peer != null and me.owner_id == multiplayer.get_unique_id())
+	if local:
 		coords_label.text = "Campos de Varnor  ·  X: %d  Y: %d" % [int(me.position.x), int(me.position.z)]
 
 
