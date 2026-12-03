@@ -46,7 +46,11 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if _remote_has and not (multiplayer.is_server() and Game.is_server):
+	if Game.preview:
+		# Preview parity: nothing drives the server frame, so the projectile
+		# flies itself with the same step function.
+		_server_flight(minf(delta, 0.1), Game.clock())
+	elif _remote_has and not (multiplayer.is_server() and Game.is_server):
 		position = position.lerp(_remote_target, minf(1.0, delta * 14.0))
 
 

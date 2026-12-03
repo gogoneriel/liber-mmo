@@ -135,8 +135,12 @@ func _ready() -> void:
 	_build_overhead_bar()
 	_build_flash()
 
-	# Orbit camera: the solo preview, and the local player on a client.
-	var local_view := Game.preview or (not multiplayer.is_server() and owner_id == multiplayer.get_unique_id())
+	# Orbit camera: the solo preview player, and the local player on a client.
+	# Dummies never qualify: in preview Game.preview is true for every pawn,
+	# and each pawn that passes here builds a camera and fights for
+	# cam.current — the last dummy to spawn used to steal the view.
+	var local_view := (Game.preview and not is_mob) \
+			or (not Game.preview and not multiplayer.is_server() and owner_id == multiplayer.get_unique_id())
 	if local_view:
 		arm = SpringArm3D.new()
 		arm.spring_length = CAM_DIST
@@ -789,7 +793,7 @@ func _respawn_position() -> Vector3:
 ## queue the same swing everyone uses; the swing step enforces the 0.8 s
 ## cooldown and the arc, so Parry, Guardian and healing under fire are all
 ## testable against it. No steering, no jump, no skills.
-func _mob_ai_step(_now: float, phase_running: bool) -> void:
+func _mob_ai_step(now: float, phase_running: bool) -> void:
 	if not is_mob or not alive or not phase_running:
 		return
 	var best: CharacterBody3D = null
@@ -797,6 +801,10 @@ func _mob_ai_step(_now: float, phase_running: bool) -> void:
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
 		if other == self or not other.alive or other.is_mob:
+			continue
+		# Enemies do not see through stealth (milestone-3): a hidden pawn
+		# is invisible to the dummy, and TAB cannot lock one either.
+		if StatusEffects.has(other.state["statuses"], "stealth", now):
 			continue
 		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
 			continue

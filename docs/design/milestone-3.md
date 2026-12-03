@@ -278,7 +278,8 @@ nas fases.
   os bonecos só nascem com a flag `--mobs`, então o `players_seen=2` e os
   cenários do marco 2 continuam intactos. No preview (`Ver o campo`) os
   bonecos existem localmente e o peão local resolve Golpe, as 30 habilidades,
-  TAB e cooldowns sozinho: o preview é o servidor de um peão só.
+  TAB e cooldowns sozinho: o preview é o servidor de um peão só. A câmera do
+  preview segue só o peão do jogador, nunca um boneco.
 - **Cenário `mob`** (cliente único `black_mage`, servidor `--autotest
   --mobs`, orçamento 45 s): espera o boneco, desce até z 30, cruza a linha
   central pelo lado oeste (x ≤ −5, o plinto bloqueia o centro), desce até

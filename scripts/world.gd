@@ -39,6 +39,9 @@ func _ready() -> void:
 	_spawn_mobs()
 	if Game.preview:
 		_spawn_preview()
+		# An automated choreography can play the solo preview too; only
+		# activates with an explicit --scenario= argument.
+		_maybe_start_scenario()
 	elif not Game.is_server:
 		var hud := preload("res://scenes/hud.tscn").instantiate()
 		add_child(hud)

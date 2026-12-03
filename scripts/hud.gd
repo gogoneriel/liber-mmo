@@ -79,7 +79,8 @@ func _track_local_pawn() -> void:
 		return
 	for node in get_tree().get_nodes_in_group("players"):
 		var pawn := node as CharacterBody3D
-		var mine: bool = Game.preview or pawn.owner_id == multiplayer.get_unique_id()
+		var mine: bool = (Game.preview and not pawn.is_mob) \
+				or (not Game.preview and pawn.owner_id == multiplayer.get_unique_id())
 		if mine:
 			local_pawn = pawn
 			return
