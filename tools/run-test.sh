@@ -7,8 +7,8 @@
 #
 #   GODOT=/path/to/Godot tools/run-test.sh
 #
-# The project import (godot --headless --import) must run once before so the
-# global class cache knows the class_name modules; CI does it first.
+# A fresh checkout has no .godot class cache. Import once so class_name
+# modules exist before the server and the unit runner start.
 
 set -u
 cd "$(dirname "$0")/.."
@@ -16,6 +16,7 @@ cd "$(dirname "$0")/.."
 GODOT="${GODOT:-godot}"
 MODE="${1:-default}"
 mkdir -p build
+"$GODOT" --headless --import
 
 run_legacy() {
   "$GODOT" --headless -- --server > build/test-server.log 2>&1 &
