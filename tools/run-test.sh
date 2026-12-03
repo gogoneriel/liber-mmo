@@ -186,6 +186,8 @@ run_scenarios() {
   done
   run_scenario jump 20 "" "-" \
     "selftest: jump double_ok=1 landed_ok=1" || failed=1
+  run_scenario mob 45 "--class=black_mage" "-" \
+    "selftest: mob kill=1 hitback=1 respawn=1" --mobs || failed=1
 
   if [ "$failed" -ne 0 ]; then
     exit 1

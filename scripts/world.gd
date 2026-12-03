@@ -36,6 +36,7 @@ func _ready() -> void:
 	_build_environment()
 	_build_players_root()
 	_build_projectiles_root()
+	_spawn_mobs()
 	if Game.preview:
 		_spawn_preview()
 	elif not Game.is_server:
@@ -62,7 +63,11 @@ func _physics_process(delta: float) -> void:
 		_intent_accum = 0.0
 		me.server_move.rpc_id(1, me.camera_intent())
 	if Game.autotest:
-		var seen := players_root.get_child_count()
+		# The locked line is players_seen: dummies (faction mob) never count.
+		var seen := 0
+		for child in players_root.get_children():
+			if str(child.info.get("faction", "")) != "mob":
+				seen += 1
 		if seen >= autotest_expected:
 			Game.autotest = false
 			print("selftest: ok player=%s name=%s faction=%s players_seen=%d"
@@ -83,14 +88,48 @@ func _maybe_start_scenario() -> void:
 	add_child(driver)
 
 
-## Solo view: one local pawn at the Arbone spawn, no server.
+## Solo view: one local pawn at the Arbone spawn, no server, plus the three
+## training dummies so the preview bench is a full solo fight club.
 func _spawn_preview() -> void:
 	var pawn := PLAYER_SCENE.instantiate()
 	pawn.name = "preview"
 	pawn.position = SPAWNS["aethor"]
 	players_root.add_child(pawn)
+	_spawn_mob_instances()
 	var hud := preload("res://scenes/hud.tscn").instantiate()
 	add_child(hud)
+
+
+## Build the three dummies as plain pawns with a fixed identity and post.
+## Server: deferred add under the spawner plus an npc registry entry.
+## Preview: direct add, same process, no registry needed.
+func _spawn_mob_instances() -> void:
+	var deferred := multiplayer.multiplayer_peer != null and multiplayer.is_server()
+	for index in MobData.POSTS.size():
+		var id := MobData.mob_id(index)
+		var dummy := PLAYER_SCENE.instantiate()
+		dummy.name = str(id)
+		dummy.custom_info = {"name": MobData.NAME, "faction": MobData.FACTION, "class": MobData.CLASS}
+		dummy.is_mob = true
+		dummy.spawn_override = MobData.POSTS[index]
+		dummy.has_spawn_override = true
+		dummy.position = MobData.POSTS[index]
+		if deferred:
+			players_root.add_child.call_deferred(dummy, true)
+			Game.register_npc(id, MobData.NAME, MobData.FACTION, MobData.CLASS)
+		else:
+			players_root.add_child(dummy)
+
+
+## Server: the dummies join every real match, but never an autotest run
+## unless --mobs is passed, so the legacy players_seen=2 check and the
+## milestone-2 scenarios stay untouched.
+func _spawn_mobs() -> void:
+	if not multiplayer.is_server():
+		return
+	if Game.autotest and not "--mobs" in OS.get_cmdline_user_args():
+		return
+	_spawn_mob_instances()
 
 
 ## Server: create the pawn of a registered player.
@@ -107,9 +146,9 @@ func spawn_player(id: int) -> void:
 	pawn.push_initial_syncs.call_deferred()
 
 
-## Server: launch a projectile (the pawn calls this through the group).
+## Server (or preview): launch a projectile (the pawn calls this through the group).
 func spawn_projectile(spec: Dictionary) -> void:
-	if not multiplayer.is_server():
+	if not (multiplayer.is_server() or Game.preview):
 		return
 	var projectile := PROJECTILE_SCENE.instantiate()
 	projectile.caster_id = int(spec["caster_id"])

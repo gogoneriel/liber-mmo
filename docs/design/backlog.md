@@ -341,6 +341,18 @@ merge.
 - acceptance: gates clean; unit runner 15/15; the `jump` scenario in budget;
   the previous twelve scenarios stay green.
 
+### M3 — mobs addendum (owner, 2026-12-03)
+
+- The milestone-3 scope excluded PvE; the owner asked for training dummies
+  to test the skills in combat. The contract is the "Mobs" addendum in
+  [`milestone-3.md`](milestone-3.md): `scripts/mob_data.gd` +
+  `scripts/tests/test_mob_data.gd`, pawns with faction `mob` reusing the
+  warrior whole, the fight-back AI, spawn under `--mobs` for autotest,
+  preview parity (the solo bench resolves the whole kit), clickable skill
+  slots, and the `mob` scenario.
+- acceptance: gates clean; unit runner 16/16; the `mob` scenario in budget;
+  the previous thirteen scenarios and the legacy `players_seen=2` stay green.
+
 ## Changelog
 
 - 2026-12-03 — M3 owner override recorded; cursor builds M2-01…M2-05

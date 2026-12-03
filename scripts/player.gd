@@ -49,6 +49,11 @@ const CLASS_GEAR := {
 
 var owner_id := 1
 var info: Dictionary = {}
+## Set before add_child for server-spawned NPCs: wins over the roster.
+var custom_info: Dictionary = {}
+var is_mob := false
+var spawn_override := Vector3.ZERO
+var has_spawn_override := false
 var intent := Vector2.ZERO
 var sync_accum := 0.0
 var remote_target := Vector3.ZERO
@@ -101,10 +106,13 @@ var alive: bool:
 func _ready() -> void:
 	add_to_group("players")
 	owner_id = 1 if str(name) == "preview" else str(name).to_int()
-	if Game.preview:
+	if not custom_info.is_empty():
+		info = custom_info
+	elif Game.preview:
 		info = {"name": Game.my_name, "faction": Game.my_faction, "class": Game.my_class}
 	else:
-		info = Game.players.get(owner_id, {"name": "Player%d" % owner_id, "faction": "aethor", "class": "paladin"})
+		info = Game.players.get(owner_id,
+			Game.npcs.get(owner_id, {"name": "Player%d" % owner_id, "faction": "aethor", "class": "paladin"}))
 	if not Game.players_changed.is_connected(_refresh_info):
 		Game.players_changed.connect(_refresh_info)
 	class_code = SkillData.normalize_class(str(info.get("class", "paladin")))
@@ -154,14 +162,15 @@ func _ready() -> void:
 
 ## The roster can arrive after this pawn spawned on a client. Class is locked
 ## per connection; a late class notice only rebuilds the placeholder gear.
+## NPC identities (custom_info or the npc registry) never change.
 func _refresh_info() -> void:
-	if Game.preview:
+	if Game.preview or not custom_info.is_empty():
 		return
-	if not Game.players.has(owner_id):
+	var fresh: Variant = Game.players.get(owner_id, Game.npcs.get(owner_id, {}))
+	if not (fresh is Dictionary) or (fresh as Dictionary).is_empty():
 		return
-	var fresh: Dictionary = Game.players[owner_id]
 	info = fresh
-	var new_class := SkillData.normalize_class(str(fresh.get("class", "paladin")))
+	var new_class := SkillData.normalize_class(str((fresh as Dictionary).get("class", "paladin")))
 	if new_class != class_code:
 		class_code = new_class
 		_apply_gear()
@@ -320,18 +329,11 @@ func push_initial_syncs() -> void:
 ## ------------------------------------------------------------------- frame --
 
 func _physics_process(delta: float) -> void:
+	var capped := minf(delta, 0.1)
 	if Game.preview:
-		# Solo preview: gravity and the jump run locally, like the server does.
-		velocity.y -= JumpRules.GRAVITY * delta
-		if queued_jump:
-			queued_jump = false
-			if JumpRules.can_jump(true, true, false, is_on_floor(), air_jumps_used):
-				var grounded := is_on_floor()
-				velocity.y = JumpRules.JUMP_IMPULSE
-				air_jumps_used = JumpRules.air_jumps_after(grounded, air_jumps_used)
-		_apply_motion(camera_intent(), 1.0)
-		if is_on_floor():
-			air_jumps_used = 0
+		# Solo preview: this pawn is its own authority and runs the same
+		# steps the server would, with the sync sends turned into no-ops.
+		_local_step(capped)
 	elif not multiplayer.is_server():
 		if remote_has_target:
 			position = position.lerp(remote_target, minf(1.0, delta * 12.0))
@@ -340,6 +342,33 @@ func _physics_process(delta: float) -> void:
 	_tick_visuals(delta)
 	if _target_marker != null:
 		_update_target_marker()
+
+
+## Preview parity: gravity, jump, motion and the full combat/status/respawn
+## machinery, resolved locally. Every pawn runs this for itself — the local
+## player and the dummies — so the solo bench behaves like a one-peer server.
+func _local_step(capped: float) -> void:
+	var now := Game.clock()
+	if alive:
+		velocity.y -= JumpRules.GRAVITY * capped
+		if not is_mob and queued_jump:
+			queued_jump = false
+			var jump_grounded := is_on_floor()
+			if JumpRules.can_jump(true, true, false, jump_grounded, air_jumps_used):
+				velocity.y = JumpRules.JUMP_IMPULSE
+				air_jumps_used = JumpRules.air_jumps_after(jump_grounded, air_jumps_used)
+		var factor := StatusEffects.speed_factor(state["statuses"], now)
+		_apply_motion(Vector2.ZERO if is_mob else camera_intent(), maxf(factor, 0.0))
+		if is_on_floor():
+			air_jumps_used = 0
+		if is_mob:
+			_mob_ai_step(now, true)
+	_server_swing_step(now, true)
+	_server_cast_step(now, true)
+	_server_respawn_step(now)
+	_server_status_step(capped, now)
+	_apply_visual_state()
+	_update_overhead_bar()
 
 
 func _tick_visuals(delta: float) -> void:
@@ -437,7 +466,7 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 	if statuses.has("stealth"):
 		statuses.erase("stealth")
 	next_cast[0] = now + SkillData.ATTACK_COOLDOWN
-	sync_cast.rpc_id(owner_id, 0, float(next_cast[0]))
+	_note_cast(0, float(next_cast[0]))
 
 	var targets: Array = []
 	for node in get_tree().get_nodes_in_group("players"):
@@ -461,8 +490,12 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 			rng, statuses, owner_id, target_pawn.state,
 			SkillData.ATTACK_DAMAGE, "physical", now, true)
 		hps[int(hit_id)] = int(target_pawn.state["hp"])
+		if Game.preview:
+			target_pawn.flash_left = 0.12
+			target_pawn.flash_mesh.visible = true
 		target_pawn.after_damage(str(info.get("name", "?")), result)
-	sync_swing.rpc(owner_id, hit_ids, hps)
+	if not Game.preview:
+		sync_swing.rpc(owner_id, hit_ids, hps)
 	_sync_vitals(now)
 
 
@@ -495,7 +528,7 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 	_resolve_skill(skill, now)
 	_sync_vitals(now)
 	_sync_status_flags(now)
-	sync_cast.rpc_id(owner_id, slot, float((state["next_cast"] as Dictionary).get(slot, 0.0)))
+	_note_cast(slot, float((state["next_cast"] as Dictionary).get(slot, 0.0)))
 
 
 ## The field-driven kit resolution. Every branch reads the skill dictionary
@@ -636,7 +669,7 @@ func _dash_to(target_pawn: CharacterBody3D, stop_distance: float, max_distance: 
 		walked += step
 	position = candidate
 	rotation.y = atan2(dir.x, dir.y)
-	sync_state.rpc(position, rotation.y)
+	_note_position()
 
 
 func _step_behind(target_pawn: CharacterBody3D, gap: float) -> void:
@@ -650,7 +683,7 @@ func _step_behind(target_pawn: CharacterBody3D, gap: float) -> void:
 	position = behind
 	var to_target := target_pawn.position - position
 	rotation.y = atan2(to_target.x, to_target.z)
-	sync_state.rpc(position, rotation.y)
+	_note_position()
 
 
 func _spawn_projectile(skill: Dictionary, now: float) -> void:
@@ -725,22 +758,74 @@ func _resolve_ally_id(target_id: int, range_limit: float) -> int:
 	return owner_id
 
 
+## Arm a slot cooldown for the owner: an RPC from the server, a local note in
+## preview (the HUD reads next_cast and accepted_swings directly).
+func _note_cast(slot: int, ready_at: float) -> void:
+	if Game.preview:
+		(state["next_cast"] as Dictionary)[slot] = ready_at
+		if slot == 0:
+			accepted_swings += 1
+	else:
+		sync_cast.rpc_id(owner_id, slot, ready_at)
+
+
+## The authoritative position after a teleport: an RPC from the server, a
+## no-op in preview (the local transform already is the truth).
+func _note_position() -> void:
+	if Game.preview:
+		return
+	sync_state.rpc(position, rotation.y)
+
+
+## The respawn point: an NPC returns to its own post, a player to the
+## faction spawn of the milestone-2 rules.
+func _respawn_position() -> Vector3:
+	if has_spawn_override:
+		return spawn_override
+	return RespawnRules.spawn_point(str(info.get("faction", "aethor")))
+
+
+## Training-dummy AI: face the nearest living player within Golpe reach and
+## queue the same swing everyone uses; the swing step enforces the 0.8 s
+## cooldown and the arc, so Parry, Guardian and healing under fire are all
+## testable against it. No steering, no jump, no skills.
+func _mob_ai_step(_now: float, phase_running: bool) -> void:
+	if not is_mob or not alive or not phase_running:
+		return
+	var best: CharacterBody3D = null
+	var best_dist := MobData.AGGRO_RANGE
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == self or not other.alive or other.is_mob:
+			continue
+		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
+			continue
+		var flat := Vector2(other.position.x - position.x, other.position.z - position.z)
+		if flat.length() <= best_dist:
+			best_dist = flat.length()
+			best = other
+	if best == null:
+		return
+	rotation.y = atan2(best.position.x - position.x, best.position.z - position.z)
+	queued_swing = true
+
+
 func _server_respawn_step(now: float) -> void:
 	if alive:
 		return
 	if not RespawnRules.respawn_due(died_at, now):
 		return
 	_server_revive(now + RespawnRules.INVULN_SECONDS)
-	position = RespawnRules.spawn_point(str(info.get("faction", "aethor")))
+	position = _respawn_position()
 	rotation.y = 0.0
-	sync_state.rpc(position, rotation.y)
+	_note_position()
 
 
 func _server_round_reset(now: float) -> void:
 	_server_revive(now + RespawnRules.INVULN_SECONDS)
-	position = RespawnRules.spawn_point(str(info.get("faction", "aethor")))
+	position = _respawn_position()
 	rotation.y = 0.0
-	sync_state.rpc(position, rotation.y)
+	_note_position()
 
 
 func _server_revive(invuln_until: float) -> void:
@@ -792,8 +877,11 @@ func _server_die(killer_name: String) -> void:
 	_sync_status_flags(Game.sim_clock)
 
 
-## Server: post-damage bookkeeping on the target.
+## Server (or preview): post-damage bookkeeping on the target.
 func after_damage(attacker_name: String, result: Dictionary) -> void:
+	if Game.preview:
+		flash_left = 0.12
+		flash_mesh.visible = true
 	if bool(result.get("killed", false)) and alive:
 		_server_die(attacker_name)
 	_sync_vitals(Game.sim_clock)
@@ -860,7 +948,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			arm.spring_length = clampf(arm.spring_length + 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
 		elif button.pressed and button.button_index == MOUSE_BUTTON_LEFT:
-			server_attack.rpc_id(1)
+			request_cast(0)
 	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		var motion := event as InputEventMouseMotion
 		_cam_yaw -= motion.relative.x * CAM_SENS
@@ -869,7 +957,7 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var key := (event as InputEventKey).keycode
 		if key == KEY_1:
-			server_attack.rpc_id(1)
+			request_cast(0)
 		elif key == KEY_SPACE:
 			if Game.preview:
 				queued_jump = true
@@ -880,7 +968,32 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			var slot := _key_to_slot(key)
 			if slot >= 1:
-				server_cast.rpc_id(1, slot, target_id)
+				request_cast(slot)
+
+
+## One cast request from the owning client, by key or by clicking a HUD slot.
+## The same acceptance as the raw RPC path everywhere; offensive skills need
+## a locked target, and firing one without it earns the HUD hint.
+func request_cast(slot: int) -> void:
+	if slot == 0:
+		if Game.preview:
+			queued_swing = true
+		else:
+			server_attack.rpc_id(1)
+		return
+	var skill := SkillData.get_class_slot(class_code, slot)
+	if skill.is_empty() or not bool(skill.get("active", false)):
+		return
+	var needs_target := str(skill.get("target", "self")) in ["enemy", "dash"] \
+			or str(skill.get("delivery", "instant")) == "projectile"
+	if needs_target and target_id == 0:
+		get_tree().call_group("hud", "hint", "Sem alvo travado (TAB) — a habilidade não foi usada.")
+		return
+	if Game.preview:
+		queued_cast_slot = slot
+		queued_cast_target = target_id
+	else:
+		server_cast.rpc_id(1, slot, target_id)
 
 
 func _key_to_slot(key: int) -> int:

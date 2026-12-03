@@ -382,6 +382,7 @@ func _build_skill_bar() -> void:
 		slot.add_child(remain_label)
 
 		bar.add_child(slot)
+		slot.gui_input.connect(_on_slot_input.bind(i))
 		slot_overlays.append(overlay)
 		slot_labels.append(remain_label)
 		slot_styleboxes.append(style)
@@ -389,6 +390,20 @@ func _build_skill_bar() -> void:
 	# The bar is a plain Control child at an absolute position; without this
 	# line the whole bar is built in memory and never shown (the bug this fixed).
 	add_child(bar)
+
+
+## Clicking a slot is exactly pressing its key: same target, same acceptance.
+func _on_slot_input(event: InputEvent, slot_index: int) -> void:
+	if event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.pressed and button.button_index == MOUSE_BUTTON_LEFT:
+			if local_pawn != null and is_instance_valid(local_pawn):
+				local_pawn.request_cast(slot_index)
+
+
+## A dim advisory line in the chat log (e.g. the no-target hint).
+func hint(text: String) -> void:
+	chat_log.append_text("[color=#9aa3b2]%s[/color]\n" % text.xml_escape())
 
 
 func _refresh_skill_bar() -> void:

@@ -12,6 +12,9 @@ const NATIONS := {
 	"aethor": {"name": "Arbone", "color": Color(0.25, 0.5, 1.0)},
 	"drakhar": {"name": "Rocket", "color": Color(0.95, 0.48, 0.12)},
 	"uni": {"name": "Uni", "color": Color(0.96, 0.45, 0.7)},
+	## Training dummies: a color and a tag name, not a nation — never in
+	## FACTIONS, never selectable, never a relic pole or a banner winner.
+	"mob": {"name": "Boneco", "color": Color(0.55, 0.15, 0.15)},
 }
 const FACTIONS := ["aethor", "drakhar", "uni"]
 const REASON_TEXT := {
@@ -34,6 +37,9 @@ var my_class := "paladin"
 var server_address := "127.0.0.1"
 ## peer id -> { "name": String, "faction": String, "class": String }
 var players := {}
+## Server-known NPC identities (training dummies), same shape as a roster
+## entry. The server registers them and every client mirrors them here.
+var npcs := {}
 
 ## --- Server match state (milestone 2 + 3) -----------------------------------
 var match_seconds := MatchRules.MATCH_SECONDS
@@ -150,6 +156,11 @@ func register(p_name: String, p_faction: String, p_class: String) -> void:
 		"class": SkillData.normalize_class(p_class),
 	}
 	_sync_players()
+	# The dummy identities precede the spawner packet on the same ordered
+	# channel, so a fresh client builds the right gear and tag on arrival.
+	for npc_id in npcs:
+		var npc: Dictionary = npcs[npc_id]
+		sync_npc.rpc_id(sender, int(npc_id), str(npc["name"]), str(npc["faction"]), str(npc["class"]))
 	get_tree().call_group("world", "spawn_player", sender)
 
 
@@ -200,6 +211,23 @@ func system_chat(text: String) -> void:
 		receive_chat.rpc_id(id, "", "", text, false)
 
 
+## Server only: register an NPC identity and tell every connected client.
+func register_npc(id: int, p_name: String, p_faction: String, p_class: String) -> void:
+	if not multiplayer.is_server():
+		return
+	npcs[id] = {"name": p_name, "faction": p_faction, "class": p_class}
+	for peer in players:
+		sync_npc.rpc_id(int(peer), id, p_name, p_faction, p_class)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_npc(id: int, p_name: String, p_faction: String, p_class: String) -> void:
+	npcs[id] = {"name": p_name, "faction": p_faction, "class": p_class}
+	# The spawner state can land before this identity does, so the NPC pawns
+	# built with the default info need one refresh to wear their real faces.
+	get_tree().call_group("players", "_refresh_info")
+
+
 func nation_name(code: String) -> String:
 	var row: Dictionary = NATIONS.get(code, NATIONS["aethor"])
 	return str(row["name"])
@@ -214,6 +242,9 @@ func nation_color(code: String) -> Color:
 
 func _physics_process(delta: float) -> void:
 	if preview:
+		# Solo preview is its own authority: the clock runs so cooldowns,
+		# buffs and the harness read the same time the pawns step on.
+		sim_clock += minf(delta, 0.1)
 		return
 	if is_server and multiplayer.is_server():
 		_server_frame(minf(delta, 0.1))
@@ -247,6 +278,11 @@ func _server_frame(capped: float) -> void:
 	if phase_running:
 		for pawn in pawns:
 			pawn._server_respawn_step(sim_clock)
+
+	# 3.6 Milestone-3 mobs: face and queue a Golpe at nearby players; the
+	# swing step on the next frame enforces the 0.8 s cooldown and the arc.
+	for pawn in pawns:
+		pawn._mob_ai_step(sim_clock, phase_running)
 
 	# 3.5 Milestone-3 statuses: MP regen, DoT/HoT ticks, expiries.
 	for pawn in pawns:
@@ -373,7 +409,13 @@ func _reset_round() -> void:
 
 ## Kill credit: the chat line for a death, by name.
 func report_kill(killer_name: String, victim_name: String) -> void:
-	system_chat("%s abateu %s." % [killer_name, victim_name])
+	if preview:
+		chat_received.emit("", "", "%s abateu %s." % [killer_name, victim_name], false)
+		return
+	if not multiplayer.is_server():
+		return
+	for id in players:
+		receive_chat.rpc_id(id, "", "", "%s abateu %s." % [killer_name, victim_name], false)
 
 
 ## --- Projectiles and blasts (milestone 3) -----------------------------------
@@ -460,4 +502,6 @@ func _client_frame(capped: float) -> void:
 
 ## The clock every cooldown bar and the HUD use on a client.
 func clock() -> float:
+	if preview:
+		return sim_clock
 	return sim_clock if (is_server and multiplayer.is_server()) else c_sim_clock

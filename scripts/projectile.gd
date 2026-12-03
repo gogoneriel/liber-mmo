@@ -50,10 +50,11 @@ func _physics_process(delta: float) -> void:
 		position = position.lerp(_remote_target, minf(1.0, delta * 14.0))
 
 
-## Server: one flight step. Walls, the plinth and the max range despawn the
-## shot; the first living enemy capsule resolves the payload.
+## One flight step. Walls, the plinth and the max range despawn the shot;
+## the first living enemy capsule resolves the payload. Servers fly the shot
+## and sync; preview flies it locally with nothing to tell.
 func _server_flight(capped: float, now: float) -> void:
-	if not (multiplayer.is_server() and Game.is_server):
+	if not (multiplayer.is_server() and Game.is_server) and not Game.preview:
 		return
 	var step := dir * speed * capped
 	var next_pos := position + step
@@ -72,6 +73,8 @@ func _server_flight(capped: float, now: float) -> void:
 			queue_free()
 			return
 	position = next_pos
+	if Game.preview:
+		return
 	_sync_accum += capped
 	if _sync_accum >= SYNC_INTERVAL:
 		_sync_accum = 0.0

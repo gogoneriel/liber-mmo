@@ -113,6 +113,15 @@ func other() -> CharacterBody3D:
 	return null
 
 
+## The first training dummy (faction `mob`), for the mob scenario.
+func _mob() -> CharacterBody3D:
+	for node in get_tree().get_nodes_in_group("players"):
+		var pawn := node as CharacterBody3D
+		if str(pawn.info.get("faction", "")) == "mob":
+			return pawn
+	return null
+
+
 func hud() -> Node:
 	return get_tree().get_first_node_in_group("hud")
 
@@ -220,6 +229,16 @@ func _cond_met(cond: String) -> bool:
 				return false
 			var rel := _server_pos(pawn).y - float(notes["ground_y"])
 			return bool(notes.get("was_air", false)) and absf(rel) <= 0.1
+		"mob_exists":
+			return _mob() != null
+		"mob_dead":
+			var dummy := _mob()
+			return dummy != null and not dummy.alive
+		"mob_alive_full":
+			var dummy2 := _mob()
+			return dummy2 != null and dummy2.alive and int(float(dummy2.state.get("hp", 0.0))) >= 130
+		"self_hurt":
+			return pawn != null and int(float(pawn.state.get("hp", 80.0))) < 80
 	return false
 
 
@@ -327,6 +346,31 @@ func _check(name: String) -> Dictionary:
 			if max_rel >= 1.2 and now_rel <= 0.1:
 				return {"pass": true, "line": "selftest: jump double_ok=1 landed_ok=1", "done": true}
 			return {"pass": false, "line": "", "done": true}
+		"mob_record":
+			var dummy := _mob()
+			if dummy == null:
+				return {"pass": false, "line": "", "done": true}
+			notes["mob_post"] = _server_pos(dummy)
+			return {"pass": true, "line": "", "done": false}
+		"mob_respawn_ok":
+			var dummy2 := _mob()
+			if dummy2 == null:
+				return {"pass": false, "line": "", "done": true}
+			if int(float(dummy2.state.get("hp", 0.0))) < 130:
+				return {"pass": false, "line": "", "done": false}
+			var post: Vector3 = notes["mob_post"]
+			var respawn_pos := _server_pos(dummy2)
+			if Vector2(respawn_pos.x - post.x, respawn_pos.z - post.z).length() > 1.0:
+				return {"pass": false, "line": "", "done": false}
+			return {"pass": true, "line": "", "done": false}
+		"mob_final":
+			var dummy3 := _mob()
+			if dummy3 == null or not dummy3.alive or int(float(dummy3.state.get("hp", 0.0))) < 130:
+				return {"pass": false, "line": "", "done": true}
+			var self_pawn := me()
+			if self_pawn == null or int(float(self_pawn.state.get("hp", 80.0))) >= 80:
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "selftest: mob kill=1 hitback=1 respawn=1", "done": true}
 		"ok_exit":
 			return {"pass": true, "line": "", "done": true}
 	return {"pass": false, "line": "", "done": true}
@@ -458,6 +502,8 @@ func _build_plan() -> void:
 			_plan_class_check()
 		"jump":
 			_plan_jump()
+		"mob":
+			_plan_mob()
 		_:
 			_fail()
 
@@ -630,6 +676,33 @@ func _plan_wait_encerrada() -> void:
 		_wait_pawn(),
 		{"type": "wait_until", "cond": "phase_encerrada", "timeout": 190.0},
 		{"type": "check", "check": "ok_exit"},
+	]
+
+
+## The milestone-3 mobs addendum: a black_mage kills a dummy with two
+## Fireballs (min 140 >= 130, always lethal), proves the 5 s respawn at its
+## post, then walks into the center dummy's reach to take the counterattack.
+## The plinth blocks the central line, so the crossing goes at x <= -5.
+func _plan_mob() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait_until", "cond": "mob_exists", "timeout": 15.0},
+		{"type": "check", "check": "mob_record"},
+		_hold(KEY_W, "z", "<=", 30.0),
+		_hold(KEY_A, "x", "<=", -5.0),
+		_hold(KEY_W, "z", "<=", -36.0),
+		{"type": "tap", "key": KEY_TAB, "after": 0.5},
+		{"type": "tap", "key": KEY_3, "after": 4.6},
+		{"type": "tap", "key": KEY_3, "after": 0.5},
+		{"type": "wait_until", "cond": "mob_dead", "timeout": 8.0},
+		{"type": "wait", "time": 5.5},
+		{"type": "wait_until", "cond": "mob_alive_full", "timeout": 6.0},
+		{"type": "check", "check": "mob_respawn_ok"},
+		_hold(KEY_D, "x", ">=", -0.6),
+		_hold(KEY_W, "z", "<=", -42.0),
+		{"type": "wait_until", "cond": "self_hurt", "timeout": 8.0},
+		_hold(KEY_S, "z", ">=", -36.0),
+		{"type": "check", "check": "mob_final"},
 	]
 
 

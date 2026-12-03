@@ -253,6 +253,44 @@ testes. `docs/design/backlog.md` registra a decisão.
   pico − repouso ≥ 1,2 m (um salto simples para no 1,033) e a volta ao chão
   (≤ 0,1 m). Linha de passe: `selftest: jump double_ok=1 landed_ok=1`.
 
+## Mobs — addendum de 2026-12-03
+
+Terceira decisão do dono no mesmo dia: o escopo do marco 3 excluía PvE; o
+dono pediu mobs de treino para testar as habilidades em combate. Os mobs
+não são nação, não são classe nova e não entram no placar, na relíquia ou
+nas fases.
+
+- **Identidade**: um mob é um peão com facção `mob`, nome `Boneco`, classe
+  `warrior` reaproveitada por inteiro (cavaleiro com `2H_Sword`, 130 HP,
+  50 MP). Cor de tag e ponto de minimapa: vermelho escuro
+  `(0,55, 0,15, 0,15)`.
+- **Postos**: três bonecos, em `(−15, 1,5, −40)`, `(0, 1,5, −44)` e
+  `(15, 1,5, −40)` — campo aberto perto da parede de Rocket, fora do raio
+  de 8 m da relíquia e fora da travessia central.
+- **Comportamento**: sem steering, sem pulo, sem habilidades. Enquanto um
+  peão vivo de outra facção estiver a ≤ 2,5 m, o boneco vira para ele e
+  enfileira o mesmo Golpe de todo mundo; a recarga de 0,8 s e o arco são os
+  do marco 2. Parry, Guardian e cura sob fogo ficam testáveis assim.
+- **Morte e renascimento**: as regras do jogador — morto 5,0 s, revive no
+  próprio posto com HP e MP cheios. Abate gera a linha de chat
+  `{abatedor} abateu Boneco.`; EXP segue 0.
+- **Spawns**: todo servidor real nasce com os três bonecos. Sob `--autotest`
+  os bonecos só nascem com a flag `--mobs`, então o `players_seen=2` e os
+  cenários do marco 2 continuam intactos. No preview (`Ver o campo`) os
+  bonecos existem localmente e o peão local resolve Golpe, as 30 habilidades,
+  TAB e cooldowns sozinho: o preview é o servidor de um peão só.
+- **Cenário `mob`** (cliente único `black_mage`, servidor `--autotest
+  --mobs`, orçamento 45 s): espera o boneco, desce até z 30, cruza a linha
+  central pelo lado oeste (x ≤ −5, o plinto bloqueia o centro), desce até
+  z ≤ −36, trava TAB, lança duas Fireballs (mínimo 140 ≥ 130, sempre
+  letal), confere a morte, espera 5,5 s e confere o renascimento no posto
+  com 130 HP; aproxima do boneco central até z ≤ −42, apanha o
+  contra-ataque (HP < 80) e recua até z ≥ −36. Linha de passe:
+  `selftest: mob kill=1 hitback=1 respawn=1`.
+- **Clique**: clicar num slot da barra é idêntico a apertar a tecla dele.
+  Habilidade ofensiva sem alvo travado não gasta nada e mostra a dica
+  `Sem alvo travado (TAB)` no chat.
+
 ## Fora do escopo do milestone 3
 
 - Malhas, animações e VFX novos; sons; números de dano flutuantes.
@@ -286,3 +324,13 @@ gravity 9.8, impulse 4.5 (1.033 m peak, 0.918 s airtime), one extra air jump
 per takeoff, total air control, phases and CC like movement, no combat
 effect (hit tests stay XZ-only), and the `jump` scenario proving the double
 jump with `selftest: jump double_ok=1 landed_ok=1`.
+
+The 2026-12-03 mobs addendum adds training dummies by a third owner
+override (PvE was out of scope): three warrior-look `Boneco` pawns posted
+near the Rocket wall, faction `mob`, Golpe-only fight-back within 2.5 m,
+player death/respawn rules at their own post, present on every real server
+and locally in the solo preview (which now resolves the full kit, keys and
+clicks alike). Clicking a slot casts exactly like its key; offensive skills
+without a locked target show the "Sem alvo travado (TAB)" hint. The `mob`
+scenario locks spawn, ranged kill, respawn and the counterattack with
+`selftest: mob kill=1 hitback=1 respawn=1`.

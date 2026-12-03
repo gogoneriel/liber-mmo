@@ -18,6 +18,7 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_match_rules.gd",
 	"res://scripts/tests/test_respawn_rules.gd",
 	"res://scripts/tests/test_jump_rules.gd",
+	"res://scripts/tests/test_mob_data.gd",
 	"res://scripts/tests/test_class_rules.gd",
 	"res://scripts/tests/test_status_effects.gd",
 	"res://scripts/tests/test_skill_engine.gd",
