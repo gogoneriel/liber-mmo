@@ -16,6 +16,7 @@ web3 MMORPG built in Godot 4 (repo: gogoneriel/liber-mmo).
 ## Rules
 
 - [`docs/design/vision.md`](../docs/design/vision.md) is the game. A CANON block copied from it wins over any other name or picture. Do not invent or rename nations.
+- Before a task, read [`docs/design/vision.md`](../docs/design/vision.md) and `GET https://wallet.liberether.com/api/game-build/roadmap`. Build only items with status `building`. Leave `needed` meshes and `next` skill effects alone. Node briefs promise points only.
 - Design for Godot 4 and what a small team of agents can build.
 - Never invent token amounts, contract addresses or economy promises.
   Revenue questions go to the LiberEther docs in the Liberview repo.

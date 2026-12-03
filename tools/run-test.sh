@@ -44,13 +44,22 @@ done
 if $PASS; then
   echo "PASS: both clients saw each other's pawn"
   grep "selftest: ok" build/test-client-a.log build/test-client-b.log
+else
+  echo "FAIL: a client never saw both players"
+  echo "--- client A ---"
+  cat build/test-client-a.log
+  echo "--- client B ---"
+  cat build/test-client-b.log
+  echo "--- server ---"
+  cat build/test-server.log
+  exit 1
+fi
+
+# Unit tests for the milestone-2 rules modules. The runner skips test
+# files that are not merged yet, so this stays green from day one.
+if "$GODOT" --headless -s res://scripts/tests/run_tests.gd > build/test-units.log 2>&1; then
+  grep "unittests:" build/test-units.log
   exit 0
 fi
-echo "FAIL: a client never saw both players"
-echo "--- client A ---"
-cat build/test-client-a.log
-echo "--- client B ---"
-cat build/test-client-b.log
-echo "--- server ---"
-cat build/test-server.log
+grep "unittest" build/test-units.log || cat build/test-units.log
 exit 1

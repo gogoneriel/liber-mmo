@@ -1,15 +1,29 @@
 # Backlog — milestone 2 build queue
 
-Operational queue for the 24h build run. Cursor maintains this file; Pain
-picks tasks; the repo CI is the final gate for every result.
+Operational queue for the build run. Cursor maintains this file; Pain
+picks the node tasks and feeds them to the LiberEther nodes; the repo CI
+is the final gate for every result. The full contract is in
+[`build-loop.md`](build-loop.md).
 
 Rules for readers:
 
-- A task is workable only when `status: ready`. Anything else is not.
-- Pain picks `ready` tasks oldest ID first, and posts results as pull
-  requests. Cursor re-briefs rejected tasks and flips `rejected(n)` back to
-  `ready` with a tighter brief (max 3 attempts, then the task is dropped).
-- `depends` lists task IDs that must be merged before this one starts.
+- The live state (queued, claimed, merged, dropped, attempts, pull
+  request links) lives in the wallet task feed, exposed as `tasks` in
+  `GET https://wallet.liberether.com/api/game-build/roadmap`. Git holds
+  only the approved briefs and the finished code.
+- A task is workable only when `owner: node`, `status: ready`, none of
+  its `target:` files exist on `main`, and every `depends:` task already
+  has its targets on `main`. Anything else is not workable.
+- Pain enqueues one job per workable task (oldest ID first) that has no
+  open job or pull request, and merges the result on branch
+  `node/<task-id>-a<attempt>` only when CI, `tools/check-task-scope.sh`,
+  and Konan's review all pass. One merge at a time.
+- A rejected result goes back to the queue, at most 3 attempts, then the
+  task is marked dropped in the feed and Cursor rewrites the brief.
+- `roadmap:` names the live roadmap item a task belongs to. Only items
+  with `status: building` are worked.
+- `context:` names the repo files Pain sends with the brief so a small
+  model sees the conventions instead of guessing.
 - The numbers below are the rule. They come from
   [`milestone-2.md`](milestone-2.md). Do not tune them in a task.
 - Nation display names are copied from [`vision.md`](vision.md) only.
@@ -21,6 +35,8 @@ Rules for readers:
 - owner: node
 - status: ready
 - target: `scripts/skill_data.gd` + `scripts/tests/test_skill_data.gd`
+- roadmap: m2Combat
+- context: `docs/design/build-loop.md`
 - depends: none
 - brief: Create `scripts/skill_data.gd`, a `class_name SkillData extends
   RefCounted` script with only static content, no scene tree, no state.
@@ -45,6 +61,8 @@ Rules for readers:
 - owner: node
 - status: ready
 - target: `scripts/combat_rules.gd` + `scripts/tests/test_combat_rules.gd`
+- roadmap: m2Combat
+- context: `docs/design/build-loop.md`
 - depends: none
 - brief: Create `scripts/combat_rules.gd`, `class_name CombatRules extends
   RefCounted`, pure static logic, no scene tree. Melee swing resolution for
@@ -77,6 +95,8 @@ Rules for readers:
 - owner: node
 - status: ready
 - target: `scripts/relic_rules.gd` + `scripts/tests/test_relic_rules.gd`
+- roadmap: m2Relic
+- context: `docs/design/build-loop.md`
 - depends: none
 - brief: Create `scripts/relic_rules.gd`, `class_name RelicRules extends
   RefCounted`, pure static logic. One control float in [-100, 100]:
@@ -119,6 +139,8 @@ Rules for readers:
 - owner: node
 - status: ready
 - target: `scripts/match_rules.gd` + `scripts/tests/test_match_rules.gd`
+- roadmap: m2Match
+- context: `docs/design/build-loop.md`
 - depends: none
 - brief: Create `scripts/match_rules.gd`, `class_name MatchRules extends
   RefCounted`, pure static logic. Phases are the strings "aguardando",
@@ -153,6 +175,8 @@ Rules for readers:
 - owner: node
 - status: ready
 - target: `scripts/respawn_rules.gd` + `scripts/tests/test_respawn_rules.gd`
+- roadmap: m2Respawn
+- context: `docs/design/build-loop.md`
 - depends: none
 - brief: Create `scripts/respawn_rules.gd`, `class_name RespawnRules
   extends RefCounted`, pure static logic. Constants:
