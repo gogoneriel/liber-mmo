@@ -1,19 +1,30 @@
 extends Node3D
 ## The battlefield: small grassy field ringed by stone walls with the glowing
-## Relíquia Central at its heart. Server spawns/despawns pawns; clients run
-## the same scene and get pawns through the MultiplayerSpawner. The server
-## never renders (headless) and builds no HUD.
+## Relíquia Central at its heart. Server spawns/despawns pawns and
+## projectiles; clients run the same scene and get both through the
+## MultiplayerSpawners. The server never renders (headless) and builds no
+## HUD. The relic crystal and ring track the synced control state.
 
 const PLAYER_SCENE := preload("res://scenes/player.tscn")
+const PROJECTILE_SCENE := preload("res://scenes/projectile.tscn")
 const SPAWNS := {
 	"aethor": Vector3(0.0, 1.5, 38.0),
 	"drakhar": Vector3(0.0, 1.5, -38.0),
 	"uni": Vector3(38.0, 1.5, 0.0),
 }
+const INTENT_INTERVAL := 1.0 / 20.0
 
 var players_root: Node3D
+var projectiles_root: Node3D
 var spawner: MultiplayerSpawner
+var projectile_spawner: MultiplayerSpawner
 var autotest_expected := 1
+var _intent_accum := 0.0
+var _crystal: CSGCylinder3D
+var _ring: CSGCylinder3D
+var _crystal_material: StandardMaterial3D
+var _ring_material: StandardMaterial3D
+var _gold := Color(1.0, 0.8, 0.25)
 
 
 func _ready() -> void:
@@ -24,6 +35,7 @@ func _ready() -> void:
 				autotest_expected = int(arg.substr(17))
 	_build_environment()
 	_build_players_root()
+	_build_projectiles_root()
 	if Game.preview:
 		_spawn_preview()
 	elif not Game.is_server:
@@ -33,17 +45,22 @@ func _ready() -> void:
 		# first register can land before "world" exists. Register again.
 		var peer := multiplayer.multiplayer_peer
 		if peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
-			Game.register.rpc_id(1, Game.my_name, Game.my_faction)
+			Game.register.rpc_id(1, Game.my_name, Game.my_faction, Game.my_class)
+		_maybe_start_scenario()
 
 
-func _physics_process(_delta: float) -> void:
-	# The local client reads its own input and sends the intent to the server.
+func _physics_process(delta: float) -> void:
+	# The local client reads its own input and sends the intent to the server
+	# at 20 Hz, like the design premises say.
 	if multiplayer.multiplayer_peer == null or multiplayer.is_server():
 		return
 	var me := players_root.get_node_or_null(str(multiplayer.get_unique_id()))
 	if me == null:
 		return
-	me.server_move.rpc_id(1, me.camera_intent())
+	_intent_accum += delta
+	if _intent_accum >= INTENT_INTERVAL:
+		_intent_accum = 0.0
+		me.server_move.rpc_id(1, me.camera_intent())
 	if Game.autotest:
 		var seen := players_root.get_child_count()
 		if seen >= autotest_expected:
@@ -51,9 +68,22 @@ func _physics_process(_delta: float) -> void:
 			print("selftest: ok player=%s name=%s faction=%s players_seen=%d"
 				% [multiplayer.get_unique_id(), me.info.get("name", "?"), me.info.get("faction", "?"), seen])
 			get_tree().quit(0)
+	_update_relig_visuals()
 
 
-## Solo view: one local paladin at the Arbone spawn, no server.
+func _maybe_start_scenario() -> void:
+	var scenario := ""
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--scenario="):
+			scenario = arg.substr(11)
+	if scenario.is_empty():
+		return
+	var driver := preload("res://scripts/scenario_client.gd").new()
+	driver.scenario = scenario
+	add_child(driver)
+
+
+## Solo view: one local pawn at the Arbone spawn, no server.
 func _spawn_preview() -> void:
 	var pawn := PLAYER_SCENE.instantiate()
 	pawn.name = "preview"
@@ -69,11 +99,28 @@ func spawn_player(id: int) -> void:
 		return
 	if players_root.has_node(str(id)):
 		return
-	var info: Dictionary = Game.players.get(id, {"faction": "aethor"})
+	var info: Dictionary = Game.players.get(id, {"faction": "aethor", "class": "paladin"})
 	var pawn := PLAYER_SCENE.instantiate()
 	pawn.name = str(id)
-	pawn.position = SPAWNS.get(info.get("faction", "aethor"), SPAWNS["aethor"])
+	pawn.position = SPAWNS.get(str(info.get("faction", "aethor")), SPAWNS["aethor"])
 	players_root.add_child.call_deferred(pawn, true)
+	pawn.push_initial_syncs.call_deferred()
+
+
+## Server: launch a projectile (the pawn calls this through the group).
+func spawn_projectile(spec: Dictionary) -> void:
+	if not multiplayer.is_server():
+		return
+	var projectile := PROJECTILE_SCENE.instantiate()
+	projectile.caster_id = int(spec["caster_id"])
+	projectile.caster_name = str(spec["caster_name"])
+	projectile.caster_faction = str(spec["caster_faction"])
+	projectile.position = spec["from"]
+	projectile.dir = spec["dir"]
+	projectile.speed = float(spec["speed"])
+	projectile.remaining = float(spec["range"])
+	projectile.skill = spec["skill"]
+	projectiles_root.add_child.call_deferred(projectile, true)
 
 
 ## Server: remove the pawn of a player that left.
@@ -124,7 +171,6 @@ func _build_environment() -> void:
 	ground.position = Vector3(0.0, -0.5, 0.0)
 	ground.use_collision = true
 	var grass := StandardMaterial3D.new()
-	# Dry grass and dirt, closer to the field in the target image.
 	grass.albedo_color = Color(0.48, 0.40, 0.22)
 	ground.material = grass
 	add_child(ground)
@@ -166,25 +212,59 @@ func _build_environment() -> void:
 	plinth.use_collision = true
 	plinth.material = stone
 	add_child(plinth)
-	var crystal := CSGCylinder3D.new()
-	crystal.position = Vector3(0.0, 3.4, 0.0)
-	crystal.radius = 1.4
-	crystal.height = 3.6
-	crystal.sides = 6
-	crystal.rotation_degrees = Vector3(0.0, 20.0, 0.0)
-	var gold := StandardMaterial3D.new()
-	gold.albedo_color = Color(1.0, 0.8, 0.25)
-	gold.emission_enabled = true
-	gold.emission = Color(1.0, 0.72, 0.2)
-	gold.emission_energy_multiplier = 6.0
-	crystal.material = gold
-	add_child(crystal)
+	_crystal = CSGCylinder3D.new()
+	_crystal.position = Vector3(0.0, 3.4, 0.0)
+	_crystal.radius = 1.4
+	_crystal.height = 3.6
+	_crystal.sides = 6
+	_crystal.rotation_degrees = Vector3(0.0, 20.0, 0.0)
+	_crystal_material = StandardMaterial3D.new()
+	_crystal_material.albedo_color = _gold
+	_crystal_material.emission_enabled = true
+	_crystal_material.emission = Color(1.0, 0.72, 0.2)
+	_crystal_material.emission_energy_multiplier = 6.0
+	_crystal.material = _crystal_material
+	add_child(_crystal)
+
+	# The capture ring: radius 8, flat on the ground, colored by the sync.
+	_ring = CSGCylinder3D.new()
+	_ring.position = Vector3(0.0, 0.1, 0.0)
+	_ring.radius = 8.0
+	_ring.height = 0.2
+	_ring.sides = 32
+	_ring_material = StandardMaterial3D.new()
+	_ring_material.albedo_color = Color(_gold, 0.18)
+	_ring_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_ring_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_ring.material = _ring_material
+	add_child(_ring)
+
 	var glow := OmniLight3D.new()
 	glow.position = Vector3(0.0, 3.5, 0.0)
 	glow.light_color = Color(1.0, 0.78, 0.35)
 	glow.omni_range = 24.0
 	glow.light_energy = 2.5
 	add_child(glow)
+
+
+## The crystal keeps its gold while nobody holds; the ring shows who is
+## alone inside the radius (faction color), white while contested.
+func _update_relig_visuals() -> void:
+	if _ring == null:
+		return
+	var control := Game.c_control if not (Game.is_server and multiplayer.is_server()) else Game.control
+	var contested_flag := Game.c_contested if not (Game.is_server and multiplayer.is_server()) else Game.contested
+	var holder_now := Game.c_holder if not (Game.is_server and multiplayer.is_server()) else Game.holder
+	if contested_flag:
+		_ring_material.albedo_color = Color(1.0, 1.0, 1.0, 0.28)
+	elif holder_now != "":
+		_ring_material.albedo_color = Color(Game.nation_color(holder_now), 0.18)
+	elif not is_zero_approx(control):
+		var leader := "aethor" if control > 0.0 else "drakhar"
+		_ring_material.albedo_color = Color(Game.nation_color(leader), 0.18)
+	else:
+		_ring_material.albedo_color = Color(_gold, 0.18)
+	_crystal_material.albedo_color = Game.nation_color(holder_now) if holder_now != "" else _gold
 
 
 ## One cloth per nation, hanging on the inside face of a wall.
@@ -219,3 +299,16 @@ func _build_players_root() -> void:
 	spawner.spawn_path = players_root.get_path()
 	spawner.add_spawnable_scene("res://scenes/player.tscn")
 	add_child(spawner)
+
+
+func _build_projectiles_root() -> void:
+	projectiles_root = Node3D.new()
+	projectiles_root.name = "Projectiles"
+	add_child(projectiles_root)
+	if Game.preview:
+		return
+	projectile_spawner = MultiplayerSpawner.new()
+	projectile_spawner.name = "ProjectileSpawner"
+	projectile_spawner.spawn_path = projectiles_root.get_path()
+	projectile_spawner.add_spawnable_scene("res://scenes/projectile.tscn")
+	add_child(projectile_spawner)

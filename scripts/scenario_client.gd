@@ -1,0 +1,594 @@
+extends Node
+## Headless scenario driver (milestones 2 and 3): one client role in one
+## autotest scenario. It holds the real keys the player would hold
+## (Input.parse_input_event) along the waypoint steps, watches only the
+## synced state, prints exactly one selftest line and exits 0 — or prints
+## `selftest: fail {scenario}` and exits 1. The choreography comes from
+## docs/design/milestone-2.md and docs/design/classes.md.
+##
+## Steps are plain dictionaries so no lambdas live in literals:
+##   {"type": "hold", "key": KEY_D, "x": 4.0, "cmp": ">="}
+##   {"type": "hold", "key": KEY_S, "alive": true}   (until own life state)
+##   {"type": "hold", "key": KEY_W, "moved": 2.0}    (until moved from arm point)
+##   {"type": "tap", "key": KEY_1, "after": 1.0}
+##   {"type": "wait", "time": 3.0, "collect": "capture_contest"}
+##   {"type": "wait_until", "cond": "other_dead", "note": "death_clock"}
+##   {"type": "check", "check": "combat_final"}
+
+const STEP_TIMEOUT := 40.0
+const CLASS_PASS_LINES := {
+	"class-paladin": "selftest: class ok class=paladin weapon=1H_Sword shield=Badge_Shield",
+	"class-warrior": "selftest: class ok class=warrior silhouette=two-handed mesh=pending",
+	"class-assassin": "selftest: class ok class=assassin silhouette=dagger mesh=pending",
+	"class-archer": "selftest: class ok class=archer silhouette=bow mesh=pending",
+	"class-white_mage": "selftest: class ok class=white_mage silhouette=staff mesh=pending",
+	"class-black_mage": "selftest: class ok class=black_mage silhouette=staff mesh=pending",
+}
+
+var scenario := ""
+var steps: Array = []
+var step_index := 0
+var armed := false
+var hold_key := 0
+var hold_from := Vector3.ZERO
+var tap_released := false
+var deadline := 0.0
+var wait_left := 0.0
+var finished := false
+var notes := {}
+var observations: Array = []
+
+
+func _ready() -> void:
+	_build_plan()
+
+
+func _physics_process(delta: float) -> void:
+	if finished or steps.is_empty() or step_index >= steps.size():
+		return
+	_observe()
+	var step: Dictionary = steps[step_index]
+	if not armed:
+		_arm(step)
+	match str(step["type"]):
+		"hold":
+			if _hold_done(step):
+				_release(hold_key)
+				hold_key = 0
+				_advance()
+			elif Game.clock() > deadline:
+				_fail()
+		"wait":
+			if "collect" in step:
+				_collect(str(step["collect"]))
+			wait_left -= delta
+			if wait_left <= 0.0:
+				_advance()
+		"wait_until":
+			if _cond_met(str(step["cond"])):
+				if "note" in step:
+					notes[step["note"]] = Game.clock()
+				_advance()
+			elif Game.clock() > deadline:
+				_fail()
+		"tap":
+			if tap_released:
+				wait_left -= delta
+				if wait_left <= 0.0:
+					_advance()
+			else:
+				_release(int(step["key"]))
+				tap_released = true
+				wait_left = float(step.get("after", 0.0))
+		"check":
+			var verdict := _check(str(step["check"]))
+			if bool(verdict.get("done", false)):
+				_finish(str(verdict.get("line", "")), bool(verdict.get("pass", false)))
+			elif bool(verdict.get("pass", false)):
+				_advance()
+			elif Game.clock() > deadline:
+				_fail()
+
+
+## ------------------------------------------------------------------ helpers --
+
+func me() -> CharacterBody3D:
+	for node in get_tree().get_nodes_in_group("players"):
+		if Game.preview or node.owner_id == multiplayer.get_unique_id():
+			return node
+	return null
+
+
+func other() -> CharacterBody3D:
+	var mine := multiplayer.get_unique_id()
+	for node in get_tree().get_nodes_in_group("players"):
+		if node.owner_id != mine:
+			return node
+	return null
+
+
+func hud() -> Node:
+	return get_tree().get_first_node_in_group("hud")
+
+
+func _arm(step: Dictionary) -> void:
+	armed = true
+	tap_released = false
+	match str(step["type"]):
+		"hold":
+			hold_key = int(step["key"])
+			hold_from = me().position if me() != null else Vector3.ZERO
+			_press(hold_key)
+			deadline = Game.clock() + float(step.get("timeout", STEP_TIMEOUT))
+		"wait":
+			wait_left = float(step["time"])
+		"wait_until":
+			deadline = Game.clock() + float(step.get("timeout", STEP_TIMEOUT))
+		"tap":
+			_press(int(step["key"]))
+			deadline = Game.clock() + float(step.get("timeout", STEP_TIMEOUT))
+		"check":
+			deadline = Game.clock() + float(step.get("timeout", STEP_TIMEOUT))
+
+
+func _hold_done(step: Dictionary) -> bool:
+	var pawn := me()
+	if pawn == null:
+		return false
+	if "alive" in step:
+		return pawn.alive == bool(step["alive"])
+	# Position conditions read the freshest server position (remote_target),
+	# not the interpolated view: the stop intent still lands up to one
+	# 20 Hz tick late, so the server overshoots each waypoint by ~0.45 m.
+	# The waypoints below carry margins for exactly that overshoot.
+	var pos := _server_pos(pawn)
+	if "moved" in step:
+		return Vector2(pawn.position.x - hold_from.x, pawn.position.z - hold_from.z).length() >= float(step["moved"])
+	if "x" in step:
+		return pos.x >= float(step["x"]) if str(step["cmp"]) == ">=" else pos.x <= float(step["x"])
+	if "z" in step:
+		return pos.z >= float(step["z"]) if str(step["cmp"]) == ">=" else pos.z <= float(step["z"])
+	return true
+
+
+func _server_pos(pawn: CharacterBody3D) -> Vector3:
+	if pawn.remote_has_target:
+		return pawn.remote_target
+	return pawn.position
+
+
+func _advance() -> void:
+	armed = false
+	step_index += 1
+
+
+func _collect(name: String) -> void:
+	if name == "capture_contest":
+		if absf(Game.c_control - float(notes.get("contest_start_control", 0.0))) >= 0.5:
+			notes["contest_broken"] = true
+		if Game.c_score["aethor"] != 0 or Game.c_score["drakhar"] != 0:
+			notes["contest_broken"] = true
+
+
+func _cond_met(cond: String) -> bool:
+	var pawn := me()
+	var mate := other()
+	match cond:
+		"me_exists":
+			return pawn != null
+		"other_dead":
+			return mate != null and not mate.alive
+		"me_dead":
+			return pawn != null and not pawn.alive
+		"other_alive_full":
+			return mate != null and mate.alive and int(float(mate.state.get("hp", 0.0))) >= 100
+		"other_in_radius":
+			return mate != null and _in_radius_xz(mate.position, 8.0)
+		"other_out_radius":
+			return mate == null or not _in_radius_xz(mate.position, 8.0)
+		"phase_encerrada":
+			return Game.c_phase == "encerrada"
+		"phase_not_encerrada":
+			return Game.c_phase != "encerrada"
+		"draw_encerrada":
+			return Game.c_phase == "encerrada" and Game.c_end_winner == "draw" and Game.c_end_reason == "draw"
+		"score_aethor_5":
+			return Game.c_score["aethor"] >= 5
+		"score_aethor_6":
+			return Game.c_score["aethor"] >= 6
+		"score_aethor_15":
+			return Game.c_score["aethor"] >= 15
+		"clock_past_respawn_2_2":
+			return Game.clock() >= float(notes.get("respawn_clock", 0.0)) + 2.2
+		"other_hp_75":
+			return mate != null and int(float(mate.state.get("hp", 100.0))) == 75
+		"self_hp_75":
+			return pawn != null and int(float(pawn.state.get("hp", 0.0))) == 75
+	return false
+
+
+func _check(name: String) -> Dictionary:
+	var mate := other()
+	match name:
+		"combat_final":
+			var expected := [75, 50, 25, 0]
+			var last_index := -1
+			for value in expected:
+				var found := observations.find(value, last_index + 1)
+				if found < 0:
+					return {"pass": false, "line": "", "done": true}
+				last_index = found
+			var pawn := me()
+			if int(float(pawn.state.get("hp", 0.0))) != 100 or pawn.accepted_swings != 4:
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "selftest: combat victim_hp=0 attacker_hp=100 swings=4", "done": true}
+		"respawn_death_place":
+			var death_pos := mate.position
+			notes["death_pos"] = death_pos
+			var spawn := Vector3(0.0, 1.5, -38.0)
+			if Vector2(death_pos.x - spawn.x, death_pos.z - spawn.z).length() < 1.5:
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "", "done": false}
+		"respawn_drift":
+			if float(notes.get("max_drift", 99.0)) > 1.0:
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "", "done": false}
+		"respawn_timing":
+			var elapsed := float(notes["respawn_clock"]) - float(notes["death_clock"])
+			if elapsed < 4.7 or elapsed > 5.5:
+				return {"pass": false, "line": "", "done": true}
+			var spawn2 := Vector3(0.0, 1.5, -38.0)
+			if Vector2(mate.position.x - spawn2.x, mate.position.z - spawn2.z).length() > 0.5:
+				return {"pass": false, "line": "", "done": true}
+			notes["swings_before"] = me().accepted_swings
+			return {"pass": true, "line": "", "done": false}
+		"respawn_invuln":
+			var pawn2 := me()
+			var held: bool = pawn2.accepted_swings - int(notes["swings_before"]) >= 2
+			var hp_stayed := int(float(mate.state.get("hp", 0.0))) == 100
+			if not (held and hp_stayed):
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "", "done": false}
+		"respawn_final":
+			if int(float(mate.state.get("hp", 0.0))) != 75:
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "selftest: respawn hp=75 invuln=held", "done": true}
+		"capture_contest_start":
+			notes["contest_start_control"] = Game.c_control
+			return {"pass": true, "line": "", "done": false}
+		"capture_final":
+			if bool(notes.get("contest_broken", false)):
+				return {"pass": false, "line": "", "done": true}
+			if absf(Game.c_control - 100.0) > 0.5 or Game.c_score["aethor"] < 6 or Game.c_score["drakhar"] != 0:
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "selftest: capture control=100 score=6-0", "done": true}
+		"match_time_banner":
+			var hud_node: Node = hud()
+			if hud_node == null or str(hud_node.banner_title_text) != "Empate":
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "", "done": false}
+		"match_time_gap":
+			var gap := Game.clock() - float(notes["end_clock"])
+			if gap < 9.5 or gap > 11.0:
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "selftest: match-time ok", "done": true}
+		"tiebreak_final":
+			var hud_node2: Node = hud()
+			# The banner table is the contract for reason "relic":
+			# "Vitória — Reino de {vencedor}" (the scenario prose abbreviates).
+			var title_ok := hud_node2 != null and str(hud_node2.banner_title_text) == "Vitória — Reino de Rocket"
+			if not title_ok or Game.c_end_winner != "drakhar" or Game.c_end_reason != "relic":
+				return {"pass": false, "line": "", "done": true}
+			if Game.c_score["aethor"] != 5 or Game.c_score["drakhar"] != 5:
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "selftest: match-tiebreak ok", "done": true}
+		"match_points_final":
+			if Game.c_end_winner != "aethor" or Game.c_end_reason != "points":
+				return {"pass": false, "line": "", "done": true}
+			if Game.c_seconds_left <= 0.0 or Game.c_score["drakhar"] != 0:
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "selftest: match-points ok", "done": true}
+		"class_spawn":
+			notes["spawn_pos"] = me().position
+			return {"pass": true, "line": "", "done": false}
+		"class_final":
+			return _check_class_final()
+		"ok_exit":
+			return {"pass": true, "line": "", "done": true}
+	return {"pass": false, "line": "", "done": true}
+
+
+func _check_class_final() -> Dictionary:
+	var pawn := me()
+	var expected_class := scenario.substr(6)
+	if pawn.class_code != expected_class:
+		return {"pass": false, "line": "", "done": true}
+	var line: String = str(CLASS_PASS_LINES.get(scenario, ""))
+	if line.is_empty():
+		return {"pass": false, "line": "", "done": true}
+	if expected_class == "paladin":
+		if not _gear_visible(pawn, "1H_Sword") or not _gear_visible(pawn, "Badge_Shield") or _gear_visible(pawn, "2H_Sword"):
+			return {"pass": false, "line": "", "done": true}
+	else:
+		var silhouette: String = ClassData.silhouette(expected_class)
+		if not line.contains("silhouette=%s" % silhouette) or not line.contains("mesh=pending") or ClassData.mesh(expected_class) != "pending":
+			return {"pass": false, "line": "", "done": true}
+	return {"pass": true, "line": line, "done": true}
+
+
+func _gear_visible(pawn: CharacterBody3D, mesh_name: String) -> bool:
+	for mesh_node in pawn.knight.find_children("*", "MeshInstance3D", true, false):
+		if str((mesh_node as MeshInstance3D).name) == mesh_name:
+			return (mesh_node as MeshInstance3D).visible
+	return false
+
+
+## Continuous observers, per scenario.
+func _observe() -> void:
+	if scenario == "combat" or scenario == "respawn":
+		var victim := other()
+		if victim != null:
+			var hp := int(float(victim.state.get("hp", 0.0)))
+			if observations.is_empty() or observations.back() != hp:
+				observations.append(hp)
+	if scenario == "respawn" and notes.has("death_pos") and not notes.has("max_drift_done"):
+		var victim2 := other()
+		if victim2 != null:
+			var death_pos: Vector3 = notes["death_pos"]
+			var drift := Vector2(victim2.position.x - death_pos.x, victim2.position.z - death_pos.z).length()
+			notes["max_drift"] = maxf(float(notes.get("max_drift", 0.0)), drift)
+
+
+func _press(key: int) -> void:
+	var event := InputEventKey.new()
+	event.keycode = key as Key
+	event.pressed = true
+	Input.parse_input_event(event)
+
+
+func _release(key: int) -> void:
+	var event := InputEventKey.new()
+	event.keycode = key as Key
+	event.pressed = false
+	Input.parse_input_event(event)
+
+
+func _finish(line: String, ok: bool) -> void:
+	if finished:
+		return
+	finished = true
+	if hold_key != 0:
+		_release(hold_key)
+		hold_key = 0
+	if ok:
+		print(line)
+		get_tree().quit(0)
+	else:
+		print("selftest: fail %s" % scenario)
+		get_tree().quit(1)
+
+
+func _fail() -> void:
+	_finish("", false)
+
+
+func _in_radius_xz(pos: Vector3, radius: float) -> bool:
+	return Vector2(pos.x, pos.z).length() <= radius
+
+
+## -------------------------------------------------------------------- plans --
+
+func _build_plan() -> void:
+	var is_aethor := Game.my_faction == "aethor"
+	match scenario:
+		"combat":
+			if is_aethor:
+				_plan_combat_verifier()
+			else:
+				_plan_combat_companion()
+		"respawn":
+			if is_aethor:
+				_plan_respawn_verifier()
+			else:
+				_plan_respawn_companion()
+		"capture":
+			if is_aethor:
+				_plan_capture_verifier()
+			else:
+				_plan_capture_companion()
+		"match-time":
+			if is_aethor:
+				_plan_match_time_verifier()
+			else:
+				_plan_wait_round_restart()
+		"match-tiebreak":
+			if is_aethor:
+				_plan_tiebreak_verifier()
+			else:
+				_plan_tiebreak_companion()
+		"match-points":
+			if is_aethor:
+				_plan_match_points_verifier()
+			else:
+				_plan_wait_encerrada()
+		"class-paladin", "class-warrior", "class-assassin", "class-archer", "class-white_mage", "class-black_mage":
+			_plan_class_check()
+		_:
+			_fail()
+
+
+func _wait_pawn() -> Dictionary:
+	return {"type": "wait_until", "cond": "me_exists", "timeout": 20.0}
+
+
+func _hold(key: int, axis: String, cmp: String, value: float) -> Dictionary:
+	var step := {"type": "hold", "key": key, "cmp": cmp}
+	step[axis] = value
+	return step
+
+
+func _plan_combat_verifier() -> void:
+	steps = [
+		_wait_pawn(),
+		_hold(KEY_D, "x", ">=", 4.0),
+		_hold(KEY_W, "z", "<=", -40.0),
+		_hold(KEY_A, "x", "<=", 1.4),
+		{"type": "tap", "key": KEY_1, "after": 1.0},
+		{"type": "tap", "key": KEY_1, "after": 1.0},
+		{"type": "tap", "key": KEY_1, "after": 1.0},
+		{"type": "tap", "key": KEY_1, "after": 1.0},
+		{"type": "wait_until", "cond": "other_dead", "timeout": 8.0},
+		{"type": "check", "check": "combat_final"},
+	]
+
+
+func _plan_combat_companion() -> void:
+	steps = [
+		_wait_pawn(),
+		_hold(KEY_W, "z", "<=", -40.0),
+		_hold(KEY_D, "x", ">=", -1.2),
+		{"type": "wait_until", "cond": "me_dead", "timeout": 25.0},
+		# Linger: quitting would despawn this pawn everywhere and the
+		# verifier still reads it. The harness stops the process.
+		{"type": "wait", "time": 25.0},
+		{"type": "check", "check": "ok_exit"},
+	]
+
+
+func _plan_respawn_verifier() -> void:
+	steps = [
+		_wait_pawn(),
+		_hold(KEY_D, "x", ">=", 4.0),
+		_hold(KEY_W, "z", "<=", -40.0),
+		_hold(KEY_A, "x", "<=", 1.0),
+		{"type": "tap", "key": KEY_1, "after": 1.0},
+		{"type": "tap", "key": KEY_1, "after": 1.0},
+		{"type": "tap", "key": KEY_1, "after": 1.0},
+		{"type": "tap", "key": KEY_1, "after": 1.0},
+		{"type": "wait_until", "cond": "other_dead", "note": "death_clock", "timeout": 8.0},
+		{"type": "check", "check": "respawn_death_place"},
+		{"type": "wait", "time": 4.0},
+		{"type": "check", "check": "respawn_drift"},
+		_hold(KEY_D, "x", ">=", 2.2),
+		_hold(KEY_S, "z", ">=", -38.8),
+		_hold(KEY_A, "x", "<=", 1.0),
+		{"type": "wait_until", "cond": "other_alive_full", "note": "respawn_clock", "timeout": 10.0},
+		{"type": "check", "check": "respawn_timing"},
+		{"type": "tap", "key": KEY_1, "after": 0.8},
+		{"type": "tap", "key": KEY_1, "after": 0.2},
+		{"type": "check", "check": "respawn_invuln"},
+		{"type": "wait_until", "cond": "clock_past_respawn_2_2", "timeout": 5.0},
+		{"type": "tap", "key": KEY_1, "after": 0.5},
+		{"type": "wait_until", "cond": "other_hp_75", "timeout": 5.0},
+		{"type": "check", "check": "respawn_final"},
+	]
+
+
+func _plan_respawn_companion() -> void:
+	steps = [
+		_wait_pawn(),
+		_hold(KEY_W, "z", "<=", -40.0),
+		_hold(KEY_D, "x", ">=", -1.2),
+		{"type": "wait_until", "cond": "me_dead", "timeout": 25.0},
+		{"type": "hold", "key": KEY_S, "alive": true},
+		{"type": "wait_until", "cond": "self_hp_75", "timeout": 25.0},
+		# Linger so the verifier can still read this pawn.
+		{"type": "wait", "time": 15.0},
+		{"type": "check", "check": "ok_exit"},
+	]
+
+
+func _plan_capture_verifier() -> void:
+	steps = [
+		_wait_pawn(),
+		_hold(KEY_W, "z", "<=", 4.5),
+		{"type": "wait_until", "cond": "other_in_radius", "timeout": 20.0},
+		{"type": "check", "check": "capture_contest_start"},
+		{"type": "wait", "time": 3.0, "collect": "capture_contest"},
+		{"type": "wait_until", "cond": "other_out_radius", "note": "exit_clock", "timeout": 20.0},
+		{"type": "wait_until", "cond": "score_aethor_5", "timeout": 20.0},
+		{"type": "wait", "time": 10.5},
+		{"type": "check", "check": "capture_final"},
+	]
+
+
+func _plan_capture_companion() -> void:
+	steps = [
+		_wait_pawn(),
+		# The doc: Rocket walks S until z >= -4.5 (into the radius), holds
+		# through the contested window, then leaves with W to its own side.
+		_hold(KEY_S, "z", ">=", -4.5),
+		{"type": "wait", "time": 3.5},
+		_hold(KEY_W, "z", "<=", -20.0),
+		{"type": "wait_until", "cond": "score_aethor_6", "timeout": 30.0},
+		{"type": "check", "check": "ok_exit"},
+	]
+
+
+func _plan_match_time_verifier() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait_until", "cond": "draw_encerrada", "note": "end_clock", "timeout": 35.0},
+		{"type": "check", "check": "match_time_banner"},
+		{"type": "wait_until", "cond": "phase_not_encerrada", "timeout": 15.0},
+		{"type": "check", "check": "match_time_gap"},
+	]
+
+
+func _plan_wait_round_restart() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait_until", "cond": "phase_encerrada", "timeout": 35.0},
+		{"type": "wait_until", "cond": "phase_not_encerrada", "timeout": 15.0},
+		{"type": "check", "check": "ok_exit"},
+	]
+
+
+func _plan_tiebreak_verifier() -> void:
+	steps = [
+		_wait_pawn(),
+		_hold(KEY_W, "z", "<=", 4.5),
+		{"type": "wait_until", "cond": "score_aethor_5", "timeout": 30.0},
+		_hold(KEY_S, "z", ">=", 20.0),
+		{"type": "wait_until", "cond": "phase_encerrada", "timeout": 40.0},
+		{"type": "check", "check": "tiebreak_final"},
+	]
+
+
+func _plan_tiebreak_companion() -> void:
+	steps = [
+		_wait_pawn(),
+		# Enter only after Arbone captured (score 5-0) and left the radius;
+		# entering earlier would freeze the control and stall the capture.
+		{"type": "wait_until", "cond": "score_aethor_5", "timeout": 40.0},
+		_hold(KEY_S, "z", ">=", -4.5),
+		{"type": "wait_until", "cond": "phase_encerrada", "timeout": 40.0},
+		{"type": "check", "check": "ok_exit"},
+	]
+
+
+func _plan_match_points_verifier() -> void:
+	steps = [
+		_wait_pawn(),
+		_hold(KEY_W, "z", "<=", 4.5),
+		{"type": "wait_until", "cond": "score_aethor_15", "timeout": 190.0},
+		{"type": "wait_until", "cond": "phase_encerrada", "timeout": 10.0},
+		{"type": "check", "check": "match_points_final"},
+	]
+
+
+func _plan_wait_encerrada() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait_until", "cond": "phase_encerrada", "timeout": 190.0},
+		{"type": "check", "check": "ok_exit"},
+	]
+
+
+func _plan_class_check() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "check", "check": "class_spawn"},
+		{"type": "hold", "key": KEY_W, "moved": 2.0, "timeout": 15.0},
+		{"type": "check", "check": "class_final"},
+	]

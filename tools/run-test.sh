@@ -1,65 +1,210 @@
 #!/usr/bin/env bash
-# Milestone-1 self test: starts a headless authoritative server and TWO
-# headless clients. Passes when each client sees its own pawn AND the other
-# player's pawn in the room (players_seen=2 on both sides).
+# Headless tests for liber-mmo.
 #
-#   GODOT=/path/to/Godot_v4.3-stable_win64.exe tools/run-test.sh
+#   tools/run-test.sh              -> legacy players_seen=2 check + unit runner
+#   tools/run-test.sh scenarios    -> the twelve headless scenarios (M2 + class)
+#   tools/run-test.sh all          -> everything
 #
-# (On Windows Git Bash, the console exe works too.)
+#   GODOT=/path/to/Godot tools/run-test.sh
+#
+# The project import (godot --headless --import) must run once before so the
+# global class cache knows the class_name modules; CI does it first.
 
 set -u
 cd "$(dirname "$0")/.."
 
 GODOT="${GODOT:-godot}"
+MODE="${1:-default}"
 mkdir -p build
 
-"$GODOT" --headless -- --server > build/test-server.log 2>&1 &
-SERVER_PID=$!
-sleep 4
+run_legacy() {
+  "$GODOT" --headless -- --server > build/test-server.log 2>&1 &
+  SERVER_PID=$!
+  sleep 4
 
-"$GODOT" --headless -- --client --autotest --expect-players=2 > build/test-client-a.log 2>&1 &
-CLIENT_A_PID=$!
-"$GODOT" --headless -- --client --autotest --expect-players=2 > build/test-client-b.log 2>&1 &
-CLIENT_B_PID=$!
+  "$GODOT" --headless -- --client --autotest --expect-players=2 > build/test-client-a.log 2>&1 &
+  CLIENT_A_PID=$!
+  "$GODOT" --headless -- --client --autotest --expect-players=2 > build/test-client-b.log 2>&1 &
+  CLIENT_B_PID=$!
 
-# Give both clients a generous window to connect, then stop everything.
-for _ in $(seq 1 60); do
-  if grep -q "selftest: ok" build/test-client-a.log 2>/dev/null \
-     && grep -q "selftest: ok" build/test-client-b.log 2>/dev/null; then
-    break
+  # Give both clients a generous window to connect, then stop everything.
+  for _ in $(seq 1 60); do
+    if grep -q "selftest: ok" build/test-client-a.log 2>/dev/null \
+       && grep -q "selftest: ok" build/test-client-b.log 2>/dev/null; then
+      break
+    fi
+    sleep 1
+  done
+
+  kill "$CLIENT_A_PID" "$CLIENT_B_PID" "$SERVER_PID" 2>/dev/null
+  wait "$CLIENT_A_PID" "$CLIENT_B_PID" "$SERVER_PID" 2>/dev/null
+
+  PASS=true
+  for log in build/test-client-a.log build/test-client-b.log; do
+    if ! grep -q "selftest: ok.*players_seen=2" "$log"; then
+      PASS=false
+    fi
+  done
+
+  if $PASS; then
+    echo "PASS: both clients saw each other's pawn"
+    grep "selftest: ok" build/test-client-a.log build/test-client-b.log
+  else
+    echo "FAIL: a client never saw both players"
+    echo "--- client A ---"
+    cat build/test-client-a.log
+    echo "--- client B ---"
+    cat build/test-client-b.log
+    echo "--- server ---"
+    cat build/test-server.log
+    exit 1
   fi
+}
+
+run_units() {
+  if "$GODOT" --headless -s res://scripts/tests/run_tests.gd > build/test-units.log 2>&1; then
+    grep "unittests:" build/test-units.log
+    return 0
+  fi
+  grep "unittest" build/test-units.log || cat build/test-units.log
+  return 1
+}
+
+# run_scenario <name> <budget_seconds> <client_a_extra> <client_b_extra|-> \
+#              <pass_line> <server_args...>
+run_scenario() {
+  local name="$1"; shift
+  local budget="$1"; shift
+  local client_a_extra="$1"; shift
+  local client_b_extra="$1"; shift
+  local pass_line="$1"; shift
+
+  "$GODOT" --headless -- --server --autotest "$@" > "build/scn-$name-server.log" 2>&1 &
+  local server_pid=$!
+  local up=false
+  for _ in $(seq 1 40); do
+    if grep -q "listening" "build/scn-$name-server.log" 2>/dev/null; then
+      up=true
+      break
+    fi
+    sleep 0.25
+  done
+  if ! $up; then
+    echo "FAIL: $name — server never started"
+    cat "build/scn-$name-server.log"
+    kill "$server_pid" 2>/dev/null
+    return 1
+  fi
+
+  # shellcheck disable=SC2086
+  "$GODOT" --headless -- --client --scenario="$name" --faction=aethor --name="Arb1" $client_a_extra \
+    > "build/scn-$name-a.log" 2>&1 &
+  local client_a_pid=$!
+  local client_b_pid=""
+  if [ "$client_b_extra" != "-" ]; then
+    # shellcheck disable=SC2086
+    "$GODOT" --headless -- --client --scenario="$name" --faction=drakhar --name="Roc1" $client_b_extra \
+      > "build/scn-$name-b.log" 2>&1 &
+    client_b_pid=$!
+  fi
+
+  # Poll the verifier client for its selftest line within the budget.
+  local passed=false
+  for _ in $(seq 1 $((budget * 4))); do
+    if grep -q "selftest:" "build/scn-$name-a.log" 2>/dev/null; then
+      break
+    fi
+    sleep 0.25
+  done
+  if grep -qF "$pass_line" "build/scn-$name-a.log" 2>/dev/null; then
+    passed=true
+  fi
+
+  # Give a moment for the companion log to settle, then stop everything.
   sleep 1
-done
+  kill "$client_a_pid" "$client_b_pid" "$server_pid" 2>/dev/null
+  wait "$client_a_pid" "$client_b_pid" "$server_pid" 2>/dev/null
 
-kill "$CLIENT_A_PID" "$CLIENT_B_PID" "$SERVER_PID" 2>/dev/null
-wait "$CLIENT_A_PID" "$CLIENT_B_PID" "$SERVER_PID" 2>/dev/null
-
-PASS=true
-for log in build/test-client-a.log build/test-client-b.log; do
-  if ! grep -q "selftest: ok.*players_seen=2" "$log"; then
-    PASS=false
+  if $passed; then
+    echo "PASS: $name"
+    grep "selftest:" "build/scn-$name-a.log"
+  else
+    echo "FAIL: $name"
+    echo "--- verifier client ---"
+    cat "build/scn-$name-a.log"
+    if [ "$client_b_extra" != "-" ]; then
+      echo "--- companion client ---"
+      cat "build/scn-$name-b.log"
+    fi
+    echo "--- server ---"
+    cat "build/scn-$name-server.log"
+    return 1
   fi
-done
+}
 
-if $PASS; then
-  echo "PASS: both clients saw each other's pawn"
-  grep "selftest: ok" build/test-client-a.log build/test-client-b.log
-else
-  echo "FAIL: a client never saw both players"
-  echo "--- client A ---"
-  cat build/test-client-a.log
-  echo "--- client B ---"
-  cat build/test-client-b.log
-  echo "--- server ---"
-  cat build/test-server.log
-  exit 1
-fi
+run_scenarios() {
+  local failed=0
 
-# Unit tests for the milestone-2 rules modules. The runner skips test
-# files that are not merged yet, so this stays green from day one.
-if "$GODOT" --headless -s res://scripts/tests/run_tests.gd > build/test-units.log 2>&1; then
-  grep "unittests:" build/test-units.log
-  exit 0
-fi
-grep "unittest" build/test-units.log || cat build/test-units.log
-exit 1
+  run_scenario combat 30 "" "" \
+    "selftest: combat victim_hp=0 attacker_hp=100 swings=4" || failed=1
+  run_scenario respawn 45 "" "" \
+    "selftest: respawn hp=75 invuln=held" || failed=1
+  run_scenario capture 40 "" "" \
+    "selftest: capture control=100 score=6-0" || failed=1
+  run_scenario match-time 40 "" "" \
+    "selftest: match-time ok" --match-seconds=20 || failed=1
+  if grep -q "match: end winner=draw reason=draw score=0-0" build/scn-match-time-server.log \
+     && [ "$(grep -c 'match: start seconds=20' build/scn-match-time-server.log)" -ge 2 ]; then
+    echo "PASS: match-time server lines"
+  else
+    echo "FAIL: match-time server lines"
+    grep "match:" build/scn-match-time-server.log
+    failed=1
+  fi
+  run_scenario match-tiebreak 60 "" "" \
+    "selftest: match-tiebreak ok" --match-seconds=40 || failed=1
+  if grep -q "match: end winner=drakhar reason=relic score=5-5" build/scn-match-tiebreak-server.log; then
+    echo "PASS: match-tiebreak server line"
+  else
+    echo "FAIL: match-tiebreak server line"
+    grep "match:" build/scn-match-tiebreak-server.log
+    failed=1
+  fi
+  run_scenario match-points 200 "" "" \
+    "selftest: match-points ok" || failed=1
+  if grep -q "match: end winner=aethor reason=points score=15-0" build/scn-match-points-server.log; then
+    echo "PASS: match-points server line"
+  else
+    echo "FAIL: match-points server line"
+    grep "match:" build/scn-match-points-server.log
+    failed=1
+  fi
+
+  for class in paladin warrior assassin archer white_mage black_mage; do
+    run_scenario "class-$class" 20 "--class=$class" "-" \
+      "selftest: class ok class=$class" || failed=1
+  done
+
+  if [ "$failed" -ne 0 ]; then
+    exit 1
+  fi
+}
+
+case "$MODE" in
+  default)
+    run_legacy
+    run_units
+    ;;
+  scenarios)
+    run_scenarios
+    ;;
+  all)
+    run_legacy
+    run_units
+    run_scenarios
+    ;;
+  *)
+    echo "usage: tools/run-test.sh [default|scenarios|all]"
+    exit 2
+    ;;
+esac

@@ -40,9 +40,11 @@ exatos. Velocidade continua 8 m/s para todos; Quickstep e Polymorph são os
 
 - Toda habilidade custa MP e tem a recarga da tabela. Sem GCD global.
 - Aceite exige: dono do peão, fase `aguardando` ou `em_jogo`, peão vivo,
-  não atordoado, não polimorfado, não furtivo (furtividade quebra ao
-  usar), MP ≥ custo e relógio ≥ próxima recarga daquele slot. Recusa não
-  gasta MP nem recarga. Habilidade sem alvo válido em alcance é recusa.
+  não atordoado, não polimorfado, MP ≥ custo e relógio ≥ próxima recarga
+  daquele slot. Usar qualquer habilidade ou o Golpe a partir da
+  furtividade é permitido e quebra a furtividade. Recusa não
+  gasta MP nem recarga. Habilidade sem alvo válido em alcance é recusa. Um
+  peão invulnerável ignora o acerto inteiro: 0 de dano e nenhum efeito.
 - Dano e cura em faixa são sorteio uniforme de inteiro `[mín, máx]` no
   servidor, por uso.
 - Sem fogo amigo: habilidades e áreas atingem só peões de facção diferente

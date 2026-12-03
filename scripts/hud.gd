@@ -1,14 +1,15 @@
 extends Control
-## The milestone-1 HUD: portrait + HP/MP, war scoreboard with the relic
-## objective bar, minimap, chat, skill bar, menu icons and the EXP bar.
-## Everything is built in code so the scene stays trivial. Absolute layout
-## for the 1280x720 window (the design target is the milestone preview).
+## The milestone-2/3 HUD: live portrait HP/MP from the local pawn, the war
+## scoreboard with the synced round clock, the relic objective bar, minimap,
+## chat, the ten-slot skill bar (Golpe plus the class kit), the end banner
+## and the EXP bar. Everything is built in code so the scene stays trivial.
+## Absolute layout for the 1280x720 window.
 
 const PANEL := Color(0.07, 0.07, 0.09, 0.82)
 const PANEL_LINE := Color(0.9, 0.9, 0.95, 0.25)
-const WAR_SECONDS := 27 * 60 + 14
+const GOLD := Color(1.0, 0.85, 0.4)
+const READY_BORDER := Color(1.0, 0.85, 0.4, 0.4)
 
-var war_time_left := float(WAR_SECONDS)
 var chat_nation_tab := false
 var minimap: Minimap
 var score_blue: Label
@@ -22,9 +23,28 @@ var chat_log: RichTextLabel
 var chat_input: LineEdit
 var chat_tab_all: Button
 var chat_tab_nation: Button
+var hp_bar: ProgressBar
+var hp_text: Label
+var mp_bar: ProgressBar
+var mp_text: Label
+var portrait_name: Label
+var banner_panel: PanelContainer
+var banner_title: Label
+var banner_reason: Label
+var banner_score: Label
+var banner_countdown: Label
+var banner_title_text := ""
+
+## Skill bar: per slot, the overlay rectangle and the remaining-seconds label.
+var slot_overlays: Array = []
+var slot_labels: Array = []
+var slot_styleboxes: Array = []
+var slot_cooldowns: Array = []
+var local_pawn: CharacterBody3D
 
 
 func _ready() -> void:
+	add_to_group("hud")
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	Game.chat_received.connect(_on_chat)
@@ -35,18 +55,30 @@ func _ready() -> void:
 	_build_skill_bar()
 	_build_menu_icons()
 	_build_exp_bar()
+	_build_banner()
 
 
-func _process(delta: float) -> void:
-	war_time_left = maxf(0.0, war_time_left - delta)
-	if is_zero_approx(war_time_left):
-		war_time_left = float(WAR_SECONDS)
-	var minutes := int(war_time_left) / 60
-	var seconds := int(war_time_left) % 60
-	timer_label.text = "%02d:%02d" % [minutes, seconds]
-	_refresh_scores()
+func _process(_delta: float) -> void:
+	_track_local_pawn()
+	_refresh_portrait()
+	_refresh_clock_and_scores()
+	_refresh_skill_bar()
 	minimap.queue_redraw()
 
+
+func _track_local_pawn() -> void:
+	if local_pawn != null and is_instance_valid(local_pawn):
+		return
+	for node in get_tree().get_nodes_in_group("players"):
+		var pawn := node as CharacterBody3D
+		var mine: bool = Game.preview or pawn.owner_id == multiplayer.get_unique_id()
+		if mine:
+			local_pawn = pawn
+			return
+	local_pawn = null
+
+
+## ------------------------------------------------------------------ panels --
 
 func _panel() -> PanelContainer:
 	var panel := PanelContainer.new()
@@ -76,6 +108,7 @@ func _bar(color: Color, width: float) -> ProgressBar:
 	bar.max_value = 100.0
 	bar.value = 100.0
 	bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bar.show_percentage = false
 	var fill := StyleBoxFlat.new()
 	fill.bg_color = color
 	fill.set_corner_radius_all(4)
@@ -87,30 +120,54 @@ func _bar(color: Color, width: float) -> ProgressBar:
 	return bar
 
 
+## ---------------------------------------------------------------- portrait --
+
 func _build_portrait() -> void:
 	var panel := _panel()
 	panel.position = Vector2(12, 12)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 3)
-	var name_label := _label(Game.my_name + "  ·  Lv. 1", 16, Color(1.0, 0.92, 0.6))
-	box.add_child(name_label)
-	box.add_child(_bar(Color(0.85, 0.2, 0.2), 240))
-	box.add_child(_label("HP  18.420 / 18.420", 10, Color(0.85, 0.6, 0.6)))
-	box.add_child(_bar(Color(0.3, 0.55, 1.0), 240))
-	box.add_child(_label("MP  7.920 / 7.920", 10, Color(0.6, 0.7, 1.0)))
+	portrait_name = _label(Game.my_name + "  ·  Lv. 1", 16, Color(1.0, 0.92, 0.6))
+	box.add_child(portrait_name)
+	hp_bar = _bar(Color(0.85, 0.2, 0.2), 240)
+	box.add_child(hp_bar)
+	hp_text = _label("HP  100 / 100", 10, Color(0.85, 0.6, 0.6))
+	box.add_child(hp_text)
+	mp_bar = _bar(Color(0.3, 0.55, 1.0), 240)
+	box.add_child(mp_bar)
+	mp_text = _label("MP  —", 10, Color(0.6, 0.7, 1.0))
+	box.add_child(mp_text)
 	panel.add_child(box)
 	add_child(panel)
 
+
+func _refresh_portrait() -> void:
+	portrait_name.text = "%s  ·  Lv. 1  ·  %s" % [Game.my_name, SkillData.display_name(Game.my_class)]
+	if local_pawn == null:
+		return
+	var max_hp := maxf(1.0, float(local_pawn.state.get("max_hp", 100)))
+	var max_mp := maxf(1.0, float(local_pawn.state.get("max_mp", 1)))
+	var hp := float(local_pawn.state.get("hp", 0.0))
+	var mp := float(local_pawn.state.get("mp", 0.0))
+	hp_bar.max_value = max_hp
+	hp_bar.value = hp
+	hp_text.text = "HP  %d / %d" % [int(hp), int(max_hp)]
+	mp_bar.max_value = max_mp
+	mp_bar.value = mp
+	mp_text.text = "MP  %d / %d" % [int(mp), int(max_mp)]
+
+
+## --------------------------------------------------------------- scoreboard --
 
 func _build_scoreboard() -> void:
 	var root := VBoxContainer.new()
 	root.position = Vector2(640, 0)
 	root.custom_minimum_size = Vector2(520, 0)
 	root.alignment = BoxContainer.ALIGNMENT_BEGIN
-	var title := _label("Guerra de Nações", 18, Color(1.0, 0.85, 0.4))
+	var title := _label("Guerra de Nações", 18, GOLD)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(title)
-	timer_label = _label("27:14", 22)
+	timer_label = _label("08:00", 22)
 	timer_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(timer_label)
 
@@ -128,8 +185,9 @@ func _build_scoreboard() -> void:
 	obj_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	obj_box.add_child(obj_title)
 	relic_bar = _bar(Color(0.25, 0.5, 1.0), 380)
+	relic_bar.show_percentage = false
 	obj_box.add_child(relic_bar)
-	relic_label = _label("50% (Arbone)", 11, Color(0.8, 0.85, 1.0))
+	relic_label = _label("Neutra", 11, Color(0.8, 0.85, 1.0))
 	relic_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	obj_box.add_child(relic_label)
 	objective.add_child(obj_box)
@@ -155,6 +213,48 @@ func _nation_column(columns: HBoxContainer, code: String) -> Label:
 	return score
 
 
+func _refresh_clock_and_scores() -> void:
+	var seconds := int(Game.c_seconds_left)
+	var minutes := seconds / 60
+	seconds = seconds % 60
+	timer_label.text = "%02d:%02d" % [minutes, seconds]
+	score_blue.text = str(Game.c_score["aethor"])
+	score_red.text = str(Game.c_score["drakhar"])
+	score_uni.text = "0"
+
+	var control := Game.c_control
+	relic_bar.value = absf(control)
+	if Game.c_holder == "aethor":
+		relic_bar.modulate = Game.nation_color("aethor")
+		relic_label.text = "Arbone detém"
+	elif Game.c_holder == "drakhar":
+		relic_bar.modulate = Game.nation_color("drakhar")
+		relic_label.text = "Rocket detém"
+	elif Game.c_phase == "aguardando":
+		relic_bar.modulate = GOLD
+		relic_label.text = "Aguardando nações"
+	elif Game.c_contested:
+		relic_bar.modulate = Color(0.9, 0.9, 0.95)
+		if is_zero_approx(control):
+			relic_label.text = "Contestada · neutra"
+		elif control > 0.0:
+			relic_label.text = "Contestada · Arbone %d%%" % int(floor(absf(control) + 0.5))
+		else:
+			relic_label.text = "Contestada · Rocket %d%%" % int(floor(absf(control) + 0.5))
+	elif is_zero_approx(control):
+		relic_bar.modulate = GOLD
+		relic_label.text = "Neutra"
+	elif control > 0.0:
+		relic_bar.modulate = Game.nation_color("aethor")
+		relic_label.text = "Arbone %d%%" % int(floor(control + 0.5))
+	else:
+		relic_bar.modulate = Game.nation_color("drakhar")
+		relic_label.text = "Rocket %d%%" % int(floor(-control + 0.5))
+	_refresh_banner()
+
+
+## ----------------------------------------------------------------- minimap --
+
 func _build_minimap() -> void:
 	minimap = Minimap.new()
 	minimap.position = Vector2(1100, 8)
@@ -167,6 +267,8 @@ func _build_minimap() -> void:
 	add_child(coords_label)
 
 
+## --------------------------------------------------------------------- chat --
+
 func _build_chat() -> void:
 	var panel := _panel()
 	panel.position = Vector2(12, 380)
@@ -176,8 +278,6 @@ func _build_chat() -> void:
 	chat_log = RichTextLabel.new()
 	chat_log.scroll_following = true
 	chat_log.custom_minimum_size = Vector2(420, 150)
-	chat_log.append_text("[color=#ffdd88]Kael[/color]: Relíquia é nossa, segurem!\n")
-	chat_log.append_text("[color=#88aaff]Mira[/color]: Chegando pelo flanco leste.\n")
 	box.add_child(chat_log)
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
@@ -223,6 +323,9 @@ func _on_chat_submit(text: String) -> void:
 
 
 func _on_chat(sender_name: String, faction: String, text: String, to_nation: bool) -> void:
+	if sender_name.is_empty():
+		chat_log.append_text("[color=#d8dce6]%s[/color]\n" % text.xml_escape())
+		return
 	var color := Game.nation_color(faction) if Game.NATIONS.has(faction) else Color(0.9, 0.9, 0.95)
 	var channel := "[color=#ffdd88][Nação][/color] " if to_nation else ""
 	chat_log.append_text(
@@ -230,33 +333,87 @@ func _on_chat(sender_name: String, faction: String, text: String, to_nation: boo
 	)
 
 
+## ---------------------------------------------------------------- skill bar --
+
 func _build_skill_bar() -> void:
 	var bar := HBoxContainer.new()
 	bar.position = Vector2(352, 650)
 	bar.add_theme_constant_override("separation", 8)
 	var keys := ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
-	var tints := [
-		Color(0.32, 0.26, 0.1), Color(0.18, 0.21, 0.35), Color(0.25, 0.14, 0.32),
-		Color(0.33, 0.16, 0.1), Color(0.14, 0.28, 0.21), Color(0.12, 0.23, 0.35),
-		Color(0.07, 0.07, 0.09), Color(0.07, 0.07, 0.09), Color(0.07, 0.07, 0.09),
-		Color(0.07, 0.07, 0.09),
-	]
 	for i in keys.size():
 		var slot := PanelContainer.new()
 		slot.custom_minimum_size = Vector2(50, 50)
 		var style := StyleBoxFlat.new()
-		style.bg_color = tints[i]
+		style.bg_color = Color(0.07, 0.07, 0.09)
 		style.set_corner_radius_all(8)
 		style.set_border_width_all(1)
 		style.border_color = PANEL_LINE
 		slot.add_theme_stylebox_override("panel", style)
-		var key := _label(keys[i], 13)
-		key.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		key.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		slot.add_child(key)
-		bar.add_child(slot)
-	add_child(bar)
+		var stack := VBoxContainer.new()
+		stack.alignment = BoxContainer.ALIGNMENT_CENTER
+		var key_label := _label(keys[i], 13)
+		key_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		stack.add_child(key_label)
+		var skill := SkillData.get_class_slot(Game.my_class, i)
+		var name_label := _label(str(skill.get("name", "")), 8, Color(0.9, 0.9, 0.95))
+		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_label.visible = bool(skill.get("active", false))
+		stack.add_child(name_label)
+		slot.add_child(stack)
 
+		# Cooldown overlay: a black rectangle growing from the bottom up.
+		# Default anchors (top-left): position and size are set per frame.
+		var overlay := ColorRect.new()
+		overlay.color = Color(0.0, 0.0, 0.0, 0.55)
+		overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		overlay.size = Vector2(50, 0)
+		slot.add_child(overlay)
+		var remain_label := _label("", 10, Color(1.0, 0.95, 0.7))
+		remain_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		remain_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		slot.add_child(remain_label)
+
+		bar.add_child(slot)
+		slot_overlays.append(overlay)
+		slot_labels.append(remain_label)
+		slot_styleboxes.append(style)
+		slot_cooldowns.append(float(skill.get("cooldown", 0.0)))
+
+
+func _refresh_skill_bar() -> void:
+	var now := Game.clock()
+	for i in slot_overlays.size():
+		var style: StyleBoxFlat = slot_styleboxes[i]
+		var overlay: ColorRect = slot_overlays[i]
+		var remain_label: Label = slot_labels[i]
+		style.border_color = PANEL_LINE
+		overlay.size = Vector2(50, 0)
+		remain_label.text = ""
+		if local_pawn == null or not _slot_active(i):
+			continue
+		var cooldown := float(slot_cooldowns[i])
+		if cooldown <= 0.0:
+			style.border_color = READY_BORDER
+			continue
+		var ready_at := float((local_pawn.state["next_cast"] as Dictionary).get(i, 0.0))
+		var remaining := maxf(0.0, ready_at - now)
+		if remaining <= 0.0:
+			style.border_color = READY_BORDER
+			continue
+		var fraction := clampf(remaining / cooldown, 0.0, 1.0)
+		overlay.size = Vector2(50, 50.0 * fraction)
+		overlay.position = Vector2(0, 50.0 * (1.0 - fraction))
+		remain_label.text = "%.1f" % remaining
+
+
+func _slot_active(index: int) -> bool:
+	if index == 0:
+		return true
+	var skill := SkillData.get_class_slot(Game.my_class, index)
+	return bool(skill.get("active", false))
+
+
+## ------------------------------------------------------------- menu and exp --
 
 func _build_menu_icons() -> void:
 	var row := HBoxContainer.new()
@@ -274,38 +431,68 @@ func _build_exp_bar() -> void:
 	var exp := _bar(Color(0.3, 0.6, 1.0), 1256)
 	exp.position = Vector2(12, 700)
 	exp.custom_minimum_size = Vector2(1256, 12)
-	exp.value = 42.76
+	exp.value = 0.0
 	add_child(exp)
-	var caption := _label("EXP 42,76%", 11, Color(0.75, 0.85, 1.0))
+	var caption := _label("EXP 0%", 11, Color(0.75, 0.85, 1.0))
 	caption.position = Vector2(12, 686)
 	add_child(caption)
 
 
-func _refresh_scores() -> void:
-	var share: Dictionary = Game.relic_share()
-	score_blue.text = str(share["blue_count"])
-	score_red.text = str(share["red_count"])
-	var pct := int(round(share["blue"] * 100.0))
-	relic_bar.value = share["blue"] * 100.0
-	score_uni.text = str(share.get("uni_count", 0))
-	var leader_code := "aethor"
-	var best := int(share["blue_count"])
-	if int(share["red_count"]) > best:
-		leader_code = "drakhar"
-		best = int(share["red_count"])
-	if int(share.get("uni_count", 0)) > best:
-		leader_code = "uni"
-	var leader := Game.nation_name(leader_code)
-	relic_label.text = "%d%% (%s)" % [pct, leader]
-	var me = get_tree().get_first_node_in_group("players")
-	var local := false
-	if me:
-		local = Game.preview or (multiplayer.multiplayer_peer != null and me.owner_id == multiplayer.get_unique_id())
-	if local:
-		coords_label.text = "Campos de Varnor  ·  X: %d  Y: %d" % [int(me.position.x), int(me.position.z)]
+## ------------------------------------------------------------------- banner --
+
+func _build_banner() -> void:
+	banner_panel = _panel()
+	banner_panel.position = Vector2(380, 280)
+	banner_panel.custom_minimum_size = Vector2(520, 160)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 6)
+	banner_title = _label("", 26, GOLD)
+	banner_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(banner_title)
+	banner_reason = _label("", 14, Color(0.85, 0.85, 0.9))
+	banner_reason.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(banner_reason)
+	banner_score = _label("", 18, Color(1.0, 1.0, 1.0))
+	banner_score.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(banner_score)
+	banner_countdown = _label("", 13, Color(0.7, 0.75, 0.85))
+	banner_countdown.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(banner_countdown)
+	banner_panel.add_child(box)
+	banner_panel.visible = false
+	add_child(banner_panel)
 
 
-## Round minimap: arena circle, gold relic dot at the center, faction dots.
+func _refresh_banner() -> void:
+	if Game.c_phase != "encerrada":
+		banner_panel.visible = false
+		banner_title_text = ""
+		return
+	banner_panel.visible = true
+	var winner := Game.c_end_winner
+	var reason := Game.c_end_reason
+	if winner == "draw" or reason == "draw":
+		banner_title.text = "Empate"
+		banner_title_text = "Empate"
+		banner_reason.text = "placar igual, relíquia neutra"
+	elif reason == "points":
+		banner_title.text = "Vitória — %s" % Game.nation_name(winner)
+		banner_title_text = banner_title.text
+		banner_reason.text = "limite de pontos"
+	elif reason == "relic":
+		banner_title.text = "Vitória — Reino de %s" % Game.nation_name(winner)
+		banner_title_text = banner_title.text
+		banner_reason.text = "relíquia na mão"
+	else:
+		banner_title.text = "Vitória — Reino de %s" % Game.nation_name(winner)
+		banner_title_text = banner_title.text
+		banner_reason.text = "tempo esgotado"
+	banner_score.text = "Arbone %d × %d Rocket" % [Game.c_score["aethor"], Game.c_score["drakhar"]]
+	banner_countdown.text = "Nova rodada em %d s" % int(ceil(Game.c_banner_left))
+
+
+## Round minimap: arena circle, the 8 m relic radius, the relic dot colored
+## by possession, faction dots (dead dimmed, enemy stealth hidden).
 class Minimap:
 	extends Control
 
@@ -314,10 +501,24 @@ class Minimap:
 		var radius := minf(center.x, center.y) - 4.0
 		draw_circle(center, radius, Color(0.08, 0.1, 0.14, 0.92))
 		draw_arc(center, radius, 0.0, TAU, 48, Color(0.9, 0.9, 0.95, 0.4), 1.5, true)
-		draw_circle(center, 4.0, Color(1.0, 0.85, 0.3))
+		# The relic radius: 8 m of the 50 m half-field.
+		var relic_radius := 8.0 / 50.0 * (radius - 6.0)
+		draw_arc(center, relic_radius, 0.0, TAU, 40, Color(1.0, 0.85, 0.3, 0.35), 1.0, true)
+		var relic_color := Color(1.0, 0.8, 0.25)
+		if Game.c_holder == "aethor":
+			relic_color = Game.nation_color("aethor")
+		elif Game.c_holder == "drakhar":
+			relic_color = Game.nation_color("drakhar")
+		draw_circle(center, 4.0, relic_color)
+		var my_faction := str(Game.my_faction)
 		for pawn in get_tree().get_nodes_in_group("players"):
 			var rel_x := clampf(pawn.position.x / 50.0, -1.0, 1.0)
 			var rel_z := clampf(pawn.position.z / 50.0, -1.0, 1.0)
 			var dot := center + Vector2(rel_x, rel_z) * (radius - 6.0)
 			var color: Color = Game.nation_color(str(pawn.info.get("faction", "aethor")))
+			var enemy := str(pawn.info.get("faction", "aethor")) != my_faction
+			if enemy and bool(pawn._flag_mirror.get("stealth", false)):
+				continue
+			if not pawn.alive:
+				color = Color(color, 0.4)
 			draw_circle(dot, 3.5, color)

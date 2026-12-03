@@ -1,7 +1,10 @@
 extends CharacterBody3D
-## One player pawn. The server moves every pawn (authoritative) and syncs
-## positions at 20 Hz; clients interpolate their remote view of each pawn.
-## The owning client only sends its movement intent.
+## One player pawn. The server owns every vitals, swing, cast, status, death
+## and respawn in the `state` dictionary (the SkillEngine mutates it by
+## reference). Clients render what the syncs say and send only movement
+## intent, attack/cast edges and the hard target. Movement records yaw as
+## atan2(dir.x, dir.z) so the CombatRules facing vector (sin, cos) is the
+## pawn's visual front.
 
 const SPEED := 8.0
 const SYNC_INTERVAL := 1.0 / 20.0
@@ -14,10 +17,35 @@ const CAM_DIST_MIN := 4.0
 const CAM_DIST_MAX := 14.0
 const CAM_DIST := 9.0
 const KNIGHT_SCENE := preload("res://assets/characters/kaykit/Knight.glb")
-const HIDDEN_GEAR := [
-	"1H_Sword_Offhand", "2H_Sword", "Rectangle_Shield", "Round_Shield", "Spike_Shield",
-]
-
+const PLINTH_RADIUS := 3.0
+const TARGET_RANGE := 30.0
+## Which knight gear each class shows. Paladin keeps the milestone-1 set.
+const CLASS_GEAR := {
+	"paladin": {
+		"show": ["1H_Sword", "Badge_Shield"],
+		"hide": ["1H_Sword_Offhand", "2H_Sword", "Rectangle_Shield", "Round_Shield", "Spike_Shield"],
+	},
+	"warrior": {
+		"show": ["2H_Sword"],
+		"hide": ["1H_Sword", "1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"],
+	},
+	"assassin": {
+		"show": ["1H_Sword"],
+		"hide": ["2H_Sword", "1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"],
+	},
+	"archer": {
+		"show": ["1H_Sword"],
+		"hide": ["2H_Sword", "1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"],
+	},
+	"white_mage": {
+		"show": ["1H_Sword"],
+		"hide": ["2H_Sword", "1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"],
+	},
+	"black_mage": {
+		"show": ["1H_Sword"],
+		"hide": ["2H_Sword", "1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"],
+	},
+}
 
 var owner_id := 1
 var info: Dictionary = {}
@@ -31,30 +59,73 @@ var arm: SpringArm3D
 var _cam_yaw := 0.0
 var _cam_pitch := CAM_PITCH
 
+## The authoritative engine state (server mutates, clients mirror syncs).
+var state := {}
+var rng := RandomNumberGenerator.new()
+var died_at := -1.0
+var queued_swing := false
+var queued_cast_slot := -1
+var queued_cast_target := 0
+var accepted_swings := 0
+
+## Client-side hard target (only the owning client uses it).
+var target_id := 0
+var _target_marker: Label3D
+## Change-detection mirrors (server: last sent; client: last received).
+var _flag_mirror := {"stun": false, "root": false, "polymorph": false, "stealth": false}
+var _vitals_mirror := {"hp": -1, "alive": true, "invuln": false}
+var _last_mp_sent := -1
+
+## Visuals.
+var knight: Node3D
+var name_tag: Label3D
+var class_tag: Label3D
+var hp_bar_fill: MeshInstance3D
+var hp_bar_bg: MeshInstance3D
+var hp_bar_fill_mesh: QuadMesh
+var flash_mesh: MeshInstance3D
+var collision_shape: CollisionShape3D
+var _base_colors: Array = []
+var flash_left := 0.0
+var class_code := "paladin"
+
+var alive: bool:
+	get:
+		return bool(state.get("alive", true))
+	set(value):
+		state["alive"] = value
+
 
 func _ready() -> void:
 	add_to_group("players")
-	owner_id = str(name).to_int()
+	owner_id = 1 if str(name) == "preview" else str(name).to_int()
 	if Game.preview:
-		info = {"name": Game.my_name, "faction": Game.my_faction}
+		info = {"name": Game.my_name, "faction": Game.my_faction, "class": Game.my_class}
 	else:
-		info = Game.players.get(owner_id, {"name": "Player%d" % owner_id, "faction": "aethor"})
-	var faction: String = info.get("faction", "aethor")
-	var color: Color = Game.nation_color(faction)
-	_build_knight(color)
+		info = Game.players.get(owner_id, {"name": "Player%d" % owner_id, "faction": "aethor", "class": "paladin"})
+	if not Game.players_changed.is_connected(_refresh_info):
+		Game.players_changed.connect(_refresh_info)
+	class_code = SkillData.normalize_class(str(info.get("class", "paladin")))
+	rng.seed = owner_id * 7919 + 13
 
-	var tag := Label3D.new()
-	tag.text = str(info.get("name", "Player"))
-	tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	tag.modulate = color
-	tag.font_size = 64
-	tag.pixel_size = 0.01
-	tag.position = Vector3(0, 1.5, 0)
-	tag.outline_size = 12
-	add_child(tag)
+	state = {
+		"id": owner_id,
+		"hp": ClassData.max_hp(class_code),
+		"mp": float(ClassData.max_mp(class_code)),
+		"max_hp": ClassData.max_hp(class_code),
+		"max_mp": ClassData.max_mp(class_code),
+		"alive": true,
+		"invuln_until": -1.0,
+		"statuses": {},
+		"next_cast": {},
+	}
+
+	_build_body()
+	_build_tags()
+	_build_overhead_bar()
+	_build_flash()
 
 	# Orbit camera: the solo preview, and the local player on a client.
-	# Yaw and pitch stay on this client. The arm does not inherit the body's facing.
 	var local_view := Game.preview or (not multiplayer.is_server() and owner_id == multiplayer.get_unique_id())
 	if local_view:
 		arm = SpringArm3D.new()
@@ -67,36 +138,58 @@ func _ready() -> void:
 		arm.add_child(cam)
 		cam.current = true
 		_apply_camera_rig()
+		_target_marker = Label3D.new()
+		_target_marker.text = "▼"
+		_target_marker.font_size = 48
+		_target_marker.pixel_size = 0.008
+		_target_marker.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		_target_marker.modulate = Color(1.0, 0.85, 0.3)
+		add_child(_target_marker)
+		_target_marker.visible = false
 	last_anim_pos = global_position
+	_apply_visual_state()
 
 
-func _build_knight(color: Color) -> void:
-	var shape := CollisionShape3D.new()
+## The roster can arrive after this pawn spawned on a client. Class is locked
+## per connection; a late class notice only rebuilds the placeholder gear.
+func _refresh_info() -> void:
+	if Game.preview:
+		return
+	if not Game.players.has(owner_id):
+		return
+	var fresh: Dictionary = Game.players[owner_id]
+	info = fresh
+	var new_class := SkillData.normalize_class(str(fresh.get("class", "paladin")))
+	if new_class != class_code:
+		class_code = new_class
+		_apply_gear()
+		if class_tag != null:
+			class_tag.text = SkillData.display_name(class_code)
+	_apply_visual_state()
+
+
+func _exit_tree() -> void:
+	if Game.players_changed.is_connected(_refresh_info):
+		Game.players_changed.disconnect(_refresh_info)
+
+
+## ---------------------------------------------------------------- building --
+
+func _build_body() -> void:
+	collision_shape = CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.4
 	capsule.height = 1.8
-	shape.shape = capsule
-	add_child(shape)
+	collision_shape.shape = capsule
+	add_child(collision_shape)
 
-	var knight := KNIGHT_SCENE.instantiate()
+	knight = KNIGHT_SCENE.instantiate()
 	knight.name = "Knight"
 	# The rig origin sits near the waist of this body. Drop it to the feet.
-	# The mesh faces +Z; Godot's forward is -Z, so turn the model around.
+	# The mesh natively faces +Z; the root yaw already makes +Z the front.
 	knight.position.y = -0.9
-	knight.rotation.y = PI
 	add_child(knight)
-	var shield: MeshInstance3D = null
-	for mesh_node in knight.find_children("*", "MeshInstance3D", true, false):
-		if mesh_node.name in HIDDEN_GEAR:
-			mesh_node.visible = false
-		elif mesh_node.name == "Badge_Shield":
-			shield = mesh_node
-	if shield != null and shield.mesh != null:
-		var source: Material = shield.get_active_material(0)
-		if source is StandardMaterial3D:
-			var tint := source.duplicate() as StandardMaterial3D
-			tint.albedo_color = color
-			shield.set_surface_override_material(0, tint)
+	_apply_gear()
 	anim = knight.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if anim:
 		for clip in ["Idle", "Walking_A"]:
@@ -106,15 +199,141 @@ func _build_knight(color: Color) -> void:
 		anim.play("Idle")
 
 
+## Show the class weapon, hide everything else, tint the shield with the
+## nation color, and cache one duplicated material per surface for the
+## visual state passes.
+func _apply_gear() -> void:
+	var faction: String = str(info.get("faction", "aethor"))
+	var color: Color = Game.nation_color(faction)
+	var gear: Dictionary = CLASS_GEAR[class_code]
+	var shield: MeshInstance3D = null
+	for mesh_node in knight.find_children("*", "MeshInstance3D", true, false):
+		var mesh_instance := mesh_node as MeshInstance3D
+		if str(mesh_instance.name) in gear["hide"]:
+			mesh_instance.visible = false
+		elif str(mesh_instance.name) in gear["show"]:
+			mesh_instance.visible = true
+		if str(mesh_instance.name) == "Badge_Shield":
+			shield = mesh_instance
+	if shield != null and shield.mesh != null:
+		var source: Material = shield.get_active_material(0)
+		if source is StandardMaterial3D:
+			var tint := source.duplicate() as StandardMaterial3D
+			tint.albedo_color = color
+			shield.set_surface_override_material(0, tint)
+	_base_colors.clear()
+	for mesh_node in knight.find_children("*", "MeshInstance3D", true, false):
+		var mesh_instance := mesh_node as MeshInstance3D
+		if not mesh_instance.visible or mesh_instance.mesh == null:
+			continue
+		for surface in mesh_instance.mesh.get_surface_count():
+			var material: Material = mesh_instance.get_active_material(surface)
+			if material is StandardMaterial3D:
+				var duplicate_mat := (material as StandardMaterial3D).duplicate() as StandardMaterial3D
+				mesh_instance.set_surface_override_material(surface, duplicate_mat)
+				_base_colors.append({"mat": duplicate_mat, "base": (material as StandardMaterial3D).albedo_color})
+
+func _build_tags() -> void:
+	var faction: String = str(info.get("faction", "aethor"))
+	var color: Color = Game.nation_color(faction)
+	name_tag = Label3D.new()
+	name_tag.text = str(info.get("name", "Player"))
+	name_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	name_tag.modulate = color
+	name_tag.font_size = 64
+	name_tag.pixel_size = 0.01
+	name_tag.position = Vector3(0, 1.5, 0)
+	name_tag.outline_size = 12
+	add_child(name_tag)
+
+	class_tag = Label3D.new()
+	class_tag.text = SkillData.display_name(class_code)
+	class_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	class_tag.modulate = Color(1, 1, 1, 0.75)
+	class_tag.font_size = 40
+	class_tag.pixel_size = 0.01
+	class_tag.position = Vector3(0, 1.28, 0)
+	class_tag.outline_size = 10
+	add_child(class_tag)
+
+
+func _build_overhead_bar() -> void:
+	hp_bar_bg = MeshInstance3D.new()
+	var bg_mesh := QuadMesh.new()
+	bg_mesh.size = Vector2(1.06, 0.12)
+	hp_bar_bg.mesh = bg_mesh
+	hp_bar_bg.position = Vector3(0, 1.85, 0)
+	hp_bar_bg.material_override = _flat(Color(0.05, 0.05, 0.07, 0.9))
+	add_child(hp_bar_bg)
+
+	hp_bar_fill = MeshInstance3D.new()
+	hp_bar_fill_mesh = QuadMesh.new()
+	hp_bar_fill_mesh.size = Vector2(1.0, 0.06)
+	hp_bar_fill.mesh = hp_bar_fill_mesh
+	hp_bar_fill.material_override = _flat(Color(0.85, 0.2, 0.2))
+	add_child(hp_bar_fill)
+	_update_overhead_bar()
+
+
+func _flat(color: Color) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
+	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	return mat
+
+
+func _build_flash() -> void:
+	flash_mesh = MeshInstance3D.new()
+	var capsule := CapsuleMesh.new()
+	capsule.radius = 0.45
+	capsule.height = 1.9
+	flash_mesh.mesh = capsule
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = Color(1, 1, 1, 0.0)
+	mat.emission_enabled = true
+	mat.emission = Color(1, 1, 1)
+	mat.emission_energy_multiplier = 3.0
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	flash_mesh.material_override = mat
+	flash_mesh.visible = false
+	add_child(flash_mesh)
+
+
+## Server: the first syncs a fresh spawn owes its clients.
+func push_initial_syncs() -> void:
+	if not (multiplayer.is_server() and Game.is_server):
+		return
+	_flag_mirror = {"stun": false, "root": false, "polymorph": false, "stealth": false}
+	_vitals_mirror = {"hp": -1, "alive": true, "invuln": false}
+	_last_mp_sent = -1
+	_sync_vitals(Game.sim_clock)
+	sync_status.rpc(_flag_mirror)
+	sync_state.rpc(position, rotation.y)
+
+
+## ------------------------------------------------------------------- frame --
+
 func _physics_process(delta: float) -> void:
 	if Game.preview:
-		_apply_motion(camera_intent())
-	elif multiplayer.is_server():
-		_server_step(delta)
-	elif remote_has_target:
-		position = position.lerp(remote_target, minf(1.0, delta * 12.0))
+		_apply_motion(camera_intent(), 1.0)
+	elif not multiplayer.is_server():
+		if remote_has_target:
+			position = position.lerp(remote_target, minf(1.0, delta * 12.0))
 	_apply_camera_rig()
 	_update_anim()
+	_tick_visuals(delta)
+	if _target_marker != null:
+		_update_target_marker()
+
+
+func _tick_visuals(delta: float) -> void:
+	if flash_left > 0.0:
+		flash_left = maxf(0.0, flash_left - delta)
+		if flash_left <= 0.0:
+			flash_mesh.visible = false
 
 
 func _read_keys() -> Vector2:
@@ -137,23 +356,15 @@ func camera_intent() -> Vector2:
 	return Vector2(world.x, world.z)
 
 
-func _apply_motion(dir2: Vector2) -> void:
+func _apply_motion(dir2: Vector2, speed_mult: float) -> void:
 	var dir := Vector3(dir2.x, 0.0, dir2.y)
-	velocity = dir * SPEED
+	velocity = dir * SPEED * speed_mult
 	if dir.length() > 0.01:
-		# Face Godot's -Z along the movement. The capsule used the opposite yaw.
-		rotation.y = atan2(-dir.x, -dir.z)
+		# Movement records yaw so facing (sin, cos) is the travel direction.
+		rotation.y = atan2(dir.x, dir.z)
 	move_and_slide()
 	position.x = clampf(position.x, -ARENA_HALF, ARENA_HALF)
 	position.z = clampf(position.z, -ARENA_HALF, ARENA_HALF)
-
-
-func _server_step(delta: float) -> void:
-	_apply_motion(intent)
-	sync_accum += delta
-	if sync_accum >= SYNC_INTERVAL:
-		sync_accum = 0.0
-		sync_state.rpc(position, rotation.y)
 
 
 func _update_anim() -> void:
@@ -165,6 +376,438 @@ func _update_anim() -> void:
 	if anim.current_animation != clip:
 		anim.play(clip)
 
+
+## ------------------------------------------------------- server authority --
+
+func _server_move_step(capped: float, now: float, phase: String) -> void:
+	var statuses: Dictionary = state["statuses"]
+	var factor := StatusEffects.speed_factor(statuses, now)
+	if not alive or factor <= 0.0 or phase == "encerrada":
+		velocity = Vector3.ZERO
+	else:
+		_apply_motion(intent, factor)
+	sync_accum += capped
+	if sync_accum >= SYNC_INTERVAL:
+		sync_accum = 0.0
+		sync_state.rpc(position, rotation.y)
+
+
+func _server_swing_step(now: float, phase_running: bool) -> void:
+	if not queued_swing:
+		return
+	queued_swing = false
+	var next_cast: Dictionary = state["next_cast"]
+	if not CombatRules.can_accept(now, float(next_cast.get(0, 0.0)), alive, phase_running):
+		return
+	var statuses: Dictionary = state["statuses"]
+	if statuses.has("stealth"):
+		statuses.erase("stealth")
+	next_cast[0] = now + SkillData.ATTACK_COOLDOWN
+	sync_cast.rpc_id(owner_id, 0, float(next_cast[0]))
+
+	var targets: Array = []
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == self:
+			continue
+		targets.append({
+			"id": other.owner_id,
+			"pos": other.position,
+			"faction": str(other.info.get("faction", "aethor")),
+			"alive": other.alive,
+			"invuln": now < float(other.state.get("invuln_until", -1.0)),
+		})
+	var hit_ids: Array = CombatRules.resolve(owner_id, position, rotation.y, str(info.get("faction", "aethor")), targets)
+	var hps := {}
+	for hit_id in hit_ids:
+		var target_pawn := _pawn_by_id(int(hit_id))
+		if target_pawn == null:
+			continue
+		var result: Dictionary = SkillEngine.damage(
+			rng, statuses, owner_id, target_pawn.state,
+			SkillData.ATTACK_DAMAGE, "physical", now, true)
+		hps[int(hit_id)] = int(target_pawn.state["hp"])
+		target_pawn.after_damage(str(info.get("name", "?")), result)
+	sync_swing.rpc(owner_id, hit_ids, hps)
+	_sync_vitals(now)
+
+
+func _server_cast_step(now: float, phase_running: bool) -> void:
+	if queued_cast_slot < 0:
+		return
+	var slot := queued_cast_slot
+	var target_id := queued_cast_target
+	queued_cast_slot = -1
+	var skill := SkillData.get_class_slot(class_code, slot)
+	if skill.is_empty() or not bool(skill.get("active", false)):
+		return
+	var reason := SkillEngine.can_cast(state, skill, slot, now, phase_running)
+	if not reason.is_empty():
+		return
+	var delivery := str(skill.get("delivery", "instant"))
+	var kind := str(skill.get("target", "self"))
+	if delivery == "projectile" or kind == "enemy" or kind == "dash":
+		var target_pawn := _pawn_by_id(target_id)
+		if target_pawn == null or not target_pawn.alive:
+			return
+		if str(target_pawn.info.get("faction", "")) == str(info.get("faction", "")):
+			return
+		var flat := Vector2(target_pawn.position.x - position.x, target_pawn.position.z - position.z)
+		if flat.length() > float(skill.get("range", 0.0)):
+			return
+	elif kind == "ally":
+		queued_cast_target = _resolve_ally_id(target_id, float(skill.get("range", 0.0)))
+	SkillEngine.commit(state, skill, slot, now)
+	_resolve_skill(skill, now)
+	_sync_vitals(now)
+	_sync_status_flags(now)
+	sync_cast.rpc_id(owner_id, slot, float((state["next_cast"] as Dictionary).get(slot, 0.0)))
+
+
+## The field-driven kit resolution. Every branch reads the skill dictionary
+## from SkillData; the numbers live in docs/design/milestone-3.md.
+func _resolve_skill(skill: Dictionary, now: float) -> void:
+	var key := str(skill["key"])
+	var kind := str(skill.get("target", "self"))
+	var delivery := str(skill.get("delivery", "instant"))
+	var statuses: Dictionary = state["statuses"]
+
+	# Self and ally effects.
+	if key == "provoke":
+		for node in get_tree().get_nodes_in_group("players"):
+			var other := node as CharacterBody3D
+			if other == self or not other.alive:
+				continue
+			if str(other.info.get("faction", "")) == str(info.get("faction", "")):
+				continue
+			if Vector2(other.position.x - position.x, other.position.z - position.z).length() <= float(skill["radius"]):
+				StatusEffects.apply(other.state["statuses"], "provoke", now, float(skill["provoke"]), {"by": owner_id})
+				other._sync_status_flags(now)
+		return
+	if key == "guardian":
+		StatusEffects.apply(statuses, "guardian", now, float(skill["guardian"]))
+		return
+	if key == "parry" or key == "sidestep":
+		StatusEffects.apply(statuses, "stance", now, StatusEffects.STANCE_WINDOW)
+		return
+	if key == "revitalize":
+		StatusEffects.apply(statuses, "regen", now, float(skill["regen_time"]),
+			{"amount": int(round(float(skill["regen"]) * float(state["max_hp"]))), "interval": 1.0})
+		return
+	if key == "quickstep":
+		StatusEffects.apply(statuses, "haste", now, float(skill["buff_time"]), {"value": float(skill["haste"])})
+		StatusEffects.apply(statuses, "evasion", now, float(skill["buff_time"]), {"value": float(skill["evasion"])})
+		return
+	if key == "hide" or key == "camouflage":
+		StatusEffects.apply(statuses, "stealth", now, float(skill["stealth"]),
+			{"break_on_damage": bool(skill.get("stealth_break_on_damage", true))})
+		return
+	if key == "mana_draw":
+		var pct := SkillEngine.roll_int(rng, skill["mana_restore"])
+		SkillEngine.restore_mp(state, int(round(float(state["max_mp"]) * float(pct) / 100.0)))
+		return
+	if key == "mana_shield":
+		StatusEffects.apply(statuses, "mana_shield", now, float(skill["mana_shield_time"]), {"rate": float(skill["mana_shield"])})
+		return
+	if key == "remedy" or key == "cure":
+		var healed := _pawn_by_id(queued_cast_target)
+		if healed != null:
+			SkillEngine.heal(healed.state, SkillEngine.roll_int(rng, skill["heal"]))
+			healed._sync_vitals(now)
+		return
+	if key == "magic_shield":
+		var shielded := _pawn_by_id(queued_cast_target)
+		if shielded != null:
+			StatusEffects.apply(shielded.state["statuses"], "absorb", now, float(skill["absorb_time"]),
+				{"pool": float(skill["absorb"])})
+			shielded._sync_status_flags(now)
+		return
+	if key == "bless":
+		var blessed := _pawn_by_id(queued_cast_target)
+		if blessed != null:
+			StatusEffects.apply(blessed.state["statuses"], "bless", now, float(skill["bless"]))
+			blessed._sync_status_flags(now)
+		return
+	if key == "regeneration":
+		var regen_target := _pawn_by_id(queued_cast_target)
+		if regen_target != null:
+			StatusEffects.apply(regen_target.state["statuses"], "hot", now, float(skill["hot_time"]),
+				{"amount": int(skill["hot"]), "interval": float(skill["hot_interval"])})
+			regen_target._sync_status_flags(now)
+		return
+
+	# Enemy skills: projectiles fly, dashes move, the rest hit at once.
+	if delivery == "projectile":
+		_spawn_projectile(skill, now)
+		return
+	var target_pawn := _pawn_by_id(queued_cast_target)
+	if target_pawn == null:
+		return
+	if key == "charge":
+		_dash_to(target_pawn, float(skill.get("dash_stop", 2.0)), float(skill["range"]))
+	elif key == "shadow_step":
+		_step_behind(target_pawn, float(skill.get("teleport_behind", 1.2)))
+	_direct_hit(skill, target_pawn, now)
+
+
+## One direct skill hit plus its rider effects. A pipeline-blocked hit
+## (parry, evasion, invulnerability) lands nothing.
+func _direct_hit(skill: Dictionary, target_pawn: CharacterBody3D, now: float) -> void:
+	var amount := SkillEngine.roll_int(rng, skill["damage"])
+	var result: Dictionary = SkillEngine.damage(
+		rng, state["statuses"], owner_id, target_pawn.state,
+		amount, str(skill.get("damage_type", "physical")), now, true,
+		float(skill.get("crit_chance", 0.0)), float(skill.get("crit_mult", 1.0)))
+	if not bool(result.get("parried", false)) and not bool(result.get("evaded", false)) and not bool(result.get("invuln", false)):
+		_apply_hit_statuses(skill, target_pawn, now)
+	target_pawn.after_damage(str(info.get("name", "?")), result)
+
+
+## The rider effects of a landed hit.
+func _apply_hit_statuses(skill: Dictionary, target_pawn: CharacterBody3D, now: float) -> void:
+	var target_statuses: Dictionary = target_pawn.state["statuses"]
+	if skill.has("stun"):
+		StatusEffects.apply(target_statuses, "stun", now, float(skill["stun"]))
+	if skill.has("slow"):
+		StatusEffects.apply(target_statuses, "slow", now, float(skill["slow_time"]), {"value": float(skill["slow"])})
+	if skill.has("vulnerability"):
+		StatusEffects.apply(target_statuses, "vulnerability", now, float(skill["vulnerability_time"]), {"value": float(skill["vulnerability"])})
+	if skill.has("root"):
+		StatusEffects.apply(target_statuses, "root", now, float(skill["root"]))
+	if skill.has("dot"):
+		StatusEffects.apply(target_statuses, "dot", now, float(skill["dot_time"]),
+			{"dps": float(skill["dot"]), "dtype": str(skill.get("dot_type", "physical")), "interval": 1.0,
+			 "by": owner_id, "by_name": str(info.get("name", "?"))})
+	if skill.has("polymorph"):
+		StatusEffects.apply(target_statuses, "polymorph", now, float(skill["polymorph"]))
+	target_pawn._sync_status_flags(now)
+
+
+func _dash_to(target_pawn: CharacterBody3D, stop_distance: float, max_distance: float) -> void:
+	var flat := Vector2(target_pawn.position.x - position.x, target_pawn.position.z - position.z)
+	if flat.length() < 0.001:
+		return
+	var dir := flat.normalized()
+	var distance := maxf(0.0, minf(flat.length() - stop_distance, max_distance))
+	var candidate := position
+	var step := 0.4
+	var walked := 0.0
+	while walked < distance:
+		var probe := Vector3(position.x + dir.x * (walked + step), position.y, position.z + dir.y * (walked + step))
+		if absf(probe.x) > ARENA_HALF or absf(probe.z) > ARENA_HALF:
+			break
+		if Vector2(probe.x, probe.z).length() < PLINTH_RADIUS + 0.5:
+			break
+		candidate = probe
+		walked += step
+	position = candidate
+	rotation.y = atan2(dir.x, dir.y)
+	sync_state.rpc(position, rotation.y)
+
+
+func _step_behind(target_pawn: CharacterBody3D, gap: float) -> void:
+	var target_yaw := float(target_pawn.rotation.y)
+	var behind := Vector3(
+		target_pawn.position.x - sin(target_yaw) * gap,
+		position.y,
+		target_pawn.position.z - cos(target_yaw) * gap)
+	behind.x = clampf(behind.x, -ARENA_HALF, ARENA_HALF)
+	behind.z = clampf(behind.z, -ARENA_HALF, ARENA_HALF)
+	position = behind
+	var to_target := target_pawn.position - position
+	rotation.y = atan2(to_target.x, to_target.z)
+	sync_state.rpc(position, rotation.y)
+
+
+func _spawn_projectile(skill: Dictionary, now: float) -> void:
+	var target_pawn := _pawn_by_id(queued_cast_target)
+	if target_pawn == null:
+		return
+	var from := Vector3(position.x, 1.4, position.z)
+	var to := Vector3(target_pawn.position.x, 1.4, target_pawn.position.z)
+	var dir := (to - from).normalized()
+	if dir.length() < 0.001:
+		dir = Vector3(sin(rotation.y), 0.0, cos(rotation.y))
+	get_tree().call_group("world", "spawn_projectile", {
+		"caster_id": owner_id,
+		"caster_name": str(info.get("name", "?")),
+		"caster_faction": str(info.get("faction", "aethor")),
+		"from": from,
+		"dir": dir,
+		"speed": 30.0 if str(skill.get("projectile", "arrow")) == "arrow" else 20.0,
+		"range": float(skill["range"]),
+		"skill": skill.duplicate(true),
+		"at": now,
+	})
+
+
+## Server: a flying projectile reached this pawn. Resolve its payload.
+func projectile_hit(skill: Dictionary, caster_id: int, caster_name: String, caster_faction: String, impact_pos: Vector3, now: float) -> void:
+	if str(info.get("faction", "aethor")) == caster_faction:
+		return
+	var key := str(skill["key"])
+	var statuses: Dictionary = state["statuses"]
+	if key == "dispel_shot":
+		var result: Dictionary = SkillEngine.damage(rng, {}, caster_id, state, 0, "physical", now, true)
+		if not bool(result.get("parried", false)) and not bool(result.get("evaded", false)) and not bool(result.get("invuln", false)):
+			StatusEffects.dispel(statuses, now)
+			_sync_status_flags(now)
+		return
+	var result: Dictionary
+	if skill.has("damage"):
+		var amount := SkillEngine.roll_int(rng, skill["damage"])
+		result = SkillEngine.damage(rng, {}, caster_id, state, amount,
+			str(skill.get("damage_type", "physical")), now, true,
+			float(skill.get("crit_chance", 0.0)), float(skill.get("crit_mult", 1.0)))
+	else:
+		result = SkillEngine.damage(rng, {}, caster_id, state, 0, "magic", now, true)
+	if not bool(result.get("parried", false)) and not bool(result.get("evaded", false)) and not bool(result.get("invuln", false)):
+		_apply_hit_statuses(skill, self, now)
+		if key == "explosive_arrow":
+			Game.pending_blasts.append({
+				"at": now + float(skill["blast_delay"]),
+				"pos": impact_pos,
+				"caster_id": caster_id,
+				"caster_name": caster_name,
+				"caster_faction": caster_faction,
+				"bounds": skill["blast_damage"],
+				"radius": float(skill["blast_radius"]),
+			})
+	after_damage(caster_name, result)
+
+
+## Ally-or-self: the locked ally in range, or the caster's own id.
+func _resolve_ally_id(target_id: int, range_limit: float) -> int:
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other.owner_id != target_id or not other.alive:
+			continue
+		if str(other.info.get("faction", "")) != str(info.get("faction", "")):
+			break
+		var flat := Vector2(other.position.x - position.x, other.position.z - position.z)
+		if flat.length() <= range_limit:
+			return other.owner_id
+		break
+	return owner_id
+
+
+func _server_respawn_step(now: float) -> void:
+	if alive:
+		return
+	if not RespawnRules.respawn_due(died_at, now):
+		return
+	_server_revive(now + RespawnRules.INVULN_SECONDS)
+	position = RespawnRules.spawn_point(str(info.get("faction", "aethor")))
+	rotation.y = 0.0
+	sync_state.rpc(position, rotation.y)
+
+
+func _server_round_reset(now: float) -> void:
+	_server_revive(now + RespawnRules.INVULN_SECONDS)
+	position = RespawnRules.spawn_point(str(info.get("faction", "aethor")))
+	rotation.y = 0.0
+	sync_state.rpc(position, rotation.y)
+
+
+func _server_revive(invuln_until: float) -> void:
+	state["alive"] = true
+	state["hp"] = state["max_hp"]
+	state["mp"] = state["max_mp"]
+	(state["statuses"] as Dictionary).clear()
+	(state["next_cast"] as Dictionary).clear()
+	state["invuln_until"] = invuln_until
+	died_at = -1.0
+	collision_shape.set_deferred("disabled", false)
+	_sync_vitals(Game.sim_clock)
+	_sync_status_flags(Game.sim_clock)
+
+
+func _server_status_step(capped: float, now: float) -> void:
+	if not alive:
+		return
+	state["mp"] = minf(float(state["max_mp"]), float(state["mp"]) + ClassData.MP_REGEN * capped)
+	var statuses: Dictionary = state["statuses"]
+	var events := StatusEffects.tick(statuses, now)
+	for dot_event in events["dot"]:
+		var dot: Dictionary = dot_event
+		var result: Dictionary = SkillEngine.damage(
+			rng, {}, int(dot.get("by", -1)), state,
+			int(round(float(dot["dps"]))), str(dot["dtype"]), now, false)
+		if bool(result.get("killed", false)):
+			_server_die(str(dot.get("by_name", "O veneno")))
+	if alive:
+		for heal_amount in events["heal"]:
+			SkillEngine.heal(state, int(heal_amount))
+	var expired := StatusEffects.prune(statuses, now)
+	if not (events["dot"] as Array).is_empty() or not (events["heal"] as Array).is_empty() or not expired.is_empty():
+		_sync_status_flags(now)
+	_sync_vitals(now)
+
+
+## Server: register the death and its chat line, then sync.
+func _server_die(killer_name: String) -> void:
+	state["alive"] = false
+	state["hp"] = 0
+	died_at = Game.sim_clock
+	velocity = Vector3.ZERO
+	intent = Vector2.ZERO
+	queued_cast_slot = -1
+	collision_shape.set_deferred("disabled", true)
+	Game.report_kill(killer_name, str(info.get("name", "?")))
+	_sync_vitals(Game.sim_clock)
+	_sync_status_flags(Game.sim_clock)
+
+
+## Server: post-damage bookkeeping on the target.
+func after_damage(attacker_name: String, result: Dictionary) -> void:
+	if bool(result.get("killed", false)) and alive:
+		_server_die(attacker_name)
+	_sync_vitals(Game.sim_clock)
+
+
+## Server: push vitals when they changed. HP, life and invulnerability sync
+## immediately; MP syncs when a whole point moved (regen runs every frame).
+func _sync_vitals(now: float) -> void:
+	if not (multiplayer.is_server() and Game.is_server):
+		return
+	var hp_now := int(state["hp"])
+	var invuln := now < float(state["invuln_until"])
+	var vital_change := hp_now != int(_vitals_mirror["hp"]) or alive != bool(_vitals_mirror["alive"]) or invuln != bool(_vitals_mirror["invuln"])
+	var mp_now := int(floor(float(state["mp"])))
+	var mp_change := absi(mp_now - _last_mp_sent) >= 1
+	if vital_change or mp_change:
+		_vitals_mirror = {"hp": hp_now, "alive": alive, "invuln": invuln}
+		_last_mp_sent = mp_now
+		sync_vitals.rpc(float(state["hp"]), float(state["mp"]), alive, float(state["invuln_until"]), int(state["max_hp"]), int(state["max_mp"]))
+
+
+func absi(value: int) -> int:
+	return value if value >= 0 else -value
+
+
+## Server: push the status flags when they changed.
+func _sync_status_flags(now: float) -> void:
+	if not (multiplayer.is_server() and Game.is_server):
+		return
+	var flags := StatusEffects.flags(state["statuses"], now)
+	var changed := false
+	for key in flags:
+		if bool(flags[key]) != bool(_flag_mirror.get(key, false)):
+			changed = true
+	if changed:
+		_flag_mirror = flags
+		sync_status.rpc(flags)
+
+
+func _pawn_by_id(peer_id: int) -> CharacterBody3D:
+	for node in get_tree().get_nodes_in_group("players"):
+		var pawn := node as CharacterBody3D
+		if pawn.owner_id == peer_id:
+			return pawn
+	return null
+
+
+## ------------------------------------------------------------------- input --
 
 func _unhandled_input(event: InputEvent) -> void:
 	if arm == null:
@@ -182,11 +825,64 @@ func _unhandled_input(event: InputEvent) -> void:
 			arm.spring_length = clampf(arm.spring_length - 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
 		elif button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			arm.spring_length = clampf(arm.spring_length + 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
+		elif button.pressed and button.button_index == MOUSE_BUTTON_LEFT:
+			server_attack.rpc_id(1)
 	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		var motion := event as InputEventMouseMotion
 		_cam_yaw -= motion.relative.x * CAM_SENS
 		_cam_pitch = clampf(_cam_pitch + motion.relative.y * CAM_SENS, CAM_PITCH_MIN, CAM_PITCH_MAX)
 		_apply_camera_rig()
+	elif event is InputEventKey and event.pressed and not event.echo:
+		var key := (event as InputEventKey).keycode
+		if key == KEY_1:
+			server_attack.rpc_id(1)
+		elif key == KEY_TAB:
+			_cycle_target(not Input.is_key_pressed(KEY_SHIFT))
+		else:
+			var slot := _key_to_slot(key)
+			if slot >= 1:
+				server_cast.rpc_id(1, slot, target_id)
+
+
+func _key_to_slot(key: int) -> int:
+	for slot in range(1, 6):
+		if key == KEY_2 + slot - 1:
+			return slot
+	return -1
+
+
+func _cycle_target(enemies: bool) -> void:
+	var candidates: Array[int] = []
+	var my_faction := str(info.get("faction", "aethor"))
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == self or not other.alive:
+			continue
+		var flat := Vector2(other.position.x - position.x, other.position.z - position.z)
+		if flat.length() > TARGET_RANGE:
+			continue
+		var is_enemy := str(other.info.get("faction", "")) != my_faction
+		if enemies != is_enemy:
+			continue
+		if is_enemy and bool(other._flag_mirror.get("stealth", false)):
+			continue
+		candidates.append(other.owner_id)
+	if candidates.is_empty():
+		target_id = 0
+		return
+	candidates.sort()
+	var index := candidates.find(target_id)
+	target_id = candidates[(index + 1) % candidates.size()] if index >= 0 else candidates[0]
+
+
+func _update_target_marker() -> void:
+	var target_pawn := _pawn_by_id(target_id)
+	if target_pawn == null or not target_pawn.alive:
+		_target_marker.visible = false
+		return
+	var flat := Vector2(target_pawn.position.x - position.x, target_pawn.position.z - position.z)
+	_target_marker.visible = flat.length() <= TARGET_RANGE
+	_target_marker.global_position = target_pawn.position + Vector3(0, 2.05, 0)
 
 
 func _chat_focused() -> bool:
@@ -201,11 +897,28 @@ func _apply_camera_rig() -> void:
 	arm.rotation = Vector3(_cam_pitch, _cam_yaw - rotation.y, 0.0)
 
 
-## Owning client -> server: this frame's movement intent (camera-relative x/z).
+## ------------------------------------------------------------------- syncs --
+
 @rpc("any_peer", "call_remote", "unreliable_ordered")
 func server_move(dir: Vector2) -> void:
 	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:
 		intent = dir
+
+
+## Owning client -> server: one swing edge on key 1 or left click.
+@rpc("any_peer", "call_remote", "reliable")
+func server_attack() -> void:
+	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:
+		queued_swing = true
+
+
+## Owning client -> server: one cast edge with the client's hard target.
+@rpc("any_peer", "call_remote", "reliable")
+func server_cast(slot: int, aim_target: int) -> void:
+	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:
+		if slot >= 1 and slot <= 9:
+			queued_cast_slot = slot
+			queued_cast_target = aim_target
 
 
 ## Server -> everyone: authoritative position at 20 Hz.
@@ -214,3 +927,117 @@ func sync_state(pos: Vector3, yaw: float) -> void:
 	remote_target = pos
 	remote_has_target = true
 	rotation.y = yaw
+
+
+## Server -> everyone: vitals. The invulnerability is a clock deadline so the
+## client-side alpha fades on its own between syncs.
+@rpc("authority", "call_remote", "reliable")
+func sync_vitals(hp: float, mp: float, is_alive: bool, invuln_until: float, max_hp: int, max_mp: int) -> void:
+	var hp_before := int(float(state.get("hp", 0.0)))
+	state["hp"] = hp
+	state["mp"] = mp
+	state["alive"] = is_alive
+	state["max_hp"] = max_hp
+	state["max_mp"] = max_mp
+	state["invuln_until"] = invuln_until
+	if int(hp) < hp_before:
+		flash_left = 0.12
+		flash_mesh.visible = true
+	_apply_visual_state()
+	_update_overhead_bar()
+
+
+## Server -> everyone: one accepted Golpe, the ids hit and their HP after.
+@rpc("authority", "call_remote", "reliable")
+func sync_swing(attacker_id: int, hit_ids: Array, hps: Dictionary) -> void:
+	for hit_id in hit_ids:
+		var victim := _pawn_by_id(int(hit_id))
+		if victim != null:
+			victim.flash_left = 0.12
+			victim.flash_mesh.visible = true
+	if hps.has(owner_id):
+		state["hp"] = hps[owner_id]
+		_apply_visual_state()
+		_update_overhead_bar()
+
+
+## Server -> owner: the slot cooldown is armed only after acceptance.
+@rpc("authority", "call_remote", "reliable")
+func sync_cast(slot: int, ready_at: float) -> void:
+	(state["next_cast"] as Dictionary)[slot] = ready_at
+	if slot == 0:
+		accepted_swings += 1
+
+
+## Server -> everyone: the status flags the clients can see.
+@rpc("authority", "call_remote", "reliable")
+func sync_status(flags: Dictionary) -> void:
+	_flag_mirror = {
+		"stun": bool(flags.get("stun", false)),
+		"root": bool(flags.get("root", false)),
+		"polymorph": bool(flags.get("polymorph", false)),
+		"stealth": bool(flags.get("stealth", false)),
+	}
+	_apply_visual_state()
+
+
+## ----------------------------------------------------------------- visuals --
+
+func stealthed() -> bool:
+	return bool(_flag_mirror.get("stealth", false))
+
+
+func _update_overhead_bar() -> void:
+	if hp_bar_fill == null:
+		return
+	var max_hp := maxf(1.0, float(state.get("max_hp", 100)))
+	var fraction := clampf(float(state.get("hp", 0.0)) / max_hp, 0.0, 1.0)
+	hp_bar_fill_mesh.size = Vector2(1.0 * fraction, 0.06)
+	hp_bar_fill.position = Vector3(-(1.0 - fraction) / 2.0, 1.85, 0.01)
+
+
+## One visual pass from the current state: death dim, invulnerability alpha,
+## polymorph scale, stealth visibility and the tag words.
+func _apply_visual_state() -> void:
+	if knight == null:
+		return
+	var is_local := Game.preview or (not Game.is_server and owner_id == multiplayer.get_unique_id())
+	var same_faction := str(info.get("faction", "aethor")) == str(Game.my_faction)
+	var hidden := stealthed() and not same_faction and not is_local
+	knight.visible = not hidden
+	if name_tag != null:
+		name_tag.visible = not hidden
+	if class_tag != null:
+		class_tag.visible = not hidden
+	if hp_bar_bg != null:
+		hp_bar_bg.visible = alive and not hidden
+		hp_bar_fill.visible = alive and not hidden
+
+	var invuln := Game.clock() < float(state.get("invuln_until", -1.0))
+	for entry in _base_colors:
+		var mat: StandardMaterial3D = entry["mat"]
+		var base: Color = entry["base"]
+		if not alive:
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.albedo_color = Color(base.r * 0.25, base.g * 0.25, base.b * 0.25, 1.0)
+		elif invuln:
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.albedo_color = Color(base.r, base.g, base.b, 0.55)
+		else:
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
+			mat.albedo_color = base
+
+	knight.scale = Vector3(0.5, 0.5, 0.5) if bool(_flag_mirror.get("polymorph", false)) else Vector3(1, 1, 1)
+
+	if name_tag != null:
+		var display := str(info.get("name", "Player"))
+		if not alive:
+			name_tag.text = "† %s" % display
+		elif bool(_flag_mirror.get("stun", false)):
+			name_tag.text = "%s (atordoado)" % display
+		elif bool(_flag_mirror.get("root", false)):
+			name_tag.text = "%s (preso)" % display
+		elif bool(_flag_mirror.get("polymorph", false)):
+			name_tag.text = "%s (bicho)" % display
+		else:
+			name_tag.text = display
