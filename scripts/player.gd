@@ -6,6 +6,10 @@ extends CharacterBody3D
 const SPEED := 8.0
 const SYNC_INTERVAL := 1.0 / 20.0
 const ARENA_HALF := 47.0
+const KNIGHT_SCENE := preload("res://assets/characters/kaykit/Knight.glb")
+const HIDDEN_GEAR := [
+	"1H_Sword_Offhand", "2H_Sword", "Rectangle_Shield", "Round_Shield", "Spike_Shield",
+]
 
 const FACTION_COLORS := {
 	"aethor": Color(0.25, 0.5, 1.0),
@@ -18,30 +22,20 @@ var intent := Vector2.ZERO
 var sync_accum := 0.0
 var remote_target := Vector3.ZERO
 var remote_has_target := false
+var anim: AnimationPlayer
+var last_anim_pos := Vector3.ZERO
 
 
 func _ready() -> void:
 	add_to_group("players")
 	owner_id = str(name).to_int()
-	info = Game.players.get(owner_id, {"name": "Player%d" % owner_id, "faction": "aethor"})
+	if Game.preview:
+		info = {"name": Game.my_name, "faction": Game.my_faction}
+	else:
+		info = Game.players.get(owner_id, {"name": "Player%d" % owner_id, "faction": "aethor"})
 	var faction: String = info.get("faction", "aethor")
 	var color: Color = FACTION_COLORS.get(faction, FACTION_COLORS["aethor"])
-
-	var shape := CollisionShape3D.new()
-	shape.shape = CapsuleShape3D.new()
-	add_child(shape)
-
-	var body := MeshInstance3D.new()
-	var capsule := CapsuleMesh.new()
-	capsule.height = 1.8
-	capsule.radius = 0.4
-	body.mesh = capsule
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.emission_enabled = true
-	mat.emission = color * 0.25
-	body.material_override = mat
-	add_child(body)
+	_build_knight(color)
 
 	var tag := Label3D.new()
 	tag.text = str(info.get("name", "Player"))
@@ -53,36 +47,105 @@ func _ready() -> void:
 	tag.outline_size = 12
 	add_child(tag)
 
-	# Third-person camera: only the local player on a client gets one.
-	if not multiplayer.is_server() and owner_id == multiplayer.get_unique_id():
+	# Third-person camera: the solo preview, and the local player on a client.
+	var local_view := Game.preview or (not multiplayer.is_server() and owner_id == multiplayer.get_unique_id())
+	if local_view:
 		var arm := SpringArm3D.new()
 		arm.spring_length = 6.0
-		arm.position = Vector3(0, 1.6, 0)
+		arm.position = Vector3(0, 1.4, 0)
 		add_child(arm)
 		var cam := Camera3D.new()
 		arm.add_child(cam)
 		cam.current = true
+	last_anim_pos = global_position
+
+
+func _build_knight(color: Color) -> void:
+	var shape := CollisionShape3D.new()
+	var capsule := CapsuleShape3D.new()
+	capsule.radius = 0.4
+	capsule.height = 1.8
+	shape.shape = capsule
+	add_child(shape)
+
+	var knight := KNIGHT_SCENE.instantiate()
+	knight.name = "Knight"
+	# The rig origin sits near the waist of this body. Drop it to the feet.
+	# The mesh faces +Z; Godot's forward is -Z, so turn the model around.
+	knight.position.y = -0.9
+	knight.rotation.y = PI
+	add_child(knight)
+	var shield: MeshInstance3D = null
+	for mesh_node in knight.find_children("*", "MeshInstance3D", true, false):
+		if mesh_node.name in HIDDEN_GEAR:
+			mesh_node.visible = false
+		elif mesh_node.name == "Badge_Shield":
+			shield = mesh_node
+	if shield != null and shield.mesh != null:
+		var source: Material = shield.get_active_material(0)
+		if source is StandardMaterial3D:
+			var tint := source.duplicate() as StandardMaterial3D
+			tint.albedo_color = color
+			shield.set_surface_override_material(0, tint)
+	anim = knight.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	if anim:
+		for clip in ["Idle", "Walking_A"]:
+			var animation := anim.get_animation(clip)
+			if animation:
+				animation.loop_mode = Animation.LOOP_LINEAR
+		anim.play("Idle")
 
 
 func _physics_process(delta: float) -> void:
-	if multiplayer.is_server():
+	if Game.preview:
+		_apply_motion(_read_move())
+	elif multiplayer.is_server():
 		_server_step(delta)
 	elif remote_has_target:
 		position = position.lerp(remote_target, minf(1.0, delta * 12.0))
+	_update_anim()
 
 
-func _server_step(delta: float) -> void:
-	var dir := Vector3(intent.x, 0.0, intent.y)
+func _read_move() -> Vector2:
+	var dir := Vector2.ZERO
+	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
+		dir.y -= 1.0
+	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
+		dir.y += 1.0
+	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
+		dir.x -= 1.0
+	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
+		dir.x += 1.0
+	return dir.limit_length(1.0)
+
+
+func _apply_motion(dir2: Vector2) -> void:
+	var dir := Vector3(dir2.x, 0.0, dir2.y)
 	velocity = dir * SPEED
 	if dir.length() > 0.01:
-		rotation.y = atan2(dir.x, dir.z)
+		# Face Godot's -Z along the movement. The capsule used the opposite yaw.
+		rotation.y = atan2(-dir.x, -dir.z)
 	move_and_slide()
 	position.x = clampf(position.x, -ARENA_HALF, ARENA_HALF)
 	position.z = clampf(position.z, -ARENA_HALF, ARENA_HALF)
+
+
+func _server_step(delta: float) -> void:
+	_apply_motion(intent)
 	sync_accum += delta
 	if sync_accum >= SYNC_INTERVAL:
 		sync_accum = 0.0
 		sync_state.rpc(position, rotation.y)
+
+
+func _update_anim() -> void:
+	if anim == null:
+		return
+	var moving := global_position.distance_to(last_anim_pos) > 0.02
+	last_anim_pos = global_position
+	var clip := "Walking_A" if moving else "Idle"
+	if anim.current_animation != clip:
+		anim.play(clip)
 
 
 ## Owning client -> server: this frame's movement intent (camera-relative x/z).

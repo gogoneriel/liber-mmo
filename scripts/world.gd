@@ -23,9 +23,16 @@ func _ready() -> void:
 				autotest_expected = int(arg.substr(17))
 	_build_environment()
 	_build_players_root()
-	if not Game.is_server:
+	if Game.preview:
+		_spawn_preview()
+	elif not Game.is_server:
 		var hud := preload("res://scenes/hud.tscn").instantiate()
 		add_child(hud)
+		# The menu waits for the connection before opening this scene, so the
+		# first register can land before "world" exists. Register again.
+		var peer := multiplayer.multiplayer_peer
+		if peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+			Game.register.rpc_id(1, Game.my_name, Game.my_faction)
 
 
 func _physics_process(_delta: float) -> void:
@@ -53,6 +60,16 @@ func _physics_process(_delta: float) -> void:
 			print("selftest: ok player=%s name=%s faction=%s players_seen=%d"
 				% [multiplayer.get_unique_id(), me.info.get("name", "?"), me.info.get("faction", "?"), seen])
 			get_tree().quit(0)
+
+
+## Solo view: one local paladin at the Aethor spawn, no server.
+func _spawn_preview() -> void:
+	var pawn := PLAYER_SCENE.instantiate()
+	pawn.name = "preview"
+	pawn.position = SPAWNS["aethor"]
+	players_root.add_child(pawn)
+	var hud := preload("res://scenes/hud.tscn").instantiate()
+	add_child(hud)
 
 
 ## Server: create the pawn of a registered player.
@@ -85,10 +102,12 @@ func connection_lost() -> void:
 func _build_environment() -> void:
 	# Sky and sun.
 	var environment := Environment.new()
-	var sky := ProceduralSkyMaterial.new()
-	sky.sky_top_color = Color(0.35, 0.55, 0.9)
-	sky.sky_horizon_color = Color(0.75, 0.85, 0.95)
-	sky.ground_bottom_color = Color(0.25, 0.35, 0.25)
+	var sky_mat := ProceduralSkyMaterial.new()
+	sky_mat.sky_top_color = Color(0.35, 0.55, 0.9)
+	sky_mat.sky_horizon_color = Color(0.75, 0.85, 0.95)
+	sky_mat.ground_bottom_color = Color(0.25, 0.35, 0.25)
+	var sky := Sky.new()
+	sky.sky_material = sky_mat
 	environment.background_mode = Environment.BG_SKY
 	environment.background_sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
@@ -174,6 +193,8 @@ func _build_players_root() -> void:
 	players_root = Node3D.new()
 	players_root.name = "Players"
 	add_child(players_root)
+	if Game.preview:
+		return
 	spawner = MultiplayerSpawner.new()
 	spawner.name = "Spawner"
 	spawner.spawn_path = players_root.get_path()
