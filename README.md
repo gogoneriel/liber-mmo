@@ -67,7 +67,8 @@ at `GET https://wallet.liberether.com/api/game-build/roadmap`.
 - **Pain**, the build agent, runs a 10-minute cycle: it enqueues game tasks
   for the nodes, opens pull requests, asks **Konan** for review and merges
   when the repo test is green. Nothing merges without Konan's PASSOU plus the
-  headless test.
+  headless test. The unattended contract for that cycle is
+  [docs/design/build-loop.md](docs/design/build-loop.md).
 - **Grok bots** do the specialized work — design (Jiraya), Godot gameplay
   code (Itachi), testing and review (Konan), art/sound/video direction
   (Lelouch). See [`bots/`](bots/).
