@@ -26,7 +26,7 @@ Names, colors, and codes are only in [`vision.md`](vision.md).
 
 ## Character and camera
 
-- Third-person follow camera behind the character.
+- Third-person orbit camera: hold the right mouse button to look around the whole character, the wheel zooms, and movement follows the camera. The camera does not snap behind the body.
 - One character body per player (CC0 model), walk/run over the flat field.
 - No combat, no skills that do anything yet — the skill bar is HUD only.
 

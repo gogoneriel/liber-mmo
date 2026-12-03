@@ -43,17 +43,7 @@ func _physics_process(_delta: float) -> void:
 	var me := players_root.get_node_or_null(str(multiplayer.get_unique_id()))
 	if me == null:
 		return
-	var dir := Vector2.ZERO
-	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-		dir.y -= 1.0
-	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-		dir.y += 1.0
-	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-		dir.x -= 1.0
-	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-		dir.x += 1.0
-	dir = dir.limit_length(1.0)
-	me.server_move.rpc_id(1, dir)
+	me.server_move.rpc_id(1, me.camera_intent())
 	if Game.autotest:
 		var seen := players_root.get_child_count()
 		if seen >= autotest_expected:
