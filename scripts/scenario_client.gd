@@ -80,6 +80,12 @@ func _physics_process(delta: float) -> void:
 				_release(int(step["key"]))
 				tap_released = true
 				wait_left = float(step.get("after", 0.0))
+		"hold_time":
+			wait_left -= delta
+			if wait_left <= 0.0:
+				_release(hold_key)
+				hold_key = 0
+				_advance()
 		"check":
 			var verdict := _check(str(step["check"]))
 			if bool(verdict.get("done", false)):
@@ -119,6 +125,11 @@ func _arm(step: Dictionary) -> void:
 			hold_key = int(step["key"])
 			hold_from = me().position if me() != null else Vector3.ZERO
 			_press(hold_key)
+			deadline = Game.clock() + float(step.get("timeout", STEP_TIMEOUT))
+		"hold_time":
+			hold_key = int(step["key"])
+			_press(hold_key)
+			wait_left = float(step.get("time", 0.0))
 			deadline = Game.clock() + float(step.get("timeout", STEP_TIMEOUT))
 		"wait":
 			wait_left = float(step["time"])
@@ -223,7 +234,8 @@ func _check(name: String) -> Dictionary:
 				return {"pass": false, "line": "", "done": true}
 			return {"pass": true, "line": "selftest: combat victim_hp=0 attacker_hp=100 swings=4", "done": true}
 		"respawn_death_place":
-			var death_pos := mate.position
+			# Server truth: the frozen point where the victim died.
+			var death_pos := _server_pos(mate)
 			notes["death_pos"] = death_pos
 			var spawn := Vector3(0.0, 1.5, -38.0)
 			if Vector2(death_pos.x - spawn.x, death_pos.z - spawn.z).length() < 1.5:
@@ -237,9 +249,13 @@ func _check(name: String) -> Dictionary:
 			var elapsed := float(notes["respawn_clock"]) - float(notes["death_clock"])
 			if elapsed < 4.7 or elapsed > 5.5:
 				return {"pass": false, "line": "", "done": true}
+			# Server truth again: the client lerp is still converging after the
+			# respawn teleport when this check runs. The position packet can
+			# land a frame after the vitals packet, so retry until it does.
 			var spawn2 := Vector3(0.0, 1.5, -38.0)
-			if Vector2(mate.position.x - spawn2.x, mate.position.z - spawn2.z).length() > 0.5:
-				return {"pass": false, "line": "", "done": true}
+			var respawn_pos := _server_pos(mate)
+			if Vector2(respawn_pos.x - spawn2.x, respawn_pos.z - spawn2.z).length() > 0.5:
+				return {"pass": false, "line": "", "done": false}
 			notes["swings_before"] = me().accepted_swings
 			return {"pass": true, "line": "", "done": false}
 		"respawn_invuln":
@@ -323,7 +339,8 @@ func _gear_visible(pawn: CharacterBody3D, mesh_name: String) -> bool:
 	return false
 
 
-## Continuous observers, per scenario.
+## Continuous observers, per scenario. The respawn drift reads the server
+## truth and stops once the victim is alive again (the respawn teleports it).
 func _observe() -> void:
 	if scenario == "combat" or scenario == "respawn":
 		var victim := other()
@@ -331,11 +348,12 @@ func _observe() -> void:
 			var hp := int(float(victim.state.get("hp", 0.0)))
 			if observations.is_empty() or observations.back() != hp:
 				observations.append(hp)
-	if scenario == "respawn" and notes.has("death_pos") and not notes.has("max_drift_done"):
+	if scenario == "respawn" and notes.has("death_pos"):
 		var victim2 := other()
-		if victim2 != null:
+		if victim2 != null and not victim2.alive:
 			var death_pos: Vector3 = notes["death_pos"]
-			var drift := Vector2(victim2.position.x - death_pos.x, victim2.position.z - death_pos.z).length()
+			var drift_pos := _server_pos(victim2)
+			var drift := Vector2(drift_pos.x - death_pos.x, drift_pos.z - death_pos.z).length()
 			notes["max_drift"] = maxf(float(notes.get("max_drift", 0.0)), drift)
 
 
@@ -490,7 +508,10 @@ func _plan_respawn_companion() -> void:
 		_hold(KEY_W, "z", "<=", -40.0),
 		_hold(KEY_D, "x", ">=", -1.2),
 		{"type": "wait_until", "cond": "me_dead", "timeout": 25.0},
-		{"type": "hold", "key": KEY_S, "alive": true},
+		# Hold S through the frozen window on a timer that ends before the
+		# 5.0 s respawn: releasing after the respawn packet would let the
+		# reborn pawn drift with the stale intent.
+		{"type": "hold_time", "key": KEY_S, "time": 4.3},
 		{"type": "wait_until", "cond": "self_hp_75", "timeout": 25.0},
 		# Linger so the verifier can still read this pawn.
 		{"type": "wait", "time": 15.0},
