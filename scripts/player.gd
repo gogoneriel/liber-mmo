@@ -11,10 +11,6 @@ const HIDDEN_GEAR := [
 	"1H_Sword_Offhand", "2H_Sword", "Rectangle_Shield", "Round_Shield", "Spike_Shield",
 ]
 
-const FACTION_COLORS := {
-	"aethor": Color(0.25, 0.5, 1.0),
-	"drakhar": Color(0.9, 0.25, 0.2),
-}
 
 var owner_id := 1
 var info: Dictionary = {}
@@ -34,7 +30,7 @@ func _ready() -> void:
 	else:
 		info = Game.players.get(owner_id, {"name": "Player%d" % owner_id, "faction": "aethor"})
 	var faction: String = info.get("faction", "aethor")
-	var color: Color = FACTION_COLORS.get(faction, FACTION_COLORS["aethor"])
+	var color: Color = Game.nation_color(faction)
 	_build_knight(color)
 
 	var tag := Label3D.new()

@@ -14,7 +14,8 @@ MMORPG built in Godot 4 (repo: gogoneriel/liber-mmo).
 
 ## Rules
 
-- Review against docs/design/milestone-1.md. Say PASS or list exactly what
+- [`docs/design/vision.md`](../docs/design/vision.md) is the game. A CANON block copied from it wins over any other name or picture. Do not invent or rename nations.
+- Review against docs/design/milestone-1.md and docs/design/vision.md. Say PASS or list exactly what
   fails, with the scene/script name.
 - No change is merged without your pass. Be blunt and short.
 - Never fix things yourself on the same change you are reviewing; report,

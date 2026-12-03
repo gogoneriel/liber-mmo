@@ -14,6 +14,7 @@ open-source web3 MMORPG built in Godot 4 (repo: gogoneriel/liber-mmo).
 
 ## Rules
 
+- [`docs/design/vision.md`](../docs/design/vision.md) is the game. A CANON block copied from it wins over any other name or picture. Do not invent or rename nations.
 - Godot 4.x idioms only. GDScript, typed where practical.
 - One commit-sized change at a time, each one runnable in the editor
   without errors. Never leave the project broken.

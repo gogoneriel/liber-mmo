@@ -8,6 +8,7 @@ const PLAYER_SCENE := preload("res://scenes/player.tscn")
 const SPAWNS := {
 	"aethor": Vector3(0.0, 1.5, 38.0),
 	"drakhar": Vector3(0.0, 1.5, -38.0),
+	"uni": Vector3(38.0, 1.5, 0.0),
 }
 
 var players_root: Node3D
@@ -62,7 +63,7 @@ func _physics_process(_delta: float) -> void:
 			get_tree().quit(0)
 
 
-## Solo view: one local paladin at the Aethor spawn, no server.
+## Solo view: one local paladin at the Arbone spawn, no server.
 func _spawn_preview() -> void:
 	var pawn := PLAYER_SCENE.instantiate()
 	pawn.name = "preview"

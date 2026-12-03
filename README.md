@@ -10,7 +10,8 @@ for code, CC0 asset packs for 3D models.
 
 The first slice is a Nation War battlefield in miniature: one small field
 with a central crystal relic (`Relíquia Central`), stone walls and corner
-towers, blue vs red factions (Reino de Aethor / Reino de Drakhar), a
+towers, three nations (Rocket, Arbone, Uni — see
+[docs/design/vision.md](docs/design/vision.md)), a
 third-person camera, and a simplified version of the HUD in the preview —
 name + HP/MP bars, top-center war scoreboard with the relic objective bar,
 round minimap, chat with Geral/Nação tabs, 10-slot skill bar, menu icons

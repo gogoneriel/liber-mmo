@@ -9,8 +9,8 @@ Este documento é o plano de longo prazo ao lado do
 
 ## Visão
 
-O alvo final é o estilo da prévia: um MMORPG 3D desktop com dois reinos
-(Reino de Aethor / Reino de Drakhar), guerra de nações com placar, captura
+O alvo final é o estilo da prévia: um MMORPG 3D desktop com as três nações
+de [`vision.md`](vision.md) (Rocket, Arbone e Uni), guerra de nações com placar, captura
 da Relíquia Central, chat com abas, minimapa, barra de habilidades. O jogo é
 construído por agentes de IA sobre esta arquitetura:
 

@@ -1,0 +1,31 @@
+# Visão do jogo
+
+Este arquivo é a única imagem do jogo. Se um brief, um chat ou outro doc
+discordar daqui, este arquivo ganha. Não invente nação, cor ou classe.
+
+Os códigos internos `aethor`, `drakhar` e `uni` são ids do código e dos
+logs. Não são os nomes que o jogador lê. O placar de duas pontas do marco 2
+continua usando `aethor` e `drakhar`; isso não muda os nomes.
+
+## Nações
+
+| Nome | Cor | Código | Spawn no campo atual |
+| --- | --- | --- | --- |
+| Rocket | laranja `(0,95, 0,48, 0,12)` | `drakhar` | `(0, 1,5, -38)` |
+| Arbone | azul `(0,25, 0,5, 1)` | `aethor` | `(0, 1,5, 38)` |
+| Uni | rosa `(0,96, 0,45, 0,7)` | `uni` | `(38, 1,5, 0)` |
+
+São três nações fixas. O menu, o placar e a tag mostram Rocket, Arbone e Uni.
+
+## O que já está decidido
+
+- Campo pequeno com muros de pedra, torres e a Relíquia Central no meio.
+- Paladino com espada de uma mão e escudo. A cor da nação fica no escudo e na tag.
+- Combate de ação em terceira pessoa. O ciclo de guerra e a relíquia decidem a rodada.
+- Seis classes iniciais, só os nomes por enquanto: Assassin, Archer, Warrior, Paladin, White Mage, Black Mage. A silhueta de cada uma ainda não está no jogo.
+- Hierarquia de honra: o nome está decidido; os degraus não.
+- Economia SLETH/LETH: o nome está decidido; nenhum valor, contrato ou divisão de receita entra num brief. Nodes recebem só pontos.
+
+## English
+
+Three fixed nations: Rocket (orange, code `drakhar`), Arbone (blue, code `aethor`), Uni (pink, code `uni`). This file wins over every other brief. Do not invent nations, colors, class names, token amounts, or revenue shares. Node briefs promise points only.
