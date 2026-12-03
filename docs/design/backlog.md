@@ -355,6 +355,8 @@ merge.
 
 ## Changelog
 
+- 2026-12-03 — owner swapped the mouse: left drag orbits, right click
+  is the basic strike.
 - 2026-12-03 — M3 owner override recorded; cursor builds M2-01…M2-05
   targets plus the class milestone in one PR.
 - 2026-12-02 — backlog created from milestone-2.md (Jiraya) by Cursor.

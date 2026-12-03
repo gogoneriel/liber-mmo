@@ -292,6 +292,13 @@ nas fases.
   Habilidade ofensiva sem alvo travado não gasta nada e mostra a dica
   `Sem alvo travado (TAB)` no chat.
 
+## Mouse — addendum de 2026-12-03
+
+O dono inverteu os botões. Segurar o botão esquerdo e mover o mouse gira a
+câmera (o que o direito fazia). O botão direito, no clique, dá o Golpe
+(o que o esquerdo fazia). A roda continua aproximando. Clicar um slot da
+barra segue no esquerdo: o clique cai na interface, não no mundo.
+
 ## Fora do escopo do milestone 3
 
 - Malhas, animações e VFX novos; sons; números de dano flutuantes.
@@ -335,3 +342,8 @@ clicks alike). Clicking a slot casts exactly like its key; offensive skills
 without a locked target show the "Sem alvo travado (TAB)" hint. The `mob`
 scenario locks spawn, ranged kill, respawn and the counterattack with
 `selftest: mob kill=1 hitback=1 respawn=1`.
+
+The 2026-12-03 mouse addendum swaps the buttons by owner request: hold the
+left button and move to orbit the camera; the right button clicks the basic
+strike. The wheel is unchanged, and skill-slot clicks stay on the left
+button because they hit the interface.

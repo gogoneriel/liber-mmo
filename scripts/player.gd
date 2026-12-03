@@ -948,16 +948,16 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton:
 		var button := event as InputEventMouseButton
-		if button.button_index == MOUSE_BUTTON_RIGHT:
+		if button.button_index == MOUSE_BUTTON_LEFT:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if button.pressed else Input.MOUSE_MODE_VISIBLE
 			get_viewport().set_input_as_handled()
 		elif button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_UP:
 			arm.spring_length = clampf(arm.spring_length - 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
 		elif button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			arm.spring_length = clampf(arm.spring_length + 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
-		elif button.pressed and button.button_index == MOUSE_BUTTON_LEFT:
+		elif button.pressed and button.button_index == MOUSE_BUTTON_RIGHT:
 			request_cast(0)
-	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
+	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
 		var motion := event as InputEventMouseMotion
 		_cam_yaw -= motion.relative.x * CAM_SENS
 		_cam_pitch = clampf(_cam_pitch + motion.relative.y * CAM_SENS, CAM_PITCH_MIN, CAM_PITCH_MAX)
