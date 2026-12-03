@@ -1,12 +1,15 @@
 extends SceneTree
-## Headless unit test runner for the milestone-2 rules modules.
-## Fixed list, skips files that do not exist yet (node tasks land one by
-## one), prints one line per module and a summary, exits 0 only when
-## every present module passes:
+## Headless unit test runner for the milestone-2 rules modules and the
+## milestone-3 class/skill modules. Fixed list, skips files that do not
+## exist yet (node tasks land one by one), prints one line per module and a
+## summary, exits 0 only when every present module passes:
 ##
 ##   godot --headless -s res://scripts/tests/run_tests.gd
 ##
-## No FileAccess, no DirAccess: the module list is static.
+## The project import (godot --headless --import) must run once before, so
+## the global class cache knows the class_name modules. No FileAccess, no
+## DirAccess: the module list is static. A module that exists but fails to
+## load or has no run() counts as a failure, never as a hang.
 
 const TEST_MODULES := [
 	"res://scripts/tests/test_skill_data.gd",
@@ -14,6 +17,15 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_relic_rules.gd",
 	"res://scripts/tests/test_match_rules.gd",
 	"res://scripts/tests/test_respawn_rules.gd",
+	"res://scripts/tests/test_class_rules.gd",
+	"res://scripts/tests/test_status_effects.gd",
+	"res://scripts/tests/test_skill_engine.gd",
+	"res://scripts/tests/test_paladin_kit.gd",
+	"res://scripts/tests/test_warrior_kit.gd",
+	"res://scripts/tests/test_assassin_kit.gd",
+	"res://scripts/tests/test_archer_kit.gd",
+	"res://scripts/tests/test_white_mage_kit.gd",
+	"res://scripts/tests/test_black_mage_kit.gd",
 ]
 
 
@@ -24,11 +36,13 @@ func _init() -> void:
 		if not ResourceLoader.exists(path):
 			continue
 		var module: GDScript = load(path)
+		present += 1
 		if module == null:
 			print("unittest: FAIL %s (module did not load)" % path)
-			present += 1
 			continue
-		present += 1
+		if not module.has_method("run"):
+			print("unittest: FAIL %s (module has no run())" % path)
+			continue
 		var result: Variant = module.run()
 		if typeof(result) == TYPE_DICTIONARY and result.get("pass", false) == true:
 			print("unittest: pass %s" % path)
