@@ -190,6 +190,17 @@ run_scenarios() {
   run_scenario mob 45 "--class=black_mage" "-" \
     "selftest: mob kill=1 hitback=1 respawn=1" --mobs || failed=1
 
+  # The basic-arrow addendum: the marked enemy takes the archer's basic
+  # attack at range, and every class proves its own reach up close.
+  for class in archer white_mage black_mage; do
+    run_scenario aim 60 "--class=$class" "-" \
+      "selftest: aim class=$class far=1 near=1" --mobs || failed=1
+  done
+  for class in paladin warrior assassin; do
+    run_scenario aim 60 "--class=$class" "-" \
+      "selftest: aim class=$class far=0 near=1" --mobs || failed=1
+  done
+
   if [ "$failed" -ne 0 ]; then
     exit 1
   fi

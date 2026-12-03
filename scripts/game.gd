@@ -161,6 +161,10 @@ func register(p_name: String, p_faction: String, p_class: String) -> void:
 	for npc_id in npcs:
 		var npc: Dictionary = npcs[npc_id]
 		sync_npc.rpc_id(sender, int(npc_id), str(npc["name"]), str(npc["faction"]), str(npc["class"]))
+	# The spawner's copies of the dummies still started on the fallback
+	# class, so their state mirrors are stale until the first change: push
+	# each dummy's authoritative vitals, flags and position to this peer.
+	get_tree().call_group("world", "push_npc_state", sender)
 	get_tree().call_group("world", "spawn_player", sender)
 
 

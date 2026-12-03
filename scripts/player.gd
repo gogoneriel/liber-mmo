@@ -349,6 +349,22 @@ func push_initial_syncs() -> void:
 	sync_state.rpc(position, rotation.y)
 
 
+## Server: the same first syncs, aimed at one late-joining peer. A
+## server-spawned NPC's remote copies build from the spawner before any
+## identity or vitals packet lands, so their state mirrors start on the
+## fallback class and stay stale until the first change would push. The
+## register flow sends this per fresh peer.
+func push_initial_syncs_to(peer_id: int) -> void:
+	if not (multiplayer.is_server() and Game.is_server):
+		return
+	_flag_mirror = {"stun": false, "root": false, "polymorph": false, "stealth": false}
+	_vitals_mirror = {"hp": -1, "alive": true, "invuln": false}
+	_last_mp_sent = -1
+	_sync_vitals(Game.sim_clock)
+	sync_status.rpc_id(peer_id, _flag_mirror)
+	sync_state.rpc_id(peer_id, position, rotation.y)
+
+
 ## ------------------------------------------------------------------- frame --
 
 func _physics_process(delta: float) -> void:
@@ -499,8 +515,15 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 	var faced := _pawn_by_id(swing_target)
 	if faced != null and faced.alive and str(faced.info.get("faction", "")) != str(info.get("faction", "")):
 		var face := Vector2(faced.position.x - position.x, faced.position.z - position.z)
-		if face.length() <= SkillData.ATTACK_RANGE and face.length() > 0.001:
+		if AimRules.in_skill_range(face.length(), SkillData.ATTACK_RANGE):
 			rotation.y = atan2(face.x, face.y)
+		# The archer's Golpe between melee reach and the longest arrow
+		# leaves the ground: the same 25 physical fly at the marked enemy
+		# instead of the arc (basic-arrow addendum). The flight sweep, the
+		# walls and the plinth are the same as every other arrow.
+		if AimRules.basic_attack_mode(class_code, face.length()) == "arrow":
+			_spawn_projectile(SkillData.basic_arrow(), now, faced.owner_id)
+			return
 
 	var targets: Array = []
 	for node in get_tree().get_nodes_in_group("players"):
@@ -556,7 +579,7 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 		if str(target_pawn.info.get("faction", "")) == str(info.get("faction", "")):
 			return
 		var flat := Vector2(target_pawn.position.x - position.x, target_pawn.position.z - position.z)
-		if flat.length() > float(skill.get("range", 0.0)):
+		if not AimRules.in_skill_range(flat.length(), float(skill.get("range", 0.0))):
 			return
 	elif kind == "ally":
 		queued_cast_target = _resolve_ally_id(target_id, float(skill.get("range", 0.0)))
@@ -641,7 +664,7 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 
 	# Enemy skills: projectiles fly, dashes move, the rest hit at once.
 	if delivery == "projectile":
-		_spawn_projectile(skill, now)
+		_spawn_projectile(skill, now, queued_cast_target)
 		return
 	var target_pawn := _pawn_by_id(queued_cast_target)
 	if target_pawn == null:
@@ -722,12 +745,12 @@ func _step_behind(target_pawn: CharacterBody3D, gap: float) -> void:
 	_note_position()
 
 
-func _spawn_projectile(skill: Dictionary, now: float) -> void:
+func _spawn_projectile(skill: Dictionary, now: float, aim_target: int) -> void:
 	var from := Vector3(position.x, 1.4, position.z)
 	# An enemy under the crosshair is where the shot goes. With nobody there,
 	# it still flies on the camera yaw and can miss.
 	var dir := Vector3(sin(queued_cast_yaw), 0.0, cos(queued_cast_yaw))
-	var aimed := _pawn_by_id(queued_cast_target)
+	var aimed := _pawn_by_id(aim_target)
 	if aimed != null and aimed.alive and str(aimed.info.get("faction", "")) != str(info.get("faction", "")):
 		var to_aim := Vector3(aimed.position.x - position.x, 0.0, aimed.position.z - position.z)
 		if to_aim.length() > 0.05 and to_aim.length() <= float(skill.get("range", 0.0)):
@@ -1022,14 +1045,18 @@ func _unhandled_input(event: InputEvent) -> void:
 ## One cast request from the owning client, by key or by clicking a HUD slot.
 ## Projectiles fly along the camera and can miss. A melee skill or a dash
 ## with nobody under the crosshair is not sent, so it spends nothing.
+## Slot 0 always swings: the marked enemy inside the 30 m window rides
+## along, and the server turns to it inside Golpe reach or, for an archer,
+## trades the swing for a basic arrow between melee reach and the shot
+## range.
 func request_cast(slot: int) -> void:
 	if slot == 0:
-		var melee_id := _aimed_enemy_id(SkillData.ATTACK_RANGE)
+		var aimed_id := _aimed_enemy_id(TARGET_RANGE)
 		if Game.preview:
 			queued_swing = true
-			queued_swing_target = melee_id
+			queued_swing_target = aimed_id
 		else:
-			server_attack.rpc_id(1, melee_id)
+			server_attack.rpc_id(1, aimed_id)
 		return
 	var skill := SkillData.get_class_slot(class_code, slot)
 	if skill.is_empty() or not bool(skill.get("active", false)):
@@ -1042,7 +1069,7 @@ func request_cast(slot: int) -> void:
 		var shot := _pawn_under_crosshair()
 		if shot != null and str(shot.info.get("faction", "")) != str(info.get("faction", "")):
 			var shot_flat := Vector2(shot.position.x - position.x, shot.position.z - position.z)
-			if shot_flat.length() <= float(skill.get("range", 0.0)) and shot_flat.length() > 0.001:
+			if AimRules.in_skill_range(shot_flat.length(), float(skill.get("range", 0.0))):
 				aim_id = shot.owner_id
 				aim_yaw = atan2(shot_flat.x, shot_flat.y)
 	elif delivery != "projectile" and (kind == "enemy" or kind == "dash"):
@@ -1050,7 +1077,7 @@ func request_cast(slot: int) -> void:
 		if aimed == null or str(aimed.info.get("faction", "")) == str(info.get("faction", "")):
 			return
 		var flat := Vector2(aimed.position.x - position.x, aimed.position.z - position.z)
-		if flat.length() > float(skill.get("range", 0.0)):
+		if not AimRules.in_skill_range(flat.length(), float(skill.get("range", 0.0))):
 			return
 		aim_id = aimed.owner_id
 	elif kind == "ally":
@@ -1093,7 +1120,7 @@ func _aimed_enemy_id(reach: float) -> int:
 	if aimed == null or str(aimed.info.get("faction", "")) == str(info.get("faction", "")):
 		return 0
 	var flat := Vector2(aimed.position.x - position.x, aimed.position.z - position.z)
-	if flat.length() > reach or flat.length() < 0.001:
+	if not AimRules.in_skill_range(flat.length(), reach):
 		return 0
 	return aimed.owner_id
 
@@ -1104,9 +1131,12 @@ func _view_camera() -> Camera3D:
 	return arm.get_child(0) as Camera3D
 
 
-## First living pawn whose capsule the reticle ray meets, within 30 m and in
-## front of the camera. The reticle sits above the body. A stealthed enemy
-## is skipped: enemies see nothing.
+## First living pawn whose capsule the reticle ray meets, within 30 m of
+## the shooter and in front of the camera. The reticle sits above the body.
+## The ray reaches past the camera's spring arm: the orbit camera looks at
+## the body from up to CAM_DIST_MAX behind, so a target at the 30 m window
+## edge sits that much farther from the camera than from the pawn. A
+## stealthed enemy is skipped: enemies see nothing.
 func _pawn_under_crosshair() -> CharacterBody3D:
 	var cam := _view_camera()
 	if cam == null:
@@ -1118,7 +1148,7 @@ func _pawn_under_crosshair() -> CharacterBody3D:
 		return null
 	dir = dir.normalized()
 	var best: CharacterBody3D = null
-	var best_t := TARGET_RANGE + 1.0
+	var best_t := TARGET_RANGE + CAM_DIST_MAX
 	var my_faction := str(info.get("faction", ""))
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
@@ -1236,7 +1266,10 @@ func server_move(dir: Vector2) -> void:
 
 
 ## Owning client -> server: one swing edge on key 1 or left click.
-## aim_target is the enemy under the crosshair when that enemy is in reach.
+## aim_target is the marked enemy under the crosshair inside the 30 m
+## window: the server turns to it inside Golpe reach and, for an archer,
+## trades the swing for a basic arrow between melee reach and the shot
+## range.
 @rpc("any_peer", "call_remote", "reliable")
 func server_attack(aim_target: int = 0) -> void:
 	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:

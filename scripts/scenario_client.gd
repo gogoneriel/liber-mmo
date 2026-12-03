@@ -122,6 +122,23 @@ func _mob() -> CharacterBody3D:
 	return null
 
 
+## The aim scenario's target: the west dummy, pinned to its own post so the
+## scenario stays honest even if the group order ever changes.
+func _aim_mob() -> CharacterBody3D:
+	var best: CharacterBody3D = null
+	var best_dist := 999.0
+	for node in get_tree().get_nodes_in_group("players"):
+		var pawn := node as CharacterBody3D
+		if str(pawn.info.get("faction", "")) != "mob":
+			continue
+		var pos := _server_pos(pawn)
+		var flat := Vector2(pos.x - MobData.POSTS[0].x, pos.z - MobData.POSTS[0].z)
+		if flat.length() < best_dist:
+			best_dist = flat.length()
+			best = pawn
+	return best
+
+
 func hud() -> Node:
 	return get_tree().get_first_node_in_group("hud")
 
@@ -237,6 +254,16 @@ func _cond_met(cond: String) -> bool:
 		"mob_alive_full":
 			var dummy2 := _mob()
 			return dummy2 != null and dummy2.alive and int(float(dummy2.state.get("hp", 0.0))) >= 130
+		"aim_mob_exists":
+			return _aim_mob() != null
+		"aim_far_hit":
+			var aim_far := _aim_mob()
+			return aim_far != null and aim_far.alive \
+				and int(float(aim_far.state.get("hp", 0.0))) < int(float(aim_far.state.get("max_hp", 130.0)))
+		"aim_dummy_alive_full":
+			var aim_back := _aim_mob()
+			return aim_back != null and aim_back.alive \
+				and int(float(aim_back.state.get("hp", 0.0))) >= int(float(aim_back.state.get("max_hp", 130.0)))
 		"self_hurt":
 			return pawn != null and int(float(pawn.state.get("hp", 80.0))) < 80
 	return false
@@ -371,6 +398,33 @@ func _check(name: String) -> Dictionary:
 			if self_pawn == null or int(float(self_pawn.state.get("hp", 80.0))) >= 80:
 				return {"pass": false, "line": "", "done": true}
 			return {"pass": true, "line": "selftest: mob kill=1 hitback=1 respawn=1", "done": true}
+		"aim_far_record":
+			var aim_a := _aim_mob()
+			if aim_a == null:
+				return {"pass": false, "line": "", "done": true}
+			var aim_max := int(float(aim_a.state.get("max_hp", 130.0)))
+			notes["aim_far_dropped"] = 1 if int(float(aim_a.state.get("hp", 0.0))) < aim_max else 0
+			return {"pass": true, "line": "", "done": false}
+		"aim_near_record":
+			var aim_b := _aim_mob()
+			if aim_b == null or not aim_b.alive:
+				return {"pass": false, "line": "", "done": false}
+			notes["aim_near_base"] = int(float(aim_b.state.get("hp", 0.0)))
+			return {"pass": true, "line": "", "done": false}
+		"aim_near_ok":
+			var aim_c := _aim_mob()
+			if aim_c == null:
+				return {"pass": false, "line": "", "done": true}
+			if int(float(aim_c.state.get("hp", 0.0))) >= int(notes.get("aim_near_base", 999)):
+				return {"pass": false, "line": "", "done": false}
+			notes["aim_near_ok"] = true
+			return {"pass": true, "line": "", "done": false}
+		"aim_final":
+			var aim_expected := 1 if ["archer", "white_mage", "black_mage"].has(Game.my_class) else 0
+			var aim_far := int(notes.get("aim_far_dropped", -1))
+			if aim_far != aim_expected or not bool(notes.get("aim_near_ok", false)):
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "selftest: aim class=%s far=%d near=1" % [Game.my_class, aim_far], "done": true}
 		"ok_exit":
 			return {"pass": true, "line": "", "done": true}
 	return {"pass": false, "line": "", "done": true}
@@ -504,6 +558,8 @@ func _build_plan() -> void:
 			_plan_jump()
 		"mob":
 			_plan_mob()
+		"aim":
+			_plan_aim()
 		_:
 			_fail()
 
@@ -708,6 +764,55 @@ func _plan_mob() -> void:
 		_hold(KEY_S, "z", ">=", -36.0),
 		{"type": "check", "check": "mob_final"},
 	]
+
+
+## The basic-arrow addendum scenario: one client per class walks to a
+## firing post 12 m south of the west dummy and 2 m off its line — a blind
+## camera-yaw shot from there misses the post (the line sits outside the
+## 0.9 m meeting radius), so only the marked enemy takes the hit. The
+## ranged classes hurt the dummy from the post (far=1); the melee classes
+## cannot (far=0) and prove their own reach up close instead (near=1): the
+## paladin Golpes inside the arc, the warrior Charges from ~7 m, the
+## assassin Shadow Steps from ~5 m. The Fireball burn kills the dummy, so
+## the black mage waits for the respawn at its post and lands the close
+## Golpe past the 2 s invulnerability. The hold overshoots each waypoint
+## by ~0.45 m; the thresholds carry the margins.
+func _plan_aim() -> void:
+	var class_code := Game.my_class
+	var far_key := KEY_1
+	if class_code == "white_mage":
+		far_key = KEY_2
+	elif class_code == "black_mage":
+		far_key = KEY_3
+	var near_key := KEY_1
+	var near_z := -38.3
+	if class_code == "warrior":
+		near_key = KEY_5
+		near_z = -33.0
+	elif class_code == "assassin":
+		near_key = KEY_3
+		near_z = -35.0
+	steps = [
+		_wait_pawn(),
+		{"type": "wait_until", "cond": "aim_mob_exists", "timeout": 15.0},
+		_hold(KEY_W, "z", "<=", 30.0),
+		_hold(KEY_A, "x", "<=", -5.0),
+		_hold(KEY_W, "z", "<=", -28.0),
+		_hold(KEY_A, "x", "<=", -17.0),
+		{"type": "tap", "key": far_key, "after": 1.5},
+	]
+	if ["archer", "white_mage", "black_mage"].has(class_code):
+		steps.append({"type": "wait_until", "cond": "aim_far_hit", "timeout": 8.0})
+	steps.append({"type": "check", "check": "aim_far_record"})
+	if class_code == "black_mage":
+		steps.append({"type": "wait_until", "cond": "aim_dummy_alive_full", "timeout": 20.0})
+		steps.append({"type": "wait", "time": 2.5})
+	steps.append(_hold(KEY_D, "x", ">=", -14.9))
+	steps.append(_hold(KEY_W, "z", "<=", near_z))
+	steps.append({"type": "check", "check": "aim_near_record"})
+	steps.append({"type": "tap", "key": near_key, "after": 1.2})
+	steps.append({"type": "check", "check": "aim_near_ok"})
+	steps.append({"type": "check", "check": "aim_final"})
 
 
 func _plan_class_check() -> void:

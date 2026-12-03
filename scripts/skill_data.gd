@@ -258,3 +258,24 @@ static func get_class_slot(class_code: String, index: int) -> Dictionary:
 	slot["active"] = true
 	slot["slot"] = index
 	return slot
+
+
+## ------------------------------------------------------------------ M3+ ----
+## The basic-arrow addendum (2026-12-03): an archer's Golpe against a
+## marked enemy between the melee reach and this range leaves the ground
+## as an arrow. The numbers stay the Golpe's own — 25 physical, the 0.8 s
+## swing cooldown, no MP — so the basic attack stays one button at every
+## distance. AimRules owns the window decision.
+const BASIC_ARROW_RANGE := 20.0
+const _BASIC_ARROW := {
+	"key": "golpe_arrow", "name": "Golpe", "mp": 0, "cooldown": ATTACK_COOLDOWN,
+	"target": "enemy", "range": BASIC_ARROW_RANGE, "delivery": "projectile",
+	"projectile": "arrow",
+	"damage": Vector2i(ATTACK_DAMAGE, ATTACK_DAMAGE), "damage_type": "physical",
+}
+
+
+## The basic arrow the archer's Golpe becomes beyond melee reach. A fresh
+## copy per shot, like every kit slot.
+static func basic_arrow() -> Dictionary:
+	return _BASIC_ARROW.duplicate(true)

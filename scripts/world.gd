@@ -174,6 +174,20 @@ func despawn_player(id: int) -> void:
 		pawn.queue_free()
 
 
+## Server: re-push each training dummy's authoritative state to one fresh
+## peer. The spawner builds a late client's dummy copies before any
+## identity or vitals packet lands, so their local state mirrors start on
+## the fallback class and stay stale until the first change would push.
+## Game.register sends this per joining peer.
+func push_npc_state(peer_id: int) -> void:
+	if not multiplayer.is_server():
+		return
+	for child in players_root.get_children():
+		var pawn := child as CharacterBody3D
+		if pawn != null and pawn.is_mob:
+			pawn.push_initial_syncs_to(peer_id)
+
+
 func connection_lost() -> void:
 	await get_tree().create_timer(1.0).timeout
 	get_tree().change_scene_to_file("res://scenes/main.tscn")
