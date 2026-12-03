@@ -4,7 +4,13 @@ extends Node
 
 const PORT := 7777
 const MAX_PLAYERS := 32
-const FACTIONS := ["aethor", "drakhar"]
+## Display names and colors live in docs/design/vision.md. These codes stay.
+const NATIONS := {
+	"aethor": {"name": "Arbone", "color": Color(0.25, 0.5, 1.0)},
+	"drakhar": {"name": "Rocket", "color": Color(0.95, 0.48, 0.12)},
+	"uni": {"name": "Uni", "color": Color(0.96, 0.45, 0.7)},
+}
+const FACTIONS := ["aethor", "drakhar", "uni"]
 
 signal players_changed
 signal chat_received(sender_name: String, faction: String, text: String, to_nation: bool)
@@ -136,15 +142,33 @@ func receive_chat(sender_name: String, faction: String, text: String, to_nation:
 	chat_received.emit(sender_name, faction, text, to_nation)
 
 
-## Share of each faction among connected players (0..1 blue). Server and
-## clients can both compute it from the synced roster.
+func nation_name(code: String) -> String:
+	var row: Dictionary = NATIONS.get(code, NATIONS["aethor"])
+	return str(row["name"])
+
+
+func nation_color(code: String) -> Color:
+	var row: Dictionary = NATIONS.get(code, NATIONS["aethor"])
+	return row["color"]
+
+
+## Share of Arbone among connected players (0..1). The counts are the three nations.
 func relic_share() -> Dictionary:
-	var blue := 0
-	var red := 0
+	var arbone := 0
+	var rocket := 0
+	var uni := 0
 	for id in players:
-		if players[id]["faction"] == "aethor":
-			blue += 1
+		var faction := str(players[id]["faction"])
+		if faction == "aethor":
+			arbone += 1
+		elif faction == "uni":
+			uni += 1
 		else:
-			red += 1
-	var total := blue + red
-	return {"blue": float(blue) / float(total) if total > 0 else 0.5, "blue_count": blue, "red_count": red}
+			rocket += 1
+	var total := arbone + rocket + uni
+	return {
+		"blue": float(arbone) / float(total) if total > 0 else 0.5,
+		"blue_count": arbone,
+		"red_count": rocket,
+		"uni_count": uni,
+	}

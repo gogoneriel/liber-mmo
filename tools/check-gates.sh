@@ -55,7 +55,7 @@ fi
 # --- Gate 3 (optional): PR diff path allowlist --------------------------------
 if [ "${1:-}" != "" ]; then
   BASE="$1"
-  ALLOWED_RE='^(scripts/|scenes/|docs/design/|assets/|\.github/|tools/|bots/|docs/)(.*)$|^(README\.md|LICENSE|\.gitignore|project\.godot|export_presets\.cfg|AGENTS\.md)$'
+  ALLOWED_RE='^(scripts/|scenes/|docs/design/|assets/|\.github/|tools/|bots/|docs/|\.cursor/skills/)(.*)$|^(README\.md|LICENSE|\.gitignore|project\.godot|export_presets\.cfg|AGENTS\.md)$'
   while IFS= read -r f; do
     [ -z "$f" ] && continue
     if ! printf '%s' "$f" | grep -qE "$ALLOWED_RE"; then

@@ -14,8 +14,9 @@ MMORPG built in Godot 4 (repo: gogoneriel/liber-mmo).
 
 ## Rules
 
+- [`docs/design/vision.md`](../docs/design/vision.md) is the game. A CANON block copied from it wins over any other name or picture. Do not invent or rename nations.
 - Before a task, read [`docs/design/vision.md`](../docs/design/vision.md) and `GET https://wallet.liberether.com/api/game-build/roadmap`. Build only items with status `building`. Leave `needed` meshes and `next` skill effects alone. Node briefs promise points only.
-- Review against docs/design/milestone-1.md. Say PASS or list exactly what
+- Review against docs/design/milestone-1.md and docs/design/vision.md. Say PASS or list exactly what
   fails, with the scene/script name.
 - No change is merged without your pass. Be blunt and short.
 - Never fix things yourself on the same change you are reviewing; report,

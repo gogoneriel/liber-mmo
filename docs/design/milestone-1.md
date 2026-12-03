@@ -18,13 +18,15 @@ preview. Small map, limited features, right look.
 
 ## Factions
 
-- Two factions: **Reino de Aethor** (blue) and **Reino de Drakhar** (red).
-- The player picks a faction and a name at start (wallet login comes later).
-- Faction color drives name tags and the scoreboard side.
+Names, colors, and codes are only in [`vision.md`](vision.md).
+
+- Three nations: **Rocket** (orange), **Arbone** (blue), and **Uni** (pink).
+- The player picks a nation and a name at start (wallet login comes later).
+- Nation color drives name tags and the scoreboard side.
 
 ## Character and camera
 
-- Third-person follow camera behind the character.
+- Third-person orbit camera: hold the right mouse button to look around the whole character, the wheel zooms, and movement follows the camera. The camera does not snap behind the body.
 - One character body per player (CC0 model), walk/run over the flat field.
 - No combat, no skills that do anything yet — the skill bar is HUD only.
 
@@ -33,7 +35,7 @@ preview. Small map, limited features, right look.
 - Top-left: character name, level, HP bar and MP bar (static values).
 - Top-center: war scoreboard — blue faction + score, match timer, red
   faction + score.
-- Top-center objective bar: Relíquia Central capture progress (blue vs red).
+- Top-center objective bar: Relíquia Central capture progress.
 - Top-right: round minimap with player dots.
 - Bottom-left: chat box with Geral/Nação tabs (sends to the room).
 - Bottom-center: 10-slot skill bar (fixed icons, key hints 1–0).

@@ -13,6 +13,7 @@ var chat_nation_tab := false
 var minimap: Minimap
 var score_blue: Label
 var score_red: Label
+var score_uni: Label
 var timer_label: Label
 var relic_bar: ProgressBar
 var relic_label: Label
@@ -115,21 +116,10 @@ func _build_scoreboard() -> void:
 
 	var columns := HBoxContainer.new()
 	columns.alignment = BoxContainer.ALIGNMENT_CENTER
-	columns.add_theme_constant_override("separation", 20)
-	var blue := _panel()
-	var blue_box := VBoxContainer.new()
-	blue_box.add_child(_label("Reino de Aethor", 13, Color(0.25, 0.5, 1.0)))
-	score_blue = _label("0", 22, Color(0.25, 0.5, 1.0))
-	blue_box.add_child(score_blue)
-	blue.add_child(blue_box)
-	columns.add_child(blue)
-	var red := _panel()
-	var red_box := VBoxContainer.new()
-	red_box.add_child(_label("Reino de Drakhar", 13, Color(0.9, 0.25, 0.2)))
-	score_red = _label("0", 22, Color(0.9, 0.25, 0.2))
-	red_box.add_child(score_red)
-	red.add_child(red_box)
-	columns.add_child(red)
+	columns.add_theme_constant_override("separation", 12)
+	score_red = _nation_column(columns, "drakhar")
+	score_blue = _nation_column(columns, "aethor")
+	score_uni = _nation_column(columns, "uni")
 	root.add_child(columns)
 
 	var objective := _panel()
@@ -139,7 +129,7 @@ func _build_scoreboard() -> void:
 	obj_box.add_child(obj_title)
 	relic_bar = _bar(Color(0.25, 0.5, 1.0), 380)
 	obj_box.add_child(relic_bar)
-	relic_label = _label("50% (Aethor)", 11, Color(0.8, 0.85, 1.0))
+	relic_label = _label("50% (Arbone)", 11, Color(0.8, 0.85, 1.0))
 	relic_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	obj_box.add_child(relic_label)
 	objective.add_child(obj_box)
@@ -147,10 +137,22 @@ func _build_scoreboard() -> void:
 
 	# Center the whole block on the window.
 	var center := CenterContainer.new()
-	center.position = Vector2(390, 8)
-	center.size = Vector2(500, 170)
+	center.position = Vector2(280, 8)
+	center.size = Vector2(720, 180)
 	center.add_child(root)
 	add_child(center)
+
+
+func _nation_column(columns: HBoxContainer, code: String) -> Label:
+	var panel := _panel()
+	var box := VBoxContainer.new()
+	var color := Game.nation_color(code)
+	box.add_child(_label(Game.nation_name(code), 13, color))
+	var score := _label("0", 22, color)
+	box.add_child(score)
+	panel.add_child(box)
+	columns.add_child(panel)
+	return score
 
 
 func _build_minimap() -> void:
@@ -221,11 +223,7 @@ func _on_chat_submit(text: String) -> void:
 
 
 func _on_chat(sender_name: String, faction: String, text: String, to_nation: bool) -> void:
-	var color := Color(0.9, 0.9, 0.95)
-	if faction == "aethor":
-		color = Color(0.4, 0.62, 1.0)
-	elif faction == "drakhar":
-		color = Color(1.0, 0.35, 0.3)
+	var color := Game.nation_color(faction) if Game.NATIONS.has(faction) else Color(0.9, 0.9, 0.95)
 	var channel := "[color=#ffdd88][Nação][/color] " if to_nation else ""
 	chat_log.append_text(
 		"%s[color=#%s]%s[/color]: %s\n" % [channel, color.to_html(false), sender_name, text.xml_escape()]
@@ -289,7 +287,15 @@ func _refresh_scores() -> void:
 	score_red.text = str(share["red_count"])
 	var pct := int(round(share["blue"] * 100.0))
 	relic_bar.value = share["blue"] * 100.0
-	var leader := "Aethor" if share["blue"] >= 0.5 else "Drakhar"
+	score_uni.text = str(share.get("uni_count", 0))
+	var leader_code := "aethor"
+	var best := int(share["blue_count"])
+	if int(share["red_count"]) > best:
+		leader_code = "drakhar"
+		best = int(share["red_count"])
+	if int(share.get("uni_count", 0)) > best:
+		leader_code = "uni"
+	var leader := Game.nation_name(leader_code)
 	relic_label.text = "%d%% (%s)" % [pct, leader]
 	var me = get_tree().get_first_node_in_group("players")
 	var local := false
@@ -303,11 +309,6 @@ func _refresh_scores() -> void:
 class Minimap:
 	extends Control
 
-	const FACTION_COLORS := {
-		"aethor": Color(0.25, 0.5, 1.0),
-		"drakhar": Color(0.9, 0.25, 0.2),
-	}
-
 	func _draw() -> void:
 		var center := size * 0.5
 		var radius := minf(center.x, center.y) - 4.0
@@ -318,5 +319,5 @@ class Minimap:
 			var rel_x := clampf(pawn.position.x / 50.0, -1.0, 1.0)
 			var rel_z := clampf(pawn.position.z / 50.0, -1.0, 1.0)
 			var dot := center + Vector2(rel_x, rel_z) * (radius - 6.0)
-			var color: Color = FACTION_COLORS.get(pawn.info.get("faction", "aethor"), Color.WHITE)
+			var color: Color = Game.nation_color(str(pawn.info.get("faction", "aethor")))
 			draw_circle(dot, 3.5, color)

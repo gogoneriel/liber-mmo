@@ -8,6 +8,7 @@ const PLAYER_SCENE := preload("res://scenes/player.tscn")
 const SPAWNS := {
 	"aethor": Vector3(0.0, 1.5, 38.0),
 	"drakhar": Vector3(0.0, 1.5, -38.0),
+	"uni": Vector3(38.0, 1.5, 0.0),
 }
 
 var players_root: Node3D
@@ -42,17 +43,7 @@ func _physics_process(_delta: float) -> void:
 	var me := players_root.get_node_or_null(str(multiplayer.get_unique_id()))
 	if me == null:
 		return
-	var dir := Vector2.ZERO
-	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
-		dir.y -= 1.0
-	if Input.is_key_pressed(KEY_S) or Input.is_key_pressed(KEY_DOWN):
-		dir.y += 1.0
-	if Input.is_key_pressed(KEY_A) or Input.is_key_pressed(KEY_LEFT):
-		dir.x -= 1.0
-	if Input.is_key_pressed(KEY_D) or Input.is_key_pressed(KEY_RIGHT):
-		dir.x += 1.0
-	dir = dir.limit_length(1.0)
-	me.server_move.rpc_id(1, dir)
+	me.server_move.rpc_id(1, me.camera_intent())
 	if Game.autotest:
 		var seen := players_root.get_child_count()
 		if seen >= autotest_expected:
@@ -62,7 +53,7 @@ func _physics_process(_delta: float) -> void:
 			get_tree().quit(0)
 
 
-## Solo view: one local paladin at the Aethor spawn, no server.
+## Solo view: one local paladin at the Arbone spawn, no server.
 func _spawn_preview() -> void:
 	var pawn := PLAYER_SCENE.instantiate()
 	pawn.name = "preview"
@@ -105,13 +96,18 @@ func _build_environment() -> void:
 	var sky_mat := ProceduralSkyMaterial.new()
 	sky_mat.sky_top_color = Color(0.35, 0.55, 0.9)
 	sky_mat.sky_horizon_color = Color(0.75, 0.85, 0.95)
-	sky_mat.ground_bottom_color = Color(0.25, 0.35, 0.25)
+	sky_mat.ground_bottom_color = Color(0.32, 0.28, 0.18)
 	var sky := Sky.new()
 	sky.sky_material = sky_mat
 	environment.background_mode = Environment.BG_SKY
 	environment.background_sky = sky
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	environment.ambient_light_energy = 1.0
+	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	environment.glow_enabled = true
+	environment.glow_intensity = 0.6
+	environment.glow_bloom = 0.12
+	environment.glow_hdr_threshold = 1.0
 	var world_env := WorldEnvironment.new()
 	world_env.environment = environment
 	add_child(world_env)
@@ -128,7 +124,8 @@ func _build_environment() -> void:
 	ground.position = Vector3(0.0, -0.5, 0.0)
 	ground.use_collision = true
 	var grass := StandardMaterial3D.new()
-	grass.albedo_color = Color(0.32, 0.5, 0.22)
+	# Dry grass and dirt, closer to the field in the target image.
+	grass.albedo_color = Color(0.48, 0.40, 0.22)
 	ground.material = grass
 	add_child(ground)
 
@@ -158,6 +155,7 @@ func _build_environment() -> void:
 		tower.use_collision = true
 		tower.material = stone
 		add_child(tower)
+	_build_banners()
 
 	# The Relíquia Central: a glowing gold crystal on a stone plinth.
 	var plinth := CSGCylinder3D.new()
@@ -178,7 +176,7 @@ func _build_environment() -> void:
 	gold.albedo_color = Color(1.0, 0.8, 0.25)
 	gold.emission_enabled = true
 	gold.emission = Color(1.0, 0.72, 0.2)
-	gold.emission_energy_multiplier = 2.2
+	gold.emission_energy_multiplier = 6.0
 	crystal.material = gold
 	add_child(crystal)
 	var glow := OmniLight3D.new()
@@ -187,6 +185,27 @@ func _build_environment() -> void:
 	glow.omni_range = 24.0
 	glow.light_energy = 2.5
 	add_child(glow)
+
+
+## One cloth per nation, hanging on the inside face of a wall.
+func _build_banners() -> void:
+	var cloths := [
+		["drakhar", Vector3(-16.0, 2.5, -48.2), 0.0],
+		["aethor", Vector3(16.0, 2.5, 48.2), 180.0],
+		["uni", Vector3(48.2, 2.5, 0.0), 90.0],
+	]
+	for cloth in cloths:
+		var mesh := QuadMesh.new()
+		mesh.size = Vector2(2.4, 3.4)
+		var banner := MeshInstance3D.new()
+		banner.mesh = mesh
+		banner.position = cloth[1]
+		banner.rotation_degrees = Vector3(0.0, cloth[2], 0.0)
+		var mat := StandardMaterial3D.new()
+		mat.albedo_color = Game.nation_color(cloth[0])
+		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		banner.material_override = mat
+		add_child(banner)
 
 
 func _build_players_root() -> void:

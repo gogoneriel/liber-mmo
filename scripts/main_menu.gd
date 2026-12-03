@@ -100,24 +100,21 @@ func _build_menu() -> void:
 	name_edit.custom_minimum_size = Vector2(0, 34)
 	box.add_child(name_edit)
 
-	box.add_child(_field_label("Reino"))
+	box.add_child(_field_label("Nação"))
 	var factions := HBoxContainer.new()
 	factions.alignment = BoxContainer.ALIGNMENT_CENTER
 	factions.add_theme_constant_override("separation", 10)
-	var aethor := Button.new()
-	aethor.text = "Reino de Aethor"
-	faction_button = aethor
-	aethor.toggle_mode = true
-	aethor.button_pressed = true
-	aethor.modulate = Color(0.55, 0.75, 1.0)
-	aethor.pressed.connect(func() -> void: _select_faction("aethor"))
-	factions.add_child(aethor)
-	var drakhar := Button.new()
-	drakhar.text = "Reino de Drakhar"
-	drakhar.toggle_mode = true
-	drakhar.modulate = Color(0.75, 0.45, 0.42)
-	drakhar.pressed.connect(func() -> void: _select_faction("drakhar"))
-	factions.add_child(drakhar)
+	for code in ["drakhar", "aethor", "uni"]:
+		var button := Button.new()
+		button.text = Game.nation_name(code)
+		button.toggle_mode = true
+		button.button_pressed = code == selected_faction
+		button.modulate = Game.nation_color(code).lerp(Color.WHITE, 0.45)
+		button.set_meta("faction", code)
+		button.pressed.connect(_select_faction.bind(code))
+		factions.add_child(button)
+		if code == "aethor":
+			faction_button = button
 	box.add_child(factions)
 
 	box.add_child(_field_label("Endereço do servidor"))
@@ -242,7 +239,6 @@ func _set_status(message: String) -> void:
 func _select_faction(faction: String) -> void:
 	selected_faction = faction
 	var parent := faction_button.get_parent()
-	for i in parent.get_child_count():
-		var child := parent.get_child(i)
+	for child in parent.get_children():
 		if child is Button:
-			child.button_pressed = (i == 0) == (faction == "aethor")
+			child.button_pressed = str(child.get_meta("faction")) == faction
