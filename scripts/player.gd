@@ -256,20 +256,22 @@ func _build_tags() -> void:
 	name_tag.text = str(info.get("name", "Player"))
 	name_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	name_tag.modulate = color
-	name_tag.font_size = 64
+	name_tag.font_size = 24
 	name_tag.pixel_size = 0.01
-	name_tag.position = Vector3(0, 1.5, 0)
-	name_tag.outline_size = 12
+	name_tag.position = Vector3(0, 2.1, 0)
+	name_tag.outline_size = 6
 	add_child(name_tag)
 
 	class_tag = Label3D.new()
 	class_tag.text = SkillData.display_name(class_code)
 	class_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	class_tag.modulate = Color(1, 1, 1, 0.75)
-	class_tag.font_size = 40
+	class_tag.font_size = 15
 	class_tag.pixel_size = 0.01
-	class_tag.position = Vector3(0, 1.28, 0)
-	class_tag.outline_size = 10
+	class_tag.position = Vector3(0, 1.85, 0)
+	class_tag.outline_size = 5
+	# Dummies (Boneco) show only their name: keep the class word off mobs.
+	class_tag.visible = not is_mob
 	add_child(class_tag)
 
 
@@ -278,7 +280,7 @@ func _build_overhead_bar() -> void:
 	var bg_mesh := QuadMesh.new()
 	bg_mesh.size = Vector2(1.06, 0.12)
 	hp_bar_bg.mesh = bg_mesh
-	hp_bar_bg.position = Vector3(0, 1.85, 0)
+	hp_bar_bg.position = Vector3(0, 1.6, 0)
 	hp_bar_bg.material_override = _flat(Color(0.05, 0.05, 0.07, 0.9))
 	add_child(hp_bar_bg)
 
@@ -1160,7 +1162,7 @@ func _update_overhead_bar() -> void:
 	var max_hp := maxf(1.0, float(state.get("max_hp", 100)))
 	var fraction := clampf(float(state.get("hp", 0.0)) / max_hp, 0.0, 1.0)
 	hp_bar_fill_mesh.size = Vector2(1.0 * fraction, 0.06)
-	hp_bar_fill.position = Vector3(-(1.0 - fraction) / 2.0, 1.85, 0.01)
+	hp_bar_fill.position = Vector3(-(1.0 - fraction) / 2.0, 1.6, 0.01)
 
 
 ## One visual pass from the current state: death dim, invulnerability alpha,
@@ -1175,7 +1177,7 @@ func _apply_visual_state() -> void:
 	if name_tag != null:
 		name_tag.visible = not hidden
 	if class_tag != null:
-		class_tag.visible = not hidden
+		class_tag.visible = not hidden and not is_mob
 	if hp_bar_bg != null:
 		hp_bar_bg.visible = alive and not hidden
 		hp_bar_fill.visible = alive and not hidden
