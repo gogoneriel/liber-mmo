@@ -292,12 +292,32 @@ nas fases.
   Habilidade ofensiva sem alvo travado não gasta nada e mostra a dica
   `Sem alvo travado (TAB)` no chat.
 
-## Mouse — addendum de 2026-12-03
+## Mira — addendum de 2026-12-03
 
-O dono inverteu os botões. Segurar o botão esquerdo e mover o mouse gira a
-câmera (o que o direito fazia). O botão direito, no clique, dá o Golpe
-(o que o esquerdo fazia). A roda continua aproximando. Clicar um slot da
-barra segue no esquerdo: o clique cai na interface, não no mundo.
+Quarto override do dono, depois de jogar o campo. O TAB deixa de travar alvo.
+A órbita do botão direito volta ao sinal horizontal anterior e fica invertida
+só no vertical.
+
+- Uma cruz acima do corpo, não no peão: a câmera olha para o personagem,
+  então o centro da tela é o próprio jogador. O primeiro peão vivo cuja
+  cápsula esse raio encontra, a ≤ 30 m e à frente da câmera, recebe o
+  marcador: dourado se inimigo, azul se aliado. Inimigo furtivo não é marcado.
+- Projétil (flecha ou bolt) com um inimigo na cruz, ou logo ao lado dela, parte
+  em direção a esse inimigo e acerta. Sem ninguém, parte na horizontal para
+  onde a câmera olha e pode errar. Gasta MP mesmo errando. Golpe continua o
+  arco frontal do marco 2; se o inimigo da cruz já está nos 2,5 m, o corpo
+  vira para ele antes do arco. Habilidade instantânea de inimigo e dash
+  (Charge, Shadow Step) acertam quem está na cruz, dentro do alcance da
+  habilidade; sem ninguém, não gastam nada. Cura e buff de aliado caem em
+  quem está na cruz, se for aliado em alcance; senão, em si.
+- O nome e a classe ficam acima da cabeça. A barra de vida fica acima do
+  nome: o preto é o trilho, o vermelho encolhe dentro dele.
+- Furtividade: você e os aliados veem o corpo a cerca de 35% de opacidade,
+  com a tag de nome. Inimigos perdem malha, nome, barra e ponto no minimapa.
+  No preview o espelho de estado passa a ser local, então a Camuflagem e o
+  Hide aparecem no próprio corpo.
+- O cenário `mob` não aperta TAB. O mago negro alinha em x ≈ −15, na linha
+  do boneco oeste, e as duas Fireballs seguem em −Z.
 
 ## Fora do escopo do milestone 3
 
@@ -343,7 +363,11 @@ without a locked target show the "Sem alvo travado (TAB)" hint. The `mob`
 scenario locks spawn, ranged kill, respawn and the counterattack with
 `selftest: mob kill=1 hitback=1 respawn=1`.
 
-The 2026-12-03 mouse addendum swaps the buttons by owner request: hold the
-left button and move to orbit the camera; the right button clicks the basic
-strike. The wheel is unchanged, and skill-slot clicks stay on the left
-button because they hit the interface.
+The 2026-12-03 aim addendum replaces TAB lock with a crosshair above the body:
+a shot with an enemy under the crosshair, or just beside it, flies at that
+enemy; with nobody there it flies along the camera's horizontal look and can
+miss. Golpe stays the frontal arc and turns to face that enemy when they are
+already inside 2.5 m. Dashes need the enemy under the crosshair, heals land
+on that ally or on you, right-click orbit is inverted on pitch only, and
+stealth is a 35% ghost for you and your allies while enemies see nothing.
+Names sit above the head, and the red health fill shrinks inside the black bar.

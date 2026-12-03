@@ -683,6 +683,10 @@ func _plan_wait_encerrada() -> void:
 ## Fireballs (min 140 >= 130, always lethal), proves the 5 s respawn at its
 ## post, then walks into the center dummy's reach to take the counterattack.
 ## The plinth blocks the central line, so the crossing goes at x <= -5.
+## Shots fly along the camera, which stays at yaw 0 in this headless run, so
+## the mage has to stand on the west dummy's line (x ≈ -15) before firing.
+## The hold stops about 0.45 m past the threshold; -14.5 lands on x ≈ -15,
+## inside the 0.9 m bolt radius of the post at (-15, -40).
 func _plan_mob() -> void:
 	steps = [
 		_wait_pawn(),
@@ -691,7 +695,7 @@ func _plan_mob() -> void:
 		_hold(KEY_W, "z", "<=", 30.0),
 		_hold(KEY_A, "x", "<=", -5.0),
 		_hold(KEY_W, "z", "<=", -36.0),
-		{"type": "tap", "key": KEY_TAB, "after": 0.5},
+		_hold(KEY_A, "x", "<=", -14.5),
 		{"type": "tap", "key": KEY_3, "after": 4.6},
 		{"type": "tap", "key": KEY_3, "after": 0.5},
 		{"type": "wait_until", "cond": "mob_dead", "timeout": 8.0},

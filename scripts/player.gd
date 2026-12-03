@@ -2,9 +2,9 @@ extends CharacterBody3D
 ## One player pawn. The server owns every vitals, swing, cast, status, death
 ## and respawn in the `state` dictionary (the SkillEngine mutates it by
 ## reference). Clients render what the syncs say and send only movement
-## intent, attack/cast edges and the hard target. Movement records yaw as
-## atan2(dir.x, dir.z) so the CombatRules facing vector (sin, cos) is the
-## pawn's visual front.
+## intent, attack/cast edges, the pawn under the crosshair and the camera
+## yaw the shot flies along. Movement records yaw as atan2(dir.x, dir.z)
+## so the CombatRules facing vector (sin, cos) is the pawn's visual front.
 
 const SPEED := 8.0
 const SYNC_INTERVAL := 1.0 / 20.0
@@ -19,6 +19,15 @@ const CAM_DIST := 9.0
 const KNIGHT_SCENE := preload("res://assets/characters/kaykit/Knight.glb")
 const PLINTH_RADIUS := 3.0
 const TARGET_RANGE := 30.0
+## The camera looks at the body, so a reticle at screen center sits on the
+## pawn. This point is higher, in the space in front of the character.
+const AIM_SCREEN_Y := 0.34
+## How far off the plus an enemy can sit and still be the one under it.
+const AIM_CONE := 0.22
+const NAME_TAG_Y := 2.25
+const CLASS_TAG_Y := 1.68
+const OVERHEAD_BAR_Y := 2.85
+const MARKER_Y := 3.25
 ## Which knight gear each class shows. Paladin keeps the milestone-1 set.
 const CLASS_GEAR := {
 	"paladin": {
@@ -69,13 +78,17 @@ var state := {}
 var rng := RandomNumberGenerator.new()
 var died_at := -1.0
 var queued_swing := false
+## Enemy under the crosshair when the swing was requested, or 0.
+var queued_swing_target := 0
 var queued_cast_slot := -1
 var queued_cast_target := 0
+## Horizontal aim, the same yaw W uses. sin/cos of it is the shot direction.
+var queued_cast_yaw := PI
 var queued_jump := false
 var air_jumps_used := 0
 var accepted_swings := 0
 
-## Client-side hard target (only the owning client uses it).
+## The pawn under the crosshair this frame (only the owning client uses it).
 var target_id := 0
 var _target_marker: Label3D
 ## Change-detection mirrors (server: last sent; client: last received).
@@ -87,6 +100,7 @@ var _last_mp_sent := -1
 var knight: Node3D
 var name_tag: Label3D
 var class_tag: Label3D
+var hp_bar_root: Node3D
 var hp_bar_fill: MeshInstance3D
 var hp_bar_bg: MeshInstance3D
 var hp_bar_fill_mesh: QuadMesh
@@ -258,7 +272,7 @@ func _build_tags() -> void:
 	name_tag.modulate = color
 	name_tag.font_size = 64
 	name_tag.pixel_size = 0.01
-	name_tag.position = Vector3(0, 1.5, 0)
+	name_tag.position = Vector3(0, NAME_TAG_Y, 0)
 	name_tag.outline_size = 12
 	add_child(name_tag)
 
@@ -268,34 +282,39 @@ func _build_tags() -> void:
 	class_tag.modulate = Color(1, 1, 1, 0.75)
 	class_tag.font_size = 40
 	class_tag.pixel_size = 0.01
-	class_tag.position = Vector3(0, 1.28, 0)
+	class_tag.position = Vector3(0, CLASS_TAG_Y, 0)
 	class_tag.outline_size = 10
 	add_child(class_tag)
 
 
 func _build_overhead_bar() -> void:
+	hp_bar_root = Node3D.new()
+	hp_bar_root.position = Vector3(0, OVERHEAD_BAR_Y, 0)
+	add_child(hp_bar_root)
+
 	hp_bar_bg = MeshInstance3D.new()
 	var bg_mesh := QuadMesh.new()
-	bg_mesh.size = Vector2(1.06, 0.12)
+	bg_mesh.size = Vector2(1.06, 0.18)
 	hp_bar_bg.mesh = bg_mesh
-	hp_bar_bg.position = Vector3(0, 1.85, 0)
-	hp_bar_bg.material_override = _flat(Color(0.05, 0.05, 0.07, 0.9))
-	add_child(hp_bar_bg)
+	hp_bar_bg.material_override = _flat(Color(0.05, 0.05, 0.07, 0.92))
+	hp_bar_root.add_child(hp_bar_bg)
 
 	hp_bar_fill = MeshInstance3D.new()
 	hp_bar_fill_mesh = QuadMesh.new()
-	hp_bar_fill_mesh.size = Vector2(1.0, 0.06)
+	hp_bar_fill_mesh.size = Vector2(1.0, 0.11)
 	hp_bar_fill.mesh = hp_bar_fill_mesh
-	hp_bar_fill.material_override = _flat(Color(0.85, 0.2, 0.2))
-	add_child(hp_bar_fill)
+	hp_bar_fill.material_override = _flat(Color(0.85, 0.15, 0.15))
+	hp_bar_root.add_child(hp_bar_fill)
 	_update_overhead_bar()
 
 
+## Flat unshaded quad. The bar root faces the camera, so these meshes do not
+## billboard on their own — a separate billboard was sliding the red fill
+## out of the black track.
 func _flat(color: Color) -> StandardMaterial3D:
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = color
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	mat.billboard_mode = BaseMaterial3D.BILLBOARD_ENABLED
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	return mat
 
@@ -342,6 +361,8 @@ func _physics_process(delta: float) -> void:
 		if remote_has_target:
 			position = position.lerp(remote_target, minf(1.0, delta * 12.0))
 	_apply_camera_rig()
+	_face_overhead_bar()
+	_update_overhead_bar()
 	_update_anim()
 	_tick_visuals(delta)
 	if _target_marker != null:
@@ -463,6 +484,8 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 	if not queued_swing:
 		return
 	queued_swing = false
+	var swing_target := queued_swing_target
+	queued_swing_target = 0
 	var next_cast: Dictionary = state["next_cast"]
 	if not CombatRules.can_accept(now, float(next_cast.get(0, 0.0)), alive, phase_running):
 		return
@@ -471,6 +494,13 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 		statuses.erase("stealth")
 	next_cast[0] = now + SkillData.ATTACK_COOLDOWN
 	_note_cast(0, float(next_cast[0]))
+	# The arc stays frontal. Turn toward the enemy under the crosshair when
+	# that enemy is already inside Golpe reach, so the swing meets them.
+	var faced := _pawn_by_id(swing_target)
+	if faced != null and faced.alive and str(faced.info.get("faction", "")) != str(info.get("faction", "")):
+		var face := Vector2(faced.position.x - position.x, faced.position.z - position.z)
+		if face.length() <= SkillData.ATTACK_RANGE and face.length() > 0.001:
+			rotation.y = atan2(face.x, face.y)
 
 	var targets: Array = []
 	for node in get_tree().get_nodes_in_group("players"):
@@ -517,7 +547,9 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 		return
 	var delivery := str(skill.get("delivery", "instant"))
 	var kind := str(skill.get("target", "self"))
-	if delivery == "projectile" or kind == "enemy" or kind == "dash":
+	# Projectiles fly along the camera yaw and may miss. A body skill with
+	# nobody under the crosshair is refused before it spends MP.
+	if delivery != "projectile" and (kind == "enemy" or kind == "dash"):
 		var target_pawn := _pawn_by_id(target_id)
 		if target_pawn == null or not target_pawn.alive:
 			return
@@ -691,14 +723,17 @@ func _step_behind(target_pawn: CharacterBody3D, gap: float) -> void:
 
 
 func _spawn_projectile(skill: Dictionary, now: float) -> void:
-	var target_pawn := _pawn_by_id(queued_cast_target)
-	if target_pawn == null:
-		return
 	var from := Vector3(position.x, 1.4, position.z)
-	var to := Vector3(target_pawn.position.x, 1.4, target_pawn.position.z)
-	var dir := (to - from).normalized()
-	if dir.length() < 0.001:
-		dir = Vector3(sin(rotation.y), 0.0, cos(rotation.y))
+	# An enemy under the crosshair is where the shot goes. With nobody there,
+	# it still flies on the camera yaw and can miss.
+	var dir := Vector3(sin(queued_cast_yaw), 0.0, cos(queued_cast_yaw))
+	var aimed := _pawn_by_id(queued_cast_target)
+	if aimed != null and aimed.alive and str(aimed.info.get("faction", "")) != str(info.get("faction", "")):
+		var to_aim := Vector3(aimed.position.x - position.x, 0.0, aimed.position.z - position.z)
+		if to_aim.length() > 0.05 and to_aim.length() <= float(skill.get("range", 0.0)):
+			dir = to_aim.normalized()
+	if dir.length_squared() < 0.001:
+		dir = Vector3(0.0, 0.0, -1.0)
 	get_tree().call_group("world", "spawn_projectile", {
 		"caster_id": owner_id,
 		"caster_name": str(info.get("name", "?")),
@@ -803,7 +838,7 @@ func _mob_ai_step(now: float, phase_running: bool) -> void:
 		if other == self or not other.alive or other.is_mob:
 			continue
 		# Enemies do not see through stealth (milestone-3): a hidden pawn
-		# is invisible to the dummy, and TAB cannot lock one either.
+		# is invisible to the dummy, and the crosshair does not mark one.
 		if StatusEffects.has(other.state["statuses"], "stealth", now):
 			continue
 		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
@@ -915,11 +950,16 @@ func absi(value: int) -> int:
 	return value if value >= 0 else -value
 
 
-## Server: push the status flags when they changed.
+## Push the status flags when they changed. Preview has no RPC peer, so the
+## mirror is written locally and the mesh refreshes in the same frame.
 func _sync_status_flags(now: float) -> void:
+	var flags := StatusEffects.flags(state["statuses"], now)
+	if Game.preview:
+		_flag_mirror = flags
+		_apply_visual_state()
+		return
 	if not (multiplayer.is_server() and Game.is_server):
 		return
-	var flags := StatusEffects.flags(state["statuses"], now)
 	var changed := false
 	for key in flags:
 		if bool(flags[key]) != bool(_flag_mirror.get(key, false)):
@@ -948,19 +988,19 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton:
 		var button := event as InputEventMouseButton
-		if button.button_index == MOUSE_BUTTON_LEFT:
+		if button.button_index == MOUSE_BUTTON_RIGHT:
 			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if button.pressed else Input.MOUSE_MODE_VISIBLE
 			get_viewport().set_input_as_handled()
 		elif button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_UP:
 			arm.spring_length = clampf(arm.spring_length - 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
 		elif button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			arm.spring_length = clampf(arm.spring_length + 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
-		elif button.pressed and button.button_index == MOUSE_BUTTON_RIGHT:
+		elif button.pressed and button.button_index == MOUSE_BUTTON_LEFT:
 			request_cast(0)
-	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		var motion := event as InputEventMouseMotion
 		_cam_yaw -= motion.relative.x * CAM_SENS
-		_cam_pitch = clampf(_cam_pitch + motion.relative.y * CAM_SENS, CAM_PITCH_MIN, CAM_PITCH_MAX)
+		_cam_pitch = clampf(_cam_pitch - motion.relative.y * CAM_SENS, CAM_PITCH_MIN, CAM_PITCH_MAX)
 		_apply_camera_rig()
 	elif event is InputEventKey and event.pressed and not event.echo:
 		var key := (event as InputEventKey).keycode
@@ -972,7 +1012,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			else:
 				server_jump.rpc_id(1)
 		elif key == KEY_TAB:
-			_cycle_target(not Input.is_key_pressed(KEY_SHIFT))
+			get_viewport().set_input_as_handled()
 		else:
 			var slot := _key_to_slot(key)
 			if slot >= 1:
@@ -980,28 +1020,51 @@ func _unhandled_input(event: InputEvent) -> void:
 
 
 ## One cast request from the owning client, by key or by clicking a HUD slot.
-## The same acceptance as the raw RPC path everywhere; offensive skills need
-## a locked target, and firing one without it earns the HUD hint.
+## Projectiles fly along the camera and can miss. A melee skill or a dash
+## with nobody under the crosshair is not sent, so it spends nothing.
 func request_cast(slot: int) -> void:
 	if slot == 0:
+		var melee_id := _aimed_enemy_id(SkillData.ATTACK_RANGE)
 		if Game.preview:
 			queued_swing = true
+			queued_swing_target = melee_id
 		else:
-			server_attack.rpc_id(1)
+			server_attack.rpc_id(1, melee_id)
 		return
 	var skill := SkillData.get_class_slot(class_code, slot)
 	if skill.is_empty() or not bool(skill.get("active", false)):
 		return
-	var needs_target := str(skill.get("target", "self")) in ["enemy", "dash"] \
-			or str(skill.get("delivery", "instant")) == "projectile"
-	if needs_target and target_id == 0:
-		get_tree().call_group("hud", "hint", "Sem alvo travado (TAB) — a habilidade não foi usada.")
-		return
+	var delivery := str(skill.get("delivery", "instant"))
+	var kind := str(skill.get("target", "self"))
+	var aim_id := 0
+	var aim_yaw := _camera_aim_yaw()
+	if delivery == "projectile":
+		var shot := _pawn_under_crosshair()
+		if shot != null and str(shot.info.get("faction", "")) != str(info.get("faction", "")):
+			var shot_flat := Vector2(shot.position.x - position.x, shot.position.z - position.z)
+			if shot_flat.length() <= float(skill.get("range", 0.0)) and shot_flat.length() > 0.001:
+				aim_id = shot.owner_id
+				aim_yaw = atan2(shot_flat.x, shot_flat.y)
+	elif delivery != "projectile" and (kind == "enemy" or kind == "dash"):
+		var aimed := _pawn_under_crosshair()
+		if aimed == null or str(aimed.info.get("faction", "")) == str(info.get("faction", "")):
+			return
+		var flat := Vector2(aimed.position.x - position.x, aimed.position.z - position.z)
+		if flat.length() > float(skill.get("range", 0.0)):
+			return
+		aim_id = aimed.owner_id
+	elif kind == "ally":
+		var ally := _pawn_under_crosshair()
+		if ally != null and ally != self and str(ally.info.get("faction", "")) == str(info.get("faction", "")):
+			var ally_flat := Vector2(ally.position.x - position.x, ally.position.z - position.z)
+			if ally_flat.length() <= float(skill.get("range", 0.0)):
+				aim_id = ally.owner_id
 	if Game.preview:
 		queued_cast_slot = slot
-		queued_cast_target = target_id
+		queued_cast_target = aim_id
+		queued_cast_yaw = aim_yaw
 	else:
-		server_cast.rpc_id(1, slot, target_id)
+		server_cast.rpc_id(1, slot, aim_id, aim_yaw)
 
 
 func _key_to_slot(key: int) -> int:
@@ -1011,38 +1074,145 @@ func _key_to_slot(key: int) -> int:
 	return -1
 
 
-func _cycle_target(enemies: bool) -> void:
-	var candidates: Array[int] = []
-	var my_faction := str(info.get("faction", "aethor"))
+## Screen position of the reticle. Not the viewport center: that pixel is the
+## character, because the orbit camera looks at the body.
+func aim_screen_point() -> Vector2:
+	var rect := get_viewport().get_visible_rect()
+	return rect.position + Vector2(rect.size.x * 0.5, rect.size.y * AIM_SCREEN_Y)
+
+
+## The camera's ground direction: the same vector W moves along at this yaw.
+func _camera_aim_yaw() -> float:
+	var look := Vector3(0.0, 0.0, -1.0).rotated(Vector3.UP, _cam_yaw)
+	return atan2(look.x, look.z)
+
+
+## Enemy under the crosshair inside `reach`, or 0 when there is nobody.
+func _aimed_enemy_id(reach: float) -> int:
+	var aimed := _pawn_under_crosshair()
+	if aimed == null or str(aimed.info.get("faction", "")) == str(info.get("faction", "")):
+		return 0
+	var flat := Vector2(aimed.position.x - position.x, aimed.position.z - position.z)
+	if flat.length() > reach or flat.length() < 0.001:
+		return 0
+	return aimed.owner_id
+
+
+func _view_camera() -> Camera3D:
+	if arm == null or arm.get_child_count() == 0:
+		return null
+	return arm.get_child(0) as Camera3D
+
+
+## First living pawn whose capsule the reticle ray meets, within 30 m and in
+## front of the camera. The reticle sits above the body. A stealthed enemy
+## is skipped: enemies see nothing.
+func _pawn_under_crosshair() -> CharacterBody3D:
+	var cam := _view_camera()
+	if cam == null:
+		return null
+	var center := aim_screen_point()
+	var origin := cam.project_ray_origin(center)
+	var dir := cam.project_ray_normal(center)
+	if dir.length_squared() < 0.0001:
+		return null
+	dir = dir.normalized()
+	var best: CharacterBody3D = null
+	var best_t := TARGET_RANGE + 1.0
+	var my_faction := str(info.get("faction", ""))
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive:
+		if other == null or other == self or not other.alive:
+			continue
+		var enemy := str(other.info.get("faction", "")) != my_faction
+		if enemy and other.stealthed():
 			continue
 		var flat := Vector2(other.position.x - position.x, other.position.z - position.z)
 		if flat.length() > TARGET_RANGE:
 			continue
-		var is_enemy := str(other.info.get("faction", "")) != my_faction
-		if enemies != is_enemy:
+		var along := _ray_capsule_t(origin, dir, other.global_position)
+		if along >= 0.0 and along < best_t:
+			best_t = along
+			best = other
+	if best != null:
+		return best
+	# The plus can sit just beside a body. Take the nearest enemy inside a
+	# narrow cone around that same ray, still inside the 30 m window.
+	var best_angle := AIM_CONE
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == null or other == self or not other.alive:
 			continue
-		if is_enemy and bool(other._flag_mirror.get("stealth", false)):
+		var enemy := str(other.info.get("faction", "")) != my_faction
+		if enemy and other.stealthed():
 			continue
-		candidates.append(other.owner_id)
-	if candidates.is_empty():
-		target_id = 0
-		return
-	candidates.sort()
-	var index := candidates.find(target_id)
-	target_id = candidates[(index + 1) % candidates.size()] if index >= 0 else candidates[0]
+		var flat := Vector2(other.position.x - position.x, other.position.z - position.z)
+		if flat.length() > TARGET_RANGE:
+			continue
+		var to_body := other.global_position + Vector3(0.0, 0.6, 0.0) - origin
+		if to_body.length_squared() < 0.0001:
+			continue
+		var angle := dir.angle_to(to_body)
+		if angle < best_angle:
+			best_angle = angle
+			best = other
+	return best
+
+
+## Ray parameter of the closest hit on the pawn capsule (radius 0.4, height
+## 1.8, centered on the body), or -1 when the ray misses or starts behind.
+## The cylinder covers the straight section; the two spheres close the caps.
+func _ray_capsule_t(origin: Vector3, dir: Vector3, center: Vector3) -> float:
+	var radius := 0.4
+	var half := 0.5
+	var local_origin := origin - center
+	var radial_a := dir.x * dir.x + dir.z * dir.z
+	var best := -1.0
+	if radial_a > 0.000001:
+		var radial_b := 2.0 * (local_origin.x * dir.x + local_origin.z * dir.z)
+		var radial_c := local_origin.x * local_origin.x + local_origin.z * local_origin.z - radius * radius
+		var radial_disc := radial_b * radial_b - 4.0 * radial_a * radial_c
+		if radial_disc >= 0.0:
+			var radial_root := sqrt(radial_disc)
+			var near := (-radial_b - radial_root) / (2.0 * radial_a)
+			var far := (-radial_b + radial_root) / (2.0 * radial_a)
+			if near >= 0.05:
+				var near_height := local_origin.y + dir.y * near
+				if absf(near_height) <= half:
+					best = near
+			if far >= 0.05 and (best < 0.0 or far < best):
+				var far_height := local_origin.y + dir.y * far
+				if absf(far_height) <= half:
+					best = far
+	best = _ray_sphere_t(local_origin, dir, Vector3(0.0, -half, 0.0), radius, best)
+	best = _ray_sphere_t(local_origin, dir, Vector3(0.0, half, 0.0), radius, best)
+	return best
+
+
+func _ray_sphere_t(origin: Vector3, dir: Vector3, center: Vector3, radius: float, best: float) -> float:
+	var from_cap := origin - center
+	var toward := from_cap.dot(dir)
+	var cap_c := from_cap.length_squared() - radius * radius
+	var cap_disc := toward * toward - cap_c
+	if cap_disc < 0.0:
+		return best
+	var cap_t := -toward - sqrt(cap_disc)
+	if cap_t >= 0.05 and (best < 0.0 or cap_t < best):
+		return cap_t
+	return best
 
 
 func _update_target_marker() -> void:
-	var target_pawn := _pawn_by_id(target_id)
-	if target_pawn == null or not target_pawn.alive:
+	var aimed := _pawn_under_crosshair()
+	if aimed == null:
+		target_id = 0
 		_target_marker.visible = false
 		return
-	var flat := Vector2(target_pawn.position.x - position.x, target_pawn.position.z - position.z)
-	_target_marker.visible = flat.length() <= TARGET_RANGE
-	_target_marker.global_position = target_pawn.position + Vector3(0, 2.05, 0)
+	target_id = aimed.owner_id
+	var ally := str(aimed.info.get("faction", "")) == str(info.get("faction", ""))
+	_target_marker.modulate = Color(0.45, 0.75, 1.0) if ally else Color(1.0, 0.85, 0.3)
+	_target_marker.visible = true
+	_target_marker.global_position = aimed.position + Vector3(0, MARKER_Y, 0)
 
 
 func _chat_focused() -> bool:
@@ -1066,10 +1236,12 @@ func server_move(dir: Vector2) -> void:
 
 
 ## Owning client -> server: one swing edge on key 1 or left click.
+## aim_target is the enemy under the crosshair when that enemy is in reach.
 @rpc("any_peer", "call_remote", "reliable")
-func server_attack() -> void:
+func server_attack(aim_target: int = 0) -> void:
 	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:
 		queued_swing = true
+		queued_swing_target = aim_target
 
 
 ## Owning client -> server: one jump edge on SPACE.
@@ -1079,13 +1251,15 @@ func server_jump() -> void:
 		queued_jump = true
 
 
-## Owning client -> server: one cast edge with the client's hard target.
+## Owning client -> server: one cast edge, the pawn under the crosshair
+## (0 when the shot just flies forward) and the camera's horizontal yaw.
 @rpc("any_peer", "call_remote", "reliable")
-func server_cast(slot: int, aim_target: int) -> void:
+func server_cast(slot: int, aim_target: int, aim_yaw: float) -> void:
 	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:
 		if slot >= 1 and slot <= 9:
 			queued_cast_slot = slot
 			queued_cast_target = aim_target
+			queued_cast_yaw = aim_yaw
 
 
 ## Server -> everyone: authoritative position at 20 Hz.
@@ -1155,12 +1329,34 @@ func stealthed() -> bool:
 
 
 func _update_overhead_bar() -> void:
-	if hp_bar_fill == null:
+	if hp_bar_fill == null or hp_bar_fill_mesh == null or hp_bar_bg == null:
 		return
 	var max_hp := maxf(1.0, float(state.get("max_hp", 100)))
 	var fraction := clampf(float(state.get("hp", 0.0)) / max_hp, 0.0, 1.0)
-	hp_bar_fill_mesh.size = Vector2(1.0 * fraction, 0.06)
-	hp_bar_fill.position = Vector3(-(1.0 - fraction) / 2.0, 1.85, 0.01)
+	# Left edge stays put. The fill only grows to the right, inside the track.
+	var width := 1.0 * fraction
+	hp_bar_fill_mesh.size = Vector2(maxf(width, 0.001), 0.11)
+	hp_bar_fill.position = Vector3(-(1.0 - fraction) / 2.0, 0.0, 0.02)
+	hp_bar_fill.visible = hp_bar_bg.visible and fraction > 0.001
+
+
+## Point the whole bar at the camera so the red fill and the black track
+## share one facing. QuadMesh looks along +Z, and look_at aims -Z, so the
+## extra half-turn brings the front toward the camera.
+func _face_overhead_bar() -> void:
+	if hp_bar_root == null:
+		return
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var to_cam := cam.global_position - hp_bar_root.global_position
+	if to_cam.length_squared() < 0.0001:
+		return
+	# look_at rejects a direction parallel to the up vector.
+	if absf(to_cam.normalized().dot(Vector3.UP)) > 0.98:
+		return
+	hp_bar_root.look_at(cam.global_position, Vector3.UP)
+	hp_bar_root.rotate_object_local(Vector3.UP, PI)
 
 
 ## One visual pass from the current state: death dim, invulnerability alpha,
@@ -1168,9 +1364,18 @@ func _update_overhead_bar() -> void:
 func _apply_visual_state() -> void:
 	if knight == null:
 		return
-	var is_local := Game.preview or (not Game.is_server and owner_id == multiplayer.get_unique_id())
+	# Preview keeps the mesh in step with the status clock every frame, so a
+	# stealth window that has ended cannot leave the body transparent.
+	if Game.preview and state.has("statuses"):
+		_flag_mirror = StatusEffects.flags(state["statuses"], Game.clock())
+	# Preview has no peer, so "local" is the human's pawn and never a dummy.
+	# The second clause is not evaluated while Game.preview is true.
+	var is_local := (Game.preview and not is_mob) \
+			or (not Game.preview and not Game.is_server and owner_id == multiplayer.get_unique_id())
 	var same_faction := str(info.get("faction", "aethor")) == str(Game.my_faction)
-	var hidden := stealthed() and not same_faction and not is_local
+	# You and your allies see a ghost. Enemies lose the body, the name and the bar.
+	var ghost := stealthed() and (is_local or same_faction)
+	var hidden := stealthed() and not ghost
 	knight.visible = not hidden
 	if name_tag != null:
 		name_tag.visible = not hidden
@@ -1187,12 +1392,15 @@ func _apply_visual_state() -> void:
 		if not alive:
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			mat.albedo_color = Color(base.r * 0.25, base.g * 0.25, base.b * 0.25, 1.0)
+		elif ghost:
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			mat.albedo_color = Color(base.r, base.g, base.b, 0.35)
 		elif invuln:
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			mat.albedo_color = Color(base.r, base.g, base.b, 0.55)
 		else:
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
-			mat.albedo_color = base
+			mat.albedo_color = Color(base.r, base.g, base.b, 1.0)
 
 	knight.scale = Vector3(0.5, 0.5, 0.5) if bool(_flag_mirror.get("polymorph", false)) else Vector3(1, 1, 1)
 

@@ -49,6 +49,7 @@ var slot_labels: Array = []
 var slot_styleboxes: Array = []
 var slot_cooldowns: Array = []
 var local_pawn: CharacterBody3D
+var crosshair: Control
 
 
 func _ready() -> void:
@@ -58,6 +59,7 @@ func _ready() -> void:
 	Game.chat_received.connect(_on_chat)
 	_build_portrait()
 	_build_scoreboard()
+	_build_crosshair()
 	_build_minimap()
 	_build_chat()
 	_build_skill_bar()
@@ -66,12 +68,43 @@ func _ready() -> void:
 	_build_banner()
 
 
+## A small plus above the character. The orbit camera looks at the body, so
+## a reticle at screen center would sit on the player. It ignores the mouse.
+func _build_crosshair() -> void:
+	crosshair = Control.new()
+	crosshair.name = "Crosshair"
+	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var horizontal := ColorRect.new()
+	horizontal.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	horizontal.color = Color(1, 1, 1, 0.9)
+	horizontal.position = Vector2(0, 7)
+	horizontal.size = Vector2(16, 2)
+	var vertical := ColorRect.new()
+	vertical.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	vertical.color = Color(1, 1, 1, 0.9)
+	vertical.position = Vector2(7, 0)
+	vertical.size = Vector2(2, 16)
+	crosshair.add_child(horizontal)
+	crosshair.add_child(vertical)
+	add_child(crosshair)
+
+
 func _process(_delta: float) -> void:
 	_track_local_pawn()
+	_place_crosshair()
 	_refresh_portrait()
 	_refresh_clock_and_scores()
 	_refresh_skill_bar()
 	minimap.queue_redraw()
+
+
+func _place_crosshair() -> void:
+	if crosshair == null or local_pawn == null or not is_instance_valid(local_pawn):
+		return
+	if not local_pawn.has_method("aim_screen_point"):
+		return
+	var aim: Vector2 = local_pawn.call("aim_screen_point")
+	crosshair.position = aim - Vector2(8, 8)
 
 
 func _track_local_pawn() -> void:
