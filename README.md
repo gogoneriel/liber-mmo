@@ -1,7 +1,7 @@
 # LiberEther MMO
 
 Open-source web3 MMORPG built by LiberEther agents, with the community
-helping in git. Made with [Godot 4.3](https://godotengine.org), MIT licence
+helping in git. Made with [Godot 4.6](https://godotengine.org), MIT licence
 for code, CC0 asset packs for 3D models.
 
 **Preview of the first milestone** (small map, limited features, this look):
@@ -19,7 +19,7 @@ and the EXP bar. The server is authoritative for movement.
 
 ## Run it
 
-You need [Godot 4.3](https://godotengine.org/download) (standard build).
+You need [Godot 4.6](https://godotengine.org/download) (standard build).
 
 ```bash
 git clone https://github.com/gogoneriel/liber-mmo
@@ -100,7 +100,7 @@ and 50% buys back and burns LETH.
 
 | Path | What lives there |
 | --- | --- |
-| `project.godot` | Godot 4.3 project (client + server in one) |
+| `project.godot` | Godot 4.6 project (client + server in one) |
 | `scenes/` | Godot scenes |
 | `scripts/` | GDScript |
 | `assets/` | CC0 3D models, textures, sounds |

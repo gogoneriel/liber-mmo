@@ -38,7 +38,7 @@ bad_ext()
     if ! printf '%s' "$f" | grep -qE "$2"; then
       echo "$f"
     fi
-  done < <(find "$1" -type f 2>/dev/null | grep -v '\.import$' || true)
+  done < <(find "$1" -type f 2>/dev/null | grep -v -e '\.import$' -e '\.uid$' || true)
 }
 
 violations="$(bad_ext scripts   '\.gd$')"

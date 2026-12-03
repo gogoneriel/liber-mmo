@@ -61,7 +61,7 @@ hoje, e nada promete rendimento.
 
 ## Fase 1 — construir (o liber-mmo evolui até a imagem)
 
-- **Base:** este repositório (Godot 4.3, gates determinísticos, ciclo do
+- **Base:** este repositório (Godot 4.6, gates determinísticos, ciclo do
   Pain) continua sendo o jogo. Nada de repo novo.
 - **Nodes geram:** com o modelo local (Ollama; o de código é escolhido pela
   VRAM/RAM), cada node pega jobs `game-code` — e depois novos kinds:
