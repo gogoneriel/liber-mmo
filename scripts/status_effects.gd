@@ -101,7 +101,9 @@ static func tick(statuses: Dictionary, now: float) -> Dictionary:
 		var e: Dictionary = entry
 		var until := float(e.get("until", 0.0))
 		var next_tick := float(e.get("next_tick", INF))
-		if until <= now:
+		# A tick instant inside the window pays, even when the frame that
+		# reaches it overshot the deadline: 25/s for 6 s is six ticks.
+		if next_tick > until:
 			continue
 		if now >= next_tick:
 			if key == "dot":
