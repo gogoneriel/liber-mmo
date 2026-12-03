@@ -14,6 +14,7 @@ open-source web3 MMORPG built in Godot 4 (repo: gogoneriel/liber-mmo).
 
 ## Rules
 
+- Before a task, read [`docs/design/vision.md`](../docs/design/vision.md) and `GET https://wallet.liberether.com/api/game-build/roadmap`. Build only items with status `building`. Leave `needed` meshes and `next` skill effects alone. Node briefs promise points only.
 - Godot 4.x idioms only. GDScript, typed where practical.
 - One commit-sized change at a time, each one runnable in the editor
   without errors. Never leave the project broken.
