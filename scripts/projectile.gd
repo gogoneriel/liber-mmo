@@ -1,0 +1,91 @@
+extends Node3D
+## A flying arrow or bolt (milestone 3). The server owns the flight: it
+## steps the projectile on the simulation clock, blocks it on the arena
+## walls and the relic plinth, and resolves the first enemy capsule it
+## touches. Clients only render the dart and interpolate the synced
+## position. Every field is set before the node enters the tree, so the
+## MultiplayerSpawner replicates the spawn state.
+
+const PLINTH_RADIUS := 3.0
+const HIT_RADIUS := 0.9
+const WALL_LIMIT := 49.0
+const SYNC_INTERVAL := 1.0 / 20.0
+
+var caster_id := -1
+var caster_name := ""
+var caster_faction := ""
+var dir := Vector3.FORWARD
+var speed := 20.0
+var remaining := 0.0
+var skill := {}
+
+var _remote_target := Vector3.ZERO
+var _remote_has := false
+var _sync_accum := 0.0
+
+
+func _ready() -> void:
+	add_to_group("projectiles")
+	var dart := MeshInstance3D.new()
+	var box := BoxMesh.new()
+	box.size = Vector3(0.09, 0.09, 0.7)
+	dart.mesh = box
+	dart.rotation.y = atan2(dir.x, dir.z)
+	var mat := StandardMaterial3D.new()
+	if str(skill.get("projectile", "bolt")) == "arrow":
+		mat.albedo_color = Color(0.85, 0.6, 0.3)
+		mat.emission = Color(1.0, 0.7, 0.3)
+	else:
+		mat.albedo_color = Color(0.55, 0.75, 1.0)
+		mat.emission = Color(0.4, 0.65, 1.0)
+	mat.emission_enabled = true
+	mat.emission_energy_multiplier = 2.5
+	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	dart.material_override = mat
+	add_child(dart)
+
+
+func _physics_process(delta: float) -> void:
+	if Game.preview:
+		# Preview parity: nothing drives the server frame, so the projectile
+		# flies itself with the same step function.
+		_server_flight(minf(delta, 0.1), Game.clock())
+	elif _remote_has and not (multiplayer.is_server() and Game.is_server):
+		position = position.lerp(_remote_target, minf(1.0, delta * 14.0))
+
+
+## One flight step. Walls, the plinth and the max range despawn the shot;
+## the first living enemy capsule resolves the payload. Servers fly the shot
+## and sync; preview flies it locally with nothing to tell.
+func _server_flight(capped: float, now: float) -> void:
+	if not (multiplayer.is_server() and Game.is_server) and not Game.preview:
+		return
+	var step := dir * speed * capped
+	var next_pos := position + step
+	remaining -= step.length()
+	if remaining <= 0.0 or absf(next_pos.x) >= WALL_LIMIT or absf(next_pos.z) >= WALL_LIMIT or Vector2(next_pos.x, next_pos.z).length() <= PLINTH_RADIUS:
+		queue_free()
+		return
+	for node in get_tree().get_nodes_in_group("players"):
+		var pawn := node as CharacterBody3D
+		if pawn.owner_id == caster_id or not pawn.alive:
+			continue
+		if str(pawn.info.get("faction", "")) == caster_faction:
+			continue
+		if Vector2(pawn.position.x - next_pos.x, pawn.position.z - next_pos.z).length() <= HIT_RADIUS:
+			pawn.projectile_hit(skill, caster_id, caster_name, caster_faction, next_pos, now)
+			queue_free()
+			return
+	position = next_pos
+	if Game.preview:
+		return
+	_sync_accum += capped
+	if _sync_accum >= SYNC_INTERVAL:
+		_sync_accum = 0.0
+		sync_pos.rpc(position)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func sync_pos(pos: Vector3) -> void:
+	_remote_target = pos
+	_remote_has = true

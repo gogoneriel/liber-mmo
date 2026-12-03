@@ -13,3 +13,9 @@ build/
 # OS
 .DS_Store
 Thumbs.db
+
+# Local editor bridge and art drafts (not part of a game PR)
+addons/
+*.uid
+debug.log
+art-drafts/

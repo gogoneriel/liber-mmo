@@ -1,8 +1,11 @@
 extends Node
-## Entry scene: name + faction + address, then "Entrar" (client) or
+## Entry scene: name + nation + class + address, then "Entrar" (client) or
 ## "Criar servidor". Headless modes:
 ##   godot --headless -- --server            -> server, no window
 ##   godot --headless -- --client --autotest -> selftest client
+## Client args: --address=, --faction=, --name= (16-char cut), --class=,
+## --scenario=, --expect-players=. Server args: --match-seconds=N (5..480,
+## only with --server and --autotest together).
 
 const BLUE := Color(0.25, 0.5, 1.0)
 const RED := Color(0.9, 0.25, 0.2)
@@ -11,14 +14,27 @@ const PANEL := Color(0.07, 0.07, 0.09, 0.9)
 var name_edit: LineEdit
 var address_edit: LineEdit
 var faction_button: Button
+var class_button: Button
 var status_label: Label
 var selected_faction := "aethor"
+var selected_class := "paladin"
 var join_waiting := false
 
 
 func _ready() -> void:
 	var args := OS.get_cmdline_user_args()
 	Game.autotest = "--autotest" in args
+	for arg in args:
+		if arg.begins_with("--faction="):
+			var faction := arg.substr(10)
+			if Game.FACTIONS.has(faction):
+				Game.my_faction = faction
+				selected_faction = faction
+		elif arg.begins_with("--name="):
+			Game.my_name = arg.substr(7).strip_edges().substr(0, 16)
+		elif arg.begins_with("--class="):
+			Game.my_class = SkillData.normalize_class(arg.substr(8))
+			selected_class = Game.my_class
 	if "--server" in args:
 		_start_server()
 		return
@@ -36,6 +52,13 @@ func _ready() -> void:
 
 
 func _start_server() -> void:
+	Game.match_seconds = MatchRules.MATCH_SECONDS
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--match-seconds=") and Game.autotest:
+			var parsed := int(arg.substr(16))
+			if parsed >= 5 and parsed <= 480:
+				Game.match_seconds = float(parsed)
+	Game.seconds_left = Game.match_seconds
 	var err := Game.start_server()
 	if err != OK:
 		print("[menu] could not start server: %s" % err)
@@ -67,8 +90,8 @@ func _build_menu() -> void:
 	root.add_child(background)
 
 	var panel := PanelContainer.new()
-	panel.position = Vector2(440, 90)
-	panel.custom_minimum_size = Vector2(400, 520)
+	panel.position = Vector2(440, 50)
+	panel.custom_minimum_size = Vector2(400, 600)
 	var style := StyleBoxFlat.new()
 	style.bg_color = PANEL
 	style.set_corner_radius_all(16)
@@ -78,7 +101,7 @@ func _build_menu() -> void:
 	root.add_child(panel)
 
 	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 12)
+	box.add_theme_constant_override("separation", 10)
 
 	var title := Label.new()
 	title.text = "LiberEther MMO"
@@ -88,7 +111,7 @@ func _build_menu() -> void:
 	box.add_child(title)
 
 	var subtitle := Label.new()
-	subtitle.text = "Guerra de Nações — marco 1"
+	subtitle.text = "Guerra de Nações — marco 2"
 	subtitle.add_theme_font_size_override("font_size", 14)
 	subtitle.add_theme_color_override("font_color", Color(0.7, 0.75, 0.85))
 	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -96,7 +119,7 @@ func _build_menu() -> void:
 
 	box.add_child(_field_label("Seu nome"))
 	name_edit = LineEdit.new()
-	name_edit.text = "Ralph"
+	name_edit.text = Game.my_name if not Game.my_name.is_empty() else "Ralph"
 	name_edit.custom_minimum_size = Vector2(0, 34)
 	box.add_child(name_edit)
 
@@ -113,9 +136,26 @@ func _build_menu() -> void:
 		button.set_meta("faction", code)
 		button.pressed.connect(_select_faction.bind(code))
 		factions.add_child(button)
-		if code == "aethor":
+		if code == selected_faction:
 			faction_button = button
 	box.add_child(factions)
+
+	box.add_child(_field_label("Classe"))
+	var classes := HBoxContainer.new()
+	classes.alignment = BoxContainer.ALIGNMENT_CENTER
+	classes.add_theme_constant_override("separation", 6)
+	for code in SkillData.CLASSES:
+		var class_btn := Button.new()
+		class_btn.text = SkillData.display_name(code)
+		class_btn.toggle_mode = true
+		class_btn.button_pressed = code == selected_class
+		class_btn.custom_minimum_size = Vector2(0, 30)
+		class_btn.set_meta("class", code)
+		class_btn.pressed.connect(_select_class.bind(code))
+		classes.add_child(class_btn)
+		if code == selected_class:
+			class_button = class_btn
+	box.add_child(classes)
 
 	box.add_child(_field_label("Endereço do servidor"))
 	address_edit = LineEdit.new()
@@ -170,6 +210,7 @@ func _remember_player() -> void:
 	if Game.my_name.is_empty():
 		Game.my_name = "Ralph"
 	Game.my_faction = selected_faction
+	Game.my_class = selected_class
 
 
 func _on_preview_pressed() -> void:
@@ -242,3 +283,11 @@ func _select_faction(faction: String) -> void:
 	for child in parent.get_children():
 		if child is Button:
 			child.button_pressed = str(child.get_meta("faction")) == faction
+
+
+func _select_class(class_code: String) -> void:
+	selected_class = class_code
+	var parent := class_button.get_parent()
+	for child in parent.get_children():
+		if child is Button:
+			child.button_pressed = str(child.get_meta("class")) == class_code

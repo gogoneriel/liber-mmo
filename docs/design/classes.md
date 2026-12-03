@@ -1,8 +1,14 @@
 # Classes
 
-Six classes. Names come from [vision.md](vision.md). This pass adds no mesh and no class menu. Paladin is the KayKit knight already in the game. The other five stay `mesh=pending` until a CC0 file is chosen.
+Six classes. Names come from [vision.md](vision.md). Milestone 3 adds the
+class menu and the 30-skill kits; the numbers live in
+[milestone-3.md](milestone-3.md), which is the contract for both. The five
+classes without a chosen CC0 file stay `mesh=pending`: they use the KayKit
+knight with weapon variants (Warrior shows `2H_Sword`, the others keep
+`1H_Sword` without a shield; Paladin keeps `Badge_Shield`).
 
-Nation color stays on the shield when the class has one, and on the name tag for every class. No damage numbers, cooldowns, or honor ranks.
+Nation color stays on the shield when the class has one, and on the name tag
+for every class. No damage numbers, cooldowns, or honor ranks on screen.
 
 | Class | Code | Silhouette | Scenario |
 | --- | --- | --- | --- |
@@ -15,9 +21,12 @@ Nation color stays on the shield when the class has one, and on the name tag for
 
 ## Scenarios
 
-These rows are not in `tools/run-test.sh`. A later pass wires `--class=` and then each one may be added. Until then they are specs only. They do not replace `combat`, `respawn`, `capture`, `match-time`, `match-tiebreak`, or `match-points`.
-
-A scenario spawns one pawn and passes on one line. Budget 20 s. Failure prints `selftest: fail {scenario}` and exits 1.
+Each `class-*` scenario runs one headless client with `--class=`: the
+client holds `W` until its pawn moved ≥ 2 m from the spawn, checks the class
+and weapon of its own pawn, prints one pass line, and exits 0. Budget 20 s.
+Failure prints `selftest: fail {scenario}` and exits 1. The pass lines are
+the contract; a placeholder weapon on the knight does not change a
+`mesh=pending` line.
 
 | Scenario | Pass line |
 | --- | --- |
@@ -28,4 +37,15 @@ A scenario spawns one pawn and passes on one line. Budget 20 s. Failure prints `
 | `class-white-mage` | `selftest: class ok class=white_mage silhouette=staff mesh=pending` |
 | `class-black-mage` | `selftest: class ok class=black_mage silhouette=staff mesh=pending` |
 
-Paladin's weapon check is the meshes already on `assets/characters/kaykit/Knight.glb`: `1H_Sword` and `Badge_Shield` visible, the other swords and shields hidden. The black mage staff must read as distinct from the white mage staff once both files exist.
+Paladin's weapon check is the meshes already on
+`assets/characters/kaykit/Knight.glb`: `1H_Sword` and `Badge_Shield`
+visible, the other swords and shields hidden. The black mage staff must read
+as distinct from the white mage staff once both files exist.
+
+## Milestone 3 reality
+
+- The menu has six class buttons; `--class=` picks the code for headless
+  clients; invalid or missing defaults to `paladin`.
+- Class is locked per connection and orthogonal to nation (Uni included).
+- The scenario pass lines above stay exactly as written even after the
+  menu exists; they were the contract before the harness and remain it.

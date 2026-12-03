@@ -301,8 +301,64 @@ Rules for readers:
   alpha, banner contrast, slot ready border. No number may change.
 - acceptance: gates clean; scenarios pass; no rule constants touched.
 
+## Milestone 3 — owner override
+
+Owner decision, 2026-12-03: the `class*` and `skill*` roadmap items enter
+scope by operator override while the wallet feed still lists them as
+`needed` and `next`. The contract is
+[`milestone-3.md`](milestone-3.md). The work below is built by Cursor in
+one pull request on a `cursor/` branch, merged by a human. The node queue
+items M2-01…M2-05 are delivered by that same pull request (their
+`target:` files land on it); the operator dedupes the wallet feed after
+merge.
+
+### M3 — deliverables (cursor, one PR)
+
+- `docs/design/milestone-3.md` — this contract (done with the override note).
+- M2 rule modules first, per the briefs above, verbatim: M2-01…M2-05
+  targets and their unit tests.
+- M2 wiring: M2-07…M2-10 targets as written.
+- `scripts/class_data.gd` — per-class HP/MP, weapon variant, display name.
+- `scripts/skill_data.gd` extended — 30 skills, slots 2–6 per class code.
+- `scripts/status_effects.gd`, `scripts/skill_engine.gd`,
+  `scripts/projectile.gd` — static rules plus the server-side flight node.
+- `scripts/tests/test_class_rules.gd`, `test_status_effects.gd`,
+  `test_skill_engine.gd`, and six `test_<class>_kit.gd` modules, one test
+  per skill.
+- Six `class-*` scenarios with the pass lines from
+  [`classes.md`](classes.md), wired to `--class=`, added to
+  `tools/run-test.sh` next to the six M2 scenarios.
+- acceptance: gates clean; `players_seen=2` legacy check unchanged; all
+  twelve scenarios pass in budget; unit runner green.
+
+### M3 — jump addendum (owner, 2026-12-03)
+
+- The milestone-2 brief listed the jump as out of scope; the owner asked for
+  Space-jump after playing the build. The contract is the "Salto" addendum in
+  [`milestone-3.md`](milestone-3.md): `scripts/jump_rules.gd` +
+  `scripts/tests/test_jump_rules.gd`, the `server_jump` RPC, gravity 9.8 with
+  the knight offset settle retune, and the `jump` scenario.
+- acceptance: gates clean; unit runner 15/15; the `jump` scenario in budget;
+  the previous twelve scenarios stay green.
+
+### M3 — mobs addendum (owner, 2026-12-03)
+
+- The milestone-3 scope excluded PvE; the owner asked for training dummies
+  to test the skills in combat. The contract is the "Mobs" addendum in
+  [`milestone-3.md`](milestone-3.md): `scripts/mob_data.gd` +
+  `scripts/tests/test_mob_data.gd`, pawns with faction `mob` reusing the
+  warrior whole, the fight-back AI, spawn under `--mobs` for autotest,
+  preview parity (the solo bench resolves the whole kit), clickable skill
+  slots, and the `mob` scenario.
+- acceptance: gates clean; unit runner 16/16; the `mob` scenario in budget;
+  the previous thirteen scenarios and the legacy `players_seen=2` stay green.
+
 ## Changelog
 
+- 2026-12-03 — owner swapped the mouse: left drag orbits, right click
+  is the basic strike.
+- 2026-12-03 — M3 owner override recorded; cursor builds M2-01…M2-05
+  targets plus the class milestone in one PR.
 - 2026-12-02 — backlog created from milestone-2.md (Jiraya) by Cursor.
 - 2026-12-02 — Konan review: 8 divergences, all accepted and fixed
   (plinth-aware scenario staging with waypoint navigation; match-time
