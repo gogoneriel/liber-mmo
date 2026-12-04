@@ -32,8 +32,13 @@ so held weapons segmented by crystal spacers survive). The vendor's idle
 retarget barely leaves the rig's A-pose rest and its sway cycle is 15.3 s
 long, so `tools/fix_idle_pose.py` re-anchors the arm chain onto the walk
 clip's neutral hang, amplifies the arm and torso sway, and compresses the
-idle cycle 2.5x (15.3 s -> 6.1 s), rewriting the idle accessor bytes in
-place. The exported models pivot at the feet and stand exactly 1 unit
+idle cycle 3x (15.3 s -> 5.1 s), rewriting the idle accessor bytes in
+place. Godot 4.3 drops the animation library when it opens a scene
+imported by 4.6, so each mesh also ships a `*_clips.tres` saved by 4.3;
+the pawn attaches that library when the imported player has no clips.
+The Tripo rigs face +X. The pawn yaws those meshes −90° so the visual
+front matches the knight and the travel heading (+Z); the capsule yaw
+is unchanged. The exported models pivot at the feet and stand exactly 1 unit
 tall, so the pawn scales them past the capsule to a 2.2 m visual body:
 the gameplay capsule stays 1.8 m for every class (ranges, hitboxes and
 scenarios read capsules, never mesh size), and the overhead tags ride

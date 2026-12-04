@@ -2,19 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cu5n30lvcooxi"
-path="res://.godot/imported/Paladin_Color_01a23f4d-ea71-7b89-936d-f548c1c05881.jpg-c796eb2d0048a093a7cd36c279538703.ctex"
+uid="uid://cjcpxx1ugm6tf"
+path="res://.godot/imported/Paladin_ORM_01a2423d-2815-748c-a4f7-f3eff1cefa31.jpg-68550c63f32892ec5338a22aa9c3c79a.ctex"
 metadata={
 "vram_texture": false
-}
-generator_parameters={
-"md5": "cc44f0704b3d733ce7fa2e22c57a570a"
 }
 
 [deps]
 
-source_file="res://assets/characters/paladin/Paladin_Color_01a23f4d-ea71-7b89-936d-f548c1c05881.jpg"
-dest_files=["res://.godot/imported/Paladin_Color_01a23f4d-ea71-7b89-936d-f548c1c05881.jpg-c796eb2d0048a093a7cd36c279538703.ctex"]
+source_file="res://assets/characters/paladin/Paladin_ORM_01a2423d-2815-748c-a4f7-f3eff1cefa31.jpg"
+dest_files=["res://.godot/imported/Paladin_ORM_01a2423d-2815-748c-a4f7-f3eff1cefa31.jpg-68550c63f32892ec5338a22aa9c3c79a.ctex"]
 
 [params]
 
@@ -26,7 +23,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=true
+mipmaps/generate=false
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""
