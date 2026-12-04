@@ -30,6 +30,8 @@ var steps: Array = []
 var step_index := 0
 var armed := false
 var hold_key := 0
+var hold_sprint := false
+var steer_keys := {"x": 0, "z": 0}
 var hold_from := Vector3.ZERO
 var tap_released := false
 var deadline := 0.0
@@ -85,7 +87,17 @@ func _physics_process(delta: float) -> void:
 			if wait_left <= 0.0:
 				_release(hold_key)
 				hold_key = 0
+				if hold_sprint:
+					_release(KEY_SHIFT)
+					hold_sprint = false
 				_advance()
+		"steer_mob":
+			if _steer_mob_step(step):
+				_release_steer()
+				_advance()
+			elif Game.clock() > deadline:
+				_release_steer()
+				_fail()
 		"check":
 			var verdict := _check(str(step["check"]))
 			if bool(verdict.get("done", false)):
@@ -113,8 +125,21 @@ func other() -> CharacterBody3D:
 	return null
 
 
-## The first training dummy (faction `mob`), for the mob scenario.
+## Mob by camp index (0 = north, 1 = center, 2 = south), found by its fixed id.
+func _mob_by_index(index: int) -> CharacterBody3D:
+	var wanted := MobData.mob_id(index)
+	for node in get_tree().get_nodes_in_group("players"):
+		var pawn := node as CharacterBody3D
+		if pawn != null and pawn.owner_id == wanted:
+			return pawn
+	return null
+
+
+## The south training mob (closest to the Arbone spawn), for the mob scenario.
 func _mob() -> CharacterBody3D:
+	var south := _mob_by_index(2)
+	if south != null:
+		return south
 	for node in get_tree().get_nodes_in_group("players"):
 		var pawn := node as CharacterBody3D
 		if str(pawn.info.get("faction", "")) == "mob":
@@ -122,21 +147,10 @@ func _mob() -> CharacterBody3D:
 	return null
 
 
-## The aim scenario's target: the west dummy, pinned to its own post so the
-## scenario stays honest even if the group order ever changes.
+## The aim scenario's target: the south mob, pinned by its fixed id so
+## wandering never confuses which mob is tested.
 func _aim_mob() -> CharacterBody3D:
-	var best: CharacterBody3D = null
-	var best_dist := 999.0
-	for node in get_tree().get_nodes_in_group("players"):
-		var pawn := node as CharacterBody3D
-		if str(pawn.info.get("faction", "")) != "mob":
-			continue
-		var pos := _server_pos(pawn)
-		var flat := Vector2(pos.x - MobData.POSTS[0].x, pos.z - MobData.POSTS[0].z)
-		if flat.length() < best_dist:
-			best_dist = flat.length()
-			best = pawn
-	return best
+	return _mob_by_index(2)
 
 
 func hud() -> Node:
@@ -154,8 +168,14 @@ func _arm(step: Dictionary) -> void:
 			deadline = Game.clock() + float(step.get("timeout", STEP_TIMEOUT))
 		"hold_time":
 			hold_key = int(step["key"])
+			hold_sprint = bool(step.get("sprint", false))
+			if hold_sprint:
+				_press(KEY_SHIFT)
 			_press(hold_key)
 			wait_left = float(step.get("time", 0.0))
+			deadline = Game.clock() + float(step.get("timeout", STEP_TIMEOUT))
+		"steer_mob":
+			_release_steer()
 			deadline = Game.clock() + float(step.get("timeout", STEP_TIMEOUT))
 		"wait":
 			wait_left = float(step["time"])
@@ -192,6 +212,66 @@ func _server_pos(pawn: CharacterBody3D) -> Vector3:
 	if pawn.remote_has_target:
 		return pawn.remote_target
 	return pawn.position
+
+
+func _steer_mob_step(step: Dictionary) -> bool:
+	var pawn := me()
+	var target_mob := _mob_by_index(int(step.get("index", 2)))
+	if pawn == null or target_mob == null:
+		return false
+	var my_pos := _server_pos(pawn)
+	var mob_pos := _server_pos(target_mob)
+	if step.has("max_dz"):
+		var max_dz := float(step["max_dz"])
+		var min_dz := float(step.get("min_dz", 0.4))
+		var max_dx := float(step.get("max_dx", 0.85))
+		var rel_x := my_pos.x - mob_pos.x
+		var rel_z := my_pos.z - mob_pos.z
+		if absf(rel_x) <= max_dx and rel_z >= min_dz and rel_z <= max_dz:
+			return true
+		var want_x := 0
+		if absf(rel_x) > max_dx * 0.6:
+			want_x = KEY_A if rel_x > 0.0 else KEY_D
+		var want_z := 0
+		if rel_z > max_dz:
+			want_z = KEY_W
+		elif rel_z < min_dz:
+			want_z = KEY_S
+		_set_steer_axis("x", want_x)
+		_set_steer_axis("z", want_z)
+		return false
+	var goal_x := mob_pos.x + float(step.get("dx", 0.0))
+	var goal_z := mob_pos.z + float(step.get("dz", 0.0))
+	var tol := float(step.get("tol", 1.1))
+	var dx := goal_x - my_pos.x
+	var dz := goal_z - my_pos.z
+	if Vector2(dx, dz).length() <= tol:
+		return true
+	var want_x := 0
+	if absf(dx) > tol * 0.55:
+		want_x = KEY_D if dx > 0.0 else KEY_A
+	var want_z := 0
+	if absf(dz) > tol * 0.55:
+		want_z = KEY_S if dz > 0.0 else KEY_W
+	_set_steer_axis("x", want_x)
+	_set_steer_axis("z", want_z)
+	return false
+
+
+func _set_steer_axis(axis: String, key: int) -> void:
+	var current := int(steer_keys[axis])
+	if current == key:
+		return
+	if current != 0:
+		_release(current)
+	steer_keys[axis] = key
+	if key != 0:
+		_press(key)
+
+
+func _release_steer() -> void:
+	_set_steer_axis("x", 0)
+	_set_steer_axis("z", 0)
 
 
 func _advance() -> void:
@@ -377,7 +457,7 @@ func _check(name: String) -> Dictionary:
 			var dummy := _mob()
 			if dummy == null:
 				return {"pass": false, "line": "", "done": true}
-			notes["mob_post"] = _server_pos(dummy)
+			notes["mob_post"] = MobData.POSTS[2]
 			return {"pass": true, "line": "", "done": false}
 		"mob_respawn_ok":
 			var dummy2 := _mob()
@@ -387,7 +467,8 @@ func _check(name: String) -> Dictionary:
 				return {"pass": false, "line": "", "done": false}
 			var post: Vector3 = notes["mob_post"]
 			var respawn_pos := _server_pos(dummy2)
-			if Vector2(respawn_pos.x - post.x, respawn_pos.z - post.z).length() > 1.0:
+			# Allow for a brief wander step right after respawning at the post.
+			if Vector2(respawn_pos.x - post.x, respawn_pos.z - post.z).length() > MobData.WANDER_RADIUS + 1.0:
 				return {"pass": false, "line": "", "done": false}
 			return {"pass": true, "line": "", "done": false}
 		"mob_final":
@@ -398,6 +479,23 @@ func _check(name: String) -> Dictionary:
 			if self_pawn == null or int(float(self_pawn.state.get("hp", 80.0))) >= 80:
 				return {"pass": false, "line": "", "done": true}
 			return {"pass": true, "line": "selftest: mob kill=1 hitback=1 respawn=1", "done": true}
+		"sprint_mark_walk":
+			notes["walk_start"] = _server_pos(me())
+			return {"pass": true, "line": "", "done": false}
+		"sprint_mark_run":
+			var ws: Vector3 = notes["walk_start"]
+			var wp := _server_pos(me())
+			notes["walk_dist"] = Vector2(wp.x - ws.x, wp.z - ws.z).length()
+			notes["run_start"] = wp
+			return {"pass": true, "line": "", "done": false}
+		"sprint_final":
+			var rs: Vector3 = notes["run_start"]
+			var rp := _server_pos(me())
+			var run_dist := Vector2(rp.x - rs.x, rp.z - rs.z).length()
+			var walk_dist := float(notes.get("walk_dist", 0.0))
+			if walk_dist >= 8.0 and run_dist >= walk_dist * 1.3:
+				return {"pass": true, "line": "selftest: sprint ok walk=%.1f sprint=%.1f" % [walk_dist, run_dist], "done": true}
+			return {"pass": false, "line": "", "done": true}
 		"aim_far_record":
 			var aim_a := _aim_mob()
 			if aim_a == null:
@@ -502,6 +600,10 @@ func _finish(line: String, ok: bool) -> void:
 	if hold_key != 0:
 		_release(hold_key)
 		hold_key = 0
+	if hold_sprint:
+		_release(KEY_SHIFT)
+		hold_sprint = false
+	_release_steer()
 	if ok:
 		print(line)
 		get_tree().quit(0)
@@ -557,6 +659,8 @@ func _build_plan() -> void:
 			_plan_class_check()
 		"jump":
 			_plan_jump()
+		"sprint":
+			_plan_sprint()
 		"mob":
 			_plan_mob()
 		"aim":
@@ -736,48 +840,34 @@ func _plan_wait_encerrada() -> void:
 	]
 
 
-## The milestone-3 mobs addendum: a black_mage kills a dummy with two
-## Fireballs (min 140 >= 130, always lethal), proves the 5 s respawn at its
-## post, then walks into the center dummy's reach to take the counterattack.
-## The plinth blocks the central line, so the crossing goes at x <= -5.
-## Shots fly along the camera, which stays at yaw 0 in this headless run, so
-## the mage has to stand on the west dummy's line (x ≈ -15) before firing.
-## The hold stops about 0.45 m past the threshold; -14.5 lands on x ≈ -15,
-## inside the 0.9 m bolt radius of the post at (-15, -40).
+## The milestone-3 mobs + battle-feel addendum: a black_mage approaches the
+## neutral west camp, kills the south mob (post 2) from outside its 10 m sight
+## with Fireball (70-95 + 6x20 burn >= 130), proves the 5 s respawn at its
+## post, then steps into the center mob's sight/reach to take a telegraphed
+## counterattack (hp < 80).
 func _plan_mob() -> void:
 	steps = [
 		_wait_pawn(),
 		{"type": "wait_until", "cond": "mob_exists", "timeout": 15.0},
 		{"type": "check", "check": "mob_record"},
-		_hold(KEY_W, "z", "<=", 30.0),
-		_hold(KEY_A, "x", "<=", -5.0),
-		_hold(KEY_W, "z", "<=", -36.0),
-		_hold(KEY_A, "x", "<=", -14.5),
-		{"type": "tap", "key": KEY_3, "after": 4.6},
+		{"type": "steer_mob", "index": 2, "dx": 0.0, "dz": 13.0, "tol": 1.0, "timeout": 20.0},
 		{"type": "tap", "key": KEY_3, "after": 0.5},
-		{"type": "wait_until", "cond": "mob_dead", "timeout": 8.0},
+		{"type": "wait_until", "cond": "mob_dead", "timeout": 10.0},
 		{"type": "wait", "time": 5.5},
 		{"type": "wait_until", "cond": "mob_alive_full", "timeout": 6.0},
 		{"type": "check", "check": "mob_respawn_ok"},
-		_hold(KEY_D, "x", ">=", -0.6),
-		_hold(KEY_W, "z", "<=", -42.0),
+		{"type": "steer_mob", "index": 1, "dx": 0.0, "dz": 1.8, "tol": 1.0, "timeout": 15.0},
 		{"type": "wait_until", "cond": "self_hurt", "timeout": 8.0},
-		_hold(KEY_S, "z", ">=", -36.0),
+		{"type": "hold_time", "key": KEY_S, "time": 1.2},
 		{"type": "check", "check": "mob_final"},
 	]
 
 
-## The basic-arrow addendum scenario: one client per class walks to a
-## firing post 12 m south of the west dummy and 2 m off its line — a blind
-## camera-yaw shot from there misses the post (the line sits outside the
-## 0.9 m meeting radius), so only the marked enemy takes the hit. The
-## ranged classes hurt the dummy from the post (far=1); the melee classes
-## cannot (far=0) and prove their own reach up close instead (near=1): the
-## paladin Golpes inside the arc, the warrior Charges from ~7 m, the
-## assassin Shadow Steps from ~5 m. The Fireball burn kills the dummy, so
-## the black mage waits for the respawn at its post and lands the close
-## Golpe past the 2 s invulnerability. The hold overshoots each waypoint
-## by ~0.45 m; the thresholds carry the margins.
+## The basic-arrow addendum scenario adapted to the wandering west camp:
+## one client per class steers to 12 m south and 2 m off the south mob's live
+## line (outside 10 m sight, inside the crosshair cone, outside a blind -Z
+## shot's 0.9 m radius). Ranged classes hit (far=1); melee classes cannot
+## (far=0) and close in to land their own near attack (near=1).
 func _plan_aim() -> void:
 	var class_code := Game.my_class
 	var far_key := KEY_1
@@ -786,20 +876,17 @@ func _plan_aim() -> void:
 	elif class_code == "black_mage":
 		far_key = KEY_3
 	var near_key := KEY_1
-	var near_z := -38.3
+	var near_dz := 2.1
 	if class_code == "warrior":
 		near_key = KEY_5
-		near_z = -33.0
+		near_dz = 7.0
 	elif class_code == "assassin":
 		near_key = KEY_3
-		near_z = -35.0
+		near_dz = 5.2
 	steps = [
 		_wait_pawn(),
 		{"type": "wait_until", "cond": "aim_mob_exists", "timeout": 15.0},
-		_hold(KEY_W, "z", "<=", 30.0),
-		_hold(KEY_A, "x", "<=", -5.0),
-		_hold(KEY_W, "z", "<=", -28.0),
-		_hold(KEY_A, "x", "<=", -17.0),
+		{"type": "steer_mob", "index": 2, "dx": -2.0, "dz": 12.0, "tol": 1.1, "timeout": 20.0},
 		{"type": "tap", "key": far_key, "after": 1.5},
 	]
 	if ["archer", "white_mage", "black_mage"].has(class_code):
@@ -808,12 +895,27 @@ func _plan_aim() -> void:
 	if class_code == "black_mage":
 		steps.append({"type": "wait_until", "cond": "aim_dummy_alive_full", "timeout": 20.0})
 		steps.append({"type": "wait", "time": 2.5})
-	steps.append(_hold(KEY_D, "x", ">=", -14.9))
-	steps.append(_hold(KEY_W, "z", "<=", near_z))
+	steps.append({"type": "steer_mob", "index": 2, "max_dz": near_dz, "max_dx": 0.85, "timeout": 15.0})
 	steps.append({"type": "check", "check": "aim_near_record"})
 	steps.append({"type": "tap", "key": near_key, "after": 1.2})
 	steps.append({"type": "check", "check": "aim_near_ok"})
 	steps.append({"type": "check", "check": "aim_final"})
+
+
+## Free Shift sprint scenario: walk 1.5 s north, then sprint 1.5 s south
+## with Shift held; server-authoritative distance must jump by >= 1.3x.
+func _plan_sprint() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait", "time": 0.5},
+		{"type": "check", "check": "sprint_mark_walk"},
+		{"type": "hold_time", "key": KEY_W, "time": 1.5},
+		{"type": "wait", "time": 0.25},
+		{"type": "check", "check": "sprint_mark_run"},
+		{"type": "hold_time", "key": KEY_S, "sprint": true, "time": 1.5},
+		{"type": "wait", "time": 0.25},
+		{"type": "check", "check": "sprint_final"},
+	]
 
 
 func _plan_class_check() -> void:

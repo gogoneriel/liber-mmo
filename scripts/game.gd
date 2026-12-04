@@ -247,8 +247,9 @@ func nation_color(code: String) -> Color:
 func _physics_process(delta: float) -> void:
 	if preview:
 		# Solo preview is its own authority: the clock runs so cooldowns,
-		# buffs and the harness read the same time the pawns step on.
+		# buffs, pending blasts and the harness read the same simulation time.
 		sim_clock += minf(delta, 0.1)
+		_resolve_blasts()
 		return
 	if is_server and multiplayer.is_server():
 		_server_frame(minf(delta, 0.1))
@@ -454,8 +455,22 @@ func _detonate_blast(blast: Dictionary) -> void:
 		if Vector2(pawn.position.x - center.x, pawn.position.z - center.z).length() > float(blast["radius"]):
 			continue
 		var amount := SkillEngine.roll_int(pawn.rng, blast["bounds"])
-		var result: Dictionary = SkillEngine.damage(pawn.rng, {}, caster_id, pawn.state(), amount, "physical", sim_clock, true)
-		pawn.after_damage(caster_name, result)
+		var result: Dictionary = SkillEngine.damage(pawn.rng, {}, caster_id, pawn.state, amount, "physical", sim_clock, true)
+		pawn.after_damage(caster_name, result, caster_id, center)
+
+
+## Announce a pending Explosive Arrow blast so every viewer sees its pulsing
+## ground circle during the delay window.
+func announce_blast(pos: Vector3, radius: float, delay: float) -> void:
+	if preview:
+		AimIndicator.spawn_blast_pending(get_tree(), pos, radius, delay)
+	elif multiplayer.is_server():
+		sync_blast_pending.rpc(pos, radius, delay)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_blast_pending(pos: Vector3, radius: float, delay: float) -> void:
+	AimIndicator.spawn_blast_pending(get_tree(), pos, radius, delay)
 
 
 ## --- Sync ---------------------------------------------------------------------

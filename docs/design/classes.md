@@ -27,8 +27,9 @@ stand exactly 1 unit tall, so the pawn scales them to the capsule height.
 Nation color stays on the shield when the class has one, and on the name tag
 for every class. On the fused own meshes the shield is not a separate
 surface, so the nation color rides on the name tag until a mesh with a
-separated shield replaces it. No damage numbers, cooldowns, or honor ranks
-on screen.
+separated shield replaces it. The HUD shows skill cooldowns, a target frame,
+status badges with timers, and floating HP/MP numbers for hits you deal and
+take; honor ranks are still not on screen.
 
 | Class | Code | Silhouette | Scenario |
 | --- | --- | --- | --- |

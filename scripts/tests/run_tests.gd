@@ -29,6 +29,8 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_white_mage_kit.gd",
 	"res://scripts/tests/test_black_mage_kit.gd",
 	"res://scripts/tests/test_aim_rules.gd",
+	"res://scripts/tests/test_aim_shapes.gd",
+	"res://scripts/tests/test_mob_ai.gd",
 ]
 
 

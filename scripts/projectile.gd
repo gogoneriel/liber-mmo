@@ -49,7 +49,7 @@ func _physics_process(delta: float) -> void:
 		# Preview parity: nothing drives the server frame, so the projectile
 		# flies itself with the same step function.
 		_server_flight(minf(delta, 0.1), Game.clock())
-	elif _remote_has and not (multiplayer.is_server() and Game.is_server):
+	elif _remote_has and not (Game.is_server and multiplayer.is_server()):
 		position = position.lerp(_remote_target, minf(1.0, delta * 14.0))
 
 
@@ -58,7 +58,7 @@ func _physics_process(delta: float) -> void:
 ## resolves the payload. Servers fly the shot and sync; preview flies it
 ## locally with nothing to tell.
 func _server_flight(capped: float, now: float) -> void:
-	if not (multiplayer.is_server() and Game.is_server) and not Game.preview:
+	if not Game.preview and not (Game.is_server and multiplayer.is_server()):
 		return
 	var step := dir * speed * capped
 	var next_pos := position + step

@@ -1,0 +1,364 @@
+class_name AimIndicator
+extends Node3D
+## Client-side ground geometry for aiming and impact feedback (battle-feel
+## addendum). The local pawn holds a skill key to see where the skill goes:
+## a flight lane for shots, a range ring for instant enemy and dash skills,
+## a circle for self areas, a sector for the Golpe. Everyone also sees a
+## short Golpe arc flash on each accepted swing, a red wind-up sector under
+## a charging training dummy, and a pulsing circle while an Explosive Arrow
+## blast is pending. Flat generated meshes only; no new assets.
+##
+## Orientation: a pawn's facing vector is (sin(yaw), 0, cos(yaw)), which is
+## local +Z under Godot's rotation.y = yaw. Sectors and lanes extend along +Z.
+
+const GROUND_Y := 0.04
+const SEGMENTS := 48
+const GOLD := Color(1.0, 0.85, 0.3)
+const INVALID := Color(0.55, 0.55, 0.6)
+const ALLY_GREEN := Color(0.5, 0.9, 0.6)
+const TELEGRAPH_RED := Color(1.0, 0.28, 0.22)
+const BLAST_RED := Color(1.0, 0.45, 0.2)
+const FILL_ALPHA := 0.16
+const RIM_ALPHA := 0.72
+const FLASH_TIME := 0.28
+
+var pawn: CharacterBody3D
+var _mesh_node: MeshInstance3D
+var _ally_mark: MeshInstance3D
+var _blast_mark: MeshInstance3D
+var _shape: Dictionary = {}
+var _last_valid := -1
+
+
+func setup(aim_pawn: CharacterBody3D) -> void:
+	pawn = aim_pawn
+	top_level = true
+	var material := _indicator_material()
+	_mesh_node = MeshInstance3D.new()
+	_mesh_node.material_override = material
+	add_child(_mesh_node)
+	_ally_mark = MeshInstance3D.new()
+	_ally_mark.top_level = true
+	_ally_mark.material_override = material
+	_ally_mark.mesh = _circle_mesh(0.55, ALLY_GREEN)
+	_ally_mark.visible = false
+	add_child(_ally_mark)
+	_blast_mark = MeshInstance3D.new()
+	_blast_mark.top_level = true
+	_blast_mark.material_override = material
+	_blast_mark.visible = false
+	add_child(_blast_mark)
+	visible = false
+
+
+## Hold a skill: build the shape its dictionary describes.
+func show_skill(skill: Dictionary) -> void:
+	_shape = AimShapes.shape_for(skill)
+	if _shape.is_empty():
+		hide_all()
+		return
+	_last_valid = -1
+	var blast_r := float(_shape.get("blast_radius", 0.0))
+	if blast_r > 0.0:
+		_blast_mark.mesh = _circle_mesh(blast_r, BLAST_RED)
+	else:
+		_blast_mark.visible = false
+	visible = true
+	update_frame()
+
+
+func hide_all() -> void:
+	visible = false
+	_shape = {}
+	_ally_mark.visible = false
+	_blast_mark.visible = false
+
+
+## Per-frame: follow the pawn's ground position, aim the lane along the
+## camera (or the marked enemy inside range), and rebuild only when the
+## validity verdict changes.
+func update_frame() -> void:
+	if pawn == null or not is_instance_valid(pawn) or _shape.is_empty():
+		return
+	global_position = Vector3(pawn.position.x, GROUND_Y, pawn.position.z)
+	var kind := str(_shape.get("kind", ""))
+	if kind == "lane":
+		var lane_yaw: float = pawn._camera_aim_yaw()
+		var blast_dist := float(_shape.get("range", 0.0))
+		var aimed: CharacterBody3D = pawn._pawn_under_crosshair()
+		if aimed != null and aimed != pawn \
+				and str(aimed.info.get("faction", "")) != str(pawn.info.get("faction", "")):
+			var flat := Vector2(aimed.position.x - pawn.position.x, aimed.position.z - pawn.position.z)
+			if AimRules.in_skill_range(flat.length(), float(_shape.get("range", 0.0))):
+				lane_yaw = atan2(flat.x, flat.y)
+				blast_dist = flat.length()
+		rotation = Vector3(0.0, lane_yaw, 0.0)
+		if float(_shape.get("blast_radius", 0.0)) > 0.0:
+			_blast_mark.visible = true
+			_blast_mark.global_position = Vector3(
+				pawn.position.x + sin(lane_yaw) * blast_dist,
+				GROUND_Y + 0.01,
+				pawn.position.z + cos(lane_yaw) * blast_dist)
+		else:
+			_blast_mark.visible = false
+	elif kind == "sector":
+		rotation = Vector3(0.0, pawn.rotation.y, 0.0)
+		_blast_mark.visible = false
+	else:
+		rotation = Vector3.ZERO
+		_blast_mark.visible = false
+	var verdict := _valid_now()
+	if verdict != _last_valid or _mesh_node.mesh == null:
+		_build(verdict)
+		_last_valid = verdict
+	_update_ally_mark()
+
+
+## 1 = the aim is good (gold), 0 = nobody valid inside (dim gray),
+## 2 = ally-or-self skill (green).
+func _valid_now() -> int:
+	var kind := str(_shape.get("kind", ""))
+	if kind == "ring" and not bool(_shape.get("ally", false)):
+		var aimed: CharacterBody3D = pawn._pawn_under_crosshair()
+		if aimed != null and aimed != pawn \
+				and str(aimed.info.get("faction", "")) != str(pawn.info.get("faction", "")) \
+				and AimRules.in_skill_range(_flat_dist(aimed), float(_shape.get("radius", 0.0))):
+			return 1
+		return 0
+	if bool(_shape.get("ally", false)):
+		return 2
+	return 1
+
+
+func _flat_dist(other: CharacterBody3D) -> float:
+	return Vector2(other.position.x - pawn.position.x, other.position.z - pawn.position.z).length()
+
+
+## The small green circle lands on the ally the crosshair picked, or on the
+## caster when the skill falls back to self.
+func _update_ally_mark() -> void:
+	if not bool(_shape.get("ally", false)):
+		_ally_mark.visible = false
+		return
+	var target: CharacterBody3D = pawn
+	var aimed: CharacterBody3D = pawn._pawn_under_crosshair()
+	if aimed != null and aimed != pawn \
+			and str(aimed.info.get("faction", "")) == str(pawn.info.get("faction", "")) \
+			and _flat_dist(aimed) <= float(_shape.get("radius", 0.0)):
+		target = aimed
+	_ally_mark.visible = true
+	_ally_mark.global_position = Vector3(target.position.x, GROUND_Y + 0.01, target.position.z)
+
+
+func _build(verdict: int) -> void:
+	var base := GOLD
+	if verdict == 0:
+		base = INVALID
+	elif verdict == 2:
+		base = ALLY_GREEN
+	var kind := str(_shape.get("kind", ""))
+	var built := ArrayMesh.new()
+	match kind:
+		"sector":
+			_sector_surface(built, float(_shape.get("radius", 0.0)),
+				AimShapes.sector_half_angle(float(_shape.get("arc_dot", 0.5))), base)
+		"lane":
+			_lane_surface(built, float(_shape.get("range", 0.0)), float(_shape.get("width", 1.0)), base)
+		"ring":
+			_ring_surface(built, float(_shape.get("radius", 0.0)), base)
+		_:
+			_circle_surface(built, float(_shape.get("radius", 1.0)), base, Vector3.ZERO)
+	_mesh_node.mesh = built
+
+
+## ------------------------------------------------------------------ shared --
+
+## One accepted Golpe, drawn as a short gold arc at the attacker's feet.
+## The arc is the real Golpe geometry: range and facing straight from
+## SkillData/CombatRules.
+static func spawn_swing_flash(tree: SceneTree, pos: Vector3, yaw: float) -> void:
+	var world := tree.get_first_node_in_group("world")
+	if world == null:
+		return
+	var flash := ArcFlash.new(pos, yaw, SkillData.ATTACK_RANGE,
+		AimShapes.sector_half_angle(SkillData.ATTACK_ARC_DOT))
+	world.add_child(flash)
+
+
+## The pulsing red circle under a pending Explosive Arrow blast.
+static func spawn_blast_pending(tree: SceneTree, pos: Vector3, radius: float, delay: float) -> void:
+	var world := tree.get_first_node_in_group("world")
+	if world == null:
+		return
+	var node := BlastPending.new(pos, radius, delay)
+	world.add_child(node)
+
+
+static func _indicator_material() -> StandardMaterial3D:
+	var material := StandardMaterial3D.new()
+	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	material.cull_mode = BaseMaterial3D.CULL_DISABLED
+	material.vertex_color_use_as_albedo = true
+	return material
+
+
+static func _append_surface(mesh: ArrayMesh, primitive: int, points: Array, color: Color, close_loop := false) -> void:
+	if points.size() < 2:
+		return
+	var tool := SurfaceTool.new()
+	tool.begin(primitive)
+	tool.set_color(color)
+	for point in points:
+		tool.add_vertex(point)
+	if close_loop:
+		tool.add_vertex(points[0])
+	tool.commit(mesh)
+
+
+## Triangles of a fan from `center` through consecutive rim points.
+static func _fan_triangles(center: Vector3, rim: Array, closed := false) -> Array:
+	var points: Array = []
+	var count := rim.size() if closed else rim.size() - 1
+	for i in count:
+		var a: Vector3 = rim[i]
+		var b: Vector3 = rim[(i + 1) % rim.size()]
+		points.append(center)
+		points.append(a)
+		points.append(b)
+	return points
+
+
+static func _arc_points(radius: float, from_angle: float, to_angle: float, inclusive := true, at := Vector3.ZERO) -> Array:
+	var rim: Array = []
+	var steps := SEGMENTS + 1 if inclusive else SEGMENTS
+	for i in steps:
+		var angle := from_angle + (to_angle - from_angle) * float(i) / float(SEGMENTS)
+		rim.append(at + Vector3(sin(angle) * radius, 0.0, cos(angle) * radius))
+	return rim
+
+
+## Frontal sector centered on local +Z (angle 0 -> (0, 0, +1)).
+static func _sector_surface(mesh: ArrayMesh, radius: float, half_angle: float, base: Color) -> void:
+	var center := Vector3.ZERO
+	var rim := _arc_points(radius, -half_angle, half_angle, true)
+	_append_surface(mesh, Mesh.PRIMITIVE_TRIANGLES, _fan_triangles(center, rim, false), Color(base, FILL_ALPHA))
+	var outline: Array = [center]
+	outline.append_array(rim)
+	outline.append(center)
+	_append_surface(mesh, Mesh.PRIMITIVE_LINE_STRIP, outline, Color(base, RIM_ALPHA))
+
+
+static func _circle_surface(mesh: ArrayMesh, radius: float, base: Color, at := Vector3.ZERO) -> void:
+	var rim := _arc_points(radius, 0.0, TAU, false, at)
+	_append_surface(mesh, Mesh.PRIMITIVE_TRIANGLES, _fan_triangles(at, rim, true), Color(base, FILL_ALPHA))
+	_append_surface(mesh, Mesh.PRIMITIVE_LINE_STRIP, rim, Color(base, RIM_ALPHA), true)
+
+
+static func _ring_surface(mesh: ArrayMesh, radius: float, base: Color) -> void:
+	var inner := maxf(0.05, radius * 0.86)
+	var outer_rim := _arc_points(radius, 0.0, TAU, false)
+	var inner_rim := _arc_points(inner, 0.0, TAU, false)
+	var points: Array = []
+	for i in outer_rim.size():
+		var oa: Vector3 = outer_rim[i]
+		var ob: Vector3 = outer_rim[(i + 1) % outer_rim.size()]
+		var ia: Vector3 = inner_rim[i]
+		var ib: Vector3 = inner_rim[(i + 1) % inner_rim.size()]
+		points.append_array([oa, ia, ib, oa, ib, ob])
+	_append_surface(mesh, Mesh.PRIMITIVE_TRIANGLES, points, Color(base, FILL_ALPHA))
+	_append_surface(mesh, Mesh.PRIMITIVE_LINE_STRIP, outer_rim, Color(base, RIM_ALPHA), true)
+	_append_surface(mesh, Mesh.PRIMITIVE_LINE_STRIP, inner_rim, Color(base, RIM_ALPHA), true)
+
+
+## Flight lane extending along local +Z from 0 to `range`.
+static func _lane_surface(mesh: ArrayMesh, range: float, width: float, base: Color) -> void:
+	var half_w := width / 2.0
+	var corners := [
+		Vector3(half_w, 0.0, 0.0),
+		Vector3(-half_w, 0.0, 0.0),
+		Vector3(-half_w, 0.0, range),
+		Vector3(half_w, 0.0, range),
+	]
+	var points: Array = [corners[0], corners[1], corners[2], corners[0], corners[2], corners[3]]
+	_append_surface(mesh, Mesh.PRIMITIVE_TRIANGLES, points, Color(base, FILL_ALPHA))
+	_append_surface(mesh, Mesh.PRIMITIVE_LINE_STRIP, corners, Color(base, RIM_ALPHA), true)
+
+
+static func _circle_mesh(radius: float, color: Color) -> ArrayMesh:
+	var built := ArrayMesh.new()
+	_circle_surface(built, radius, color, Vector3.ZERO)
+	return built
+
+
+## ------------------------------------------------------------------ flashes --
+
+## One fading Golpe arc, spawned at the attacker's feet on every accepted
+## swing (preview directly, clients through sync_swing).
+class ArcFlash:
+	extends MeshInstance3D
+	var _material: StandardMaterial3D
+	var _life := 0.0
+
+	func _init(pos: Vector3, yaw: float, radius: float, half_angle: float) -> void:
+		position = Vector3(pos.x, AimIndicator.GROUND_Y, pos.z)
+		rotation.y = yaw
+		_material = AimIndicator._indicator_material()
+		material_override = _material
+		var built := ArrayMesh.new()
+		AimIndicator._sector_surface(built, radius, half_angle, AimIndicator.GOLD)
+		self.mesh = built
+
+	func _ready() -> void:
+		set_process(true)
+
+	func _process(delta: float) -> void:
+		_life += delta
+		var left := 1.0 - _life / AimIndicator.FLASH_TIME
+		if left <= 0.0:
+			queue_free()
+			return
+		_material.albedo_color = Color(1.0, 1.0, 1.0, left)
+
+
+## The red sector a training dummy shows while its wind-up runs, so a
+## player can step out of the arc before the swing resolves.
+class Telegraph:
+	extends MeshInstance3D
+
+	func _init(radius: float, arc_dot: float) -> void:
+		top_level = true
+		material_override = AimIndicator._indicator_material()
+		var built := ArrayMesh.new()
+		AimIndicator._sector_surface(built, radius, AimShapes.sector_half_angle(arc_dot), AimIndicator.TELEGRAPH_RED)
+		self.mesh = built
+		visible = false
+
+
+## The pulsing red circle where an Explosive Arrow will detonate, from the
+## moment the arrow sticks until the blast resolves.
+class BlastPending:
+	extends MeshInstance3D
+	var _delay: float
+	var _life := 0.0
+
+	func _init(pos: Vector3, radius: float, delay: float) -> void:
+		position = Vector3(pos.x, AimIndicator.GROUND_Y, pos.z)
+		_delay = maxf(0.05, delay)
+		material_override = AimIndicator._indicator_material()
+		var built := ArrayMesh.new()
+		AimIndicator._circle_surface(built, radius, AimIndicator.BLAST_RED, Vector3.ZERO)
+		self.mesh = built
+
+	func _ready() -> void:
+		set_process(true)
+
+	func _process(delta: float) -> void:
+		_life += delta
+		if _life >= _delay:
+			queue_free()
+			return
+		var pulse := 1.0 + 0.08 * sin(_life * 12.0)
+		scale = Vector3(pulse, 1.0, pulse)
+		var fade := 1.0 - 0.35 * (_life / _delay)
+		(material_override as StandardMaterial3D).albedo_color = Color(1.0, 1.0, 1.0, fade)

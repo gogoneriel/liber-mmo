@@ -353,7 +353,27 @@ merge.
 - acceptance: gates clean; unit runner 16/16; the `mob` scenario in budget;
   the previous thirteen scenarios and the legacy `players_seen=2` stay green.
 
+### M3 — battle UX & mob AI addendum (owner, 2026-12-03)
+
+- Owner override after playtesting: make combat readable and alive while
+  keeping M2 constants and scenario contracts untouched. Contract lives in
+  the updated "Mobs" and "Combate e UX" addenda in
+  [`milestone-3.md`](milestone-3.md): bright 64 px skill slots that darken
+  only on cooldown, free 1.5x Shift sprint (`sprint` scenario), hold-to-aim
+  ground indicators (`scripts/aim_shapes.gd`, `scripts/aim_indicator.gd`)
+  plus Explosive Arrow blast fix, targeted floating HP/MP combat text
+  (`scripts/combat_text.gd`), target frame, full status sync with badges
+  and timers, visual-only recoil + camera shake + 70 ms hit-pause, and the
+  west-camp wandering/chasing/telegraphing `MobAI` (`scripts/mob_ai.gd`).
+- acceptance: gates clean; unit runner 19/19 (adding `test_aim_shapes.gd`
+  and `test_mob_ai.gd`); `players_seen=2` legacy check unchanged; all
+  scenarios including `sprint`, `mob` and the six `aim` classes green.
+
 ## Changelog
+
+- 2026-12-03 — owner battle UX overhaul (hold-to-aim ground shapes,
+  floating HP/MP text, target frame, status UI, hit feel, free Shift sprint,
+  and wandering/telegraphing west-camp mobs).
 
 - 2026-12-03 — owner swapped the mouse: left drag orbits, right click
   is the basic strike.
