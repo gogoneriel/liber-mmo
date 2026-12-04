@@ -22,10 +22,11 @@ floats, broken root motion), so `tools/graft_animations.py` grafts the
 clean standalone retarget clips onto the vendor's rigged model GLB
 (decoded from meshopt first), and `tools/prune_mesh_clusters.py` drops
 any stray floating fragments. The vendor's idle retarget barely leaves
-the rig's A-pose rest (arms within ~10°, torso within ~3°), so
+the rig's A-pose rest and its sway cycle is 15.3 s long, so
 `tools/fix_idle_pose.py` re-anchors the arm chain onto the walk clip's
-neutral hang and amplifies the torso sway ×2.5, rewriting the idle
-rotation bytes in place. The exported models pivot at the feet and
+neutral hang, amplifies the arm and torso sway, and compresses the idle
+cycle 2.5x (15.3 s -> 6.1 s), rewriting the idle accessor bytes in
+place. The exported models pivot at the feet and
 stand exactly 1 unit tall, so the pawn scales them past the capsule to
 a 2.2 m visual body: the gameplay capsule stays 1.8 m for every class
 (ranges, hitboxes and scenarios read capsules, never mesh size), and

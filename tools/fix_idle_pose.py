@@ -1,30 +1,34 @@
 #!/usr/bin/env python3
-"""Re-pose a grafted idle clip so a standing character looks alive.
+"""Re-pose a grafted idle clip so a standing character reads as alive.
 
 Why this exists: the vendor's retarget clips graft cleanly onto the model
 (tools/graft_animations.py), but the `idle` clip barely leaves the skeleton's
 A-pose rest — arms stay within ~10 degrees of rest and the torso holds within
-~3 degrees, so a standing pawn renders as a frozen A-pose. The `walk` clip
-from the same rig is healthy: arms hang at the sides and swing properly.
+~3 degrees — and its sway cycle is 15.3 s long, drifting about one degree per
+second. So a standing pawn renders as a frozen A-pose even while the clip
+plays. The `walk` clip from the same rig is healthy: arms hang at the sides
+and swing properly.
 
 Usage:
   python tools/fix_idle_pose.py <model.glb>
 
 Per bone of the idle clip:
-- Arm chain (mixamorig_{Left,Right}{Shoulder,Arm,ForeArm,Hand}): every key is
-  re-anchored onto the walk clip's mean local orientation, keeping the idle
-  clip's own small variation:
-      q_new = (q_idle * q_idle_mean^-1) * q_walk_mean
-  so the arms hang like they do mid-walk instead of sticking out at the rest
-  A-pose. Fingers are untouched (their rest curl is fine).
+- Arm chain (mixamorig:{Left,Right}{Shoulder,Arm,ForeArm,Hand}): every key is
+  re-anchored onto the walk clip's mean local orientation and the idle clip's
+  own small variation is rescaled by ARM_AMP:
+      q_new = scale(q_idle * q_idle_mean^-1, ARM_AMP) * q_walk_mean
+  so the arms hang like they do mid-walk with a visible sway instead of
+  sticking out at the rest A-pose. Fingers keep their idle keys.
 - Torso (Hips, Spine, Spine1, Spine2, Neck, Head): each key's angular delta
-  from the clip mean is rescaled by AMPLIFY so the breathing reads on screen.
-- Legs and every other bone keep their idle keys unchanged (standing legs
-  near rest is correct).
+  from the clip mean is rescaled by TORSO_AMP so the breathing reads on
+  screen.
+- Every idle input time is divided by TIME_SCALE, turning the 15.3 s sway
+  cycle into a ~6 s one, applied uniformly across all tracks so legs, torso
+  and arms stay in sync. The walk clip is untouched.
 
-Only the idle clip's rotation output bytes are rewritten, in place and at the
-same length; the JSON chunk is untouched. Exits non-zero on any inconsistency
-so a pipeline mistake cannot pass silently.
+Only the idle clip's accessor bytes are rewritten, in place and at the same
+length; the JSON chunk is untouched. Exits non-zero on any inconsistency so
+a pipeline mistake cannot pass silently.
 """
 
 import json
@@ -36,7 +40,9 @@ MAGIC = 0x46546C67  # 'glTF'
 JSON_TYPE = 0x4E4F534A  # 'JSON'
 BIN_TYPE = 0x004E4942  # 'BIN\0'
 FLOAT = 5126
-AMPLIFY = 2.5  # torso sway multiplier
+TORSO_AMP = 3.5  # torso sway multiplier
+ARM_AMP = 3.0  # arm-chain sway multiplier
+TIME_SCALE = 2.5  # divide every idle key time by this (15.3 s -> ~6.1 s)
 
 # Mixamo node names in the model GLB use the "mixamorig:" prefix; Godot's
 # importer turns the colon into an underscore for the skeleton bone names.
@@ -142,23 +148,33 @@ def qscale_angle(q, factor):
 
 # --- accessor plumbing --------------------------------------------------------
 
-def accessor_region(gltf, accessor_index):
+def accessor_region(gltf, accessor_index, want_type="VEC4"):
     """(base, stride, count, comp_size) of an accessor's data inside BIN."""
     acc = gltf["accessors"][accessor_index]
     if acc.get("componentType") != FLOAT:
         raise ValueError("only float accessors are supported")
-    if acc.get("type") != "VEC4":
-        raise ValueError("only VEC4 rotation outputs are supported")
+    if acc.get("type") != want_type:
+        raise ValueError(f"only {want_type} accessors are supported here")
     view = gltf["bufferViews"][acc["bufferView"]]
     base = view.get("byteOffset", 0) + acc.get("byteOffset", 0)
-    stride = view.get("byteStride", 0) or 16
-    return base, stride, acc["count"], 16
+    comp = 16 if want_type == "VEC4" else 4
+    stride = view.get("byteStride", 0) or comp
+    return base, stride, acc["count"], comp
 
 
 def read_quats(gltf, bin_chunk, accessor_index):
     base, stride, count, _ = accessor_region(gltf, accessor_index)
     return [struct.unpack_from("<ffff", bin_chunk, base + i * stride)
             for i in range(count)]
+
+
+def channel_inputs(gltf, anim):
+    """Distinct sampler input accessor indices of the animation."""
+    inputs = {}
+    for ch in anim.get("channels", []):
+        acc = anim["samplers"][ch["sampler"]]["input"]
+        inputs[acc] = True
+    return sorted(inputs)
 
 
 def rotation_channels(gltf, anim):
@@ -197,8 +213,9 @@ def main(argv):
     walk_ch = rotation_channels(gltf, anims["walk"])
 
     # Compute every rewrite once, then refuse overlapping byte ranges so an
-    # unexpected packing cannot corrupt a neighbour's data.
-    staged = []  # (bone, base, stride, new_keys)
+    # unexpected packing cannot corrupt a neighbour's data. Staged entries:
+    # (label, base, stride, comp, values-as-flat-floats)
+    staged = []
     report = []
     for bone in sorted(idle_ch):
         if bone in ARM_CHAIN:
@@ -216,13 +233,14 @@ def main(argv):
         idle_mean = qmean(keys)
         if kind == "arm":
             walk_mean = qmean(read_quats(gltf, bin_chunk, walk_ch[bone]))
-            new_keys = [qnorm(qmul(qmul(q, qconj(idle_mean)), walk_mean))
+            new_keys = [qnorm(qmul(qscale_angle(qmul(q, qconj(idle_mean)), ARM_AMP),
+                                    walk_mean))
                         for q in keys]
         else:
             new_keys = [qnorm(qmul(qscale_angle(qmul(q, qconj(idle_mean)),
-                                                AMPLIFY), idle_mean))
+                                                TORSO_AMP), idle_mean))
                         for q in keys]
-        staged.append((bone, base, stride, new_keys))
+        staged.append((bone, base, stride, 16, [v for q in new_keys for v in q]))
         before_amp = sum(qangle(q, idle_mean) for q in keys) / len(keys)
         after_amp = sum(qangle(q, qmean(new_keys)) for q in new_keys) / len(new_keys)
         rest = rest_rotation(gltf, bone)
@@ -234,8 +252,23 @@ def main(argv):
         else:
             report.append(f"{bone}: sway {before_amp:.2f} -> {after_amp:.2f} deg")
 
-    ranges = sorted((base, base + (len(keys) - 1) * stride + 16)
-                    for _, base, stride, keys in staged)
+    # Compress the whole idle cycle: every input time divided by TIME_SCALE,
+    # once per distinct sampler input so shared accessors are staged once.
+    old_len = 0.0
+    new_len = 0.0
+    for in_acc in channel_inputs(gltf, anims["idle"]):
+        base, stride, count, _ = accessor_region(gltf, in_acc, "SCALAR")
+        times = [struct.unpack_from("<f", bin_chunk, base + i * stride)[0]
+                 for i in range(count)]
+        if not all(times[i] <= times[i + 1] for i in range(len(times) - 1)):
+            raise ValueError("idle input times are not monotonic")
+        new_times = [t / TIME_SCALE for t in times]
+        old_len = max(old_len, times[-1])
+        new_len = max(new_len, new_times[-1])
+        staged.append((f"t#{in_acc}", base, stride, 4, new_times))
+
+    ranges = sorted((base, base + (len(vals) // (comp // 4) - 1) * stride + comp)
+                    for _, base, stride, comp, vals in staged)
     for (a0, a1), (b0, _b1) in zip(ranges, ranges[1:]):
         if a1 > b0:
             print(f"{path}: ERROR accessor bytes overlap at {a1} > {b0}")
@@ -243,15 +276,18 @@ def main(argv):
 
     # Same-length, in-place rewrite of each staged accessor's bytes.
     mutable = bytearray(bin_chunk)
-    for _bone, base, stride, new_keys in staged:
-        for i, q in enumerate(new_keys):
-            struct.pack_into("<ffff", mutable, base + i * stride, *q)
+    for _label, base, stride, comp, vals in staged:
+        for i in range(len(vals) // (comp // 4)):
+            struct.pack_into("<" + "f" * (comp // 4), mutable,
+                             base + i * stride,
+                             *vals[i * (comp // 4):(i + 1) * (comp // 4)])
     changed = bytes(mutable)
     if len(changed) != len(bin_chunk):
         print(f"{path}: ERROR binary length changed {len(bin_chunk)} -> {len(changed)}")
         return 1
     write_glb(path, gltf, changed)
-    print(f"{path}: idle re-posed ({len(staged)} rotation tracks rewritten)")
+    print(f"{path}: idle re-posed ({len(staged)} accessors rewritten, "
+          f"cycle {old_len:.2f} s -> {new_len:.2f} s)")
     for line in report:
         print(f"  {line}")
     return 0
