@@ -22,14 +22,16 @@ const KNIGHT_SCENE := preload("res://assets/characters/kaykit/Knight.glb")
 const PALADIN_SCENE := preload("res://assets/characters/paladin/Paladin.glb")
 const WARRIOR_SCENE := preload("res://assets/characters/warrior/Warrior.glb")
 ## Body table: mesh id -> scene, child Y offset at the rest origin, base
-## scale. The Tripo exports pivot at the feet and stand exactly 1 unit
-## tall, so they scale to the capsule height and plant on world ground
-## (offset -0.9 from the resting origin); the knight's origin sits 0.3
-## above its feet at native size. A pending mesh falls back to the knight.
+## scale and visual height. The Tripo exports pivot at the feet and stand
+## exactly 1 unit tall, so a bigger scale plants the feet on world ground
+## and only grows upward (offset -0.9 from the resting origin); the knight's
+## origin sits 0.3 above its feet at native size. "height" is the cosmetic
+## body height the overhead tags ride on — the gameplay capsule stays 1.8 m
+## for every class. A pending mesh falls back to the knight.
 const MESH_BODIES := {
-	"kaykit_knight": {"scene": KNIGHT_SCENE, "y": -0.3, "scale": Vector3.ONE},
-	"tripo_paladin": {"scene": PALADIN_SCENE, "y": -0.9, "scale": Vector3(1.8, 1.8, 1.8)},
-	"tripo_warrior": {"scene": WARRIOR_SCENE, "y": -0.9, "scale": Vector3(1.8, 1.8, 1.8)},
+	"kaykit_knight": {"scene": KNIGHT_SCENE, "y": -0.3, "scale": Vector3.ONE, "height": 1.8},
+	"tripo_paladin": {"scene": PALADIN_SCENE, "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
+	"tripo_warrior": {"scene": WARRIOR_SCENE, "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
 }
 const PLINTH_RADIUS := 3.0
 const TARGET_RANGE := 30.0
@@ -38,11 +40,14 @@ const TARGET_RANGE := 30.0
 const AIM_SCREEN_Y := 0.34
 ## How far off the plus an enemy can sit and still be the one under it.
 const AIM_CONE := 0.22
-const NAME_TAG_Y := 2.25
-const CLASS_TAG_Y := 1.68
-const OVERHEAD_BAR_Y := 2.85
-const STATUS_TAG_Y := 3.12
-const MARKER_Y := 3.50
+## Overhead tag heights ride on the body's visual height (MESH_BODIES):
+## a 2.2 m paladin head carries its nameplate at height + 0.45. The deltas
+## keep today's 1.8 m knight layout unchanged.
+const NAME_TAG_DY := 0.45
+const CLASS_TAG_DY := -0.12
+const OVERHEAD_BAR_DY := 1.05
+const STATUS_TAG_DY := 1.32
+const MARKER_DY := 1.70
 const HIT_PAUSE_TIME := 0.07
 const RECOIL_DIST := 0.36
 const RECOIL_RECOVER := 7.5
@@ -149,6 +154,8 @@ var _anim_run := ""
 ## Base scale and resting Y offset of the body mesh, from MESH_BODIES.
 var _body_scale := Vector3.ONE
 var _body_y := -0.3
+## Cosmetic body height the overhead tags ride on (MESH_BODIES.height).
+var _body_height := 1.8
 
 var alive: bool:
 	get:
@@ -270,6 +277,7 @@ func _build_body() -> void:
 	# child offset -0.9 from the resting origin (MESH_BODIES carries the
 	# per-mesh offset and base scale).
 	_body_y = float(body["y"])
+	_body_height = float(body.get("height", 1.8))
 	_body_scale = body["scale"] as Vector3
 	knight.position.y = _body_y
 	knight.scale = _body_scale
@@ -352,7 +360,7 @@ func _build_tags() -> void:
 	name_tag.modulate = color
 	name_tag.font_size = 64
 	name_tag.pixel_size = 0.01
-	name_tag.position = Vector3(0, NAME_TAG_Y, 0)
+	name_tag.position = Vector3(0, _body_height + NAME_TAG_DY, 0)
 	name_tag.outline_size = 12
 	add_child(name_tag)
 
@@ -362,7 +370,7 @@ func _build_tags() -> void:
 	class_tag.modulate = Color(1, 1, 1, 0.75)
 	class_tag.font_size = 40
 	class_tag.pixel_size = 0.01
-	class_tag.position = Vector3(0, CLASS_TAG_Y, 0)
+	class_tag.position = Vector3(0, _body_height + CLASS_TAG_DY, 0)
 	class_tag.outline_size = 10
 	add_child(class_tag)
 
@@ -372,7 +380,7 @@ func _build_tags() -> void:
 	status_tag.modulate = Color(1.0, 0.92, 0.55)
 	status_tag.font_size = 36
 	status_tag.pixel_size = 0.0085
-	status_tag.position = Vector3(0, STATUS_TAG_Y, 0)
+	status_tag.position = Vector3(0, _body_height + STATUS_TAG_DY, 0)
 	status_tag.outline_size = 10
 	status_tag.visible = false
 	add_child(status_tag)
@@ -380,7 +388,7 @@ func _build_tags() -> void:
 
 func _build_overhead_bar() -> void:
 	hp_bar_root = Node3D.new()
-	hp_bar_root.position = Vector3(0, OVERHEAD_BAR_Y, 0)
+	hp_bar_root.position = Vector3(0, _body_height + OVERHEAD_BAR_DY, 0)
 	add_child(hp_bar_root)
 
 	hp_bar_bg = MeshInstance3D.new()
@@ -1567,7 +1575,7 @@ func _update_target_marker() -> void:
 	var ally := str(aimed.info.get("faction", "")) == str(info.get("faction", ""))
 	_target_marker.modulate = Color(0.45, 0.75, 1.0) if ally else Color(1.0, 0.85, 0.3)
 	_target_marker.visible = true
-	_target_marker.global_position = aimed.position + Vector3(0, MARKER_Y, 0)
+	_target_marker.global_position = aimed.position + Vector3(0, aimed._body_height + MARKER_DY, 0)
 
 
 func _chat_focused() -> bool:
