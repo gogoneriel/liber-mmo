@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bm6kqq71nas6m"
-path="res://.godot/imported/Warrior_Warrior_rm.jpg-5c9907d39758568582bbc1e70c298493.ctex"
+uid="uid://bxweu4ebygb44"
+path="res://.godot/imported/Warrior_NormalGL_01a23f46-2473-749d-a155-934e2c0c183c.png-c545bd4eae2ab5e3e082665616d040c4.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "45a9bbf9d9cdbb7403529225ea3ac628"
+"md5": "bd238e7dd7e829cdf16539f41556c081"
 }
 
 [deps]
 
-source_file="res://assets/characters/warrior/Warrior_Warrior_rm.jpg"
-dest_files=["res://.godot/imported/Warrior_Warrior_rm.jpg-5c9907d39758568582bbc1e70c298493.ctex"]
+source_file="res://assets/characters/warrior/Warrior_NormalGL_01a23f46-2473-749d-a155-934e2c0c183c.png"
+dest_files=["res://.godot/imported/Warrior_NormalGL_01a23f46-2473-749d-a155-934e2c0c183c.png-c545bd4eae2ab5e3e082665616d040c4.ctex"]
 
 [params]
 

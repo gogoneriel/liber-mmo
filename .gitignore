@@ -19,3 +19,4 @@ addons/
 *.uid
 debug.log
 art-drafts/
+__pycache__/

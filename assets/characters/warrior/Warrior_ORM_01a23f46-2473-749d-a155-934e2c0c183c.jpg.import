@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://derbv10mofs17"
-path="res://.godot/imported/Paladin_Paladin_basecolor.jpg-bc476ac4b9d810c26e1680800e0200a0.ctex"
+uid="uid://cmbb2apsjm1ob"
+path="res://.godot/imported/Warrior_ORM_01a23f46-2473-749d-a155-934e2c0c183c.jpg-cedc6bb92ff16227d2c749006259262b.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "b850fdad7a845e5b1c41b42feeb0119e"
+"md5": "0027bfc61b36b3d6ad8f6a01155605de"
 }
 
 [deps]
 
-source_file="res://assets/characters/paladin/Paladin_Paladin_basecolor.jpg"
-dest_files=["res://.godot/imported/Paladin_Paladin_basecolor.jpg-bc476ac4b9d810c26e1680800e0200a0.ctex"]
+source_file="res://assets/characters/warrior/Warrior_ORM_01a23f46-2473-749d-a155-934e2c0c183c.jpg"
+dest_files=["res://.godot/imported/Warrior_ORM_01a23f46-2473-749d-a155-934e2c0c183c.jpg-cedc6bb92ff16227d2c749006259262b.ctex"]
 
 [params]
 
