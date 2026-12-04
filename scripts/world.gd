@@ -128,7 +128,7 @@ func _spawn_mob_instances() -> void:
 ## unless --mobs is passed, so the legacy players_seen=2 check and the
 ## milestone-2 scenarios stay untouched.
 func _spawn_mobs() -> void:
-	if not multiplayer.is_server():
+	if not (Game.is_server and multiplayer.is_server()):
 		return
 	if Game.autotest and not "--mobs" in OS.get_cmdline_user_args():
 		return
@@ -137,7 +137,7 @@ func _spawn_mobs() -> void:
 
 ## Server: create the pawn of a registered player.
 func spawn_player(id: int) -> void:
-	if not multiplayer.is_server():
+	if not (Game.is_server and multiplayer.is_server()):
 		return
 	if players_root.has_node(str(id)):
 		return
@@ -151,7 +151,7 @@ func spawn_player(id: int) -> void:
 
 ## Server (or preview): launch a projectile (the pawn calls this through the group).
 func spawn_projectile(spec: Dictionary) -> void:
-	if not (multiplayer.is_server() or Game.preview):
+	if not (Game.preview or (Game.is_server and multiplayer.is_server())):
 		return
 	var projectile := PROJECTILE_SCENE.instantiate()
 	projectile.caster_id = int(spec["caster_id"])

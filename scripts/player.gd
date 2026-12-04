@@ -380,7 +380,7 @@ func _build_flash() -> void:
 
 ## Server: the first syncs a fresh spawn owes its clients.
 func push_initial_syncs() -> void:
-	if not (multiplayer.is_server() and Game.is_server):
+	if not (Game.is_server and multiplayer.is_server()):
 		return
 	_flag_mirror = {"stun": false, "root": false, "polymorph": false, "stealth": false}
 	_status_mirror = StatusEffects.visible_statuses(state["statuses"], Game.sim_clock)
@@ -398,7 +398,7 @@ func push_initial_syncs() -> void:
 ## fallback class and stay stale until the first change would push. The
 ## register flow sends this per fresh peer.
 func push_initial_syncs_to(peer_id: int) -> void:
-	if not (multiplayer.is_server() and Game.is_server):
+	if not (Game.is_server and multiplayer.is_server()):
 		return
 	_flag_mirror = {"stun": false, "root": false, "polymorph": false, "stealth": false}
 	_status_mirror = StatusEffects.visible_statuses(state["statuses"], Game.sim_clock)
@@ -1024,7 +1024,7 @@ func _update_telegraph(active: bool, yaw: float) -> void:
 	_telegraph_yaw = yaw
 	if Game.preview:
 		_set_telegraph(active, yaw)
-	elif changed and multiplayer.is_server() and Game.is_server:
+	elif changed and Game.is_server and multiplayer.is_server():
 		sync_telegraph.rpc(active, yaw)
 
 
@@ -1158,7 +1158,7 @@ func _emit_hit_event(attacker_id: int, ev: Dictionary) -> void:
 		if not is_mob or attacker_id == 1:
 			_on_hit_event(ev)
 		return
-	if not (multiplayer.is_server() and Game.is_server):
+	if not (Game.is_server and multiplayer.is_server()):
 		return
 	if not is_mob and Game.players.has(owner_id):
 		sync_hit_event.rpc_id(owner_id, ev)
@@ -1194,7 +1194,7 @@ func _on_hit_event(ev: Dictionary) -> void:
 ## Server: push vitals when they changed. HP, life and invulnerability sync
 ## immediately; MP syncs when a whole point moved (regen runs every frame).
 func _sync_vitals(now: float) -> void:
-	if not (multiplayer.is_server() and Game.is_server):
+	if not (Game.is_server and multiplayer.is_server()):
 		return
 	var hp_now := int(state["hp"])
 	var invuln := now < float(state["invuln_until"])
@@ -1221,7 +1221,7 @@ func _sync_status_flags(now: float) -> void:
 		_status_mirror = active
 		_apply_visual_state()
 		return
-	if not (multiplayer.is_server() and Game.is_server):
+	if not (Game.is_server and multiplayer.is_server()):
 		return
 	var changed := false
 	for key in flags:
