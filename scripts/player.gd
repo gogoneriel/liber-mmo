@@ -7,6 +7,8 @@ extends CharacterBody3D
 ## so the CombatRules facing vector (sin, cos) is the pawn's visual front.
 
 const SPEED := 8.0
+## Shift runs at this multiplier, free of cost (battle-feel addendum).
+const SPRINT_MULT := 1.5
 const SYNC_INTERVAL := 1.0 / 20.0
 const ARENA_HALF := 47.0
 const CAM_SENS := 0.003
@@ -64,6 +66,12 @@ var is_mob := false
 var spawn_override := Vector3.ZERO
 var has_spawn_override := false
 var intent := Vector2.ZERO
+## Shift held on the owning client, sent beside the intent.
+var sprint_intent := false
+## Sprint flag of the latest position sync (client-side mirror).
+var _remote_sprint := false
+## Skill slot held for aiming (keys 2..6), 0 when none.
+var held_slot := 0
 var sync_accum := 0.0
 var remote_target := Vector3.ZERO
 var remote_has_target := false
@@ -222,7 +230,7 @@ func _build_body() -> void:
 	_apply_gear()
 	anim = knight.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if anim:
-		for clip in ["Idle", "Walking_A"]:
+		for clip in ["Idle", "Walking_A", "Running_A"]:
 			var animation := anim.get_animation(clip)
 			if animation:
 				animation.loop_mode = Animation.LOOP_LINEAR
@@ -346,7 +354,7 @@ func push_initial_syncs() -> void:
 	_last_mp_sent = -1
 	_sync_vitals(Game.sim_clock)
 	sync_status.rpc(_flag_mirror)
-	sync_state.rpc(position, rotation.y)
+	sync_state.rpc(position, rotation.y, sprint_intent)
 
 
 ## Server: the same first syncs, aimed at one late-joining peer. A
@@ -399,7 +407,9 @@ func _local_step(capped: float) -> void:
 				velocity.y = JumpRules.JUMP_IMPULSE
 				air_jumps_used = JumpRules.air_jumps_after(jump_grounded, air_jumps_used)
 		var factor := StatusEffects.speed_factor(state["statuses"], now)
-		_apply_motion(Vector2.ZERO if is_mob else camera_intent(), maxf(factor, 0.0))
+		# Sprint rides on top of every status factor; dummies never sprint.
+		var sprint_mult := SPRINT_MULT if (not is_mob and _read_sprint()) else 1.0
+		_apply_motion(Vector2.ZERO if is_mob else camera_intent(), maxf(factor, 0.0) * sprint_mult)
 		if is_on_floor():
 			air_jumps_used = 0
 		if is_mob:
@@ -432,6 +442,26 @@ func _read_keys() -> Vector2:
 	return dir.limit_length(1.0)
 
 
+## Shift is sprint. It costs nothing and stacks with haste and slow.
+func _read_sprint() -> bool:
+	return Input.is_key_pressed(KEY_SHIFT)
+
+
+## The sprint edge that travels with the movement intent (20 Hz, like W).
+func sprint_held() -> bool:
+	return _read_sprint()
+
+
+## What _update_anim plays: the local input in preview, the synced flag on a
+## client, the accepted intent on the server.
+func _sprinting_now() -> bool:
+	if Game.preview:
+		return not is_mob and _read_sprint()
+	if multiplayer.is_server():
+		return sprint_intent
+	return _remote_sprint
+
+
 ## Keys turned by the camera yaw. At yaw 0, W is still world -Z.
 func camera_intent() -> Vector2:
 	var keys := _read_keys()
@@ -456,7 +486,9 @@ func _update_anim() -> void:
 		return
 	var moving := global_position.distance_to(last_anim_pos) > 0.02
 	last_anim_pos = global_position
-	var clip := "Walking_A" if moving else "Idle"
+	var clip := "Idle"
+	if moving:
+		clip = "Running_A" if _sprinting_now() else "Walking_A"
 	if anim.current_animation != clip:
 		anim.play(clip)
 
@@ -487,13 +519,13 @@ func _server_move_step(capped: float, now: float, phase: String) -> void:
 		velocity.z = 0.0
 		move_and_slide()
 	else:
-		_apply_motion(intent, factor)
+		_apply_motion(intent, factor * (SPRINT_MULT if sprint_intent else 1.0))
 	if is_on_floor():
 		air_jumps_used = 0
 	sync_accum += capped
 	if sync_accum >= SYNC_INTERVAL:
 		sync_accum = 0.0
-		sync_state.rpc(position, rotation.y)
+		sync_state.rpc(position, rotation.y, sprint_intent)
 
 
 func _server_swing_step(now: float, phase_running: bool) -> void:
@@ -836,7 +868,7 @@ func _note_cast(slot: int, ready_at: float) -> void:
 func _note_position() -> void:
 	if Game.preview:
 		return
-	sync_state.rpc(position, rotation.y)
+	sync_state.rpc(position, rotation.y, false)
 
 
 ## The respawn point: an NPC returns to its own post, a player to the
@@ -1260,9 +1292,10 @@ func _apply_camera_rig() -> void:
 ## ------------------------------------------------------------------- syncs --
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
-func server_move(dir: Vector2) -> void:
+func server_move(dir: Vector2, sprint: bool = false) -> void:
 	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:
 		intent = dir
+		sprint_intent = sprint and dir.length() > 0.01
 
 
 ## Owning client -> server: one swing edge on key 1 or left click.
@@ -1297,10 +1330,11 @@ func server_cast(slot: int, aim_target: int, aim_yaw: float) -> void:
 
 ## Server -> everyone: authoritative position at 20 Hz.
 @rpc("authority", "call_remote", "unreliable_ordered")
-func sync_state(pos: Vector3, yaw: float) -> void:
+func sync_state(pos: Vector3, yaw: float, sprint: bool = false) -> void:
 	remote_target = pos
 	remote_has_target = true
 	rotation.y = yaw
+	_remote_sprint = sprint
 
 
 ## Server -> everyone: vitals. The invulnerability is a clock deadline so the

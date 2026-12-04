@@ -9,14 +9,21 @@ const PANEL := Color(0.07, 0.07, 0.09, 0.82)
 const PANEL_LINE := Color(0.9, 0.9, 0.95, 0.25)
 const GOLD := Color(1.0, 0.85, 0.4)
 const READY_BORDER := Color(1.0, 0.85, 0.4, 0.4)
-## The milestone-1 slot palette: Golpe brown, the five class slots colored,
-## the inactive 7-0 dark.
+## One skill bar slot is this big, so the name and the MP cost both fit.
+const SLOT_SIZE := 64.0
+## The ready palette: Golpe brown, the five class slots colored, the inactive
+## 7-0 near-black. A slot only darkens while its cooldown runs.
 const SLOT_TINTS := [
-	Color(0.32, 0.26, 0.1), Color(0.18, 0.21, 0.35), Color(0.25, 0.14, 0.32),
-	Color(0.33, 0.16, 0.1), Color(0.14, 0.28, 0.21), Color(0.12, 0.23, 0.35),
+	Color(0.42, 0.33, 0.12), Color(0.22, 0.27, 0.46), Color(0.33, 0.17, 0.42),
+	Color(0.45, 0.21, 0.12), Color(0.17, 0.36, 0.25), Color(0.15, 0.30, 0.46),
 	Color(0.07, 0.07, 0.09), Color(0.07, 0.07, 0.09), Color(0.07, 0.07, 0.09),
 	Color(0.07, 0.07, 0.09),
 ]
+const SLOT_EMPTY_BORDER := Color(0.9, 0.9, 0.95, 0.12)
+## The slot lights up with this border while its key is held for aiming.
+const HELD_BORDER := Color(1.0, 0.95, 0.6, 0.9)
+## Not enough MP turns the cost red instead of darkening the slot.
+const NO_MP := Color(1.0, 0.32, 0.28)
 
 var chat_nation_tab := false
 var minimap: Minimap
@@ -48,6 +55,10 @@ var slot_overlays: Array = []
 var slot_labels: Array = []
 var slot_styleboxes: Array = []
 var slot_cooldowns: Array = []
+var slot_skills: Array = []
+var slot_panels: Array = []
+var slot_cost_labels: Array = []
+var tooltip: PanelContainer
 var local_pawn: CharacterBody3D
 var crosshair: Control
 
@@ -379,51 +390,174 @@ func _on_chat(sender_name: String, faction: String, text: String, to_nation: boo
 
 func _build_skill_bar() -> void:
 	var bar := HBoxContainer.new()
-	bar.position = Vector2(352, 650)
+	# Ten 64 px slots plus nine 8 px gaps: 712 px, centered on the 1280 px window.
+	bar.position = Vector2(284, 634)
 	bar.add_theme_constant_override("separation", 8)
 	var keys := ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
 	for i in keys.size():
 		var slot := PanelContainer.new()
-		slot.custom_minimum_size = Vector2(50, 50)
+		slot.custom_minimum_size = Vector2(SLOT_SIZE, SLOT_SIZE)
 		var style := StyleBoxFlat.new()
 		style.bg_color = SLOT_TINTS[i]
 		style.set_corner_radius_all(8)
 		style.set_border_width_all(1)
 		style.border_color = PANEL_LINE
 		slot.add_theme_stylebox_override("panel", style)
-		var stack := VBoxContainer.new()
-		stack.alignment = BoxContainer.ALIGNMENT_CENTER
-		var key_label := _label(keys[i], 13)
-		key_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		stack.add_child(key_label)
+
+		# PanelContainer children all fill the slot, so the key, the name and
+		# the cost are three full-rect labels told apart by alignment.
+		var key_label := _label(keys[i], 13, Color(1.0, 0.92, 0.6))
+		key_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
+		key_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
+		slot.add_child(key_label)
+
 		var skill := SkillData.get_class_slot(Game.my_class, i)
-		var name_label := _label(str(skill.get("name", "")), 8, Color(0.9, 0.9, 0.95))
+		var name_label := _label(str(skill.get("name", "")), 9, Color(0.95, 0.95, 1.0))
 		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		name_label.visible = bool(skill.get("active", false))
-		stack.add_child(name_label)
-		slot.add_child(stack)
+		slot.add_child(name_label)
+
+		var cost_text := "%d MP" % int(skill.get("mp", 0)) if bool(skill.get("active", false)) else ""
+		var cost_label := _label(cost_text, 8, Color(0.75, 0.8, 0.95))
+		cost_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		cost_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
+		cost_label.visible = bool(skill.get("active", false))
+		slot.add_child(cost_label)
 
 		# Cooldown overlay: a black rectangle growing from the bottom up.
 		# Default anchors (top-left): position and size are set per frame.
 		var overlay := ColorRect.new()
-		overlay.color = Color(0.0, 0.0, 0.0, 0.55)
+		overlay.color = Color(0.0, 0.0, 0.0, 0.62)
 		overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		overlay.size = Vector2(50, 0)
+		overlay.size = Vector2(SLOT_SIZE, 0)
 		slot.add_child(overlay)
-		var remain_label := _label("", 10, Color(1.0, 0.95, 0.7))
+		var remain_label := _label("", 11, Color(1.0, 0.95, 0.7))
 		remain_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		remain_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		slot.add_child(remain_label)
 
 		bar.add_child(slot)
 		slot.gui_input.connect(_on_slot_input.bind(i))
+		slot.mouse_entered.connect(_show_tooltip.bind(i))
+		slot.mouse_exited.connect(func() -> void: _hide_tooltip())
 		slot_overlays.append(overlay)
 		slot_labels.append(remain_label)
 		slot_styleboxes.append(style)
 		slot_cooldowns.append(float(skill.get("cooldown", 0.0)))
+		slot_skills.append(skill)
+		slot_panels.append(slot)
+		slot_cost_labels.append(cost_label)
 	# The bar is a plain Control child at an absolute position; without this
 	# line the whole bar is built in memory and never shown (the bug this fixed).
 	add_child(bar)
+	_build_tooltip()
+
+
+## The hover card: what the skill does, from the SkillData fields.
+func _build_tooltip() -> void:
+	tooltip = _panel()
+	tooltip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tooltip.custom_minimum_size = Vector2(208, 0)
+	tooltip.visible = false
+	add_child(tooltip)
+
+
+func _show_tooltip(index: int) -> void:
+	var skill: Dictionary = slot_skills[index]
+	if not bool(skill.get("active", false)):
+		_hide_tooltip()
+		return
+	for child in tooltip.get_children():
+		child.queue_free()
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	box.add_child(_label(str(skill.get("name", "")), 15, GOLD))
+	for line in _tooltip_lines(skill):
+		box.add_child(_label(line, 11, Color(0.88, 0.9, 0.96)))
+	tooltip.add_child(box)
+	tooltip.visible = true
+	tooltip.reset_size()
+	var height: float = tooltip.get_combined_minimum_size().y
+	var rect: Rect2 = (slot_panels[index] as PanelContainer).get_global_rect()
+	tooltip.position = Vector2(
+		clampf(rect.position.x - 72, 8, 1280 - 216),
+		rect.position.y - height - 10)
+
+
+func _hide_tooltip() -> void:
+	if tooltip != null:
+		tooltip.visible = false
+
+
+## Plain-words effect lines, keyed by the fields SkillData carries.
+func _tooltip_lines(skill: Dictionary) -> Array:
+	var lines: Array = []
+	var bits: Array = []
+	if skill.has("mp") or skill.has("cooldown"):
+		bits = ["MP %d" % int(skill.get("mp", 0)), "recarga %s s" % _fmt_secs(float(skill.get("cooldown", 0.0)))]
+		lines.append(" · ".join(bits))
+	if skill.has("damage"):
+		var bounds: Vector2i = skill["damage"]
+		var kind := " mágico" if str(skill.get("damage_type", "physical")) == "magic" else ""
+		lines.append("Dano%s %d–%d" % [kind, bounds.x, bounds.y])
+	if skill.has("heal"):
+		var heal: Vector2i = skill["heal"]
+		lines.append("Cura %d–%d" % [heal.x, heal.y])
+	if skill.has("mana_restore"):
+		var mana: Vector2i = skill["mana_restore"]
+		lines.append("Restaura %d–%d%% de MP" % [mana.x, mana.y])
+	if float(skill.get("range", 0.0)) > 0.0:
+		lines.append("Alcance %.0f m" % float(skill["range"]))
+	if skill.has("radius"):
+		lines.append("Raio %.0f m" % float(skill["radius"]))
+	if skill.has("stun"):
+		lines.append("Atordoa por %s s" % _fmt_secs(float(skill["stun"])))
+	if skill.has("slow"):
+		lines.append("Lentidão %d%% por %s s" % [
+			int(round(float(skill["slow"]) * 100.0)), _fmt_secs(float(skill.get("slow_time", 0.0)))])
+	if skill.has("root"):
+		lines.append("Prende por %s s" % _fmt_secs(float(skill["root"])))
+	if skill.has("vulnerability"):
+		lines.append("Vulnerável +%d%% por %s s" % [
+			int(round(float(skill["vulnerability"]) * 100.0)), _fmt_secs(float(skill.get("vulnerability_time", 0.0)))])
+	if skill.has("dot"):
+		lines.append("Dano contínuo %.0f/s por %s s" % [float(skill["dot"]), _fmt_secs(float(skill.get("dot_time", 0.0)))])
+	if skill.has("polymorph"):
+		lines.append("Transforma por %s s" % _fmt_secs(float(skill["polymorph"])))
+	if skill.has("blast_radius"):
+		lines.append("Explode em %.0f m após %s s" % [float(skill["blast_radius"]), _fmt_secs(float(skill.get("blast_delay", 0.0)))])
+	if skill.has("dispel"):
+		lines.append("Remove um benefício do alvo")
+	if skill.has("teleport_behind"):
+		lines.append("Aparece atrás do alvo")
+	if skill.has("dash_stop"):
+		lines.append("Avança até o alvo")
+	if skill.has("absorb"):
+		lines.append("Escudo de %.0f por %s s" % [float(skill["absorb"]), _fmt_secs(float(skill.get("absorb_time", 0.0)))])
+	if skill.has("bless"):
+		lines.append("Bênção por %s s" % _fmt_secs(float(skill["bless"])))
+	if skill.has("guardian"):
+		lines.append("Dano recebido −30%% por %s s" % _fmt_secs(float(skill["guardian"])))
+	if skill.has("haste"):
+		lines.append("+%d%% velocidade e evasão por %s s" % [
+			int(round(float(skill["haste"]) * 100.0)), _fmt_secs(float(skill.get("buff_time", 0.0)))])
+	if skill.has("stealth"):
+		lines.append("Furtivo por %s s" % _fmt_secs(float(skill["stealth"])))
+	if skill.has("mana_shield"):
+		lines.append("40%% do dano vira perda de MP por %s s" % _fmt_secs(float(skill.get("mana_shield_time", 0.0))))
+	if skill.has("regen"):
+		lines.append("Regenera vida por %s s" % _fmt_secs(float(skill["regen_time"])))
+	if skill.has("hot"):
+		lines.append("Cura %.0f a cada %s s" % [float(skill["hot"]), _fmt_secs(float(skill.get("hot_interval", 0.0)))])
+	return lines
+
+
+func _fmt_secs(seconds: float) -> String:
+	if is_zero_approx(seconds) or absf(seconds) >= 100.0:
+		return "%.0f" % seconds
+	return "%.1f" % seconds
 
 
 ## Clicking a slot is exactly pressing its key: same target, same acceptance.
@@ -442,28 +576,47 @@ func hint(text: String) -> void:
 
 func _refresh_skill_bar() -> void:
 	var now := Game.clock()
+	var my_mp := 0.0
+	var held := 0
+	if local_pawn != null and is_instance_valid(local_pawn):
+		my_mp = float(local_pawn.state.get("mp", 0.0))
+		held = int(local_pawn.held_slot)
 	for i in slot_overlays.size():
 		var style: StyleBoxFlat = slot_styleboxes[i]
 		var overlay: ColorRect = slot_overlays[i]
 		var remain_label: Label = slot_labels[i]
+		var cost_label: Label = slot_cost_labels[i]
+		var skill: Dictionary = slot_skills[i]
+		var active := bool(skill.get("active", false))
+		style.bg_color = SLOT_TINTS[i]
 		style.border_color = PANEL_LINE
-		overlay.size = Vector2(50, 0)
+		overlay.size = Vector2(SLOT_SIZE, 0)
+		overlay.position = Vector2(0, 0)
 		remain_label.text = ""
-		if local_pawn == null or not _slot_active(i):
+		cost_label.add_theme_color_override("font_color", Color(0.75, 0.8, 0.95))
+		if not active:
+			# The inactive 7-0 stay as faint outlines.
+			style.border_color = SLOT_EMPTY_BORDER
 			continue
 		var cooldown := float(slot_cooldowns[i])
-		if cooldown <= 0.0:
-			style.border_color = READY_BORDER
-			continue
-		var ready_at := float((local_pawn.state["next_cast"] as Dictionary).get(i, 0.0))
+		var ready_at := 0.0
+		if local_pawn != null and is_instance_valid(local_pawn):
+			ready_at = float((local_pawn.state["next_cast"] as Dictionary).get(i, 0.0))
 		var remaining := maxf(0.0, ready_at - now)
-		if remaining <= 0.0:
+		if remaining > 0.0:
+			# The only thing that darkens a slot is its cooldown.
+			style.bg_color = SLOT_TINTS[i].darkened(0.45)
+			var fraction := clampf(remaining / maxf(cooldown, 0.001), 0.0, 1.0)
+			overlay.size = Vector2(SLOT_SIZE, SLOT_SIZE * fraction)
+			overlay.position = Vector2(0, SLOT_SIZE * (1.0 - fraction))
+			remain_label.text = "%.1f" % remaining
+		else:
 			style.border_color = READY_BORDER
-			continue
-		var fraction := clampf(remaining / cooldown, 0.0, 1.0)
-		overlay.size = Vector2(50, 50.0 * fraction)
-		overlay.position = Vector2(0, 50.0 * (1.0 - fraction))
-		remain_label.text = "%.1f" % remaining
+		if my_mp < float(skill.get("mp", 0.0)):
+			cost_label.add_theme_color_override("font_color", NO_MP)
+		if held == i and remaining <= 0.0:
+			# The key is being held for aiming: light the slot up.
+			style.border_color = HELD_BORDER
 
 
 func _slot_active(index: int) -> bool:

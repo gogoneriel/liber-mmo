@@ -64,7 +64,7 @@ func _physics_process(delta: float) -> void:
 	_intent_accum += delta
 	if _intent_accum >= INTENT_INTERVAL:
 		_intent_accum = 0.0
-		me.server_move.rpc_id(1, me.camera_intent())
+		me.server_move.rpc_id(1, me.camera_intent(), me.sprint_held())
 	if Game.autotest:
 		# The locked line is players_seen: dummies (faction mob) never count.
 		var seen := 0
