@@ -7,7 +7,6 @@ extends Node3D
 ## MultiplayerSpawner replicates the spawn state.
 
 const PLINTH_RADIUS := 3.0
-const HIT_RADIUS := 0.9
 const WALL_LIMIT := 49.0
 const SYNC_INTERVAL := 1.0 / 20.0
 
@@ -55,8 +54,9 @@ func _physics_process(delta: float) -> void:
 
 
 ## One flight step. Walls, the plinth and the max range despawn the shot;
-## the first living enemy capsule resolves the payload. Servers fly the shot
-## and sync; preview flies it locally with nothing to tell.
+## the whole step sweeps, and the first living enemy capsule it touches
+## resolves the payload. Servers fly the shot and sync; preview flies it
+## locally with nothing to tell.
 func _server_flight(capped: float, now: float) -> void:
 	if not (multiplayer.is_server() and Game.is_server) and not Game.preview:
 		return
@@ -66,13 +66,18 @@ func _server_flight(capped: float, now: float) -> void:
 	if remaining <= 0.0 or absf(next_pos.x) >= WALL_LIMIT or absf(next_pos.z) >= WALL_LIMIT or Vector2(next_pos.x, next_pos.z).length() <= PLINTH_RADIUS:
 		queue_free()
 		return
+	# The segment from the last position to the next one tests, so a fast
+	# arrow cannot skip a body between two frames: the capsule (0.4) plus
+	# the shot sphere (0.5) is the meeting distance.
+	var from_xz := Vector2(position.x, position.z)
+	var next_xz := Vector2(next_pos.x, next_pos.z)
 	for node in get_tree().get_nodes_in_group("players"):
 		var pawn := node as CharacterBody3D
 		if pawn.owner_id == caster_id or not pawn.alive:
 			continue
 		if str(pawn.info.get("faction", "")) == caster_faction:
 			continue
-		if Vector2(pawn.position.x - next_pos.x, pawn.position.z - next_pos.z).length() <= HIT_RADIUS:
+		if AimRules.segment_hits_pawn(from_xz, next_xz, Vector2(pawn.position.x, pawn.position.z)):
 			pawn.projectile_hit(skill, caster_id, caster_name, caster_faction, next_pos, now)
 			queue_free()
 			return

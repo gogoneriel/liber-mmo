@@ -274,6 +274,10 @@ nas fases.
 - **Morte e renascimento**: as regras do jogador — morto 5,0 s, revive no
   próprio posto com HP e MP cheios. Abate gera a linha de chat
   `{abatedor} abateu Boneco.`; EXP segue 0.
+- **Estado no cliente**: a cópia do spawner nasce antes da identidade chegar,
+  então o registro re-envia vitais, flags e posição de cada boneco ao peer
+  novo — sem isso, o espelho local ficaria na classe padrão até a primeira
+  mudança.
 - **Spawns**: todo servidor real nasce com os três bonecos. Sob `--autotest`
   os bonecos só nascem com a flag `--mobs`, então o `players_seen=2` e os
   cenários do marco 2 continuam intactos. No preview (`Ver o campo`) os
@@ -318,6 +322,20 @@ só no vertical.
   Hide aparecem no próprio corpo.
 - O cenário `mob` não aperta TAB. O mago negro alinha em x ≈ −15, na linha
   do boneco oeste, e as duas Fireballs seguem em −Z.
+
+## Flecha básica do Archer — addendum de 2026-12-03
+
+Quinto override do dono no mesmo dia: o ataque básico a distância. Com um
+inimigo marcado na cruz entre os 2,5 m do arco e os 20 m da flecha mais
+longa, o Golpe do Archer vira uma flecha: os mesmos 25 de dano físico, a
+mesma recarga de 0,8 s, sem MP, voando até o alvo marcado como qualquer
+projétil. O passo de voo varre o segmento inteiro, então a flecha de
+30 m/s não atravessa um corpo entre dois quadros; parede e plinto
+derrubam; furtivo na cruz não é marcado. Dentro dos 2,5 m o arco frontal
+continua valendo, e as outras cinco classes seguem só com o arco. A cruz
+passa a medir os 30 m a partir do peão, não a partir da câmera. O cenário
+`aim` fixa a regra por classe:
+`selftest: aim class=<código> far=<0|1> near=1`.
 
 ## Fora do escopo do milestone 3
 
@@ -371,3 +389,10 @@ already inside 2.5 m. Dashes need the enemy under the crosshair, heals land
 on that ally or on you, right-click orbit is inverted on pitch only, and
 stealth is a 35% ghost for you and your allies while enemies see nothing.
 Names sit above the head, and the red health fill shrinks inside the black bar.
+The same-day basic-arrow addendum turns the archer's Golpe against a marked
+enemy between 2.5 m and 20 m into a flying arrow — the same 25 physical, the
+same 0.8 s, no MP — keeps the frontal arc inside melee reach and every other
+class melee-only, measures the 30 m crosshair window from the pawn instead of
+the camera, sweeps each flight step so no body is skipped, and locks the
+rule per class with the `aim` scenario (`selftest: aim class=<code>
+far=<0|1> near=1`).
