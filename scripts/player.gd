@@ -151,6 +151,7 @@ var _anim_run := ""
 var _anim_strike := ""
 var _anim_hit := ""
 var _anim_death := ""
+var _anim_jump := ""
 ## Playback rate locked while a strike, hit, or death clip is on screen.
 var _action_anim_speed := 1.0
 ## Base scale and resting Y offset of the body mesh, from MESH_BODIES.
@@ -295,7 +296,8 @@ func _build_body() -> void:
 	if anim:
 		# Godot 4.3 loads a mesh imported by 4.6 with an empty animation
 		# list, so the body stands in the bind pose. The sidecar library
-		# carries idle, walk, run, strike, hit, and death.
+		# carries idle, walk, run, strike, hit, and death; the water
+		# paladin adds jump.
 		_attach_clips(str(body.get("clips", "")))
 		_resolve_clips()
 		for clip in [_anim_idle, _anim_walk, _anim_run]:
@@ -304,7 +306,7 @@ func _build_body() -> void:
 			var animation := anim.get_animation(clip)
 			if animation:
 				animation.loop_mode = Animation.LOOP_LINEAR
-		for clip in [_anim_strike, _anim_hit, _anim_death]:
+		for clip in [_anim_strike, _anim_hit, _anim_death, _anim_jump]:
 			if clip.is_empty():
 				continue
 			var action := anim.get_animation(clip)
@@ -344,7 +346,9 @@ func _attach_clips(sidecar: String) -> void:
 
 ## Find the idle, walk and run clips whatever the mesh names them: the knight
 ## uses "Idle"/"Walking_A"/"Running_A", the paladin "idle"/"walk". First match
-## wins; a mesh without an AnimationPlayer or clips simply stays static.
+## wins; a mesh without an AnimationPlayer or clips simply stays static. The
+## water paladin also carries a jump clip; a mesh without one never jumps
+## visually and keeps its shipped clips untouched.
 func _resolve_clips() -> void:
 	_anim_idle = ""
 	_anim_walk = ""
@@ -352,6 +356,7 @@ func _resolve_clips() -> void:
 	_anim_strike = ""
 	_anim_hit = ""
 	_anim_death = ""
+	_anim_jump = ""
 	for clip_name in anim.get_animation_list():
 		var lower := str(clip_name).to_lower()
 		if _anim_idle.is_empty() and lower.contains("idle"):
@@ -366,6 +371,8 @@ func _resolve_clips() -> void:
 			_anim_hit = str(clip_name)
 		elif _anim_death.is_empty() and lower.contains("death"):
 			_anim_death = str(clip_name)
+		elif _anim_jump.is_empty() and lower.contains("jump"):
+			_anim_jump = str(clip_name)
 
 
 ## Show the placeholder gear (knight fallback only) and tint its shield
@@ -567,6 +574,7 @@ func _local_step(capped: float) -> void:
 			if JumpRules.can_jump(true, true, false, jump_grounded, air_jumps_used):
 				velocity.y = JumpRules.JUMP_IMPULSE
 				air_jumps_used = JumpRules.air_jumps_after(jump_grounded, air_jumps_used)
+				_play_jump_anim(jump_grounded)
 		if is_mob:
 			_mob_ai_step(now, true)
 		var factor := StatusEffects.speed_factor(state["statuses"], now)
@@ -575,6 +583,7 @@ func _local_step(capped: float) -> void:
 		_apply_motion(intent if is_mob else camera_intent(), maxf(factor, 0.0) * sprint_mult)
 		if is_on_floor():
 			air_jumps_used = 0
+			_cut_jump_anim()
 	_server_swing_step(now, true)
 	_server_cast_step(now, true)
 	_server_respawn_step(now)
@@ -719,6 +728,33 @@ func _play_death_anim() -> void:
 	_play_action_anim(_anim_death, maxf(length, 0.2), 1.0)
 
 
+## The jump takeoff: one accepted Space edge plays the jump clip once, timed
+## to the physics airtime (2·impulse/gravity) so its land pose ends at the
+## touchdown. The clip's root motion is stripped, so the capsule alone owns
+## the height; the double jump re-triggers the same clip. Meshes without a
+## jump clip (the other five classes, the KayKit knight) never play one.
+func _play_jump_anim(grounded: bool) -> void:
+	if _anim_jump.is_empty():
+		return
+	var airtime := 2.0 * JumpRules.JUMP_IMPULSE / JumpRules.GRAVITY
+	if not grounded:
+		# An air jump takes off from a rising or apex pawn and stays up
+		# longer than one clean arc; the landing edge trims the rest.
+		airtime *= 1.2
+	var length := _clip_length(_anim_jump)
+	_play_action_anim(_anim_jump, airtime, length / airtime if length > 0.05 else 1.0)
+
+
+## The landing edge: cut the jump clip the frame the pawn is back on the
+## floor, so locomotion owns the pose immediately instead of holding the
+## air frame for the rest of the timed window.
+func _cut_jump_anim() -> void:
+	if _action_anim_left <= 0.0 or _anim_jump.is_empty() or anim == null:
+		return
+	if anim.current_animation == _anim_jump:
+		_action_anim_left = 0.0
+
+
 func _trigger_shake(amplitude: float) -> void:
 	if arm == null:
 		return
@@ -745,6 +781,9 @@ func _server_move_step(capped: float, now: float, phase: String) -> void:
 		if JumpRules.can_jump(true, phase != "encerrada", cc_blocked, grounded, air_jumps_used):
 			velocity.y = JumpRules.JUMP_IMPULSE
 			air_jumps_used = JumpRules.air_jumps_after(grounded, air_jumps_used)
+			# The server is headless: every machine's copy of this pawn
+			# plays the clip from the sync, exactly like a Golpe.
+			sync_jump.rpc(grounded)
 	var factor := StatusEffects.speed_factor(statuses, now)
 	if phase == "encerrada" or factor <= 0.0:
 		# Frozen steering still falls: keep gravity moving the pawn.
@@ -1763,6 +1802,15 @@ func sync_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_pos: Ve
 @rpc("authority", "call_remote", "reliable")
 func sync_hit_event(ev: Dictionary) -> void:
 	_on_hit_event(ev)
+
+
+## Server -> everyone: one accepted jump takeoff, so every machine's copy of
+## this pawn plays the jump clip. The takeoff ground flag keeps the air jump's
+## longer window honest; each machine times the clip from the same locked
+## JumpRules constants.
+@rpc("authority", "call_remote", "reliable")
+func sync_jump(grounded: bool) -> void:
+	_play_jump_anim(grounded)
 
 
 ## Server -> everyone: every visible status mapped to its expiry deadline.
