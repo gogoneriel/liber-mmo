@@ -18,7 +18,7 @@ extends Node
 const STEP_TIMEOUT := 40.0
 const CLASS_PASS_LINES := {
 	"class-paladin": "selftest: class ok class=paladin mesh=tripo_paladin weapon=crystal_longsword shield=kite_shield",
-	"class-warrior": "selftest: class ok class=warrior silhouette=two-handed mesh=pending",
+	"class-warrior": "selftest: class ok class=warrior mesh=tripo_warrior weapon=crystal_greatsword silhouette=two-handed",
 	"class-assassin": "selftest: class ok class=assassin silhouette=dagger mesh=pending",
 	"class-archer": "selftest: class ok class=archer silhouette=bow mesh=pending",
 	"class-white_mage": "selftest: class ok class=white_mage silhouette=staff mesh=pending",
@@ -536,17 +536,20 @@ func _check_class_final() -> Dictionary:
 	var line: String = str(CLASS_PASS_LINES.get(scenario, ""))
 	if line.is_empty():
 		return {"pass": false, "line": "", "done": true}
-	if expected_class == "paladin":
-		# The paladin mesh is a fused body: sword and shield are part of the
-		# one skinned mesh, so the check reads the mesh and weapon identity
-		# the pawn actually built its body from, not toggleable gear nodes.
-		if pawn.mesh_code != "tripo_paladin" or ClassData.mesh("paladin") != "tripo_paladin":
-			return {"pass": false, "line": "", "done": true}
-		if not line.contains("mesh=%s" % pawn.mesh_code) or not line.contains("weapon=%s" % ClassData.weapon("paladin")):
-			return {"pass": false, "line": "", "done": true}
-	else:
+	var expected_mesh: String = ClassData.mesh(expected_class)
+	if expected_mesh == "pending":
+		# A placeholder class: the line keeps its silhouette and the
+		# pending state, and the data must agree.
 		var silhouette: String = ClassData.silhouette(expected_class)
 		if not line.contains("silhouette=%s" % silhouette) or not line.contains("mesh=pending") or ClassData.mesh(expected_class) != "pending":
+			return {"pass": false, "line": "", "done": true}
+	else:
+		# An own mesh (fused body, weapons included in the one skinned
+		# mesh): the check reads the mesh and weapon identity the pawn
+		# actually built its body from, not toggleable gear nodes.
+		if pawn.mesh_code != expected_mesh or ClassData.mesh(expected_class) != expected_mesh:
+			return {"pass": false, "line": "", "done": true}
+		if not line.contains("mesh=%s" % expected_mesh) or not line.contains("weapon=%s" % ClassData.weapon(expected_class)):
 			return {"pass": false, "line": "", "done": true}
 	return {"pass": true, "line": line, "done": true}
 

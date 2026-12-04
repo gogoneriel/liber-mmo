@@ -20,6 +20,17 @@ const CAM_DIST_MAX := 14.0
 const CAM_DIST := 9.0
 const KNIGHT_SCENE := preload("res://assets/characters/kaykit/Knight.glb")
 const PALADIN_SCENE := preload("res://assets/characters/paladin/Paladin.glb")
+const WARRIOR_SCENE := preload("res://assets/characters/warrior/Warrior.glb")
+## Body table: mesh id -> scene, child Y offset at the rest origin, base
+## scale. The Tripo exports pivot at the feet and stand exactly 1 unit
+## tall, so they scale to the capsule height and plant on world ground
+## (offset -0.9 from the resting origin); the knight's origin sits 0.3
+## above its feet at native size. A pending mesh falls back to the knight.
+const MESH_BODIES := {
+	"kaykit_knight": {"scene": KNIGHT_SCENE, "y": -0.3, "scale": Vector3.ONE},
+	"tripo_paladin": {"scene": PALADIN_SCENE, "y": -0.9, "scale": Vector3(1.8, 1.8, 1.8)},
+	"tripo_warrior": {"scene": WARRIOR_SCENE, "y": -0.9, "scale": Vector3(1.8, 1.8, 1.8)},
+}
 const PLINTH_RADIUS := 3.0
 const TARGET_RANGE := 30.0
 ## The camera looks at the body, so a reticle at screen center sits on the
@@ -35,14 +46,10 @@ const MARKER_Y := 3.50
 const HIT_PAUSE_TIME := 0.07
 const RECOIL_DIST := 0.36
 const RECOIL_RECOVER := 7.5
-## Which knight gear each pending class shows on the placeholder. Paladin
-## has its own fused mesh, so it has no entry here: its sword and shield
-## are part of the single skinned body.
+## Which knight gear each pending class shows on the placeholder. Classes
+## with their own mesh have no entry here: their weapons are part of the
+## single skinned body.
 const CLASS_GEAR := {
-	"warrior": {
-		"show": ["2H_Sword"],
-		"hide": ["1H_Sword", "1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"],
-	},
 	"assassin": {
 		"show": ["1H_Sword"],
 		"hide": ["2H_Sword", "1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"],
@@ -139,9 +146,7 @@ var mesh_code := ""
 var _anim_idle := ""
 var _anim_walk := ""
 var _anim_run := ""
-## Base scale and resting Y offset of the body mesh: the paladin export stands
-## exactly 1 unit tall with feet at the origin (-0.9, 1.8x); the knight is
-## native size (-0.3, 1.0x).
+## Base scale and resting Y offset of the body mesh, from MESH_BODIES.
 var _body_scale := Vector3.ONE
 var _body_y := -0.3
 
@@ -254,21 +259,18 @@ func _build_body() -> void:
 	collision_shape.shape = capsule
 	add_child(collision_shape)
 
-	var body_scene: PackedScene = PALADIN_SCENE if mesh_code == "tripo_paladin" else KNIGHT_SCENE
-	knight = body_scene.instantiate()
+	var body: Dictionary = MESH_BODIES.get(mesh_code, MESH_BODIES["kaykit_knight"])
+	knight = (body["scene"] as PackedScene).instantiate()
 	knight.name = "Knight"
 	# With gravity the capsule rests on the floor at y 0.9 (half its 1.8 m
 	# height), so the rig origin sits at world 0.6 at rest, same as before:
-	# the child offset is -0.3 relative to the resting origin. The paladin
-	# export pivots at the feet and stands exactly 1 unit tall, so it scales
-	# to the capsule height and plants its feet on world ground: child offset
-	# -0.9 from the resting origin.
-	if mesh_code == "tripo_paladin":
-		_body_y = -0.9
-		_body_scale = Vector3(1.8, 1.8, 1.8)
-	else:
-		_body_y = -0.3
-		_body_scale = Vector3.ONE
+	# the child offset is -0.3 relative to the resting origin. The Tripo
+	# exports pivot at the feet and stand exactly 1 unit tall, so they
+	# scale to the capsule height and plant their feet on world ground:
+	# child offset -0.9 from the resting origin (MESH_BODIES carries the
+	# per-mesh offset and base scale).
+	_body_y = float(body["y"])
+	_body_scale = body["scale"] as Vector3
 	knight.position.y = _body_y
 	knight.scale = _body_scale
 	add_child(knight)
@@ -303,16 +305,16 @@ func _resolve_clips() -> void:
 			_anim_run = str(clip_name)
 
 
-## Show the class weapon, hide everything else, tint the shield with the
-## nation color, and cache one duplicated material per surface for the
-## visual state passes. The paladin's mesh is fused — sword and shield are
-## part of the one skinned body — so there are no gear nodes to toggle and
-## no separate shield surface to tint: its nation color rides on the name
-## tag (a separated shield surface is a follow-up mesh task).
+## Show the placeholder gear (knight meshes only), hide everything else,
+## tint the shield with the nation color, and cache one duplicated material
+## per surface for the visual state passes. The own-mesh bodies are fused —
+## weapons are part of the one skinned body — so there are no gear nodes to
+## toggle and no separate shield surface to tint: their nation color rides
+## on the name tag (a separated shield surface is a follow-up mesh task).
 func _apply_gear() -> void:
 	var faction: String = str(info.get("faction", "aethor"))
 	var color: Color = Game.nation_color(faction)
-	if mesh_code != "tripo_paladin":
+	if not MESH_BODIES.has(mesh_code) or mesh_code == "kaykit_knight":
 		var gear: Dictionary = CLASS_GEAR[class_code]
 		var shield: MeshInstance3D = null
 		for mesh_node in knight.find_children("*", "MeshInstance3D", true, false):

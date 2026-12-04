@@ -42,18 +42,21 @@ static func run() -> Dictionary:
 		if ClassData.silhouette(code) != str(silhouettes[code]):
 			failures.append("%s silhouette is not %s" % [code, str(silhouettes[code])])
 
-	# Mesh states: paladin rides its own mesh, the rest stay pending.
+	# Mesh states: paladin and warrior ride their own meshes, the rest stay
+	# pending.
 	if ClassData.mesh("paladin") != "tripo_paladin":
 		failures.append("paladin mesh is not tripo_paladin")
-	for code in ["warrior", "assassin", "archer", "white_mage", "black_mage"]:
+	if ClassData.mesh("warrior") != "tripo_warrior":
+		failures.append("warrior mesh is not tripo_warrior")
+	for code in ["assassin", "archer", "white_mage", "black_mage"]:
 		if ClassData.mesh(code) != "pending":
 			failures.append("%s mesh is not pending" % code)
 
-	# Weapon identity: paladin's fused mesh carries a crystal longsword; the
-	# pending classes read the knight gear variants (warrior shows the
-	# two-handed sword, everyone else the one-handed).
+	# Weapon identity: own meshes carry identity strings (paladin a crystal
+	# longsword, warrior a crystal greatsword); the pending classes read the
+	# knight gear variants (everyone the one-handed sword).
 	var weapons := {
-		"paladin": "crystal_longsword", "warrior": "2H_Sword", "assassin": "1H_Sword",
+		"paladin": "crystal_longsword", "warrior": "crystal_greatsword", "assassin": "1H_Sword",
 		"archer": "1H_Sword", "white_mage": "1H_Sword", "black_mage": "1H_Sword",
 	}
 	for code in weapons:
