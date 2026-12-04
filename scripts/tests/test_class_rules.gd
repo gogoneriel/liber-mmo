@@ -42,22 +42,22 @@ static func run() -> Dictionary:
 		if ClassData.silhouette(code) != str(silhouettes[code]):
 			failures.append("%s silhouette is not %s" % [code, str(silhouettes[code])])
 
-	# Mesh states: paladin and warrior ride their own meshes, the rest stay
-	# pending.
-	if ClassData.mesh("paladin") != "tripo_paladin":
-		failures.append("paladin mesh is not tripo_paladin")
-	if ClassData.mesh("warrior") != "tripo_warrior":
-		failures.append("warrior mesh is not tripo_warrior")
-	for code in ["assassin", "archer", "white_mage", "black_mage"]:
-		if ClassData.mesh(code) != "pending":
-			failures.append("%s mesh is not pending" % code)
+	# Mesh states: all six classes ride their own meshes.
+	var own_meshes := {
+		"paladin": "tripo_paladin", "warrior": "tripo_warrior",
+		"assassin": "tripo_assassin", "archer": "tripo_archer",
+		"white_mage": "tripo_white_mage", "black_mage": "tripo_black_mage",
+	}
+	for code in own_meshes:
+		if ClassData.mesh(code) != str(own_meshes[code]):
+			failures.append("%s mesh is not %s" % [code, str(own_meshes[code])])
 
-	# Weapon identity: own meshes carry identity strings (paladin a crystal
-	# longsword, warrior a crystal greatsword); the pending classes read the
-	# knight gear variants (everyone the one-handed sword).
+	# Weapon identity: every mesh is a fused body, so each weapon is an
+	# identity string (documented in the class pass lines).
 	var weapons := {
-		"paladin": "crystal_longsword", "warrior": "crystal_greatsword", "assassin": "1H_Sword",
-		"archer": "1H_Sword", "white_mage": "1H_Sword", "black_mage": "1H_Sword",
+		"paladin": "crystal_longsword", "warrior": "crystal_greatsword",
+		"assassin": "crystal_daggers", "archer": "crystal_bow",
+		"white_mage": "radiant_staff", "black_mage": "shadow_staff",
 	}
 	for code in weapons:
 		if ClassData.weapon(code) != str(weapons[code]):

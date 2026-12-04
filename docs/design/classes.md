@@ -2,18 +2,22 @@
 
 Six classes. Names come from [vision.md](vision.md). Milestone 3 adds the
 class menu and the 30-skill kits; the numbers live in
-[milestone-3.md](milestone-3.md), which is the contract for both. Paladin
-(`assets/characters/paladin/Paladin.glb`) and warrior
-(`assets/characters/warrior/Warrior.glb`) have their own meshes, ids
-`tripo_paladin` and `tripo_warrior`, generated from single-character hero
-art (`docs/design/images/paladin_hero.jpg`,
-`docs/design/images/warrior_hero58.jpg`) — never from the full design
-sheets, which the generator turns into one fused model of the whole sheet
-(main figure, turnaround minis, prop close-ups). Each mesh is a fused body
-(weapons included in the one skinned mesh), so neither has toggleable
-gear nodes. The classes without a chosen mesh stay `mesh=pending`: they
-use the KayKit knight with weapon variants (the others keep `1H_Sword`
-without a shield).
+[milestone-3.md](milestone-3.md), which is the contract for both. All six
+classes have their own meshes, generated from single-character hero art
+(never the full design sheets, which the generator turns into one fused
+model of the whole sheet): paladin
+(`docs/design/images/paladin_hero.jpg`), warrior
+(`docs/design/images/warrior_hero58.jpg`), assassin
+(`docs/design/images/assassin_hero.jpg`), archer
+(`docs/design/images/archer_hero.jpg`), white mage
+(`docs/design/images/white_mage_hero.jpg`) and black mage
+(`docs/design/images/black_mage_hero.jpg`), ids `tripo_paladin`,
+`tripo_warrior`, `tripo_assassin`, `tripo_archer`, `tripo_white_mage` and
+`tripo_black_mage`. Each is a fused body (weapons included in the one
+skinned mesh), so none has toggleable gear nodes. The white mage's
+radiant staff and the black mage's shadow staff read clearly apart: the
+radiant staff is a light orb caged in a golden ring, the shadow staff a
+purple orb caged in dark thorns.
 
 The mesh pipeline, per class: single-character hero art → image-to-model
 (PBR, 50k faces) → biped rig → `idle`/`walk` retargets. The vendor's
@@ -21,8 +25,10 @@ animation bake and its exported GLBs are corrupt (destroyed rotation
 floats, broken root motion), so `tools/graft_animations.py` grafts the
 clean standalone retarget clips onto the vendor's rigged model GLB
 (decoded from meshopt first), and `tools/prune_mesh_clusters.py` drops
-any stray floating fragments. The exported models pivot at the feet and
-stand exactly 1 unit tall, so the pawn scales them to the capsule height.
+stray floating fragments (clusters whose bounds touch the body are kept,
+so held weapons segmented by crystal spacers survive). The exported
+models pivot at the feet and stand exactly 1 unit tall, so the pawn scales
+them to the capsule height.
 
 Nation color stays on the shield when the class has one, and on the name tag
 for every class. On the fused own meshes the shield is not a separate
@@ -53,16 +59,15 @@ the contract; a placeholder weapon on the knight does not change a
 | --- | --- |
 | `class-paladin` | `selftest: class ok class=paladin mesh=tripo_paladin weapon=crystal_longsword shield=kite_shield` |
 | `class-warrior` | `selftest: class ok class=warrior mesh=tripo_warrior weapon=crystal_greatsword silhouette=two-handed` |
-| `class-assassin` | `selftest: class ok class=assassin silhouette=dagger mesh=pending` |
-| `class-archer` | `selftest: class ok class=archer silhouette=bow mesh=pending` |
-| `class-white-mage` | `selftest: class ok class=white_mage silhouette=staff mesh=pending` |
-| `class-black-mage` | `selftest: class ok class=black_mage silhouette=staff mesh=pending` |
+| `class-assassin` | `selftest: class ok class=assassin mesh=tripo_assassin weapon=crystal_daggers silhouette=dagger` |
+| `class-archer` | `selftest: class ok class=archer mesh=tripo_archer weapon=crystal_bow silhouette=bow` |
+| `class-white-mage` | `selftest: class ok class=white_mage mesh=tripo_white_mage weapon=radiant_staff silhouette=staff` |
+| `class-black-mage` | `selftest: class ok class=black_mage mesh=tripo_black_mage weapon=shadow_staff silhouette=staff` |
 
-Paladin's and warrior's checks read the mesh and weapon identity the pawn
-built its body from (`mesh=tripo_paladin` / `weapon=crystal_longsword` and
-`mesh=tripo_warrior` / `weapon=crystal_greatsword`). Both meshes are fused
-(one skinned body, weapons included), so there are no gear nodes to check
-on the KayKit glb; the shield in the paladin pass line is an identity
+The own-mesh checks (all six classes) read the mesh and weapon identity the
+pawn built its body from. Those meshes are fused (one skinned body,
+weapons included), so there are no gear nodes to check on the KayKit glb;
+the shield in the paladin pass line is an identity
 string. The black mage staff must read as distinct from the white mage
 staff once both files exist.
 

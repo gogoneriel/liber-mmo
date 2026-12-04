@@ -129,10 +129,30 @@ def prune(path):
     clusters = vertex_clusters(points, RADIUS)
     if len(clusters) <= 1:
         return ["clean: single vertex cluster, nothing to prune"]
-    main = set(clusters[0])
-    kept_share = len(clusters[0]) / len(points)
+    main = clusters[0]
+    kept_share = len(main) / len(points)
     if kept_share > 0.995:
         return [f"clean: main cluster holds {100 * kept_share:.1f}% (strays under threshold)"]
+
+    # The main body keeps every cluster whose bounds touch its bounds
+    # (held weapons — a staff or bow held at the side, segmented by crystal
+    # spacers into >1 cm pieces — must survive); only clusters fully
+    # separated in space are junk (e.g. floating sheet fragments).
+    MARGIN = 0.02
+    mx = [min(points[i][0] for i in main), max(points[i][0] for i in main)]
+    my = [min(points[i][1] for i in main), max(points[i][1] for i in main)]
+    mz = [min(points[i][2] for i in main), max(points[i][2] for i in main)]
+    keep = set(main)
+    touching = []
+    for comp in clusters[1:]:
+        cx = [min(points[i][0] for i in comp), max(points[i][0] for i in comp)]
+        cy = [min(points[i][1] for i in comp), max(points[i][1] for i in comp)]
+        cz = [min(points[i][2] for i in comp), max(points[i][2] for i in comp)]
+        if (cx[0] - MARGIN <= mx[1] and cx[1] + MARGIN >= mx[0]
+                and cy[0] - MARGIN <= my[1] and cy[1] + MARGIN >= my[0]
+                and cz[0] - MARGIN <= mz[1] and cz[1] + MARGIN >= mz[0]):
+            keep.update(comp)
+            touching.append(len(comp))
 
     idx_acc = gltf["accessors"][prim["indices"]]
     idx_blobs = accessor_rows(gltf, bin_chunk, prim["indices"])
@@ -146,7 +166,7 @@ def prune(path):
     kept = []
     dropped = 0
     for t in tris:
-        if t[0] in main and t[1] in main and t[2] in main:
+        if t[0] in keep and t[1] in keep and t[2] in keep:
             kept.extend(t)
         else:
             dropped += 1
@@ -174,9 +194,10 @@ def prune(path):
         xs = [points[i][0] for i in comp]
         ys = [points[i][1] for i in comp]
         zs = [points[i][2] for i in comp]
+        note = " (kept: touches body)" if set(comp) & keep else ""
         stats.append(
             f"cluster {ci}: verts={len(comp)} ({100 * len(comp) / len(points):.1f}%) "
-            f"x[{min(xs):+.3f},{max(xs):+.3f}] y[{min(ys):.3f},{max(ys):.3f}] z[{min(zs):+.3f},{max(zs):+.3f}]"
+            f"x[{min(xs):+.3f},{max(xs):+.3f}] y[{min(ys):.3f},{max(ys):.3f}] z[{min(zs):+.3f},{max(zs):+.3f}]{note}"
         )
     stats.append(
         f"kept main cluster: {len(kept) // 3} of {len(tris)} tris; dropped {dropped} junk tris "

@@ -1,12 +1,11 @@
 class_name ClassData
 extends RefCounted
 ## Per-class stats and silhouettes from docs/design/milestone-3.md. Paladin
-## keeps 100 HP so every milestone-2 rule and scenario stays exact. Paladin
-## and warrior ride their own meshes generated from the owner's reference
-## sheets (mesh=tripo_paladin / tripo_warrior, fused bodies: weapons are
-## part of the one skinned mesh). The classes without a chosen mesh stay
-## mesh=pending (docs/design/classes.md); the knight placeholder does not
-## change that.
+## keeps 100 HP so every milestone-2 rule and scenario stays exact. All six
+## classes ride their own meshes generated from single-character hero art
+## (docs/design/classes.md has the ids and the pipeline). Every mesh is a
+## fused body — weapons are part of the one skinned mesh — so no class has
+## toggleable gear nodes; the WEAPONS values are identity strings.
 
 const STATS := {
 	"paladin": {"hp": 100, "mp": 60},
@@ -29,25 +28,25 @@ const SILHOUETTES := {
 const MESH := {
 	"paladin": "tripo_paladin",
 	"warrior": "tripo_warrior",
-	"assassin": "pending",
-	"archer": "pending",
-	"white_mage": "pending",
-	"black_mage": "pending",
+	"assassin": "tripo_assassin",
+	"archer": "tripo_archer",
+	"white_mage": "tripo_white_mage",
+	"black_mage": "tripo_black_mage",
 }
 
 ## Flat MP regeneration for every class, always, on the simulation clock.
 const MP_REGEN := 6.0
 
-## The weapon identity each class shows. The five pending classes read the
-## knight gear names (mesh names on the KayKit Knight glb); paladin's mesh
-## is fused, so its weapon is an identity string, not a toggleable node.
+## The weapon identity each class shows. Every mesh is fused, so each is an
+## identity string (documented in the class pass lines), not a toggleable
+## gear node.
 const WEAPONS := {
 	"paladin": "crystal_longsword",
 	"warrior": "crystal_greatsword",
-	"assassin": "1H_Sword",
-	"archer": "1H_Sword",
-	"white_mage": "1H_Sword",
-	"black_mage": "1H_Sword",
+	"assassin": "crystal_daggers",
+	"archer": "crystal_bow",
+	"white_mage": "radiant_staff",
+	"black_mage": "shadow_staff",
 }
 
 

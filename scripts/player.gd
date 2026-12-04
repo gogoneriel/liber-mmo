@@ -21,15 +21,24 @@ const CAM_DIST := 9.0
 const KNIGHT_SCENE := preload("res://assets/characters/kaykit/Knight.glb")
 const PALADIN_SCENE := preload("res://assets/characters/paladin/Paladin.glb")
 const WARRIOR_SCENE := preload("res://assets/characters/warrior/Warrior.glb")
+const ASSASSIN_SCENE := preload("res://assets/characters/assassin/Assassin.glb")
+const ARCHER_SCENE := preload("res://assets/characters/archer/Archer.glb")
+const WHITE_MAGE_SCENE := preload("res://assets/characters/white_mage/WhiteMage.glb")
+const BLACK_MAGE_SCENE := preload("res://assets/characters/black_mage/BlackMage.glb")
 ## Body table: mesh id -> scene, child Y offset at the rest origin, base
 ## scale. The Tripo exports pivot at the feet and stand exactly 1 unit
 ## tall, so they scale to the capsule height and plant on world ground
 ## (offset -0.9 from the resting origin); the knight's origin sits 0.3
-## above its feet at native size. A pending mesh falls back to the knight.
+## above its feet at native size. All six classes have own meshes; the
+## knight stays as a defensive fallback for an unknown mesh id.
 const MESH_BODIES := {
 	"kaykit_knight": {"scene": KNIGHT_SCENE, "y": -0.3, "scale": Vector3.ONE},
 	"tripo_paladin": {"scene": PALADIN_SCENE, "y": -0.9, "scale": Vector3(1.8, 1.8, 1.8)},
 	"tripo_warrior": {"scene": WARRIOR_SCENE, "y": -0.9, "scale": Vector3(1.8, 1.8, 1.8)},
+	"tripo_assassin": {"scene": ASSASSIN_SCENE, "y": -0.9, "scale": Vector3(1.8, 1.8, 1.8)},
+	"tripo_archer": {"scene": ARCHER_SCENE, "y": -0.9, "scale": Vector3(1.8, 1.8, 1.8)},
+	"tripo_white_mage": {"scene": WHITE_MAGE_SCENE, "y": -0.9, "scale": Vector3(1.8, 1.8, 1.8)},
+	"tripo_black_mage": {"scene": BLACK_MAGE_SCENE, "y": -0.9, "scale": Vector3(1.8, 1.8, 1.8)},
 }
 const PLINTH_RADIUS := 3.0
 const TARGET_RANGE := 30.0
@@ -46,22 +55,10 @@ const MARKER_Y := 3.50
 const HIT_PAUSE_TIME := 0.07
 const RECOIL_DIST := 0.36
 const RECOIL_RECOVER := 7.5
-## Which knight gear each pending class shows on the placeholder. Classes
-## with their own mesh have no entry here: their weapons are part of the
-## single skinned body.
+## Knight fallback gear (no class uses it today: all six have own meshes,
+## all fused bodies with weapons included). Kept only for the defensive
+## knight fallback path in _apply_gear.
 const CLASS_GEAR := {
-	"assassin": {
-		"show": ["1H_Sword"],
-		"hide": ["2H_Sword", "1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"],
-	},
-	"archer": {
-		"show": ["1H_Sword"],
-		"hide": ["2H_Sword", "1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"],
-	},
-	"white_mage": {
-		"show": ["1H_Sword"],
-		"hide": ["2H_Sword", "1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"],
-	},
 	"black_mage": {
 		"show": ["1H_Sword"],
 		"hide": ["2H_Sword", "1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"],
@@ -305,17 +302,18 @@ func _resolve_clips() -> void:
 			_anim_run = str(clip_name)
 
 
-## Show the placeholder gear (knight meshes only), hide everything else,
-## tint the shield with the nation color, and cache one duplicated material
-## per surface for the visual state passes. The own-mesh bodies are fused —
-## weapons are part of the one skinned body — so there are no gear nodes to
-## toggle and no separate shield surface to tint: their nation color rides
-## on the name tag (a separated shield surface is a follow-up mesh task).
+## Show the placeholder gear (knight fallback only) and tint its shield
+## with the nation color, then cache one duplicated material per surface
+## for the visual state passes. The own-mesh bodies are fused — weapons
+## are part of the one skinned body — so there are no gear nodes to
+## toggle and no separate shield surface to tint: their nation color
+## rides on the name tag (a separated shield surface is a follow-up
+## mesh task).
 func _apply_gear() -> void:
 	var faction: String = str(info.get("faction", "aethor"))
 	var color: Color = Game.nation_color(faction)
 	if not MESH_BODIES.has(mesh_code) or mesh_code == "kaykit_knight":
-		var gear: Dictionary = CLASS_GEAR[class_code]
+		var gear: Dictionary = CLASS_GEAR.get(class_code, {"show": [], "hide": []})
 		var shield: MeshInstance3D = null
 		for mesh_node in knight.find_children("*", "MeshInstance3D", true, false):
 			var mesh_instance := mesh_node as MeshInstance3D
