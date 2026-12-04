@@ -32,12 +32,15 @@ const CAM_DIST := 9.0
 ## defensive fallback for an unknown mesh id.
 const MESH_BODIES := {
 	"kaykit_knight": {"scene": "res://assets/characters/kaykit/Knight.glb", "y": -0.3, "scale": Vector3.ONE, "height": 1.8},
-	"tripo_paladin": {"scene": "res://assets/characters/paladin/Paladin.glb", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
-	"tripo_warrior": {"scene": "res://assets/characters/warrior/Warrior.glb", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
-	"tripo_assassin": {"scene": "res://assets/characters/assassin/Assassin.glb", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
-	"tripo_archer": {"scene": "res://assets/characters/archer/Archer.glb", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
-	"tripo_white_mage": {"scene": "res://assets/characters/white_mage/WhiteMage.glb", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
-	"tripo_black_mage": {"scene": "res://assets/characters/black_mage/BlackMage.glb", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
+	# yaw: the Tripo rigs face +X. The pawn's visual front is +Z (same as the
+	# knight, and the direction atan2(dir.x, dir.z) treats as forward), so
+	# the mesh turns -90°. The capsule's rotation.y is not touched.
+	"tripo_paladin": {"scene": "res://assets/characters/paladin/Paladin.glb", "clips": "res://assets/characters/paladin/Paladin_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_warrior": {"scene": "res://assets/characters/warrior/Warrior.glb", "clips": "res://assets/characters/warrior/Warrior_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_assassin": {"scene": "res://assets/characters/assassin/Assassin.glb", "clips": "res://assets/characters/assassin/Assassin_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_archer": {"scene": "res://assets/characters/archer/Archer.glb", "clips": "res://assets/characters/archer/Archer_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_white_mage": {"scene": "res://assets/characters/white_mage/WhiteMage.glb", "clips": "res://assets/characters/white_mage/WhiteMage_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_black_mage": {"scene": "res://assets/characters/black_mage/BlackMage.glb", "clips": "res://assets/characters/black_mage/BlackMage_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 }
 const PLINTH_RADIUS := 3.0
 const TARGET_RANGE := 30.0
@@ -145,6 +148,11 @@ var mesh_code := ""
 var _anim_idle := ""
 var _anim_walk := ""
 var _anim_run := ""
+var _anim_strike := ""
+var _anim_hit := ""
+var _anim_death := ""
+## Playback rate locked while a strike, hit, or death clip is on screen.
+var _action_anim_speed := 1.0
 ## Base scale and resting Y offset of the body mesh, from MESH_BODIES.
 var _body_scale := Vector3.ONE
 var _body_y := -0.3
@@ -279,11 +287,16 @@ func _build_body() -> void:
 	_body_height = float(body.get("height", 1.8))
 	_body_scale = body["scale"] as Vector3
 	knight.position.y = _body_y
+	knight.rotation.y = float(body.get("yaw", 0.0))
 	knight.scale = _body_scale
 	add_child(knight)
 	_apply_gear()
 	anim = knight.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if anim:
+		# Godot 4.3 loads a mesh imported by 4.6 with an empty animation
+		# list, so the body stands in the bind pose. The sidecar library
+		# carries idle, walk, run, strike, hit, and death.
+		_attach_clips(str(body.get("clips", "")))
 		_resolve_clips()
 		for clip in [_anim_idle, _anim_walk, _anim_run]:
 			if clip.is_empty():
@@ -291,8 +304,42 @@ func _build_body() -> void:
 			var animation := anim.get_animation(clip)
 			if animation:
 				animation.loop_mode = Animation.LOOP_LINEAR
+		for clip in [_anim_strike, _anim_hit, _anim_death]:
+			if clip.is_empty():
+				continue
+			var action := anim.get_animation(clip)
+			if action:
+				action.loop_mode = Animation.LOOP_NONE
 		if not _anim_idle.is_empty():
 			anim.play(_anim_idle)
+
+
+## Fill an AnimationPlayer whose import dropped every clip. A no-op when
+## the imported scene already has idle and walk, which is the Godot 4.6
+## path and a fresh 4.3 import.
+func _attach_clips(sidecar: String) -> void:
+	if anim == null or sidecar.is_empty() or not anim.get_animation_list().is_empty():
+		return
+	if not ResourceLoader.exists(sidecar):
+		push_error("missing animation clips %s" % sidecar)
+		return
+	var loaded := load(sidecar) as AnimationLibrary
+	if loaded == null:
+		push_error("unreadable animation clips %s" % sidecar)
+		return
+	var lib := loaded.duplicate(true) as AnimationLibrary
+	if lib == null:
+		return
+	var err := anim.add_animation_library("", lib)
+	if err == OK:
+		return
+	var dest := anim.get_animation_library("")
+	if dest == null:
+		push_error("could not attach animation clips %s" % sidecar)
+		return
+	for clip_name in lib.get_animation_list():
+		if not dest.has_animation(str(clip_name)):
+			dest.add_animation(str(clip_name), lib.get_animation(str(clip_name)))
 
 
 ## Find the idle, walk and run clips whatever the mesh names them: the knight
@@ -302,6 +349,9 @@ func _resolve_clips() -> void:
 	_anim_idle = ""
 	_anim_walk = ""
 	_anim_run = ""
+	_anim_strike = ""
+	_anim_hit = ""
+	_anim_death = ""
 	for clip_name in anim.get_animation_list():
 		var lower := str(clip_name).to_lower()
 		if _anim_idle.is_empty() and lower.contains("idle"):
@@ -310,6 +360,12 @@ func _resolve_clips() -> void:
 			_anim_walk = str(clip_name)
 		elif _anim_run.is_empty() and (lower.contains("running") or lower.contains("run")):
 			_anim_run = str(clip_name)
+		elif _anim_strike.is_empty() and lower.contains("strike"):
+			_anim_strike = str(clip_name)
+		elif _anim_hit.is_empty() and lower.contains("hit"):
+			_anim_hit = str(clip_name)
+		elif _anim_death.is_empty() and lower.contains("death"):
+			_anim_death = str(clip_name)
 
 
 ## Show the placeholder gear (knight fallback only) and tint its shield
@@ -605,16 +661,17 @@ func _apply_motion(dir2: Vector2, speed_mult: float) -> void:
 
 
 func _update_anim() -> void:
-	if anim == null:
+	if anim == null or not alive:
 		return
 	if _hit_pause_left > 0.0:
 		anim.speed_scale = 0.0
 		return
+	if _action_anim_left > 0.0:
+		anim.speed_scale = _action_anim_speed
+		return
 	anim.speed_scale = 1.0
 	var moving := global_position.distance_to(last_anim_pos) > 0.02
 	last_anim_pos = global_position
-	if _action_anim_left > 0.0:
-		return
 	var sprinting := moving and _sprinting_now()
 	var clip := _anim_idle
 	if moving:
@@ -628,17 +685,38 @@ func _update_anim() -> void:
 		anim.play(clip)
 
 
-func _play_action_anim(clip: String, duration: float) -> void:
+func _clip_length(clip: String) -> float:
+	if anim == null or not anim.has_animation(clip):
+		return 0.0
+	var animation := anim.get_animation(clip)
+	return animation.length if animation else 0.0
+
+
+func _play_action_anim(clip: String, duration: float, speed: float = 1.0) -> void:
 	if anim == null or not anim.has_animation(clip):
 		return
 	_action_anim_left = duration
+	_action_anim_speed = speed
+	anim.speed_scale = speed
 	anim.stop()
 	anim.play(clip)
 
 
 func _play_attack_anim() -> void:
+	if not _anim_strike.is_empty():
+		var length := _clip_length(_anim_strike)
+		var span := 1.1
+		_play_action_anim(_anim_strike, span, length / span if length > 0.05 else 1.0)
+		return
 	var clip := "2H_Melee_Attack_Slice" if class_code == "warrior" else "1H_Melee_Attack_Slice_Diagonal"
 	_play_action_anim(clip, 0.36)
+
+
+func _play_death_anim() -> void:
+	if _anim_death.is_empty():
+		return
+	var length := _clip_length(_anim_death)
+	_play_action_anim(_anim_death, maxf(length, 0.2), 1.0)
 
 
 func _trigger_shake(amplitude: float) -> void:
@@ -1177,6 +1255,7 @@ func _server_die(killer_name: String) -> void:
 		_mob_ai = MobAI.new_state(_respawn_position())
 		_update_telegraph(false, 0.0)
 	collision_shape.set_deferred("disabled", true)
+	_play_death_anim()
 	Game.report_kill(killer_name, str(info.get("name", "?")))
 	_sync_vitals(Game.sim_clock)
 	_sync_status_flags(Game.sim_clock)
@@ -1235,7 +1314,10 @@ func _on_hit_event(ev: Dictionary) -> void:
 	var dealt := int(ev.get("dealt", 0))
 	if not bool(ev.get("direct", false)) or dealt <= 0:
 		return
-	_play_action_anim("Hit_A", 0.26)
+	var clip := _anim_hit if not _anim_hit.is_empty() else "Hit_A"
+	var length := _clip_length(clip)
+	var span := 0.55
+	_play_action_anim(clip, span, length / span if length > 0.05 else 1.0)
 	_hit_pause_left = HIT_PAUSE_TIME
 	var attacker_pos: Vector3 = ev.get("attacker_pos", position)
 	var away := Vector3(position.x - attacker_pos.x, 0.0, position.z - attacker_pos.z)
@@ -1643,9 +1725,12 @@ func sync_state(pos: Vector3, yaw: float, sprint: bool = false) -> void:
 @rpc("authority", "call_remote", "reliable")
 func sync_vitals(hp: float, mp: float, is_alive: bool, invuln_until: float, max_hp: int, max_mp: int) -> void:
 	var hp_before := int(float(state.get("hp", 0.0)))
+	var was_alive := bool(state.get("alive", true))
 	state["hp"] = hp
 	state["mp"] = mp
 	state["alive"] = is_alive
+	if was_alive and not is_alive:
+		_play_death_anim()
 	state["max_hp"] = max_hp
 	state["max_mp"] = max_mp
 	state["invuln_until"] = invuln_until
