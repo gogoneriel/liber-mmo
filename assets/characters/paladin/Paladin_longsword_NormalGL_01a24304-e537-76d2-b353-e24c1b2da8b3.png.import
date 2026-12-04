@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://h5s3o57n2a2h"
-path="res://.godot/imported/Warrior_Color_01a23fee-5c97-7bef-837c-9c4e8cd7cefb.jpg-af1353f7b75109631b039cc303605048.ctex"
+uid="uid://bc32gd1pmyhho"
+path="res://.godot/imported/Paladin_longsword_NormalGL_01a24304-e537-76d2-b353-e24c1b2da8b3.png-4ef4f3296ca0b86e3930979653d890e2.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "0dfd3a7d052afe289589055b382e5e61"
+"md5": "bde3e0d4f580e92fbd3d0e625577d254"
 }
 
 [deps]
 
-source_file="res://assets/characters/warrior/Warrior_Color_01a23fee-5c97-7bef-837c-9c4e8cd7cefb.jpg"
-dest_files=["res://.godot/imported/Warrior_Color_01a23fee-5c97-7bef-837c-9c4e8cd7cefb.jpg-af1353f7b75109631b039cc303605048.ctex"]
+source_file="res://assets/characters/paladin/Paladin_longsword_NormalGL_01a24304-e537-76d2-b353-e24c1b2da8b3.png"
+dest_files=["res://.godot/imported/Paladin_longsword_NormalGL_01a24304-e537-76d2-b353-e24c1b2da8b3.png-4ef4f3296ca0b86e3930979653d890e2.ctex"]
 
 [params]
 

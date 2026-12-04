@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://4vr5q4qdk6bt"
-path="res://.godot/imported/Paladin_NormalGL_01a2423d-2815-748c-a4f7-f3eff1cefa31.png-af69f83ccfdea8f27610aff4b12bd45a.ctex"
+uid="uid://b6opb4jprbc12"
+path="res://.godot/imported/Paladin_kite_shield_ORM_01a24305-ffcf-7349-a7f4-1491b781751e.jpg-96d291a0016b75528f0f8fc964cfd04b.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "d67abad667cf477f08bd83bd31ec410b"
+"md5": "dd1cbc8eb37bae1f93e015f114ad1b38"
 }
 
 [deps]
 
-source_file="res://assets/characters/paladin/Paladin_NormalGL_01a2423d-2815-748c-a4f7-f3eff1cefa31.png"
-dest_files=["res://.godot/imported/Paladin_NormalGL_01a2423d-2815-748c-a4f7-f3eff1cefa31.png-af69f83ccfdea8f27610aff4b12bd45a.ctex"]
+source_file="res://assets/characters/paladin/Paladin_kite_shield_ORM_01a24305-ffcf-7349-a7f4-1491b781751e.jpg"
+dest_files=["res://.godot/imported/Paladin_kite_shield_ORM_01a24305-ffcf-7349-a7f4-1491b781751e.jpg-96d291a0016b75528f0f8fc964cfd04b.ctex"]
 
 [params]
 

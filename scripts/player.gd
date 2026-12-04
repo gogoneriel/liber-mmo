@@ -60,6 +60,12 @@ const MARKER_DY := 1.70
 const HIT_PAUSE_TIME := 0.07
 const RECOIL_DIST := 0.36
 const RECOIL_RECOVER := 7.5
+## Seconds one clip takes to melt into the next, so a strike out of a run
+## or a landing into a walk never snaps from pose to pose.
+const CLIP_BLEND := 0.1
+## Where an air jump winds the jump clip back to, as a share of its length:
+## past the takeoff crouch, with the legs already tucking.
+const AIR_JUMP_REWIND := 0.22
 ## Knight fallback gear (no class uses it today: all six have own meshes,
 ## all fused bodies with weapons included). Kept only for the defensive
 ## knight fallback path in _apply_gear.
@@ -106,6 +112,9 @@ var queued_cast_target := 0
 var queued_cast_yaw := PI
 var queued_jump := false
 var air_jumps_used := 0
+## Server only: a jump is in the air, so its landing still has to be told
+## to the clients.
+var _jump_landing_due := false
 var accepted_swings := 0
 
 ## The pawn under the crosshair this frame (only the owning client uses it).
@@ -291,13 +300,17 @@ func _build_body() -> void:
 	knight.rotation.y = float(body.get("yaw", 0.0))
 	knight.scale = _body_scale
 	add_child(knight)
+	# A body made empty-handed gets its sword or shield hung on the hand
+	# bone here, before _apply_gear caches the materials: the weapon then
+	# fades and flashes with the body.
+	ClassGear.attach(knight, mesh_code)
 	_apply_gear()
 	anim = knight.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if anim:
 		# Godot 4.3 loads a mesh imported by 4.6 with an empty animation
 		# list, so the body stands in the bind pose. The sidecar library
-		# carries idle, walk, run, strike, hit, and death; the water
-		# paladin adds jump.
+		# carries idle, walk, run, strike, hit, and death, and jump for
+		# the bodies that have one.
 		_attach_clips(str(body.get("clips", "")))
 		_resolve_clips()
 		for clip in [_anim_idle, _anim_walk, _anim_run]:
@@ -346,9 +359,9 @@ func _attach_clips(sidecar: String) -> void:
 
 ## Find the idle, walk and run clips whatever the mesh names them: the knight
 ## uses "Idle"/"Walking_A"/"Running_A", the paladin "idle"/"walk". First match
-## wins; a mesh without an AnimationPlayer or clips simply stays static. The
-## water paladin also carries a jump clip; a mesh without one never jumps
-## visually and keeps its shipped clips untouched.
+## wins; a mesh without an AnimationPlayer or clips simply stays static. A
+## mesh without a jump clip never jumps visually and keeps its shipped clips
+## untouched.
 func _resolve_clips() -> void:
 	_anim_idle = ""
 	_anim_walk = ""
@@ -377,11 +390,11 @@ func _resolve_clips() -> void:
 
 ## Show the placeholder gear (knight fallback only) and tint its shield
 ## with the nation color, then cache one duplicated material per surface
-## for the visual state passes. The own-mesh bodies are fused — weapons
-## are part of the one skinned body — so there are no gear nodes to
-## toggle and no separate shield surface to tint: their nation color
-## rides on the name tag (a separated shield surface is a follow-up
-## mesh task).
+## for the visual state passes. Most own-mesh bodies are fused: the weapon
+## is part of the one skinned body, so there are no gear nodes to toggle.
+## A body listed in scripts/class_gear.gd carries its weapon as a separate
+## rigid model on the hand bone, hung in _build_body before this runs. No
+## own mesh tints a shield yet: the nation color rides on the name tag.
 func _apply_gear() -> void:
 	var faction: String = str(info.get("faction", "aethor"))
 	var color: Color = Game.nation_color(faction)
@@ -691,7 +704,7 @@ func _update_anim() -> void:
 			if sprinting:
 				anim.speed_scale = 1.45
 	if not clip.is_empty() and anim.current_animation != clip:
-		anim.play(clip)
+		anim.play(clip, CLIP_BLEND)
 
 
 func _clip_length(clip: String) -> float:
@@ -707,8 +720,12 @@ func _play_action_anim(clip: String, duration: float, speed: float = 1.0) -> voi
 	_action_anim_left = duration
 	_action_anim_speed = speed
 	anim.speed_scale = speed
-	anim.stop()
-	anim.play(clip)
+	if anim.current_animation == clip:
+		# The same action again (a second swing, an air jump): start over.
+		anim.stop()
+		anim.play(clip)
+	else:
+		anim.play(clip, CLIP_BLEND)
 
 
 func _play_attack_anim() -> void:
@@ -732,7 +749,7 @@ func _play_death_anim() -> void:
 ## to the physics airtime (2·impulse/gravity) so its land pose ends at the
 ## touchdown. The clip's root motion is stripped, so the capsule alone owns
 ## the height; the double jump re-triggers the same clip. Meshes without a
-## jump clip (the other five classes, the KayKit knight) never play one.
+## jump clip (the KayKit knight, a class not yet given one) never play one.
 func _play_jump_anim(grounded: bool) -> void:
 	if _anim_jump.is_empty():
 		return
@@ -742,6 +759,15 @@ func _play_jump_anim(grounded: bool) -> void:
 		# longer than one clean arc; the landing edge trims the rest.
 		airtime *= 1.2
 	var length := _clip_length(_anim_jump)
+	if not grounded and anim != null and anim.current_animation == _anim_jump and length > 0.05:
+		# A second jump in the air: starting the clip over would stand the
+		# body up for a moment. Wind it back to the rising part instead.
+		var from := length * AIR_JUMP_REWIND
+		anim.seek(from, true)
+		_action_anim_left = airtime
+		_action_anim_speed = (length - from) / airtime
+		anim.speed_scale = _action_anim_speed
+		return
 	_play_action_anim(_anim_jump, airtime, length / airtime if length > 0.05 else 1.0)
 
 
@@ -784,6 +810,7 @@ func _server_move_step(capped: float, now: float, phase: String) -> void:
 			# The server is headless: every machine's copy of this pawn
 			# plays the clip from the sync, exactly like a Golpe.
 			sync_jump.rpc(grounded)
+			_jump_landing_due = true
 	var factor := StatusEffects.speed_factor(statuses, now)
 	if phase == "encerrada" or factor <= 0.0:
 		# Frozen steering still falls: keep gravity moving the pawn.
@@ -794,6 +821,9 @@ func _server_move_step(capped: float, now: float, phase: String) -> void:
 		_apply_motion(intent, factor * (SPRINT_MULT if sprint_intent else 1.0))
 	if is_on_floor():
 		air_jumps_used = 0
+		if _jump_landing_due:
+			_jump_landing_due = false
+			sync_land.rpc()
 	sync_accum += capped
 	if sync_accum >= SYNC_INTERVAL:
 		sync_accum = 0.0
@@ -1811,6 +1841,14 @@ func sync_hit_event(ev: Dictionary) -> void:
 @rpc("authority", "call_remote", "reliable")
 func sync_jump(grounded: bool) -> void:
 	_play_jump_anim(grounded)
+
+
+## Server -> everyone: the jump is back on the floor. Only the server knows
+## the floor, so without this a client held the air pose until the timed
+## window ran out, even after a short hop onto a ledge.
+@rpc("authority", "call_remote", "reliable")
+func sync_land() -> void:
+	_cut_jump_anim()
 
 
 ## Server -> everyone: every visible status mapped to its expiry deadline.

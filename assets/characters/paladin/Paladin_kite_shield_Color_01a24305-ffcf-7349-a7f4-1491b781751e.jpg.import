@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://867ry7qnnh28"
-path="res://.godot/imported/Warrior_NormalGL_01a23fee-5c97-7bef-837c-9c4e8cd7cefb.png-2873856a4b105087469f0b490d01490b.ctex"
+uid="uid://c4js56pwvdujk"
+path="res://.godot/imported/Paladin_kite_shield_Color_01a24305-ffcf-7349-a7f4-1491b781751e.jpg-87491c5cb7fe667a52c4aa7036c8a911.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "86fb906fe5628883557590f8dc6036e4"
+"md5": "a633190710b15e50e20f56595cb63a3c"
 }
 
 [deps]
 
-source_file="res://assets/characters/warrior/Warrior_NormalGL_01a23fee-5c97-7bef-837c-9c4e8cd7cefb.png"
-dest_files=["res://.godot/imported/Warrior_NormalGL_01a23fee-5c97-7bef-837c-9c4e8cd7cefb.png-2873856a4b105087469f0b490d01490b.ctex"]
+source_file="res://assets/characters/paladin/Paladin_kite_shield_Color_01a24305-ffcf-7349-a7f4-1491b781751e.jpg"
+dest_files=["res://.godot/imported/Paladin_kite_shield_Color_01a24305-ffcf-7349-a7f4-1491b781751e.jpg-87491c5cb7fe667a52c4aa7036c8a911.ctex"]
 
 [params]
 

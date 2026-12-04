@@ -2,16 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cjcpxx1ugm6tf"
-path="res://.godot/imported/Paladin_ORM_01a2423d-2815-748c-a4f7-f3eff1cefa31.jpg-68550c63f32892ec5338a22aa9c3c79a.ctex"
+uid="uid://cl4vdmkni5h73"
+path="res://.godot/imported/Warrior_greatsword_ORM_01a24303-553f-7bfb-b8be-2af179790735.jpg-3f255ce54916ade86615187ef5476331.ctex"
 metadata={
 "vram_texture": false
+}
+generator_parameters={
+"md5": "9409c55cc6cae383e8f71c4755641199"
 }
 
 [deps]
 
-source_file="res://assets/characters/paladin/Paladin_ORM_01a2423d-2815-748c-a4f7-f3eff1cefa31.jpg"
-dest_files=["res://.godot/imported/Paladin_ORM_01a2423d-2815-748c-a4f7-f3eff1cefa31.jpg-68550c63f32892ec5338a22aa9c3c79a.ctex"]
+source_file="res://assets/characters/warrior/Warrior_greatsword_ORM_01a24303-553f-7bfb-b8be-2af179790735.jpg"
+dest_files=["res://.godot/imported/Warrior_greatsword_ORM_01a24303-553f-7bfb-b8be-2af179790735.jpg-3f255ce54916ade86615187ef5476331.ctex"]
 
 [params]
 
@@ -23,7 +26,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=false
+mipmaps/generate=true
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""
