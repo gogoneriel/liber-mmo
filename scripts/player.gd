@@ -99,6 +99,7 @@ var accepted_swings := 0
 ## The pawn under the crosshair this frame (only the owning client uses it).
 var target_id := 0
 var _target_marker: Label3D
+var _aim_indicator: AimIndicator
 ## Change-detection mirrors (server: last sent; client: last received).
 var _flag_mirror := {"stun": false, "root": false, "polymorph": false, "stealth": false}
 var _vitals_mirror := {"hp": -1, "alive": true, "invuln": false}
@@ -182,6 +183,9 @@ func _ready() -> void:
 		_target_marker.modulate = Color(1.0, 0.85, 0.3)
 		add_child(_target_marker)
 		_target_marker.visible = false
+		_aim_indicator = AimIndicator.new()
+		_aim_indicator.setup(self)
+		add_child(_aim_indicator)
 	last_anim_pos = global_position
 	_apply_visual_state()
 
@@ -370,7 +374,7 @@ func push_initial_syncs_to(peer_id: int) -> void:
 	_last_mp_sent = -1
 	_sync_vitals(Game.sim_clock)
 	sync_status.rpc_id(peer_id, _flag_mirror)
-	sync_state.rpc_id(peer_id, position, rotation.y)
+	sync_state.rpc_id(peer_id, position, rotation.y, sprint_intent)
 
 
 ## ------------------------------------------------------------------- frame --
@@ -391,6 +395,12 @@ func _physics_process(delta: float) -> void:
 	_tick_visuals(delta)
 	if _target_marker != null:
 		_update_target_marker()
+	if _aim_indicator != null and _aim_indicator.visible:
+		if not alive or _chat_focused():
+			held_slot = 0
+			_aim_indicator.hide_all()
+		else:
+			_aim_indicator.update_frame()
 
 
 ## Preview parity: gravity, jump, motion and the full combat/status/respawn
@@ -583,8 +593,10 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 			target_pawn.flash_left = 0.12
 			target_pawn.flash_mesh.visible = true
 		target_pawn.after_damage(str(info.get("name", "?")), result)
-	if not Game.preview:
-		sync_swing.rpc(owner_id, hit_ids, hps)
+	if Game.preview:
+		AimIndicator.spawn_swing_flash(get_tree(), position, rotation.y)
+	else:
+		sync_swing.rpc(owner_id, hit_ids, hps, position, rotation.y)
 	_sync_vitals(now)
 
 
@@ -834,6 +846,7 @@ func projectile_hit(skill: Dictionary, caster_id: int, caster_name: String, cast
 				"bounds": skill["blast_damage"],
 				"radius": float(skill["blast_radius"]),
 			})
+			Game.announce_blast(impact_pos, float(skill["blast_radius"]), float(skill["blast_delay"]))
 	after_damage(caster_name, result)
 
 
@@ -1057,21 +1070,38 @@ func _unhandled_input(event: InputEvent) -> void:
 		_cam_yaw -= motion.relative.x * CAM_SENS
 		_cam_pitch = clampf(_cam_pitch - motion.relative.y * CAM_SENS, CAM_PITCH_MIN, CAM_PITCH_MAX)
 		_apply_camera_rig()
-	elif event is InputEventKey and event.pressed and not event.echo:
-		var key := (event as InputEventKey).keycode
-		if key == KEY_1:
-			request_cast(0)
-		elif key == KEY_SPACE:
-			if Game.preview:
-				queued_jump = true
+	elif event is InputEventKey and not event.echo:
+		var key_event := event as InputEventKey
+		var key := key_event.keycode
+		if key_event.pressed:
+			if key == KEY_1:
+				request_cast(0)
+			elif key == KEY_SPACE:
+				if Game.preview:
+					queued_jump = true
+				else:
+					server_jump.rpc_id(1)
+			elif key == KEY_TAB:
+				get_viewport().set_input_as_handled()
+			elif key == KEY_ESCAPE and held_slot > 0:
+				held_slot = 0
+				if _aim_indicator != null:
+					_aim_indicator.hide_all()
 			else:
-				server_jump.rpc_id(1)
-		elif key == KEY_TAB:
-			get_viewport().set_input_as_handled()
+				var slot := _key_to_slot(key)
+				if slot >= 1:
+					var skill := SkillData.get_class_slot(class_code, slot)
+					if bool(skill.get("active", false)):
+						held_slot = slot
+						if _aim_indicator != null:
+							_aim_indicator.show_skill(skill)
 		else:
-			var slot := _key_to_slot(key)
-			if slot >= 1:
-				request_cast(slot)
+			var released_slot := _key_to_slot(key)
+			if released_slot >= 1 and released_slot == held_slot:
+				held_slot = 0
+				if _aim_indicator != null:
+					_aim_indicator.hide_all()
+				request_cast(released_slot)
 
 
 ## One cast request from the owning client, by key or by clicking a HUD slot.
@@ -1357,7 +1387,8 @@ func sync_vitals(hp: float, mp: float, is_alive: bool, invuln_until: float, max_
 
 ## Server -> everyone: one accepted Golpe, the ids hit and their HP after.
 @rpc("authority", "call_remote", "reliable")
-func sync_swing(attacker_id: int, hit_ids: Array, hps: Dictionary) -> void:
+func sync_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_pos: Vector3 = Vector3.ZERO, swing_yaw: float = 0.0) -> void:
+	AimIndicator.spawn_swing_flash(get_tree(), swing_pos, swing_yaw)
 	for hit_id in hit_ids:
 		var victim := _pawn_by_id(int(hit_id))
 		if victim != null:
