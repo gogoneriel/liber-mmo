@@ -1,9 +1,11 @@
 class_name ClassData
 extends RefCounted
 ## Per-class stats and silhouettes from docs/design/milestone-3.md. Paladin
-## keeps 100 HP so every milestone-2 rule and scenario stays exact. The
-## five classes without a chosen mesh stay mesh=pending (docs/design/
-## classes.md); the knight placeholder does not change that.
+## keeps 100 HP so every milestone-2 rule and scenario stays exact. Paladin
+## rides its own mesh generated from the owner's Crystal Paladin reference
+## (mesh=tripo_paladin, a fused body: sword and shield are part of the one
+## skinned mesh). The five classes without a chosen mesh stay mesh=pending
+## (docs/design/classes.md); the knight placeholder does not change that.
 
 const STATS := {
 	"paladin": {"hp": 100, "mp": 60},
@@ -24,7 +26,7 @@ const SILHOUETTES := {
 }
 
 const MESH := {
-	"paladin": "kaykit_knight",
+	"paladin": "tripo_paladin",
 	"warrior": "pending",
 	"assassin": "pending",
 	"archer": "pending",
@@ -35,9 +37,11 @@ const MESH := {
 ## Flat MP regeneration for every class, always, on the simulation clock.
 const MP_REGEN := 6.0
 
-## The knight gear this class shows (mesh names on the KayKit Knight glb).
+## The weapon identity each class shows. The five pending classes read the
+## knight gear names (mesh names on the KayKit Knight glb); paladin's mesh
+## is fused, so its weapon is an identity string, not a toggleable node.
 const WEAPONS := {
-	"paladin": "1H_Sword",
+	"paladin": "crystal_longsword",
 	"warrior": "2H_Sword",
 	"assassin": "1H_Sword",
 	"archer": "1H_Sword",
