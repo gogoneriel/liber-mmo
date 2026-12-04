@@ -2,19 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://b78ivrk2voj5s"
-path="res://.godot/imported/Paladin_Paladin_normal.jpg-3e2bdf11b34e87b7058c9a98dd91dba4.ctex"
+uid="uid://csblp5xjgtl4g"
+path="res://.godot/imported/warrior_hero58.jpg-ddc9063f5feb6c61ff902dce01adc7bd.ctex"
 metadata={
 "vram_texture": false
-}
-generator_parameters={
-"md5": "07f3c76e4fca066bc6f11e54f5e157cd"
 }
 
 [deps]
 
-source_file="res://assets/characters/paladin/Paladin_Paladin_normal.jpg"
-dest_files=["res://.godot/imported/Paladin_Paladin_normal.jpg-3e2bdf11b34e87b7058c9a98dd91dba4.ctex"]
+source_file="res://docs/design/images/warrior_hero58.jpg"
+dest_files=["res://.godot/imported/warrior_hero58.jpg-ddc9063f5feb6c61ff902dce01adc7bd.ctex"]
 
 [params]
 
@@ -26,7 +23,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=true
+mipmaps/generate=false
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""

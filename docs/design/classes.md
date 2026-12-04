@@ -3,13 +3,26 @@
 Six classes. Names come from [vision.md](vision.md). Milestone 3 adds the
 class menu and the 30-skill kits; the numbers live in
 [milestone-3.md](milestone-3.md), which is the contract for both. Paladin
-(`assets/characters/paladin/Paladin.glb`, from the owner's Crystal Paladin
-reference) and warrior (`assets/characters/warrior/Warrior.glb`, from the
-owner's teal crystal knight reference) have their own meshes, ids
-`tripo_paladin` and `tripo_warrior`. Each is a fused body — weapons are
-part of the single skinned mesh — so neither has toggleable gear nodes.
-The classes without a chosen mesh stay `mesh=pending`: they use the KayKit
-knight with weapon variants (the others keep `1H_Sword` without a shield).
+(`assets/characters/paladin/Paladin.glb`) and warrior
+(`assets/characters/warrior/Warrior.glb`) have their own meshes, ids
+`tripo_paladin` and `tripo_warrior`, generated from single-character hero
+art (`docs/design/images/paladin_hero.jpg`,
+`docs/design/images/warrior_hero58.jpg`) — never from the full design
+sheets, which the generator turns into one fused model of the whole sheet
+(main figure, turnaround minis, prop close-ups). Each mesh is a fused body
+(weapons included in the one skinned mesh), so neither has toggleable
+gear nodes. The classes without a chosen mesh stay `mesh=pending`: they
+use the KayKit knight with weapon variants (the others keep `1H_Sword`
+without a shield).
+
+The mesh pipeline, per class: single-character hero art → image-to-model
+(PBR, 50k faces) → biped rig → `idle`/`walk` retargets. The vendor's
+animation bake and its exported GLBs are corrupt (destroyed rotation
+floats, broken root motion), so `tools/graft_animations.py` grafts the
+clean standalone retarget clips onto the vendor's rigged model GLB
+(decoded from meshopt first), and `tools/prune_mesh_clusters.py` drops
+any stray floating fragments. The exported models pivot at the feet and
+stand exactly 1 unit tall, so the pawn scales them to the capsule height.
 
 Nation color stays on the shield when the class has one, and on the name tag
 for every class. On the fused own meshes the shield is not a separate
