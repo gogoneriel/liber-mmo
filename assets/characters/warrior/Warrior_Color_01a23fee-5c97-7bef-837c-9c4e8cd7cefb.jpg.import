@@ -2,16 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://csblp5xjgtl4g"
-path="res://.godot/imported/warrior_hero58.jpg-ddc9063f5feb6c61ff902dce01adc7bd.ctex"
+uid="uid://h5s3o57n2a2h"
+path="res://.godot/imported/Warrior_Color_01a23fee-5c97-7bef-837c-9c4e8cd7cefb.jpg-af1353f7b75109631b039cc303605048.ctex"
 metadata={
 "vram_texture": false
+}
+generator_parameters={
+"md5": "0dfd3a7d052afe289589055b382e5e61"
 }
 
 [deps]
 
-source_file="res://docs/design/images/warrior_hero58.jpg"
-dest_files=["res://.godot/imported/warrior_hero58.jpg-ddc9063f5feb6c61ff902dce01adc7bd.ctex"]
+source_file="res://assets/characters/warrior/Warrior_Color_01a23fee-5c97-7bef-837c-9c4e8cd7cefb.jpg"
+dest_files=["res://.godot/imported/Warrior_Color_01a23fee-5c97-7bef-837c-9c4e8cd7cefb.jpg-af1353f7b75109631b039cc303605048.ctex"]
 
 [params]
 
@@ -23,7 +26,7 @@ compress/rdo_quality_loss=0.0
 compress/hdr_compression=1
 compress/normal_map=0
 compress/channel_pack=0
-mipmaps/generate=false
+mipmaps/generate=true
 mipmaps/limit=-1
 roughness/mode=0
 roughness/src_normal=""

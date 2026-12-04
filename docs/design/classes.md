@@ -7,7 +7,9 @@ classes have their own meshes, generated from single-character hero art
 (never the full design sheets, which the generator turns into one fused
 model of the whole sheet): paladin
 (`docs/design/images/paladin_hero.jpg`), warrior
-(`docs/design/images/warrior_hero58.jpg`), assassin
+(`docs/design/images/warrior_hero.jpg`, regenerated from a fresh
+full-figure hero image after the first crop came out 395x1024 and the
+generator faithfully made a slim model), assassin
 (`docs/design/images/assassin_hero.jpg`), archer
 (`docs/design/images/archer_hero.jpg`), white mage
 (`docs/design/images/white_mage_hero.jpg`) and black mage
