@@ -569,10 +569,22 @@ func _build_skill_bar() -> void:
 		slot.add_child(badge)
 
 		var skill_name := str(skill.get("name", ""))
-		var name_size := 10 if skill_name.length() <= 9 else 9
+		var name_size := 10
+		if skill_name.contains(" "):
+			name_size = 9 if skill_name.length() <= 12 else 8
+		elif skill_name.length() > 9:
+			name_size = 8
+		elif skill_name.length() > 7:
+			name_size = 9
 		var name_label := _label(skill_name, name_size, Color(1.0, 1.0, 1.0))
-		name_label.position = Vector2(2, 26)
-		name_label.size = Vector2(SLOT_SIZE - 4.0, 24)
+		name_label.anchor_left = 0.0
+		name_label.anchor_right = 1.0
+		name_label.anchor_top = 0.0
+		name_label.anchor_bottom = 0.0
+		name_label.offset_left = 2.0
+		name_label.offset_right = -2.0
+		name_label.offset_top = 20.0
+		name_label.offset_bottom = 48.0
 		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -585,9 +597,15 @@ func _build_skill_bar() -> void:
 		slot.add_child(name_label)
 
 		var cost_text := "%d MP" % int(skill.get("mp", 0)) if active else ""
-		var cost_label := _label(cost_text, 9, COST_OK)
-		cost_label.position = Vector2(2, 50)
-		cost_label.size = Vector2(SLOT_SIZE - 4.0, 12)
+		var cost_label := _label(cost_text, 8, COST_OK)
+		cost_label.anchor_left = 0.0
+		cost_label.anchor_right = 1.0
+		cost_label.anchor_top = 1.0
+		cost_label.anchor_bottom = 1.0
+		cost_label.offset_left = 2.0
+		cost_label.offset_right = -2.0
+		cost_label.offset_top = -15.0
+		cost_label.offset_bottom = -3.0
 		cost_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		cost_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		cost_label.add_theme_constant_override("outline_size", 2)
@@ -932,8 +950,8 @@ class SkillIcon:
 
 	func _draw() -> void:
 		# Subtle top highlight band so active slots read as crisp skill tiles.
-		draw_rect(Rect2(2.0, 2.0, size.x - 4.0, 23.0), Color(1.0, 1.0, 1.0, 0.11))
-		var c := Vector2(39.0, 14.0)
+		draw_rect(Rect2(2.0, 2.0, size.x - 4.0, 20.0), Color(1.0, 1.0, 1.0, 0.11))
+		var c := Vector2(39.0, 12.0)
 		var shadow := Color(0.0, 0.0, 0.0, 0.55)
 		var fg := Color(1.0, 0.96, 0.85, 0.94)
 		var kind := _icon_kind()
