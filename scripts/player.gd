@@ -109,6 +109,10 @@ var _flag_mirror := {"stun": false, "root": false, "polymorph": false, "stealth"
 var _status_mirror: Dictionary = {}
 var _vitals_mirror := {"hp": -1, "alive": true, "invuln": false}
 var _last_mp_sent := -1
+var _mob_ai: Dictionary = {}
+var _telegraph: AimIndicator.Telegraph
+var _telegraph_active := false
+var _telegraph_yaw := 0.0
 
 ## Visuals.
 var knight: Node3D
@@ -150,7 +154,10 @@ func _ready() -> void:
 	if not Game.players_changed.is_connected(_refresh_info):
 		Game.players_changed.connect(_refresh_info)
 	class_code = SkillData.normalize_class(str(info.get("class", "paladin")))
+	is_mob = is_mob or str(info.get("faction", "")) == MobData.FACTION
 	rng.seed = owner_id * 7919 + 13
+	if is_mob:
+		_mob_ai = MobAI.new_state(_respawn_position())
 
 	state = {
 		"id": owner_id,
@@ -400,6 +407,7 @@ func push_initial_syncs_to(peer_id: int) -> void:
 	_sync_vitals(Game.sim_clock)
 	sync_status.rpc_id(peer_id, _flag_mirror)
 	sync_statuses.rpc_id(peer_id, _status_mirror)
+	sync_telegraph.rpc_id(peer_id, _telegraph_active, _telegraph_yaw)
 	sync_state.rpc_id(peer_id, position, rotation.y, sprint_intent)
 
 
@@ -427,6 +435,9 @@ func _physics_process(delta: float) -> void:
 			_aim_indicator.hide_all()
 		else:
 			_aim_indicator.update_frame()
+	if _telegraph != null and _telegraph.visible:
+		_telegraph.global_position = Vector3(position.x, AimIndicator.GROUND_Y, position.z)
+		_telegraph.rotation = Vector3(0.0, _telegraph_yaw, 0.0)
 
 
 ## Preview parity: gravity, jump, motion and the full combat/status/respawn
@@ -442,14 +453,14 @@ func _local_step(capped: float) -> void:
 			if JumpRules.can_jump(true, true, false, jump_grounded, air_jumps_used):
 				velocity.y = JumpRules.JUMP_IMPULSE
 				air_jumps_used = JumpRules.air_jumps_after(jump_grounded, air_jumps_used)
+		if is_mob:
+			_mob_ai_step(now, true)
 		var factor := StatusEffects.speed_factor(state["statuses"], now)
 		# Sprint rides on top of every status factor; dummies never sprint.
 		var sprint_mult := SPRINT_MULT if (not is_mob and _read_sprint()) else 1.0
-		_apply_motion(Vector2.ZERO if is_mob else camera_intent(), maxf(factor, 0.0) * sprint_mult)
+		_apply_motion(intent if is_mob else camera_intent(), maxf(factor, 0.0) * sprint_mult)
 		if is_on_floor():
 			air_jumps_used = 0
-		if is_mob:
-			_mob_ai_step(now, true)
 	_server_swing_step(now, true)
 	_server_cast_step(now, true)
 	_server_respawn_step(now)
@@ -969,33 +980,65 @@ func _respawn_position() -> Vector3:
 	return RespawnRules.spawn_point(str(info.get("faction", "aethor")))
 
 
-## Training-dummy AI: face the nearest living player within Golpe reach and
-## queue the same swing everyone uses; the swing step enforces the 0.8 s
-## cooldown and the arc, so Parry, Guardian and healing under fire are all
-## testable against it. No steering, no jump, no skills.
+## Training-mob AI: wander near the post, chase players seen within 10 m or
+## who hit from afar, lock facing and telegraph a red sector for 0.6 s before
+## swinging Golpe, and return home past the 20 m leash.
 func _mob_ai_step(now: float, phase_running: bool) -> void:
-	if not is_mob or not alive or not phase_running:
+	if not is_mob:
 		return
-	var best: CharacterBody3D = null
-	var best_dist := MobData.AGGRO_RANGE
+	if not alive or not phase_running:
+		intent = Vector2.ZERO
+		_update_telegraph(false, 0.0)
+		return
+	if _mob_ai.is_empty():
+		_mob_ai = MobAI.new_state(_respawn_position())
+	var players: Array = []
+	var my_faction := str(info.get("faction", MobData.FACTION))
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive or other.is_mob:
+		if other == null or other == self or other.is_mob:
 			continue
-		# Enemies do not see through stealth (milestone-3): a hidden pawn
-		# is invisible to the dummy, and the crosshair does not mark one.
-		if StatusEffects.has(other.state["statuses"], "stealth", now):
-			continue
-		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
-			continue
-		var flat := Vector2(other.position.x - position.x, other.position.z - position.z)
-		if flat.length() <= best_dist:
-			best_dist = flat.length()
-			best = other
-	if best == null:
-		return
-	rotation.y = atan2(best.position.x - position.x, best.position.z - position.z)
-	queued_swing = true
+		players.append({
+			"id": other.owner_id,
+			"pos": other.position,
+			"alive": other.alive,
+			"stealthed": StatusEffects.has(other.state["statuses"], "stealth", now),
+			"same_faction": str(other.info.get("faction", "")) == my_faction,
+		})
+	var next_swing := float((state["next_cast"] as Dictionary).get(0, 0.0))
+	var can_act := StatusEffects.can_act(state["statuses"], now)
+	var cmd := MobAI.step(_mob_ai, position, _respawn_position(), now, next_swing, can_act, players, rng)
+	intent = cmd["intent"]
+	var face_yaw := float(cmd["face_yaw"])
+	if not is_nan(face_yaw):
+		rotation.y = face_yaw
+	if bool(cmd["swing"]):
+		queued_swing = true
+		queued_swing_target = 0
+	_update_telegraph(bool(cmd["telegraph"]), float(cmd["telegraph_yaw"]))
+
+
+func _update_telegraph(active: bool, yaw: float) -> void:
+	var changed := active != _telegraph_active or (active and absf(yaw - _telegraph_yaw) > 0.02)
+	_telegraph_active = active
+	_telegraph_yaw = yaw
+	if Game.preview:
+		_set_telegraph(active, yaw)
+	elif changed and multiplayer.is_server() and Game.is_server:
+		sync_telegraph.rpc(active, yaw)
+
+
+func _set_telegraph(active: bool, yaw: float) -> void:
+	_telegraph_active = active
+	_telegraph_yaw = yaw
+	if active and _telegraph == null:
+		_telegraph = AimIndicator.Telegraph.new(SkillData.ATTACK_RANGE, SkillData.ATTACK_ARC_DOT)
+		add_child(_telegraph)
+	if _telegraph != null:
+		_telegraph.visible = active
+		if active:
+			_telegraph.global_position = Vector3(position.x, AimIndicator.GROUND_Y, position.z)
+			_telegraph.rotation = Vector3(0.0, yaw, 0.0)
 
 
 func _server_respawn_step(now: float) -> void:
@@ -1024,6 +1067,9 @@ func _server_revive(invuln_until: float) -> void:
 	(state["next_cast"] as Dictionary).clear()
 	state["invuln_until"] = invuln_until
 	died_at = -1.0
+	if is_mob:
+		_mob_ai = MobAI.new_state(_respawn_position())
+		_update_telegraph(false, 0.0)
 	collision_shape.set_deferred("disabled", false)
 	_sync_vitals(Game.sim_clock)
 	_sync_status_flags(Game.sim_clock)
@@ -1063,6 +1109,9 @@ func _server_die(killer_name: String) -> void:
 	velocity = Vector3.ZERO
 	intent = Vector2.ZERO
 	queued_cast_slot = -1
+	if is_mob:
+		_mob_ai = MobAI.new_state(_respawn_position())
+		_update_telegraph(false, 0.0)
 	collision_shape.set_deferred("disabled", true)
 	Game.report_kill(killer_name, str(info.get("name", "?")))
 	_sync_vitals(Game.sim_clock)
@@ -1071,6 +1120,8 @@ func _server_die(killer_name: String) -> void:
 
 ## Server (or preview): post-damage bookkeeping on the target.
 func after_damage(attacker_name: String, result: Dictionary, attacker_id: int = -1, attacker_pos: Vector3 = Vector3.ZERO) -> void:
+	if is_mob and attacker_id > 0:
+		MobAI.on_damaged(_mob_ai, attacker_id)
 	if Game.preview and int(result.get("dealt", 0)) > 0:
 		flash_left = 0.12
 		flash_mesh.visible = true
@@ -1570,6 +1621,12 @@ func sync_hit_event(ev: Dictionary) -> void:
 func sync_statuses(active: Dictionary) -> void:
 	_status_mirror = active
 	_refresh_status_tag()
+
+
+## Server -> everyone: mob wind-up telegraph sector on the ground.
+@rpc("authority", "call_remote", "reliable")
+func sync_telegraph(active: bool, yaw: float) -> void:
+	_set_telegraph(active, yaw)
 
 
 ## Server -> owner: the slot cooldown is armed only after acceptance.

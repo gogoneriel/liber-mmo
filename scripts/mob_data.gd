@@ -1,26 +1,41 @@
 class_name MobData
 extends RefCounted
-## Training dummies for combat testing (milestone-3 mobs addendum; third
-## owner override — PvE was out of the milestone-3 scope, the owner asked
-## for test mobs). A dummy is a pawn with faction `mob`: the warrior look
-## and stats, no steering, no skills; it only faces and Golpes players
-## within reach. Not a nation. No scene tree, no state.
+## Training mobs for combat testing (milestone-3 mobs + battle-feel addendum).
+## A mob is a pawn with faction `mob`, the warrior look and stats, posted in
+## a neutral camp on the west side of the field so none of the three nation
+## spawns sit inside its sight. It wanders near its post, chases players it
+## sees or gets hit by, telegraphs a Golpe before swinging, and walks home
+## past its leash. Not a nation. No scene tree, no state.
 
 const FACTION := "mob"
 const NAME := "Boneco"
 const CLASS := "warrior"
 const MOB_ID_BASE := 2000000000
-## The same reach as the Golpe the dummies swing with.
+## Melee strike reach (matches Golpe).
 const AGGRO_RANGE := SkillData.ATTACK_RANGE
-## Three posts in the open field near the Rocket wall (the milestone-2 fight
-## zone), outside the 8 m relic radius, clear of the plinth.
+## Vision radius that starts a chase from wander.
+const SIGHT_RANGE := 10.0
+## Max distance from the post before the mob drops aggro and walks home.
+const LEASH_RANGE := 20.0
+## Wander circle radius around each mob's own post.
+const WANDER_RADIUS := 4.0
+## Movement speed multipliers (relative to player base SPEED).
+const WANDER_SPEED := 0.35
+const CHASE_SPEED := 0.9
+const RETURN_SPEED := 0.85
+## Locked-facing telegraph window before a mob's Golpe resolves.
+const WINDUP_TIME := 0.6
+## Three posts in a neutral camp on the west side of the arena: staggered so
+## their lines do not stack under a south approach, clear of the central
+## relic radius (even at full leash), clear of the plinth crossing, and
+## > 40 m from every nation spawn.
 const POSTS := [
-	Vector3(-15.0, 1.5, -40.0),
-	Vector3(0.0, 1.5, -44.0),
-	Vector3(15.0, 1.5, -40.0),
+	Vector3(-36.0, 1.5, -12.0),
+	Vector3(-29.0, 1.5, 0.0),
+	Vector3(-38.0, 1.5, 12.0),
 ]
 
 
-## Dummy ids stay far from the ENet peer range and never touch the roster.
+## Mob ids stay far from the ENet peer range and never touch the roster.
 static func mob_id(index: int) -> int:
 	return MOB_ID_BASE + index
