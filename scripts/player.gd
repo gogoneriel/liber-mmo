@@ -19,6 +19,7 @@ const CAM_DIST_MIN := 4.0
 const CAM_DIST_MAX := 14.0
 const CAM_DIST := 9.0
 const KNIGHT_SCENE := preload("res://assets/characters/kaykit/Knight.glb")
+const PALADIN_SCENE := preload("res://assets/characters/paladin/Paladin.glb")
 const PLINTH_RADIUS := 3.0
 const TARGET_RANGE := 30.0
 ## The camera looks at the body, so a reticle at screen center sits on the
@@ -34,12 +35,10 @@ const MARKER_Y := 3.50
 const HIT_PAUSE_TIME := 0.07
 const RECOIL_DIST := 0.36
 const RECOIL_RECOVER := 7.5
-## Which knight gear each class shows. Paladin keeps the milestone-1 set.
+## Which knight gear each pending class shows on the placeholder. Paladin
+## has its own fused mesh, so it has no entry here: its sword and shield
+## are part of the single skinned body.
 const CLASS_GEAR := {
-	"paladin": {
-		"show": ["1H_Sword", "Badge_Shield"],
-		"hide": ["1H_Sword_Offhand", "2H_Sword", "Rectangle_Shield", "Round_Shield", "Spike_Shield"],
-	},
 	"warrior": {
 		"show": ["2H_Sword"],
 		"hide": ["1H_Sword", "1H_Sword_Offhand", "Badge_Shield", "Rectangle_Shield", "Round_Shield", "Spike_Shield"],
@@ -133,6 +132,18 @@ var _recoil_offset := Vector3.ZERO
 var _cam_shake_left := 0.0
 var _cam_shake_amp := 0.0
 var class_code := "paladin"
+## The mesh identity this pawn's body was built from (ClassData.mesh).
+var mesh_code := ""
+## Clip names on the body's AnimationPlayer: resolved per mesh, because the
+## knight names its clips "Idle"/"Walking_A" and the paladin "idle"/"walk".
+var _anim_idle := ""
+var _anim_walk := ""
+var _anim_run := ""
+## Base scale and resting Y offset of the body mesh: the paladin export stands
+## exactly 1 unit tall with feet at the origin (-0.9, 1.8x); the knight is
+## native size (-0.3, 1.0x).
+var _body_scale := Vector3.ONE
+var _body_y := -0.3
 
 var alive: bool:
 	get:
@@ -155,6 +166,7 @@ func _ready() -> void:
 		Game.players_changed.connect(_refresh_info)
 	class_code = SkillData.normalize_class(str(info.get("class", "paladin")))
 	is_mob = is_mob or str(info.get("faction", "")) == MobData.FACTION
+	mesh_code = ClassData.mesh(class_code)
 	rng.seed = owner_id * 7919 + 13
 	if is_mob:
 		_mob_ai = MobAI.new_state(_respawn_position())
@@ -242,45 +254,81 @@ func _build_body() -> void:
 	collision_shape.shape = capsule
 	add_child(collision_shape)
 
-	knight = KNIGHT_SCENE.instantiate()
+	var body_scene: PackedScene = PALADIN_SCENE if mesh_code == "tripo_paladin" else KNIGHT_SCENE
+	knight = body_scene.instantiate()
 	knight.name = "Knight"
 	# With gravity the capsule rests on the floor at y 0.9 (half its 1.8 m
 	# height), so the rig origin sits at world 0.6 at rest, same as before:
-	# the child offset is -0.3 relative to the resting origin.
-	knight.position.y = -0.3
+	# the child offset is -0.3 relative to the resting origin. The paladin
+	# export pivots at the feet and stands exactly 1 unit tall, so it scales
+	# to the capsule height and plants its feet on world ground: child offset
+	# -0.9 from the resting origin.
+	if mesh_code == "tripo_paladin":
+		_body_y = -0.9
+		_body_scale = Vector3(1.8, 1.8, 1.8)
+	else:
+		_body_y = -0.3
+		_body_scale = Vector3.ONE
+	knight.position.y = _body_y
+	knight.scale = _body_scale
 	add_child(knight)
 	_apply_gear()
 	anim = knight.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if anim:
-		for clip in ["Idle", "Walking_A", "Running_A"]:
+		_resolve_clips()
+		for clip in [_anim_idle, _anim_walk, _anim_run]:
+			if clip.is_empty():
+				continue
 			var animation := anim.get_animation(clip)
 			if animation:
 				animation.loop_mode = Animation.LOOP_LINEAR
-		anim.play("Idle")
+		if not _anim_idle.is_empty():
+			anim.play(_anim_idle)
+
+
+## Find the idle, walk and run clips whatever the mesh names them: the knight
+## uses "Idle"/"Walking_A"/"Running_A", the paladin "idle"/"walk". First match
+## wins; a mesh without an AnimationPlayer or clips simply stays static.
+func _resolve_clips() -> void:
+	_anim_idle = ""
+	_anim_walk = ""
+	_anim_run = ""
+	for clip_name in anim.get_animation_list():
+		var lower := str(clip_name).to_lower()
+		if _anim_idle.is_empty() and lower.contains("idle"):
+			_anim_idle = str(clip_name)
+		elif _anim_walk.is_empty() and (lower.contains("walking") or lower.contains("walk")):
+			_anim_walk = str(clip_name)
+		elif _anim_run.is_empty() and (lower.contains("running") or lower.contains("run")):
+			_anim_run = str(clip_name)
 
 
 ## Show the class weapon, hide everything else, tint the shield with the
 ## nation color, and cache one duplicated material per surface for the
-## visual state passes.
+## visual state passes. The paladin's mesh is fused — sword and shield are
+## part of the one skinned body — so there are no gear nodes to toggle and
+## no separate shield surface to tint: its nation color rides on the name
+## tag (a separated shield surface is a follow-up mesh task).
 func _apply_gear() -> void:
 	var faction: String = str(info.get("faction", "aethor"))
 	var color: Color = Game.nation_color(faction)
-	var gear: Dictionary = CLASS_GEAR[class_code]
-	var shield: MeshInstance3D = null
-	for mesh_node in knight.find_children("*", "MeshInstance3D", true, false):
-		var mesh_instance := mesh_node as MeshInstance3D
-		if str(mesh_instance.name) in gear["hide"]:
-			mesh_instance.visible = false
-		elif str(mesh_instance.name) in gear["show"]:
-			mesh_instance.visible = true
-		if str(mesh_instance.name) == "Badge_Shield":
-			shield = mesh_instance
-	if shield != null and shield.mesh != null:
-		var source: Material = shield.get_active_material(0)
-		if source is StandardMaterial3D:
-			var tint := source.duplicate() as StandardMaterial3D
-			tint.albedo_color = color
-			shield.set_surface_override_material(0, tint)
+	if mesh_code != "tripo_paladin":
+		var gear: Dictionary = CLASS_GEAR[class_code]
+		var shield: MeshInstance3D = null
+		for mesh_node in knight.find_children("*", "MeshInstance3D", true, false):
+			var mesh_instance := mesh_node as MeshInstance3D
+			if str(mesh_instance.name) in gear["hide"]:
+				mesh_instance.visible = false
+			elif str(mesh_instance.name) in gear["show"]:
+				mesh_instance.visible = true
+			if str(mesh_instance.name) == "Badge_Shield":
+				shield = mesh_instance
+		if shield != null and shield.mesh != null:
+			var source: Material = shield.get_active_material(0)
+			if source is StandardMaterial3D:
+				var tint := source.duplicate() as StandardMaterial3D
+				tint.albedo_color = color
+				shield.set_surface_override_material(0, tint)
 	_base_colors.clear()
 	for mesh_node in knight.find_children("*", "MeshInstance3D", true, false):
 		var mesh_instance := mesh_node as MeshInstance3D
@@ -480,7 +528,7 @@ func _tick_visuals(delta: float) -> void:
 		_action_anim_left = maxf(0.0, _action_anim_left - delta)
 	if knight != null and _recoil_offset.length_squared() > 0.0001:
 		_recoil_offset = _recoil_offset.move_toward(Vector3.ZERO, RECOIL_RECOVER * delta)
-		knight.position = Vector3(_recoil_offset.x, -0.3, _recoil_offset.z)
+		knight.position = Vector3(_recoil_offset.x, _body_y, _recoil_offset.z)
 	if arm != null:
 		if _cam_shake_left > 0.0:
 			_cam_shake_left = maxf(0.0, _cam_shake_left - delta)
@@ -557,10 +605,16 @@ func _update_anim() -> void:
 	last_anim_pos = global_position
 	if _action_anim_left > 0.0:
 		return
-	var clip := "Idle"
+	var sprinting := moving and _sprinting_now()
+	var clip := _anim_idle
 	if moving:
-		clip = "Running_A" if _sprinting_now() else "Walking_A"
-	if anim.current_animation != clip:
+		if sprinting and not _anim_run.is_empty():
+			clip = _anim_run
+		else:
+			clip = _anim_walk
+			if sprinting:
+				anim.speed_scale = 1.45
+	if not clip.is_empty() and anim.current_animation != clip:
 		anim.play(clip)
 
 
@@ -1179,7 +1233,7 @@ func _on_hit_event(ev: Dictionary) -> void:
 		var local_away := away.normalized().rotated(Vector3.UP, -rotation.y)
 		_recoil_offset = local_away * RECOIL_DIST
 		if knight != null:
-			knight.position = Vector3(_recoil_offset.x, -0.3, _recoil_offset.z)
+			knight.position = Vector3(_recoil_offset.x, _body_y, _recoil_offset.z)
 	var crit := bool(ev.get("crit", false))
 	if arm != null:
 		_trigger_shake(0.18 if crit else 0.12)
@@ -1770,7 +1824,10 @@ func _apply_visual_state() -> void:
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 			mat.albedo_color = Color(base.r, base.g, base.b, 1.0)
 
-	knight.scale = Vector3(0.5, 0.5, 0.5) if bool(_flag_mirror.get("polymorph", false)) else Vector3(1, 1, 1)
+	if bool(_flag_mirror.get("polymorph", false)):
+		knight.scale = _body_scale * 0.5
+	else:
+		knight.scale = _body_scale
 
 	if name_tag != null:
 		var display := str(info.get("name", "Player"))

@@ -2,15 +2,21 @@
 
 Six classes. Names come from [vision.md](vision.md). Milestone 3 adds the
 class menu and the 30-skill kits; the numbers live in
-[milestone-3.md](milestone-3.md), which is the contract for both. The five
-classes without a chosen CC0 file stay `mesh=pending`: they use the KayKit
-knight with weapon variants (Warrior shows `2H_Sword`, the others keep
-`1H_Sword` without a shield; Paladin keeps `Badge_Shield`).
+[milestone-3.md](milestone-3.md), which is the contract for both. Paladin
+has its own mesh: `assets/characters/paladin/Paladin.glb`, generated from
+the owner's Crystal Paladin reference (mesh id `tripo_paladin`). It is a
+fused body — the sword and the kite shield are part of the single skinned
+mesh — so it has no toggleable gear nodes. The five classes without a
+chosen mesh stay `mesh=pending`: they use the KayKit knight with weapon
+variants (Warrior shows `2H_Sword`, the others keep `1H_Sword` without a
+shield).
 
 Nation color stays on the shield when the class has one, and on the name tag
-for every class. The HUD shows skill cooldowns, a target frame, status badges
-with timers, and floating HP/MP numbers for hits you deal and take; honor
-ranks are still not on screen.
+for every class. On the fused paladin mesh the shield is not a separate
+surface, so its nation color rides on the name tag until a mesh with a
+separated shield replaces it. The HUD shows skill cooldowns, a target frame,
+status badges with timers, and floating HP/MP numbers for hits you deal and
+take; honor ranks are still not on screen.
 
 | Class | Code | Silhouette | Scenario |
 | --- | --- | --- | --- |
@@ -32,16 +38,18 @@ the contract; a placeholder weapon on the knight does not change a
 
 | Scenario | Pass line |
 | --- | --- |
-| `class-paladin` | `selftest: class ok class=paladin weapon=1H_Sword shield=Badge_Shield` |
+| `class-paladin` | `selftest: class ok class=paladin mesh=tripo_paladin weapon=crystal_longsword shield=kite_shield` |
 | `class-warrior` | `selftest: class ok class=warrior silhouette=two-handed mesh=pending` |
 | `class-assassin` | `selftest: class ok class=assassin silhouette=dagger mesh=pending` |
 | `class-archer` | `selftest: class ok class=archer silhouette=bow mesh=pending` |
 | `class-white-mage` | `selftest: class ok class=white_mage silhouette=staff mesh=pending` |
 | `class-black-mage` | `selftest: class ok class=black_mage silhouette=staff mesh=pending` |
 
-Paladin's weapon check is the meshes already on
-`assets/characters/kaykit/Knight.glb`: `1H_Sword` and `Badge_Shield`
-visible, the other swords and shields hidden. The black mage staff must read
+Paladin's check reads the mesh and weapon identity the pawn built its body
+from: `mesh=tripo_paladin` and `weapon=crystal_longsword`. The mesh is fused
+(one skinned body, sword and kite shield included), so there are no
+`1H_Sword`/`Badge_Shield` gear nodes to check on the KayKit glb; the shield
+in the pass line is an identity string. The black mage staff must read
 as distinct from the white mage staff once both files exist.
 
 ## Milestone 3 reality
