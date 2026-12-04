@@ -258,7 +258,9 @@ func _build_tags() -> void:
 	name_tag.modulate = color
 	name_tag.font_size = 24
 	name_tag.pixel_size = 0.01
-	name_tag.position = Vector3(0, 2.1, 0)
+	# Head top is ~2.0 in pawn space (Knight.glb bounds 2.31 minus the rig
+	# offset 0.3). The stack must sit fully above that or it clips the helmet.
+	name_tag.position = Vector3(0, 2.75, 0)
 	name_tag.outline_size = 6
 	add_child(name_tag)
 
@@ -268,7 +270,7 @@ func _build_tags() -> void:
 	class_tag.modulate = Color(1, 1, 1, 0.75)
 	class_tag.font_size = 15
 	class_tag.pixel_size = 0.01
-	class_tag.position = Vector3(0, 1.85, 0)
+	class_tag.position = Vector3(0, 2.45, 0)
 	class_tag.outline_size = 5
 	# Dummies (Boneco) show only their name: keep the class word off mobs.
 	class_tag.visible = not is_mob
@@ -280,7 +282,7 @@ func _build_overhead_bar() -> void:
 	var bg_mesh := QuadMesh.new()
 	bg_mesh.size = Vector2(1.06, 0.12)
 	hp_bar_bg.mesh = bg_mesh
-	hp_bar_bg.position = Vector3(0, 1.6, 0)
+	hp_bar_bg.position = Vector3(0, 2.2, 0)
 	hp_bar_bg.material_override = _flat(Color(0.05, 0.05, 0.07, 0.9))
 	add_child(hp_bar_bg)
 
@@ -1162,7 +1164,7 @@ func _update_overhead_bar() -> void:
 	var max_hp := maxf(1.0, float(state.get("max_hp", 100)))
 	var fraction := clampf(float(state.get("hp", 0.0)) / max_hp, 0.0, 1.0)
 	hp_bar_fill_mesh.size = Vector2(1.0 * fraction, 0.06)
-	hp_bar_fill.position = Vector3(-(1.0 - fraction) / 2.0, 1.6, 0.01)
+	hp_bar_fill.position = Vector3(-(1.0 - fraction) / 2.0, 2.2, 0.01)
 
 
 ## One visual pass from the current state: death dim, invulnerability alpha,
