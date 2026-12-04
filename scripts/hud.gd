@@ -8,22 +8,24 @@ extends Control
 const PANEL := Color(0.07, 0.07, 0.09, 0.82)
 const PANEL_LINE := Color(0.9, 0.9, 0.95, 0.25)
 const GOLD := Color(1.0, 0.85, 0.4)
-const READY_BORDER := Color(1.0, 0.85, 0.4, 0.4)
-## One skill bar slot is this big, so the name and the MP cost both fit.
+const READY_BORDER := Color(1.0, 0.88, 0.48, 0.75)
+## One skill bar slot is this big, so the icon, name and MP cost each get
+## their own band without overlapping.
 const SLOT_SIZE := 64.0
-## The ready palette: Golpe brown, the five class slots colored, the inactive
-## 7-0 near-black. A slot only darkens while its cooldown runs.
+## The ready palette: Golpe warm gold, the five class slots vivid and bright,
+## the inactive 7-0 translucent outlines. A slot only darkens on cooldown.
 const SLOT_TINTS := [
-	Color(0.42, 0.33, 0.12), Color(0.22, 0.27, 0.46), Color(0.33, 0.17, 0.42),
-	Color(0.45, 0.21, 0.12), Color(0.17, 0.36, 0.25), Color(0.15, 0.30, 0.46),
-	Color(0.07, 0.07, 0.09), Color(0.07, 0.07, 0.09), Color(0.07, 0.07, 0.09),
-	Color(0.07, 0.07, 0.09),
+	Color(0.56, 0.42, 0.14, 0.96), Color(0.20, 0.40, 0.70, 0.96), Color(0.45, 0.22, 0.62, 0.96),
+	Color(0.64, 0.24, 0.16, 0.96), Color(0.16, 0.52, 0.34, 0.96), Color(0.16, 0.46, 0.66, 0.96),
+	Color(0.08, 0.09, 0.12, 0.42), Color(0.08, 0.09, 0.12, 0.42), Color(0.08, 0.09, 0.12, 0.42),
+	Color(0.08, 0.09, 0.12, 0.42),
 ]
-const SLOT_EMPTY_BORDER := Color(0.9, 0.9, 0.95, 0.12)
+const SLOT_EMPTY_BORDER := Color(0.9, 0.9, 0.95, 0.22)
 ## The slot lights up with this border while its key is held for aiming.
-const HELD_BORDER := Color(1.0, 0.95, 0.6, 0.9)
+const HELD_BORDER := Color(1.0, 0.98, 0.72, 1.0)
 ## Not enough MP turns the cost red instead of darkening the slot.
 const NO_MP := Color(1.0, 0.32, 0.28)
+const COST_OK := Color(0.74, 0.92, 1.0)
 
 var chat_nation_tab := false
 var minimap: Minimap
@@ -522,47 +524,97 @@ func _build_skill_bar() -> void:
 	bar.add_theme_constant_override("separation", 8)
 	var keys := ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
 	for i in keys.size():
-		var slot := PanelContainer.new()
+		# Plain Panel (not PanelContainer) so child rects are never forced to
+		# overlap or stretch the cooldown shade across a ready slot.
+		var slot := Panel.new()
 		slot.custom_minimum_size = Vector2(SLOT_SIZE, SLOT_SIZE)
+		slot.size = Vector2(SLOT_SIZE, SLOT_SIZE)
+		slot.clip_contents = true
 		var style := StyleBoxFlat.new()
 		style.bg_color = SLOT_TINTS[i]
 		style.set_corner_radius_all(8)
-		style.set_border_width_all(1)
+		style.set_border_width_all(2)
 		style.border_color = PANEL_LINE
 		slot.add_theme_stylebox_override("panel", style)
 
-		# PanelContainer children all fill the slot, so the key, the name and
-		# the cost are three full-rect labels told apart by alignment.
-		var key_label := _label(keys[i], 13, Color(1.0, 0.92, 0.6))
-		key_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_LEFT
-		key_label.vertical_alignment = VERTICAL_ALIGNMENT_TOP
-		slot.add_child(key_label)
-
 		var skill := SkillData.get_class_slot(Game.my_class, i)
-		var name_label := _label(str(skill.get("name", "")), 9, Color(0.95, 0.95, 1.0))
+		var active := bool(skill.get("active", false))
+
+		if active:
+			var icon := SkillIcon.new()
+			icon.skill = skill
+			icon.slot_index = i
+			icon.position = Vector2.ZERO
+			icon.size = Vector2(SLOT_SIZE, SLOT_SIZE)
+			icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			slot.add_child(icon)
+
+		# Top-left key badge with its own dark pill so the digit never blends
+		# into the emblem or skill name.
+		var badge := Panel.new()
+		badge.position = Vector2(3, 3)
+		badge.size = Vector2(16, 16)
+		badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var badge_style := StyleBoxFlat.new()
+		badge_style.bg_color = Color(0.05, 0.06, 0.09, 0.82 if active else 0.45)
+		badge_style.set_corner_radius_all(4)
+		badge.add_theme_stylebox_override("panel", badge_style)
+		var key_label := _label(keys[i], 10, Color(1.0, 0.92, 0.58) if active else Color(0.65, 0.68, 0.76, 0.55))
+		key_label.position = Vector2.ZERO
+		key_label.size = Vector2(16, 16)
+		key_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		key_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		key_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		badge.add_child(key_label)
+		slot.add_child(badge)
+
+		var skill_name := str(skill.get("name", ""))
+		var name_size := 10 if skill_name.length() <= 9 else 9
+		var name_label := _label(skill_name, name_size, Color(1.0, 1.0, 1.0))
+		name_label.position = Vector2(2, 26)
+		name_label.size = Vector2(SLOT_SIZE - 4.0, 24)
 		name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		name_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
 		name_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		name_label.visible = bool(skill.get("active", false))
+		name_label.clip_text = true
+		name_label.add_theme_constant_override("line_spacing", -3)
+		name_label.add_theme_constant_override("outline_size", 3)
+		name_label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.95))
+		name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		name_label.visible = active
 		slot.add_child(name_label)
 
-		var cost_text := "%d MP" % int(skill.get("mp", 0)) if bool(skill.get("active", false)) else ""
-		var cost_label := _label(cost_text, 8, Color(0.75, 0.8, 0.95))
+		var cost_text := "%d MP" % int(skill.get("mp", 0)) if active else ""
+		var cost_label := _label(cost_text, 9, COST_OK)
+		cost_label.position = Vector2(2, 50)
+		cost_label.size = Vector2(SLOT_SIZE - 4.0, 12)
 		cost_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		cost_label.vertical_alignment = VERTICAL_ALIGNMENT_BOTTOM
-		cost_label.visible = bool(skill.get("active", false))
+		cost_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		cost_label.add_theme_constant_override("outline_size", 2)
+		cost_label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.92))
+		cost_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		cost_label.visible = active
 		slot.add_child(cost_label)
 
-		# Cooldown overlay: a black rectangle growing from the bottom up.
-		# Default anchors (top-left): position and size are set per frame.
+		# Cooldown overlay: hidden while ready, rises from the bottom during
+		# cooldown so the slot only ever darkens while recharging.
 		var overlay := ColorRect.new()
-		overlay.color = Color(0.0, 0.0, 0.0, 0.62)
+		overlay.color = Color(0.0, 0.0, 0.0, 0.66)
 		overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		overlay.position = Vector2.ZERO
 		overlay.size = Vector2(SLOT_SIZE, 0)
+		overlay.visible = false
 		slot.add_child(overlay)
-		var remain_label := _label("", 11, Color(1.0, 0.95, 0.7))
+
+		var remain_label := _label("", 17, Color(1.0, 0.95, 0.65))
+		remain_label.position = Vector2.ZERO
+		remain_label.size = Vector2(SLOT_SIZE, SLOT_SIZE)
 		remain_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		remain_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		remain_label.add_theme_constant_override("outline_size", 4)
+		remain_label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.95))
+		remain_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		remain_label.visible = false
 		slot.add_child(remain_label)
 
 		bar.add_child(slot)
@@ -607,7 +659,7 @@ func _show_tooltip(index: int) -> void:
 	tooltip.visible = true
 	tooltip.reset_size()
 	var height: float = tooltip.get_combined_minimum_size().y
-	var rect: Rect2 = (slot_panels[index] as PanelContainer).get_global_rect()
+	var rect: Rect2 = (slot_panels[index] as Control).get_global_rect()
 	tooltip.position = Vector2(
 		clampf(rect.position.x - 72, 8, 1280 - 216),
 		rect.position.y - height - 10)
@@ -717,10 +769,13 @@ func _refresh_skill_bar() -> void:
 		var active := bool(skill.get("active", false))
 		style.bg_color = SLOT_TINTS[i]
 		style.border_color = PANEL_LINE
+		style.set_border_width_all(2 if active else 1)
+		overlay.visible = false
 		overlay.size = Vector2(SLOT_SIZE, 0)
-		overlay.position = Vector2(0, 0)
+		overlay.position = Vector2.ZERO
+		remain_label.visible = false
 		remain_label.text = ""
-		cost_label.add_theme_color_override("font_color", Color(0.75, 0.8, 0.95))
+		cost_label.add_theme_color_override("font_color", COST_OK)
 		if not active:
 			# The inactive 7-0 stay as faint outlines.
 			style.border_color = SLOT_EMPTY_BORDER
@@ -734,15 +789,18 @@ func _refresh_skill_bar() -> void:
 			# The only thing that darkens a slot is its cooldown.
 			style.bg_color = SLOT_TINTS[i].darkened(0.45)
 			var fraction := clampf(remaining / maxf(cooldown, 0.001), 0.0, 1.0)
+			overlay.visible = true
 			overlay.size = Vector2(SLOT_SIZE, SLOT_SIZE * fraction)
 			overlay.position = Vector2(0, SLOT_SIZE * (1.0 - fraction))
-			remain_label.text = "%.1f" % remaining
+			remain_label.visible = true
+			remain_label.text = "%.0f" % ceil(remaining) if remaining >= 10.0 else "%.1f" % remaining
 		else:
 			style.border_color = READY_BORDER
 		if my_mp < float(skill.get("mp", 0.0)):
 			cost_label.add_theme_color_override("font_color", NO_MP)
 		if held == i and remaining <= 0.0:
 			# The key is being held for aiming: light the slot up.
+			style.bg_color = SLOT_TINTS[i].lightened(0.18)
 			style.border_color = HELD_BORDER
 
 
@@ -862,3 +920,93 @@ class Minimap:
 			if not pawn.alive:
 				color = Color(color, 0.4)
 			draw_circle(dot, 3.5, color)
+
+
+## Crisp procedural vector icon for each active skill slot: reads the SkillData
+## fields so every class gets clear emblems with zero external image assets.
+class SkillIcon:
+	extends Control
+
+	var skill: Dictionary = {}
+	var slot_index := 0
+
+	func _draw() -> void:
+		# Subtle top highlight band so active slots read as crisp skill tiles.
+		draw_rect(Rect2(2.0, 2.0, size.x - 4.0, 23.0), Color(1.0, 1.0, 1.0, 0.11))
+		var c := Vector2(39.0, 14.0)
+		var shadow := Color(0.0, 0.0, 0.0, 0.55)
+		var fg := Color(1.0, 0.96, 0.85, 0.94)
+		var kind := _icon_kind()
+		_draw_emblem(kind, c + Vector2(1.0, 1.0), shadow)
+		_draw_emblem(kind, c, fg)
+
+	func _icon_kind() -> String:
+		if slot_index == 0:
+			return "sword"
+		if skill.has("heal") or skill.has("hot") or skill.has("regen"):
+			return "cross"
+		if skill.has("absorb") or skill.has("guardian") or skill.has("mana_shield") or skill.has("stance"):
+			return "shield"
+		if skill.has("stealth"):
+			return "eye"
+		if skill.has("mana_restore"):
+			return "droplet"
+		if skill.has("dash_stop") or skill.has("teleport_behind") or skill.has("haste"):
+			return "chevron"
+		if str(skill.get("projectile", "")) == "arrow":
+			return "arrow"
+		if str(skill.get("projectile", "")) == "bolt":
+			return "bolt"
+		if skill.has("provoke") or skill.has("bless") or skill.has("polymorph") or skill.has("dispel"):
+			return "star"
+		return "sword"
+
+	func _draw_emblem(kind: String, c: Vector2, col: Color) -> void:
+		match kind:
+			"sword":
+				draw_line(c + Vector2(-7, 7), c + Vector2(7, -7), col, 2.4, true)
+				draw_line(c + Vector2(-5, 1), c + Vector2(1, 7), col, 2.0, true)
+			"arrow":
+				draw_line(c + Vector2(-7, 6), c + Vector2(7, -6), col, 2.0, true)
+				draw_line(c + Vector2(7, -6), c + Vector2(1, -6), col, 2.0, true)
+				draw_line(c + Vector2(7, -6), c + Vector2(7, 0), col, 2.0, true)
+				draw_line(c + Vector2(-7, 6), c + Vector2(-4, 6), col, 1.6, true)
+				draw_line(c + Vector2(-7, 6), c + Vector2(-7, 3), col, 1.6, true)
+			"bolt":
+				draw_circle(c, 4.2, col)
+				draw_arc(c, 7.2, 0.0, TAU, 16, col, 1.6, true)
+			"cross":
+				draw_rect(Rect2(c.x - 2.2, c.y - 7.0, 4.4, 14.0), col)
+				draw_rect(Rect2(c.x - 7.0, c.y - 2.2, 14.0, 4.4), col)
+			"shield":
+				var pts := PackedVector2Array([
+					c + Vector2(0, -7.5),
+					c + Vector2(6.5, -4.5),
+					c + Vector2(5.5, 2.5),
+					c + Vector2(0, 7.5),
+					c + Vector2(-5.5, 2.5),
+					c + Vector2(-6.5, -4.5),
+				])
+				draw_polyline(pts + PackedVector2Array([pts[0]]), col, 2.0, true)
+			"eye":
+				draw_arc(c + Vector2(0, 2.5), 7.5, -2.55, -0.59, 14, col, 1.9, true)
+				draw_arc(c + Vector2(0, -2.5), 7.5, 0.59, 2.55, 14, col, 1.9, true)
+				draw_circle(c, 2.5, col)
+			"chevron":
+				draw_polyline(PackedVector2Array([c + Vector2(-6, -5), c + Vector2(-1, 0), c + Vector2(-6, 5)]), col, 2.0, true)
+				draw_polyline(PackedVector2Array([c + Vector2(1, -5), c + Vector2(6, 0), c + Vector2(1, 5)]), col, 2.0, true)
+			"droplet":
+				var drop := PackedVector2Array([
+					c + Vector2(0, -7.5),
+					c + Vector2(5.5, 1.5),
+					c + Vector2(3.5, 6.0),
+					c + Vector2(0, 7.2),
+					c + Vector2(-3.5, 6.0),
+					c + Vector2(-5.5, 1.5),
+				])
+				draw_colored_polygon(drop, col)
+			_:
+				for k in 4:
+					var a := float(k) * PI * 0.25
+					var v := Vector2(cos(a), sin(a)) * 7.2
+					draw_line(c - v, c + v, col, 1.8, true)
