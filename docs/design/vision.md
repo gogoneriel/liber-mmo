@@ -22,10 +22,10 @@ São três nações fixas. O menu, o placar e a tag mostram Rocket, Arbone e Uni
 - Campo pequeno com muros de pedra, torres e a Relíquia Central no meio.
 - Paladino com espada de uma mão e escudo. A cor da nação fica no escudo e na tag.
 - Combate de ação em terceira pessoa. O botão esquerdo do mouse gira a câmera em volta do personagem inteiro, o botão direito dá o Golpe, a roda aproxima, e o movimento segue a câmera. O ciclo de guerra e a relíquia decidem a rodada.
-- Seis classes iniciais: Assassin, Archer, Warrior, Paladin, White Mage, Black Mage. Silhuetas e cenários em [`classes.md`](classes.md). Só o Paladin tem malha hoje.
+- Seis classes iniciais: Assassin, Archer, Warrior, Paladin, White Mage, Black Mage. Silhuetas, cenários e malhas em [`classes.md`](classes.md). Todas as seis têm malha própria hoje.
 - Hierarquia de honra: o nome está decidido; os degraus não.
 - Economia SLETH/LETH: o nome está decidido; nenhum valor, contrato ou divisão de receita entra num brief. Nodes recebem só pontos.
 
 ## English
 
-Three fixed nations: Rocket (orange, code `drakhar`), Arbone (blue, code `aethor`), Uni (pink, code `uni`). The left mouse button orbits the camera around the whole character, the right button is the basic strike, the wheel zooms, and movement follows the camera. Class silhouettes and scenarios are in [`classes.md`](classes.md). This file wins over every other brief. Do not invent nations, colors, class names, token amounts, or revenue shares. Node briefs promise points only.
+Three fixed nations: Rocket (orange, code `drakhar`), Arbone (blue, code `aethor`), Uni (pink, code `uni`). The left mouse button orbits the camera around the whole character, the right button is the basic strike, the wheel zooms, and movement follows the camera. Class silhouettes, scenarios and meshes are in [`classes.md`](classes.md); all six classes have their own meshes today. This file wins over every other brief. Do not invent nations, colors, class names, token amounts, or revenue shares. Node briefs promise points only.

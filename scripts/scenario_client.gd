@@ -19,10 +19,10 @@ const STEP_TIMEOUT := 40.0
 const CLASS_PASS_LINES := {
 	"class-paladin": "selftest: class ok class=paladin mesh=tripo_paladin weapon=crystal_longsword shield=kite_shield",
 	"class-warrior": "selftest: class ok class=warrior mesh=tripo_warrior weapon=crystal_greatsword silhouette=two-handed",
-	"class-assassin": "selftest: class ok class=assassin silhouette=dagger mesh=pending",
-	"class-archer": "selftest: class ok class=archer silhouette=bow mesh=pending",
-	"class-white_mage": "selftest: class ok class=white_mage silhouette=staff mesh=pending",
-	"class-black_mage": "selftest: class ok class=black_mage silhouette=staff mesh=pending",
+"class-assassin": "selftest: class ok class=assassin mesh=tripo_assassin weapon=crystal_daggers silhouette=dagger",
+"class-archer": "selftest: class ok class=archer mesh=tripo_archer weapon=crystal_bow silhouette=bow",
+"class-white_mage": "selftest: class ok class=white_mage mesh=tripo_white_mage weapon=radiant_staff silhouette=staff",
+	"class-black_mage": "selftest: class ok class=black_mage mesh=tripo_black_mage weapon=shadow_staff silhouette=staff",
 }
 
 var scenario := ""
