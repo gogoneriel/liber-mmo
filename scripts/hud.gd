@@ -3,7 +3,7 @@ extends Control
 ## scoreboard with the synced round clock, the relic objective bar, minimap,
 ## chat, the ten-slot skill bar (Golpe plus the class kit), the end banner
 ## and the EXP bar. Everything is built in code so the scene stays trivial.
-## Absolute layout for the 1280x720 window.
+## Panels pin to the window edges. Four blocks can be dragged for this visit.
 
 const PANEL := Color(0.07, 0.07, 0.09, 0.82)
 const PANEL_LINE := Color(0.9, 0.9, 0.95, 0.25)
@@ -26,6 +26,11 @@ const HELD_BORDER := Color(1.0, 0.98, 0.72, 1.0)
 ## Not enough MP turns the cost red instead of darkening the slot.
 const NO_MP := Color(1.0, 0.32, 0.28)
 const COST_OK := Color(0.74, 0.92, 1.0)
+const EDGE := 12.0
+const CHAT_SIZE := Vector2(430, 240)
+const CHAT_BOTTOM := 100.0
+const SKILL_BOTTOM := 22.0
+const GRIP_SIZE := 16.0
 
 var chat_nation_tab := false
 var minimap: Minimap
@@ -71,6 +76,21 @@ var slot_cost_labels: Array = []
 var tooltip: PanelContainer
 var local_pawn: CharacterBody3D
 var crosshair: Control
+var self_block: Control
+var portrait_panel: PanelContainer
+var target_block: Control
+var chat_block: Control
+var chat_panel: PanelContainer
+var skill_block: Control
+var score_center: CenterContainer
+var score_root: VBoxContainer
+var menu_row: HBoxContainer
+var exp_bar: ProgressBar
+var exp_caption: Label
+## Each entry is root, place, custom. custom stays on this HUD only.
+var _blocks: Array = []
+var _drag: Dictionary = {}
+var _drag_offset := Vector2.ZERO
 
 
 func _ready() -> void:
@@ -89,6 +109,8 @@ func _ready() -> void:
 	_build_menu_icons()
 	_build_exp_bar()
 	_build_banner()
+	resized.connect(_layout_all)
+	call_deferred("_layout_all")
 
 
 ## A small plus above the character. The orbit camera looks at the body, so
@@ -190,8 +212,10 @@ func _bar(color: Color, width: float) -> ProgressBar:
 ## ---------------------------------------------------------------- portrait --
 
 func _build_portrait() -> void:
-	var panel := _panel()
-	panel.position = Vector2(12, 12)
+	self_block = Control.new()
+	self_block.name = "SelfFrame"
+	self_block.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	portrait_panel = _panel()
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 3)
 	portrait_name = _label(Game.my_name + "  ·  Lv. 1", 16, Color(1.0, 0.92, 0.6))
@@ -204,8 +228,9 @@ func _build_portrait() -> void:
 	box.add_child(mp_bar)
 	mp_text = _label("MP  —", 10, Color(0.6, 0.7, 1.0))
 	box.add_child(mp_text)
-	panel.add_child(box)
-	add_child(panel)
+	portrait_panel.add_child(box)
+	self_block.add_child(portrait_panel)
+	add_child(self_block)
 
 
 func _refresh_portrait() -> void:
@@ -227,12 +252,11 @@ func _refresh_portrait() -> void:
 ## Timed buff/debuff badges beside the portrait (battle-feel addendum).
 func _build_status_row() -> void:
 	status_row = HFlowContainer.new()
-	status_row.position = Vector2(272, 14)
-	status_row.size = Vector2(106, 120)
 	status_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	status_row.add_theme_constant_override("h_separation", 4)
 	status_row.add_theme_constant_override("v_separation", 4)
-	add_child(status_row)
+	self_block.add_child(status_row)
+	_bind_block(self_block, _place_self, Vector2(2, 2))
 
 
 func _refresh_status_row() -> void:
@@ -270,8 +294,10 @@ func _refresh_status_row() -> void:
 ## Target frame under the portrait: name, class, HP, MP and statuses of the
 ## pawn currently under the crosshair.
 func _build_target_frame() -> void:
+	target_block = Control.new()
+	target_block.name = "TargetFrame"
+	target_block.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	target_panel = _panel()
-	target_panel.position = Vector2(12, 120)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 3)
 	target_name_label = _label("", 14, GOLD)
@@ -287,15 +313,17 @@ func _build_target_frame() -> void:
 	target_status_label = _label("", 10, Color(0.9, 0.9, 0.95))
 	box.add_child(target_status_label)
 	target_panel.add_child(box)
-	target_panel.visible = false
-	add_child(target_panel)
+	target_block.add_child(target_panel)
+	target_block.visible = false
+	add_child(target_block)
+	_bind_block(target_block, _place_target, Vector2(2, 2))
 
 
 func _refresh_target_frame() -> void:
 	if target_panel == null:
 		return
 	if local_pawn == null or not is_instance_valid(local_pawn) or int(local_pawn.target_id) == 0:
-		target_panel.visible = false
+		target_block.visible = false
 		return
 	var target: CharacterBody3D = null
 	var tid := int(local_pawn.target_id)
@@ -305,14 +333,14 @@ func _refresh_target_frame() -> void:
 			target = pawn
 			break
 	if target == null or not target.alive:
-		target_panel.visible = false
+		target_block.visible = false
 		return
 	var faction := str(target.info.get("faction", "aethor"))
 	var same_faction := faction == str(Game.my_faction)
 	if not same_faction and target.stealthed():
-		target_panel.visible = false
+		target_block.visible = false
 		return
-	target_panel.visible = true
+	target_block.visible = true
 	target_name_label.text = "%s  ·  %s" % [str(target.info.get("name", "?")), SkillData.display_name(target.class_code)]
 	target_name_label.add_theme_color_override("font_color", Game.nation_color(faction))
 	var max_hp := maxf(1.0, float(target.state.get("max_hp", 100)))
@@ -343,9 +371,9 @@ func _refresh_target_frame() -> void:
 
 func _build_scoreboard() -> void:
 	var root := VBoxContainer.new()
-	root.position = Vector2(640, 0)
 	root.custom_minimum_size = Vector2(520, 0)
 	root.alignment = BoxContainer.ALIGNMENT_BEGIN
+	score_root = root
 	var title := _label("Guerra de Nações", 18, GOLD)
 	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	root.add_child(title)
@@ -375,11 +403,11 @@ func _build_scoreboard() -> void:
 	objective.add_child(obj_box)
 	root.add_child(objective)
 
-	# Center the whole block on the window.
+	# Full width, content centered, so a wider window keeps the war block in the middle.
 	var center := CenterContainer.new()
-	center.position = Vector2(280, 8)
-	center.size = Vector2(720, 180)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	center.add_child(root)
+	score_center = center
 	add_child(center)
 
 
@@ -439,11 +467,10 @@ func _refresh_clock_and_scores() -> void:
 
 func _build_minimap() -> void:
 	minimap = Minimap.new()
-	minimap.position = Vector2(1100, 8)
 	minimap.size = Vector2(164, 164)
+	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	add_child(minimap)
 	coords_label = _label("Campos de Varnor", 12, Color(0.85, 0.85, 0.9))
-	coords_label.position = Vector2(1100, 176)
 	coords_label.custom_minimum_size = Vector2(164, 0)
 	coords_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(coords_label)
@@ -452,9 +479,12 @@ func _build_minimap() -> void:
 ## --------------------------------------------------------------------- chat --
 
 func _build_chat() -> void:
+	chat_block = Control.new()
+	chat_block.name = "ChatFrame"
+	chat_block.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var panel := _panel()
-	panel.position = Vector2(12, 380)
-	panel.custom_minimum_size = Vector2(430, 240)
+	chat_panel = panel
+	panel.custom_minimum_size = CHAT_SIZE
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 4)
 	chat_log = RichTextLabel.new()
@@ -488,7 +518,9 @@ func _build_chat() -> void:
 	row.add_child(send)
 	box.add_child(row)
 	panel.add_child(box)
-	add_child(panel)
+	chat_block.add_child(panel)
+	add_child(chat_block)
+	_bind_block(chat_block, _place_chat, Vector2(CHAT_SIZE.x - GRIP_SIZE - 4.0, 4.0))
 
 
 func _set_chat_tab(all_tab: bool) -> void:
@@ -518,9 +550,12 @@ func _on_chat(sender_name: String, faction: String, text: String, to_nation: boo
 ## ---------------------------------------------------------------- skill bar --
 
 func _build_skill_bar() -> void:
+	skill_block = Control.new()
+	skill_block.name = "SkillFrame"
+	skill_block.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var bar := HBoxContainer.new()
-	# Ten 64 px slots plus nine 8 px gaps: 712 px, centered on the 1280 px window.
-	bar.position = Vector2(284, 634)
+	# The grip sits to the left of the strip so a slot click still fires the skill.
+	bar.position = Vector2(GRIP_SIZE + 6.0, 0)
 	bar.add_theme_constant_override("separation", 8)
 	var keys := ["1", "2", "3", "4", "5", "6", "7", "8", "9", "0"]
 	for i in keys.size():
@@ -646,9 +681,11 @@ func _build_skill_bar() -> void:
 		slot_skills.append(skill)
 		slot_panels.append(slot)
 		slot_cost_labels.append(cost_label)
-	# The bar is a plain Control child at an absolute position; without this
-	# line the whole bar is built in memory and never shown (the bug this fixed).
-	add_child(bar)
+	# The bar is a plain Control child; without this line the whole bar is
+	# built in memory and never shown (the bug this fixed).
+	skill_block.add_child(bar)
+	add_child(skill_block)
+	_bind_block(skill_block, _place_skill, Vector2(0, (SLOT_SIZE - GRIP_SIZE) * 0.5))
 	_build_tooltip()
 
 
@@ -678,9 +715,10 @@ func _show_tooltip(index: int) -> void:
 	tooltip.reset_size()
 	var height: float = tooltip.get_combined_minimum_size().y
 	var rect: Rect2 = (slot_panels[index] as Control).get_global_rect()
+	var local := rect.position - global_position
 	tooltip.position = Vector2(
-		clampf(rect.position.x - 72, 8, 1280 - 216),
-		rect.position.y - height - 10)
+		clampf(local.x - 72, 8, size.x - 216),
+		local.y - height - 10)
 
 
 func _hide_tooltip() -> void:
@@ -832,33 +870,28 @@ func _slot_active(index: int) -> bool:
 ## ------------------------------------------------------------- menu and exp --
 
 func _build_menu_icons() -> void:
-	var row := HBoxContainer.new()
-	row.position = Vector2(1010, 652)
-	row.add_theme_constant_override("separation", 8)
+	menu_row = HBoxContainer.new()
+	menu_row.add_theme_constant_override("separation", 8)
 	for icon_text in ["Bolsa", "Herói", "Missões", "Guilda", "Config"]:
 		var button := Button.new()
 		button.text = icon_text
 		button.disabled = true
-		row.add_child(button)
-	add_child(row)
+		menu_row.add_child(button)
+	add_child(menu_row)
 
 
 func _build_exp_bar() -> void:
-	var exp := _bar(Color(0.3, 0.6, 1.0), 1256)
-	exp.position = Vector2(12, 700)
-	exp.custom_minimum_size = Vector2(1256, 12)
-	exp.value = 0.0
-	add_child(exp)
-	var caption := _label("EXP 0%", 11, Color(0.75, 0.85, 1.0))
-	caption.position = Vector2(12, 686)
-	add_child(caption)
+	exp_bar = _bar(Color(0.3, 0.6, 1.0), 0)
+	exp_bar.value = 0.0
+	add_child(exp_bar)
+	exp_caption = _label("EXP 0%", 11, Color(0.75, 0.85, 1.0))
+	add_child(exp_caption)
 
 
 ## ------------------------------------------------------------------- banner --
 
 func _build_banner() -> void:
 	banner_panel = _panel()
-	banner_panel.position = Vector2(380, 280)
 	banner_panel.custom_minimum_size = Vector2(520, 160)
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 6)
@@ -905,6 +938,183 @@ func _refresh_banner() -> void:
 		banner_reason.text = "tempo esgotado"
 	banner_score.text = "Arbone %d × %d Rocket" % [Game.c_score["aethor"], Game.c_score["drakhar"]]
 	banner_countdown.text = "Nova rodada em %d s" % int(ceil(Game.c_banner_left))
+
+
+## ------------------------------------------------------------- window edges --
+
+func _strip_width() -> float:
+	return 10.0 * SLOT_SIZE + 9.0 * 8.0
+
+
+func _pin(node: Control, a_left: float, a_top: float, a_right: float, a_bottom: float, o_left: float, o_top: float, o_right: float, o_bottom: float) -> void:
+	node.anchor_left = a_left
+	node.anchor_top = a_top
+	node.anchor_right = a_right
+	node.anchor_bottom = a_bottom
+	node.offset_left = o_left
+	node.offset_top = o_top
+	node.offset_right = o_right
+	node.offset_bottom = o_bottom
+
+
+func _layout_all() -> void:
+	if size.x < 64.0 or size.y < 64.0:
+		return
+	_layout_fixed()
+	for rec in _blocks:
+		if bool(rec["custom"]):
+			_clamp_inside(rec["root"])
+		else:
+			(rec["place"] as Callable).call()
+
+
+func _layout_fixed() -> void:
+	var content_h := score_root.get_combined_minimum_size().y
+	_pin(score_center, 0.0, 0.0, 1.0, 0.0, 0.0, 8.0, 0.0, 8.0 + content_h)
+	_pin(minimap, 1.0, 0.0, 1.0, 0.0, -180.0, 8.0, -16.0, 172.0)
+	_pin(coords_label, 1.0, 0.0, 1.0, 0.0, -180.0, 176.0, -16.0, 196.0)
+	var menu_sz := menu_row.get_combined_minimum_size()
+	_pin(menu_row, 1.0, 1.0, 1.0, 1.0, -EDGE - menu_sz.x, -28.0 - menu_sz.y, -EDGE, -28.0)
+	exp_bar.custom_minimum_size = Vector2(0, 10)
+	_pin(exp_bar, 0.0, 1.0, 1.0, 1.0, EDGE, -20.0, -EDGE, -10.0)
+	_pin(exp_caption, 0.0, 1.0, 0.0, 1.0, EDGE, -34.0, EDGE + 108.0, -20.0)
+	_pin(banner_panel, 0.5, 0.5, 0.5, 0.5, -260.0, -80.0, 260.0, 80.0)
+
+
+func _place_self() -> void:
+	var panel_sz := portrait_panel.get_combined_minimum_size()
+	if panel_sz.x < 8.0:
+		panel_sz = Vector2(256, 78)
+	portrait_panel.position = Vector2.ZERO
+	portrait_panel.size = panel_sz
+	status_row.position = Vector2(panel_sz.x + 8.0, 0.0)
+	status_row.size = Vector2(106, maxf(panel_sz.y, 48))
+	var sz := Vector2(panel_sz.x + 8.0 + 106.0, maxf(panel_sz.y, 48.0))
+	self_block.size = sz
+	_pin(self_block, 0.0, 0.0, 0.0, 0.0, EDGE, EDGE, EDGE + sz.x, EDGE + sz.y)
+	var grip := self_block.get_node_or_null("Grip") as Control
+	if grip != null:
+		grip.position = Vector2(maxf(0.0, panel_sz.x - GRIP_SIZE - 4.0), 4.0)
+
+
+func _place_target() -> void:
+	var sz := target_panel.get_combined_minimum_size()
+	if sz.y < 8.0:
+		sz = Vector2(256, 96)
+	target_panel.position = Vector2.ZERO
+	target_panel.size = sz
+	target_block.size = sz
+	_pin(target_block, 0.0, 0.0, 0.0, 0.0, EDGE, 120.0, EDGE + sz.x, 120.0 + sz.y)
+	var grip := target_block.get_node_or_null("Grip") as Control
+	if grip != null:
+		grip.position = Vector2(maxf(0.0, sz.x - GRIP_SIZE - 4.0), 4.0)
+
+
+func _place_chat() -> void:
+	chat_panel.position = Vector2.ZERO
+	chat_panel.size = CHAT_SIZE
+	chat_block.size = CHAT_SIZE
+	_pin(chat_block, 0.0, 1.0, 0.0, 1.0, EDGE, -(CHAT_BOTTOM + CHAT_SIZE.y), EDGE + CHAT_SIZE.x, -CHAT_BOTTOM)
+
+
+func _place_skill() -> void:
+	var extra := GRIP_SIZE + 6.0
+	var strip := _strip_width()
+	var sz := Vector2(extra + strip, SLOT_SIZE)
+	var left := (size.x - strip) * 0.5 - extra
+	var top := size.y - SKILL_BOTTOM - SLOT_SIZE
+	skill_block.size = sz
+	_pin(skill_block, 0.0, 0.0, 0.0, 0.0, left, top, left + sz.x, top + sz.y)
+
+
+func _bind_block(root: Control, place: Callable, grip_pos: Vector2) -> void:
+	var grip := Panel.new()
+	grip.name = "Grip"
+	grip.mouse_filter = Control.MOUSE_FILTER_STOP
+	grip.mouse_default_cursor_shape = Control.CURSOR_DRAG
+	grip.custom_minimum_size = Vector2(GRIP_SIZE, GRIP_SIZE)
+	grip.size = Vector2(GRIP_SIZE, GRIP_SIZE)
+	grip.position = grip_pos
+	grip.z_index = 20
+	grip.tooltip_text = "Arrastar. Botão direito repõe."
+	var style := StyleBoxFlat.new()
+	style.bg_color = Color(0.16, 0.14, 0.08, 0.95)
+	style.border_color = GOLD
+	style.set_border_width_all(1)
+	style.set_corner_radius_all(3)
+	grip.add_theme_stylebox_override("panel", style)
+	var mark := _label("⋮", 12, GOLD)
+	mark.position = Vector2.ZERO
+	mark.size = Vector2(GRIP_SIZE, GRIP_SIZE)
+	mark.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	mark.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	grip.add_child(mark)
+	root.add_child(grip)
+	var rec := {"root": root, "place": place, "custom": false}
+	_blocks.append(rec)
+	grip.gui_input.connect(_on_grip_input.bind(rec))
+
+
+func _on_grip_input(event: InputEvent, rec: Dictionary) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var button := event as InputEventMouseButton
+	if not button.pressed:
+		return
+	var root: Control = rec["root"]
+	if button.button_index == MOUSE_BUTTON_RIGHT:
+		rec["custom"] = false
+		if _drag == rec:
+			_drag = {}
+		(rec["place"] as Callable).call()
+		accept_event()
+		return
+	if button.button_index != MOUSE_BUTTON_LEFT:
+		return
+	var origin := root.global_position
+	var sz := root.size
+	root.anchor_left = 0.0
+	root.anchor_top = 0.0
+	root.anchor_right = 0.0
+	root.anchor_bottom = 0.0
+	root.global_position = origin
+	root.size = sz
+	rec["custom"] = true
+	_drag = rec
+	_drag_offset = root.get_global_mouse_position() - origin
+	accept_event()
+
+
+func _input(event: InputEvent) -> void:
+	if _drag.is_empty():
+		return
+	var root: Control = _drag["root"]
+	if event is InputEventMouseMotion:
+		root.global_position = root.get_global_mouse_position() - _drag_offset
+		_clamp_inside(root)
+		get_viewport().set_input_as_handled()
+	elif event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.button_index == MOUSE_BUTTON_LEFT and not button.pressed:
+			_clamp_inside(root)
+			_drag = {}
+			get_viewport().set_input_as_handled()
+
+
+func _clamp_inside(node: Control) -> void:
+	var sz := node.size
+	if sz.x < 1.0 or sz.y < 1.0:
+		sz = node.get_combined_minimum_size()
+	var local := node.position
+	local.x = clampf(local.x, 0.0, maxf(0.0, size.x - sz.x))
+	local.y = clampf(local.y, 0.0, maxf(0.0, size.y - sz.y))
+	node.position = local
+
+
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_WINDOW_FOCUS_OUT:
+		_drag = {}
 
 
 ## Round minimap: arena circle, the 8 m relic radius, the relic dot colored
