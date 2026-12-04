@@ -3,7 +3,10 @@ extends SceneTree
 ## four fixed cameras, plus posture and weapon numbers measured on the same
 ## frames. Run it windowed (the shots need a real renderer):
 ##
-##   godot --path <project> -s tools/pose_audit.gd -- <class> [--out=<dir>] [--no-shots]
+##   godot --path <project> -s tools/pose_audit.gd -- <class> [--out=<dir>] [--no-shots] [--glb=<file>]
+##
+## `--glb` audits a body file that is not in the project yet (a candidate
+## from the mesh pipeline), loaded at run time instead of the shipped scene.
 ##
 ## Output, under build/audit/<class>/ by default:
 ##   <clip>.png      contact sheet: rows = cameras, columns = sample times
@@ -13,16 +16,24 @@ extends SceneTree
 ## The body stands the way the pawn builds it: scale 2.2, yaw -90 degrees,
 ## feet on y = 0. Strike and jump list the game time next to the clip time,
 ## because the pawn stretches strike to 1.1 s and jump to the airtime.
+##
+## A body with separate weapons (scripts/class_gear.gd) gets them hung the
+## way the pawn hangs them, and the weapon numbers come from that rigid
+## node. A fused body has its weapon found by shape in the bind pose.
+
+const ClassGearScript := preload("res://scripts/class_gear.gd")
 
 const CLASSES := {
 	"paladin": {
 		"scene": "res://assets/characters/paladin/Paladin.glb",
 		"clips": "res://assets/characters/paladin/Paladin_clips.tres",
+		"mesh": "tripo_paladin",
 		"two_handed": false,
 	},
 	"warrior": {
 		"scene": "res://assets/characters/warrior/Warrior.glb",
 		"clips": "res://assets/characters/warrior/Warrior_clips.tres",
+		"mesh": "tripo_warrior",
 		"two_handed": true,
 	},
 }
@@ -49,6 +60,15 @@ const VIEWS := [
 	{"name": "right side", "dir": Vector3(-1.0, 0.05, 0.0), "dist": 5.6},
 	{"name": "three-quarter", "dir": Vector3(-0.75, 0.2, 0.75), "dist": 5.6},
 	{"name": "game camera (behind)", "dir": Vector3(0.3, 0.36, -1.0), "dist": 6.2},
+	# Follows the sword hand, so the grip can be judged up close.
+	{"name": "sword hand", "dir": Vector3(-0.55, 0.3, 0.8), "dist": 1.7, "follow": true},
+]
+
+## Added for a body that carries a shield: the shield side, square on.
+const SHIELD_VIEWS := [
+	{"name": "shield side", "dir": Vector3(1.0, 0.05, 0.25), "dist": 5.6},
+	# Follows the shield arm from the sword side, where the straps show.
+	{"name": "shield arm", "dir": Vector3(-1.0, 0.55, 0.45), "dist": 1.9, "follow": true, "shield": true},
 ]
 
 ## Weight map colors: which bone group moves a vertex.
@@ -95,6 +115,23 @@ var _blade_info := {}
 var _hand := "Right"
 var _grip_back_m := 0.0
 var _rest := {}
+var _glb := ""
+var _cameras: Array[Camera3D] = []
+## Separate weapons: the sword's table entry, the bone that carries it, its
+## frame on that bone, and its vertices in its own space.
+var _gear_nodes: Array[Node3D] = []
+var _sword := {}
+var _sword_bone := -1
+var _sword_frame := Transform3D.IDENTITY
+var _sword_points := PackedVector3Array()
+var _grip_centers := {}
+var _views: Array = []
+## A strapped shield: its table entry, bone, frame on that bone, and a
+## thinned set of its vertices in its own space.
+var _shield := {}
+var _shield_bone := -1
+var _shield_frame := Transform3D.IDENTITY
+var _shield_points := PackedVector3Array()
 
 
 func _initialize() -> void:
@@ -108,10 +145,12 @@ func _run() -> void:
 			_out_dir = arg.trim_prefix("--out=")
 		elif arg == "--no-shots":
 			_shots = false
+		elif arg.begins_with("--glb="):
+			_glb = arg.trim_prefix("--glb=")
 		elif not arg.begins_with("--"):
 			_class = arg
 	if not CLASSES.has(_class):
-		printerr("usage: -s tools/pose_audit.gd -- <%s> [--out=<dir>] [--no-shots]" % "|".join(CLASSES.keys()))
+		printerr("usage: -s tools/pose_audit.gd -- <%s> [--out=<dir>] [--no-shots] [--glb=<file>]" % "|".join(CLASSES.keys()))
 		quit(2)
 		return
 	if DisplayServer.get_name() == "headless":
@@ -128,7 +167,9 @@ func _run() -> void:
 		quit(1)
 		return
 	_read_mesh()
-	_find_blade()
+	_read_gear()
+	if _sword.is_empty():
+		_find_blade()
 	_paint_found()
 	await _settle()
 
@@ -137,7 +178,7 @@ func _run() -> void:
 		"scale": BODY_SCALE,
 		"blade": _blade_info,
 		# Which bones move the blade: all of it, then its base, middle, tip.
-		"blade_weights": _blade_weights(_blade),
+		"blade_weights": _blade_weights(_blade) if _sword.is_empty() else {"rigid on " + str(_blade_info["bone"]): 100.0},
 		"blade_weights_base": _blade_weights(_blade_base),
 		"blade_weights_mid": _blade_weights(_blade_mid),
 		"blade_weights_tip": _blade_weights(_blade_tip),
@@ -147,6 +188,9 @@ func _run() -> void:
 	_rest = _measure()
 	report["rest"] = _rest
 	report["skin_check_m"] = _skin_check()
+	if not _sword.is_empty():
+		# The drawn weapon node against the frame the numbers use.
+		report["gear_check_m"] = snappedf(_gear_nodes[0].global_transform.origin.distance_to(_sword_world().origin), 0.0001)
 	if _shots:
 		await _bind_sheet()
 		await _weight_sheet()
@@ -178,11 +222,19 @@ func _run() -> void:
 
 func _build_stage() -> bool:
 	var entry: Dictionary = CLASSES[_class]
-	var scene := load(str(entry["scene"])) as PackedScene
-	if scene == null:
-		printerr("pose_audit: cannot load %s" % str(entry["scene"]))
-		return false
-	_body = scene.instantiate() as Node3D
+	if _glb.is_empty():
+		var scene := load(str(entry["scene"])) as PackedScene
+		if scene == null:
+			printerr("pose_audit: cannot load %s" % str(entry["scene"]))
+			return false
+		_body = scene.instantiate() as Node3D
+	else:
+		var doc := GLTFDocument.new()
+		var state := GLTFState.new()
+		if doc.append_from_file(_glb, state) != OK:
+			printerr("pose_audit: cannot read %s" % _glb)
+			return false
+		_body = doc.generate_scene(state) as Node3D
 	_body.rotation.y = BODY_YAW
 	_body.scale = Vector3.ONE * BODY_SCALE
 	root.add_child(_body)
@@ -195,6 +247,7 @@ func _build_stage() -> bool:
 		printerr("pose_audit: %s has no skinned mesh with an AnimationPlayer" % _class)
 		return false
 	_skin = _mesh_instance.skin
+	_gear_nodes = ClassGearScript.attach(_body, str(entry["mesh"]))
 	if _anim.get_animation_list().is_empty():
 		var lib := load(str(entry["clips"])) as AnimationLibrary
 		if lib != null:
@@ -250,8 +303,13 @@ void fragment() {
 	floor_mesh.material_override = floor_material
 	root.add_child(floor_mesh)
 
+	_views = VIEWS.duplicate()
+	for gear in ClassGearScript.entries(str(entry["mesh"])):
+		if str(gear.get("hold", "")) == "strap":
+			_views.append_array(SHIELD_VIEWS)
+			break
 	if _shots:
-		for view in VIEWS:
+		for view in _views:
 			var viewport := SubViewport.new()
 			viewport.size = CELL
 			viewport.msaa_3d = Viewport.MSAA_4X
@@ -264,6 +322,7 @@ void fragment() {
 			camera.position = target + (view["dir"] as Vector3).normalized() * float(view["dist"])
 			camera.look_at(target, Vector3.UP)
 			camera.current = true
+			_cameras.append(camera)
 			var label := RichTextLabel.new()
 			label.bbcode_enabled = true
 			label.scroll_active = false
@@ -281,6 +340,14 @@ void fragment() {
 
 
 func _settle() -> void:
+	# The close-up camera rides with the sword hand.
+	for v in _cameras.size():
+		if _views[v].get("follow", false):
+			var target := _grip_center(_hand)
+			if _views[v].get("shield", false) and _shield_bone >= 0:
+				target = _skel.global_transform * _skel.get_bone_global_pose(_shield_bone) * _shield_frame.origin
+			_cameras[v].position = target + (_views[v]["dir"] as Vector3).normalized() * float(_views[v]["dist"])
+			_cameras[v].look_at(target, Vector3.UP)
 	for _i in 3:
 		await process_frame
 	if _shots:
@@ -399,6 +466,82 @@ func _skin_check() -> float:
 	for n in sample.size():
 		worst = maxf(worst, skinned[n].distance_to(to_world * _verts[sample[n]]))
 	return snappedf(worst, 0.0001)
+
+
+## ------------------------------------------------------------------- gear --
+
+## Separate weapons: take the sword's entry from the gear table and read
+## its vertices in its own space, so its lowest point can be followed.
+func _read_gear() -> void:
+	var entries: Array = ClassGearScript.entries(str(CLASSES[_class]["mesh"]))
+	for i in mini(entries.size(), _gear_nodes.size()):
+		var entry: Dictionary = entries[i]
+		if str(entry.get("hold", "")) == "strap" and _shield.is_empty():
+			_shield = entry
+			_shield_bone = ClassGearScript.hold_bone(_skel, entry)
+			_shield_frame = ClassGearScript.hold_frame(_skel, entry)
+			var shield_node := _gear_nodes[i]
+			var to_shield := shield_node.global_transform.affine_inverse()
+			var n := 0
+			for node in shield_node.find_children("*", "MeshInstance3D", true, false):
+				var part := node as MeshInstance3D
+				var local := to_shield * part.global_transform
+				for surface in part.mesh.get_surface_count():
+					for v in (part.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX] as PackedVector3Array):
+						n += 1
+						if n % 6 == 0:
+							_shield_points.append(local * v)
+			continue
+		if str(entry.get("hold", "")) != "grip" or not _sword.is_empty():
+			continue
+		_sword = entry
+		_hand = str(entry["side"])
+		_sword_bone = ClassGearScript.hold_bone(_skel, entry)
+		_sword_frame = ClassGearScript.hold_frame(_skel, entry)
+		var holder := _gear_nodes[i]
+		var to_holder := holder.global_transform.affine_inverse()
+		for node in holder.find_children("*", "MeshInstance3D", true, false):
+			var part := node as MeshInstance3D
+			var local := to_holder * part.global_transform
+			for surface in part.mesh.get_surface_count():
+				for v in (part.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX] as PackedVector3Array):
+					_sword_points.append(local * v)
+	if _sword.is_empty():
+		return
+	for side in ["Right", "Left"]:
+		_grip_centers[side] = ClassGearScript.grip_frame(_skel, side).origin
+	var low := INF
+	var high := -INF
+	for point in _sword_points:
+		low = minf(low, point.y)
+		high = maxf(high, point.y)
+	_blade_info = {
+		"found": true,
+		"separate": true,
+		"id": str(_sword["id"]),
+		"hand": _hand.to_lower(),
+		"bone": _skel.get_bone_name(_sword_bone),
+		"vertices": _sword_points.size(),
+		"length_m": snappedf((float(_sword["tip"]) - float(_sword["blade_from"])) * BODY_SCALE, 0.001),
+		"whole_length_m": snappedf((high - low) * BODY_SCALE, 0.001),
+		# The table's tip against the model's own top end: zero when the
+		# table matches the weapon file.
+		"table_tip_off_m": snappedf(absf(high - float(_sword["tip"])) * BODY_SCALE, 0.001),
+	}
+
+
+## The sword's frame in the world for the current pose, from the bone that
+## carries it. It does not wait for the attachment node to catch up.
+func _sword_world() -> Transform3D:
+	return _skel.global_transform * _skel.get_bone_global_pose(_sword_bone) * _sword_frame
+
+
+## Middle of the fist's finger tunnel, in the world.
+func _grip_center(side: String) -> Vector3:
+	var hand := _bone(side + "Hand")
+	if _grip_centers.has(side):
+		return _skel.global_transform * _skel.get_bone_global_pose(hand) * (_grip_centers[side] as Vector3)
+	return _palm(side)
 
 
 ## ------------------------------------------------------------------ blade --
@@ -661,16 +804,30 @@ func _measure() -> Dictionary:
 		out["head_pitch_vs_bind_deg"] = snappedf(float(out["head_pitch_deg"]) - float(_rest["head_pitch_deg"]), 0.1)
 		out["spine_lean_vs_bind_deg"] = snappedf(float(out["spine_lean_deg"]) - float(_rest["spine_lean_deg"]), 0.1)
 		out["toe_vs_bind_m"] = snappedf(float(out["lowest_toe_m"]) - float(_rest["lowest_toe_m"]), 0.001)
-	if _blade.is_empty():
+	if _blade.is_empty() and _sword.is_empty():
 		return out
 
-	var base := _mean(_skinned(_blade_base))
-	var mid := _mean(_skinned(_blade_mid))
-	var tip := _mean(_skinned(_blade_tip))
-	var along := (tip - base).normalized()
+	var base: Vector3
+	var mid: Vector3
+	var tip: Vector3
+	var pommel: Vector3
 	var lowest := INF
-	for point in _skinned(_blade):
-		lowest = minf(lowest, point.y)
+	if _sword.is_empty():
+		base = _mean(_skinned(_blade_base))
+		mid = _mean(_skinned(_blade_mid))
+		tip = _mean(_skinned(_blade_tip))
+		for point in _skinned(_blade):
+			lowest = minf(lowest, point.y)
+		pommel = base - (tip - base).normalized() * _grip_back_m
+	else:
+		var frame := _sword_world()
+		base = frame * Vector3(0.0, float(_sword["blade_from"]), 0.0)
+		tip = frame * Vector3(0.0, float(_sword["tip"]), 0.0)
+		mid = (base + tip) * 0.5
+		pommel = frame * Vector3(0.0, float(_sword.get("other_hand", -0.05)) - 0.03, 0.0)
+		for point in _sword_points:
+			lowest = minf(lowest, (frame * point).y)
+	var along := (tip - base).normalized()
 	var wrist := _joint(_hand + "Hand")
 	var forearm := (wrist - _joint(_hand + "ForeArm")).normalized()
 	var flat := Vector3(along.x, 0.0, along.z)
@@ -689,9 +846,8 @@ func _measure() -> Dictionary:
 	out["blade_bend_m"] = snappedf(_off_line(mid, base, along), 0.001)
 	# The palm of each hand against the hilt: the stretch of the blade's
 	# line that runs back from the blade base to the pommel.
-	var pommel := base - along * _grip_back_m
-	out["sword_palm_to_hilt_m"] = snappedf(_off_segment(_palm(_hand), pommel, base), 0.001)
-	out["other_palm_to_hilt_m"] = snappedf(_off_segment(_palm(other), pommel, base), 0.001)
+	out["sword_palm_to_hilt_m"] = snappedf(_off_segment(_grip_center(_hand), pommel, base), 0.001)
+	out["other_palm_to_hilt_m"] = snappedf(_off_segment(_grip_center(other), pommel, base), 0.001)
 	# Closest the blade's line comes to a leg bone and to the spine.
 	var legs := INF
 	for leg in ["Left", "Right"]:
@@ -699,6 +855,33 @@ func _measure() -> Dictionary:
 		legs = minf(legs, _segments_apart(base, tip, _joint(leg + "Leg"), _joint(leg + "Foot")))
 	out["blade_to_leg_bone_m"] = snappedf(legs, 0.001)
 	out["blade_to_spine_m"] = snappedf(_segments_apart(base, tip, _joint("Hips"), _joint("Neck")), 0.001)
+	if not _shield.is_empty():
+		var shield := _skel.global_transform * _skel.get_bone_global_pose(_shield_bone) * _shield_frame
+		var face := shield.basis.z.normalized()
+		var face_flat := Vector3(face.x, 0.0, face.z)
+		var shield_sign := 1.0 if str(_shield["side"]) == "Right" else -1.0
+		# 0 faces straight ahead, 90 faces out to the shield side.
+		out["shield_facing_deg"] = snappedf(rad_to_deg(atan2(face_flat.dot(right) * shield_sign, face_flat.dot(forward))), 0.1)
+		# 0 faces level, + faces up, - faces the ground.
+		out["shield_face_up_deg"] = snappedf(rad_to_deg(asin(clampf(face.y, -1.0, 1.0))), 0.1)
+		# 0 stands the shield upright, 90 lays its long side level.
+		out["shield_tilt_deg"] = snappedf(rad_to_deg(shield.basis.y.normalized().angle_to(Vector3.UP)), 0.1)
+		var shield_low := INF
+		var shield_spine := INF
+		var shield_legs := INF
+		var hips_at := _joint("Hips")
+		var neck_at := _joint("Neck")
+		for point in _shield_points:
+			var at := shield * point
+			shield_low = minf(shield_low, at.y)
+			shield_spine = minf(shield_spine, _off_segment(at, hips_at, neck_at))
+			for leg in ["Left", "Right"]:
+				shield_legs = minf(shield_legs, _off_segment(at, _joint(leg + "UpLeg"), _joint(leg + "Leg")))
+		out["shield_lowest_m"] = snappedf(shield_low, 0.001)
+		# Closest the shield comes to the spine and to a thigh bone.
+		out["shield_to_spine_m"] = snappedf(shield_spine, 0.001)
+		out["shield_to_thigh_bone_m"] = snappedf(shield_legs, 0.001)
+		out["shield_to_blade_m"] = snappedf(_segments_apart(base, tip, shield * Vector3(0.0, -0.15, 0.03), shield * Vector3(0.0, 0.15, 0.03)), 0.001)
 	if not _rest.is_empty():
 		out["blade_stretch_pct"] = snappedf((float(out["blade_length_m"]) / float(_rest["blade_length_m"]) - 1.0) * 100.0, 0.1)
 		out["blade_bend_vs_bind_m"] = snappedf(float(out["blade_bend_m"]) - float(_rest["blade_bend_m"]), 0.001)
@@ -784,7 +967,7 @@ func _audit_clip(clip: String) -> Dictionary:
 	var count := SHEET_SAMPLES_LOOP if looped else SHEET_SAMPLES_ACTION
 	var sheet: Image = null
 	if _shots:
-		sheet = Image.create(CELL.x * count, CELL.y * VIEWS.size(), false, Image.FORMAT_RGBA8)
+		sheet = Image.create(CELL.x * count, CELL.y * _views.size(), false, Image.FORMAT_RGBA8)
 	for i in count:
 		var t := length * float(i) / float(count if looped else count - 1)
 		_pose(clip, t)
@@ -793,8 +976,8 @@ func _audit_clip(clip: String) -> Dictionary:
 		(result["frames"] as Array).append(m)
 		if not _shots:
 			continue
-		for v in VIEWS.size():
-			var text := "[b]%s[/b]  %s\nclip %.2f s" % [clip, VIEWS[v]["name"], t]
+		for v in _views.size():
+			var text := "[b]%s[/b]  %s\nclip %.2f s" % [clip, _views[v]["name"], t]
 			if not is_equal_approx(span, length):
 				text += "  (game %.2f s)" % (t / length * span)
 			if v == 0:
@@ -802,9 +985,12 @@ func _audit_clip(clip: String) -> Dictionary:
 			elif v == 1 and m.has("blade_elevation_deg"):
 				text += "\nblade %+.0f° up, %.0f° to forearm\nlowest %.2f m, off hand %.2f m" % [
 					m["blade_elevation_deg"], m["blade_vs_forearm_deg"], m["blade_lowest_m"], m["sword_palm_to_hilt_m"]]
+			elif v == 5 and m.has("shield_facing_deg"):
+				text += "\nshield faces %+.0f° out, %+.0f° up\ntilt %.0f°, lowest %.2f m, spine %.2f m" % [
+					m["shield_facing_deg"], m["shield_face_up_deg"], m["shield_tilt_deg"], m["shield_lowest_m"], m["shield_to_spine_m"]]
 			_labels[v].text = text
 		await _settle()
-		for v in VIEWS.size():
+		for v in _views.size():
 			var shot := _viewports[v].get_texture().get_image()
 			shot.convert(Image.FORMAT_RGBA8)
 			sheet.blit_rect(shot, Rect2i(Vector2i.ZERO, CELL), Vector2i(CELL.x * i, CELL.y * v))
@@ -816,15 +1002,15 @@ func _audit_clip(clip: String) -> Dictionary:
 ## The bind pose from every camera: the pose the hero art was modeled in,
 ## so the weapon sits in the hand the way the art drew it.
 func _bind_sheet() -> void:
-	var sheet := Image.create(CELL.x * VIEWS.size(), CELL.y, false, Image.FORMAT_RGBA8)
-	for v in VIEWS.size():
-		var text := "[b]bind pose[/b]  %s" % VIEWS[v]["name"]
+	var sheet := Image.create(CELL.x * _views.size(), CELL.y, false, Image.FORMAT_RGBA8)
+	for v in _views.size():
+		var text := "[b]bind pose[/b]  %s" % _views[v]["name"]
 		if v == 1 and _rest.has("blade_elevation_deg"):
 			text += "\nblade %+.0f° up, %.0f° to forearm\nlowest %.2f m" % [
 				_rest["blade_elevation_deg"], _rest["blade_vs_forearm_deg"], _rest["blade_lowest_m"]]
 		_labels[v].text = text
 	await _settle()
-	for v in VIEWS.size():
+	for v in _views.size():
 		var shot := _viewports[v].get_texture().get_image()
 		shot.convert(Image.FORMAT_RGBA8)
 		sheet.blit_rect(shot, Rect2i(Vector2i.ZERO, CELL), Vector2i(CELL.x * v, 0))
@@ -839,24 +1025,26 @@ func _weight_sheet() -> void:
 		legend += "[color=#%s]■ %s[/color]\n" % [(GROUP_COLORS[group] as Color).to_html(false), group]
 	_mesh_instance.mesh = _weight_mesh
 	_mesh_instance.material_override = _weight_material
-	var poses: Array = [["bind pose", "", 0.0, false], ["bind pose", "", 0.0, true]]
+	var poses: Array = [["bind pose", "", 0.0, false]]
+	if _sword.is_empty():
+		poses.append(["bind pose", "", 0.0, true])
 	if _anim.has_animation("idle"):
 		poses.append(["idle", "idle", 0.0, false])
 	if _anim.has_animation("strike"):
 		poses.append(["strike, mid swing", "strike", _anim.get_animation("strike").length * 0.4, false])
-	var sheet := Image.create(CELL.x * VIEWS.size(), CELL.y * poses.size(), false, Image.FORMAT_RGBA8)
+	var sheet := Image.create(CELL.x * _views.size(), CELL.y * poses.size(), false, Image.FORMAT_RGBA8)
 	for p in poses.size():
 		if str(poses[p][1]) != "":
 			_pose(str(poses[p][1]), float(poses[p][2]))
 		var found: bool = poses[p][3]
 		_mesh_instance.mesh = _found_mesh if found else _weight_mesh
-		for v in VIEWS.size():
+		for v in _views.size():
 			if found:
-				_labels[v].text = "[b]weapon the tool measures[/b]  %s\n%s" % [VIEWS[v]["name"], "[color=#ffe640]■ blade[/color]  [color=#ff5020]■ base[/color]  [color=#40ff60]■ tip[/color]" if v == 0 else ""]
+				_labels[v].text = "[b]weapon the tool measures[/b]  %s\n%s" % [_views[v]["name"], "[color=#ffe640]■ blade[/color]  [color=#ff5020]■ base[/color]  [color=#40ff60]■ tip[/color]" if v == 0 else ""]
 			else:
-				_labels[v].text = "[b]weights[/b]  %s  %s\n%s" % [poses[p][0], VIEWS[v]["name"], legend if v == 0 else ""]
+				_labels[v].text = "[b]weights[/b]  %s  %s\n%s" % [poses[p][0], _views[v]["name"], legend if v == 0 else ""]
 		await _settle()
-		for v in VIEWS.size():
+		for v in _views.size():
 			var shot := _viewports[v].get_texture().get_image()
 			shot.convert(Image.FORMAT_RGBA8)
 			sheet.blit_rect(shot, Rect2i(Vector2i.ZERO, CELL), Vector2i(CELL.x * v, CELL.y * p))
@@ -874,7 +1062,7 @@ func _print_summary(report: Dictionary) -> void:
 	print("  blade weights %%: all %s  base %s  mid %s  tip %s" % [
 		JSON.stringify(report["blade_weights"]), JSON.stringify(report["blade_weights_base"]),
 		JSON.stringify(report["blade_weights_mid"]), JSON.stringify(report["blade_weights_tip"])])
-	if not _blade.is_empty():
+	if not _blade.is_empty() or not _sword.is_empty():
 		var rows: Array = [["rest", report["rest"], false]]
 		for clip in report["clips"]:
 			rows.append([clip, report["clips"][clip]["stats"], true])
@@ -887,6 +1075,13 @@ func _print_summary(report: Dictionary) -> void:
 				else:
 					line += "  %s %.2f" % [short, row[1][key]]
 			print(line)
+	if not _shield.is_empty():
+		for clip in report["clips"]:
+			var shield_stats: Dictionary = report["clips"][clip]["stats"]
+			var shield_line := "  %-7s shield" % clip
+			for key in ["shield_facing_deg", "shield_face_up_deg", "shield_tilt_deg", "shield_lowest_m", "shield_to_spine_m", "shield_to_thigh_bone_m", "shield_to_blade_m"]:
+				shield_line += "  %s %.2f..%.2f" % [key.trim_prefix("shield_").trim_suffix("_deg").trim_suffix("_m"), shield_stats[key]["min"], shield_stats[key]["max"]]
+			print(shield_line)
 	var rest: Dictionary = report["rest"]
 	print("  %-7s spine %+6.1f  head %+6.1f  head_fwd %+.3f  knees %5.1f/%5.1f  elbows R %5.1f L %5.1f" % [
 		"rest", rest["spine_lean_deg"], rest["head_pitch_deg"], rest["head_forward_m"],

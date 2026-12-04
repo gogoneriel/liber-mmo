@@ -3,8 +3,10 @@ extends RefCounted
 ## Per-class stats and silhouettes from docs/design/milestone-3.md. Paladin
 ## keeps 100 HP so every milestone-2 rule and scenario stays exact. All six
 ## classes ride their own meshes generated from single-character hero art
-## (docs/design/classes.md has the ids and the pipeline). Every mesh is a
-## fused body — weapons are part of the one skinned mesh — so no class has
+## (docs/design/classes.md has the ids and the pipeline). The paladin and
+## the warrior are empty-handed bodies whose weapons hang on their bones
+## as separate rigid models (scripts/class_gear.gd); the other four are
+## fused bodies with the weapons inside the skinned mesh. No class has
 ## toggleable gear nodes; the WEAPONS values are identity strings.
 
 const STATS := {
@@ -37,9 +39,10 @@ const MESH := {
 ## Flat MP regeneration for every class, always, on the simulation clock.
 const MP_REGEN := 6.0
 
-## The weapon identity each class shows. Every mesh is fused, so each is an
-## identity string (documented in the class pass lines), not a toggleable
-## gear node.
+## The weapon identity each class shows. For the paladin and the warrior
+## the string names the rigid model scripts/class_gear.gd hangs on a bone;
+## for the fused meshes it is an identity string (documented in the class
+## pass lines), not a toggleable gear node.
 const WEAPONS := {
 	"paladin": "crystal_longsword",
 	"warrior": "crystal_greatsword",

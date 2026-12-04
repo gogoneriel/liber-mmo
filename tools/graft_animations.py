@@ -9,7 +9,7 @@ model WITHOUT trusting its baked animations, then grafts the standalone
 clips onto it here.
 
 Usage:
-    python tools/graft_animations.py <model.glb> <clip1.glb> [clip2.glb ...]
+    python tools/graft_animations.py [--keep-root] <model.glb> <clip1.glb> [clip2.glb ...]
 
 Per clip:
 - Every channel's target node is remapped by NAME onto the model's nodes
@@ -17,6 +17,9 @@ Per clip:
 - The skeleton root joint's `translation` channel is kept only when it is
   a pose (X/Z drift under 0.1 m); clips with root motion drop it so the
   joint keeps its rest translation and the pawn's physics drives movement.
+  `--keep-root` keeps every root translation as the vendor wrote it. Use it
+  only for the working file that tools/polish_clips.gd reads: that step
+  strips the travel and keeps the height, so feet reach the ground.
 
 The model's existing animations are removed and reported. The binary chunk
 is preserved; grafted accessor bytes are appended 4-byte aligned. Exits
@@ -96,8 +99,9 @@ def root_joint_names(gltf):
 class Model:
     """The destination GLB: JSON plus an append-only binary chunk."""
 
-    def __init__(self, path):
+    def __init__(self, path, keep_root=False):
         self.path = path
+        self.keep_root = keep_root
         self.gltf, self.bin = read_glb(path)
         self.gltf.setdefault("accessors", [])
         self.gltf.setdefault("bufferViews", [])
@@ -161,7 +165,7 @@ class Model:
         drift = 0.0
         for i in range(acc["count"]):
             at = base + i * stride
-            x, z = struct.unpack_from("<ff", clip_bin, at)
+            x, _y, z = struct.unpack_from("<fff", clip_bin, at)
             drift = max(drift, abs(x), abs(z))
         return drift
 
@@ -186,10 +190,13 @@ class Model:
                     raise ValueError(f"clip targets unknown bone {name!r}")
                 if path_kind == "translation" and name in self.roots:
                     drift = self.root_drift(clip_gltf, clip_bin, anim, ch)
-                    if drift >= ROOT_DRIFT_LIMIT:
+                    if self.keep_root:
+                        report.append(f"{name} translation kept raw (drift {drift:.2f} m)")
+                    elif drift >= ROOT_DRIFT_LIMIT:
                         report.append(f"{name} translation dropped (root motion, {drift:.2f} m)")
                         continue
-                    report.append(f"{name} translation kept (pose, drift {drift:.3f} m)")
+                    else:
+                        report.append(f"{name} translation kept (pose, drift {drift:.3f} m)")
                 sampler = anim["samplers"][ch["sampler"]]
                 in_acc = self.copy_accessor(clip_gltf, clip_bin, sampler["input"])
                 out_acc = self.copy_accessor(clip_gltf, clip_bin, sampler["output"])
@@ -213,11 +220,13 @@ class Model:
 
 
 def main(argv):
+    keep_root = "--keep-root" in argv
+    argv = [arg for arg in argv if arg != "--keep-root"]
     if len(argv) < 3:
         print(__doc__)
         return 2
     model_path, clip_paths = argv[1], argv[2:]
-    model = Model(model_path)
+    model = Model(model_path, keep_root)
     dropped = model.drop_animations()
     if dropped:
         print(f"{model_path}: dropped baked animations {dropped} (corrupt vendor bake)")

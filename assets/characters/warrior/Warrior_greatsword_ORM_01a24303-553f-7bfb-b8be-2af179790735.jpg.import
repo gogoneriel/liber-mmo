@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://cu5n30lvcooxi"
-path="res://.godot/imported/Paladin_Color_01a23f4d-ea71-7b89-936d-f548c1c05881.jpg-c796eb2d0048a093a7cd36c279538703.ctex"
+uid="uid://cl4vdmkni5h73"
+path="res://.godot/imported/Warrior_greatsword_ORM_01a24303-553f-7bfb-b8be-2af179790735.jpg-3f255ce54916ade86615187ef5476331.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "cc44f0704b3d733ce7fa2e22c57a570a"
+"md5": "9409c55cc6cae383e8f71c4755641199"
 }
 
 [deps]
 
-source_file="res://assets/characters/paladin/Paladin_Color_01a23f4d-ea71-7b89-936d-f548c1c05881.jpg"
-dest_files=["res://.godot/imported/Paladin_Color_01a23f4d-ea71-7b89-936d-f548c1c05881.jpg-c796eb2d0048a093a7cd36c279538703.ctex"]
+source_file="res://assets/characters/warrior/Warrior_greatsword_ORM_01a24303-553f-7bfb-b8be-2af179790735.jpg"
+dest_files=["res://.godot/imported/Warrior_greatsword_ORM_01a24303-553f-7bfb-b8be-2af179790735.jpg-3f255ce54916ade86615187ef5476331.ctex"]
 
 [params]
 

@@ -15,8 +15,13 @@ generator faithfully made a slim model), assassin
 (`docs/design/images/white_mage_hero.jpg`) and black mage
 (`docs/design/images/black_mage_hero.jpg`), ids `tripo_paladin`,
 `tripo_warrior`, `tripo_assassin`, `tripo_archer`, `tripo_white_mage` and
-`tripo_black_mage`. Each is a fused body (weapons included in the one
-skinned mesh), so none has toggleable gear nodes. The white mage's
+`tripo_black_mage`. The paladin and the warrior are empty-handed bodies
+generated from fresh hero art (each approved first): their longsword,
+greatsword and kite shield are separate rigid models hung on hand and
+forearm bones by `scripts/class_gear.gd`, so the blades never bend or
+shrink with the rig and the paladin's shield stays strapped through every
+clip. The other four are fused bodies (weapons included in the one
+skinned mesh), so none of them has toggleable gear nodes. The white mage's
 radiant staff and the black mage's shadow staff read clearly apart: the
 radiant staff is a light orb caged in a golden ring, the shadow staff a
 purple orb caged in dark thorns.
@@ -45,9 +50,9 @@ scenarios read capsules, never mesh size), and the overhead tags ride
 the per-mesh height.
 
 Nation color stays on the shield when the class has one, and on the name tag
-for every class. On the fused own meshes the shield is not a separate
-surface, so the nation color rides on the name tag until a mesh with a
-separated shield replaces it. The HUD shows skill cooldowns, a target frame,
+for every class. The paladin's kite shield is now a separate rigid model,
+but it stays in the crimson-and-gold class colors, so the nation color
+still rides on the name tag for every class. The HUD shows skill cooldowns, a target frame,
 status badges with timers, and floating HP/MP numbers for hits you deal and
 take; honor ranks are still not on screen.
 
@@ -79,11 +84,12 @@ the contract; a placeholder weapon on the knight does not change a
 | `class-black-mage` | `selftest: class ok class=black_mage mesh=tripo_black_mage weapon=shadow_staff silhouette=staff` |
 
 The own-mesh checks (all six classes) read the mesh and weapon identity the
-pawn built its body from. Those meshes are fused (one skinned body,
-weapons included), so there are no gear nodes to check on the KayKit glb;
-the shield in the paladin pass line is an identity
-string. The black mage staff must read as distinct from the white mage
-staff once both files exist.
+pawn built its body from. The paladin's shield and both heroes' blades are
+rigid gear nodes (`scripts/class_gear.gd`), hung on bones at build time;
+the other meshes are fused (one skinned body, weapons included), so there
+are no gear nodes to check on the KayKit glb. The shield in the paladin
+pass line names the strapped shield model. The black mage staff must read
+as distinct from the white mage staff once both files exist.
 
 ## Milestone 3 reality
 
