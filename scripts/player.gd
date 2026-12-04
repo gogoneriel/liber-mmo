@@ -18,15 +18,12 @@ const CAM_PITCH := -0.35
 const CAM_DIST_MIN := 4.0
 const CAM_DIST_MAX := 14.0
 const CAM_DIST := 9.0
-const KNIGHT_SCENE := preload("res://assets/characters/kaykit/Knight.glb")
-const PALADIN_SCENE := preload("res://assets/characters/paladin/Paladin.glb")
-const WARRIOR_SCENE := preload("res://assets/characters/warrior/Warrior.glb")
-const ASSASSIN_SCENE := preload("res://assets/characters/assassin/Assassin.glb")
-const ARCHER_SCENE := preload("res://assets/characters/archer/Archer.glb")
-const WHITE_MAGE_SCENE := preload("res://assets/characters/white_mage/WhiteMage.glb")
-const BLACK_MAGE_SCENE := preload("res://assets/characters/black_mage/BlackMage.glb")
-## Body table: mesh id -> scene, child Y offset at the rest origin, base
-## scale and visual height. The Tripo exports pivot at the feet and stand
+## Body table: mesh id -> scene path, child Y offset at the rest origin,
+## base scale and visual height. Scenes load lazily in _build_body: the six
+## class meshes together are tens of megabytes, and preloading all of them
+## made every game process (server and every client) boot slow enough to
+## fall over on a cold runner — each pawn now loads only its own mesh. The
+## Tripo exports pivot at the feet and stand
 ## exactly 1 unit tall, so a bigger scale plants the feet on world ground
 ## and only grows upward (offset -0.9 from the resting origin); the knight's
 ## origin sits 0.3 above its feet at native size. "height" is the cosmetic
@@ -34,13 +31,13 @@ const BLACK_MAGE_SCENE := preload("res://assets/characters/black_mage/BlackMage.
 ## for every class. All six classes have own meshes; the knight stays as a
 ## defensive fallback for an unknown mesh id.
 const MESH_BODIES := {
-	"kaykit_knight": {"scene": KNIGHT_SCENE, "y": -0.3, "scale": Vector3.ONE, "height": 1.8},
-	"tripo_paladin": {"scene": PALADIN_SCENE, "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
-	"tripo_warrior": {"scene": WARRIOR_SCENE, "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
-	"tripo_assassin": {"scene": ASSASSIN_SCENE, "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
-	"tripo_archer": {"scene": ARCHER_SCENE, "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
-	"tripo_white_mage": {"scene": WHITE_MAGE_SCENE, "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
-	"tripo_black_mage": {"scene": BLACK_MAGE_SCENE, "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
+	"kaykit_knight": {"scene": "res://assets/characters/kaykit/Knight.glb", "y": -0.3, "scale": Vector3.ONE, "height": 1.8},
+	"tripo_paladin": {"scene": "res://assets/characters/paladin/Paladin.glb", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
+	"tripo_warrior": {"scene": "res://assets/characters/warrior/Warrior.glb", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
+	"tripo_assassin": {"scene": "res://assets/characters/assassin/Assassin.glb", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
+	"tripo_archer": {"scene": "res://assets/characters/archer/Archer.glb", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
+	"tripo_white_mage": {"scene": "res://assets/characters/white_mage/WhiteMage.glb", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
+	"tripo_black_mage": {"scene": "res://assets/characters/black_mage/BlackMage.glb", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2},
 }
 const PLINTH_RADIUS := 3.0
 const TARGET_RANGE := 30.0
@@ -264,7 +261,12 @@ func _build_body() -> void:
 	add_child(collision_shape)
 
 	var body: Dictionary = MESH_BODIES.get(mesh_code, MESH_BODIES["kaykit_knight"])
-	knight = (body["scene"] as PackedScene).instantiate()
+	# Lazy load: each pawn pays for its own mesh, not all six (see MESH_BODIES).
+	var body_scene: PackedScene = load(str(body["scene"]))
+	if body_scene == null:
+		push_error("missing body scene %s" % str(body["scene"]))
+		return
+	knight = body_scene.instantiate()
 	knight.name = "Knight"
 	# With gravity the capsule rests on the floor at y 0.9 (half its 1.8 m
 	# height), so the rig origin sits at world 0.6 at rest, same as before:
