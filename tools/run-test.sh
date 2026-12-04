@@ -28,8 +28,9 @@ run_legacy() {
   "$GODOT" --headless -- --client --autotest --expect-players=2 > build/test-client-b.log 2>&1 &
   CLIENT_B_PID=$!
 
-  # Give both clients a generous window to connect, then stop everything.
-  for _ in $(seq 1 60); do
+  # The own-mesh classes preload multi-megabyte glbs, so a cold runner
+  # needs longer than the old minute before both clients print.
+  for _ in $(seq 1 120); do
     if grep -q "selftest: ok" build/test-client-a.log 2>/dev/null \
        && grep -q "selftest: ok" build/test-client-b.log 2>/dev/null; then
       break
