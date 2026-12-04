@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://bgyit4welp7o1"
-path="res://.godot/imported/Warrior_Color_01a23f46-2473-749d-a155-934e2c0c183c.jpg-d1e246d07e5328b9fd8d18aa01af8880.ctex"
+uid="uid://chxkgqwui6fye"
+path="res://.godot/imported/Warrior_ORM_01a23fee-5c97-7bef-837c-9c4e8cd7cefb.jpg-4441853e3965f00dd6412848aa7f0399.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "28b2eb58c8990d9430b410e0fcac6cc1"
+"md5": "19034dca20d72bf95a2b67752c283626"
 }
 
 [deps]
 
-source_file="res://assets/characters/warrior/Warrior_Color_01a23f46-2473-749d-a155-934e2c0c183c.jpg"
-dest_files=["res://.godot/imported/Warrior_Color_01a23f46-2473-749d-a155-934e2c0c183c.jpg-d1e246d07e5328b9fd8d18aa01af8880.ctex"]
+source_file="res://assets/characters/warrior/Warrior_ORM_01a23fee-5c97-7bef-837c-9c4e8cd7cefb.jpg"
+dest_files=["res://.godot/imported/Warrior_ORM_01a23fee-5c97-7bef-837c-9c4e8cd7cefb.jpg-4441853e3965f00dd6412848aa7f0399.ctex"]
 
 [params]
 

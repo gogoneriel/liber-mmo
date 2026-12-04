@@ -40,9 +40,9 @@ MAGIC = 0x46546C67  # 'glTF'
 JSON_TYPE = 0x4E4F534A  # 'JSON'
 BIN_TYPE = 0x004E4942  # 'BIN\0'
 FLOAT = 5126
-TORSO_AMP = 3.5  # torso sway multiplier
-ARM_AMP = 3.0  # arm-chain sway multiplier
-TIME_SCALE = 2.5  # divide every idle key time by this (15.3 s -> ~6.1 s)
+TORSO_AMP = 5.0  # torso sway multiplier
+ARM_AMP = 4.5  # arm-chain sway multiplier
+TIME_SCALE = 3.0  # divide every idle key time by this (15.3 s -> ~5.1 s)
 
 # Mixamo node names in the model GLB use the "mixamorig:" prefix; Godot's
 # importer turns the colon into an underscore for the skeleton bone names.

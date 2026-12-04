@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://csblp5xjgtl4g"
-path="res://.godot/imported/warrior_hero58.jpg-ddc9063f5feb6c61ff902dce01adc7bd.ctex"
+uid="uid://b3h7x88uia5gs"
+path="res://.godot/imported/warrior_hero.jpg-5e70ea75710df97483e731c69aeee5d6.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://docs/design/images/warrior_hero58.jpg"
-dest_files=["res://.godot/imported/warrior_hero58.jpg-ddc9063f5feb6c61ff902dce01adc7bd.ctex"]
+source_file="res://docs/design/images/warrior_hero.jpg"
+dest_files=["res://.godot/imported/warrior_hero.jpg-5e70ea75710df97483e731c69aeee5d6.ctex"]
 
 [params]
 
