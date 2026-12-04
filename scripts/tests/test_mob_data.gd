@@ -1,7 +1,8 @@
 extends RefCounted
-## Unit tests for MobData, locked to the milestone-3 mobs addendum: three
-## warrior dummies named Boneco, faction mob, posted in the open field away
-## from the relic, with ids far from the peer range.
+## Unit tests for MobData, locked to the milestone-3 mobs + battle-feel
+## addendum: three warrior mobs named Boneco, faction mob, posted in a
+## staggered neutral camp on the west side away from all nation spawns and
+## the relic, with sight, leash, wander, speed, and wind-up constants.
 
 
 static func run() -> Dictionary:
@@ -17,31 +18,45 @@ static func run() -> Dictionary:
 	if MobData.CLASS != "paladin" and not SkillData.valid_class(MobData.CLASS):
 		failures.append("mob class is not a real class code")
 
-	# Warrior stats reused as-is: no new numbers for the dummies.
+	# Warrior stats reused as-is: no new numbers for the mobs.
 	if ClassData.max_hp(MobData.CLASS) != 130 or ClassData.max_mp(MobData.CLASS) != 50:
-		failures.append("the dummy does not reuse the warrior 130/50 stats")
+		failures.append("the mob does not reuse the warrior 130/50 stats")
 
-	# The aggro reach is the Golpe reach, not a new constant.
+	# Combat and AI constants.
 	if MobData.AGGRO_RANGE != SkillData.ATTACK_RANGE:
-		failures.append("aggro range is not the Golpe reach")
+		failures.append("aggro melee reach is not the Golpe reach")
+	if not is_equal_approx(MobData.SIGHT_RANGE, 10.0):
+		failures.append("sight range is not 10 m")
+	if not is_equal_approx(MobData.LEASH_RANGE, 20.0):
+		failures.append("leash range is not 20 m")
+	if not is_equal_approx(MobData.WANDER_RADIUS, 4.0):
+		failures.append("wander radius is not 4 m")
+	if not is_equal_approx(MobData.CHASE_SPEED, 0.9):
+		failures.append("chase speed is not 0.9x")
+	if not is_equal_approx(MobData.WINDUP_TIME, 0.6):
+		failures.append("wind-up time is not 0.6 s")
 
-	# Three posts, in the open field, outside the relic radius and clear
-	# of the plinth line.
+	# Three posts in the neutral west camp: outside the relic radius (even at
+	# full leash), clear of the central crossing, and far from every spawn.
 	if MobData.POSTS.size() != 3:
 		failures.append("there are not three posts")
 	var expected := [
-		Vector3(-15.0, 1.5, -40.0),
-		Vector3(0.0, 1.5, -44.0),
-		Vector3(15.0, 1.5, -40.0),
+		Vector3(-36.0, 1.5, -12.0),
+		Vector3(-29.0, 1.5, 0.0),
+		Vector3(-38.0, 1.5, 12.0),
 	]
 	for index in expected.size():
 		if MobData.POSTS[index] != expected[index]:
 			failures.append("post %d is not %s" % [index, str(expected[index])])
 	for post in MobData.POSTS:
-		if Vector2(post.x, post.z).length() <= RelicRules.RELIC_RADIUS:
-			failures.append("a post sits inside the relic radius")
+		if Vector2(post.x, post.z).length() <= RelicRules.RELIC_RADIUS + MobData.LEASH_RANGE:
+			failures.append("a post can leash into the relic radius")
 		if absf(post.x) < 4.0 and absf(post.z) < 10.0:
 			failures.append("a post blocks the central crossing")
+		for spawn in [Vector3(0.0, 1.5, 38.0), Vector3(0.0, 1.5, -38.0), Vector3(38.0, 1.5, 0.0)]:
+			var flat := Vector2(post.x - spawn.x, post.z - spawn.z).length()
+			if flat <= MobData.SIGHT_RANGE + MobData.WANDER_RADIUS:
+				failures.append("a post sits inside sight of a nation spawn")
 
 	# Ids: sequential, far from the ENet peer range, never in the roster.
 	if MobData.MOB_ID_BASE < 2000000000:

@@ -8,7 +8,9 @@ knight with weapon variants (Warrior shows `2H_Sword`, the others keep
 `1H_Sword` without a shield; Paladin keeps `Badge_Shield`).
 
 Nation color stays on the shield when the class has one, and on the name tag
-for every class. No damage numbers, cooldowns, or honor ranks on screen.
+for every class. The HUD shows skill cooldowns, a target frame, status badges
+with timers, and floating HP/MP numbers for hits you deal and take; honor
+ranks are still not on screen.
 
 | Class | Code | Silhouette | Scenario |
 | --- | --- | --- | --- |

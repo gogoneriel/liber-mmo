@@ -264,33 +264,36 @@ nas fases.
   `warrior` reaproveitada por inteiro (cavaleiro com `2H_Sword`, 130 HP,
   50 MP). Cor de tag e ponto de minimapa: vermelho escuro
   `(0,55, 0,15, 0,15)`.
-- **Postos**: três bonecos, em `(−15, 1,5, −40)`, `(0, 1,5, −44)` e
-  `(15, 1,5, −40)` — campo aberto perto da parede de Rocket, fora do raio
-  de 8 m da relíquia e fora da travessia central.
-- **Comportamento**: sem steering, sem pulo, sem habilidades. Enquanto um
-  peão vivo de outra facção estiver a ≤ 2,5 m, o boneco vira para ele e
-  enfileira o mesmo Golpe de todo mundo; a recarga de 0,8 s e o arco são os
-  do marco 2. Parry, Guardian e cura sob fogo ficam testáveis assim.
+- **Postos**: três bonecos num acampamento neutro a oeste, escalonados em
+  `(−36, 1,5, −12)`, `(−29, 1,5, 0)` e `(−38, 1,5, 12)` — fora do raio de
+  8 m da relíquia (mesmo no limite da coleira), fora da travessia central e
+  a mais de 40 m de todos os spawns das três nações.
+- **Comportamento**: máquina de estados pura em `scripts/mob_ai.gd`
+  (`wander`, `chase`, `windup`, `return`). Patrulha num raio de 4 m em
+  volta do posto; enxerga jogadores vivos e visíveis a ≤ 10 m (ou persegue
+  quem acertar de longe); corre a 0,9×; ao entrar no alcance de 2,5 m do
+  Golpe, trava a direção e projeta um setor vermelho no chão por 0,6 s
+  antes do golpe resolver (desviável saindo do arco; atordoamento ou
+  polimorfia interrompem); larga o alvo e volta ao posto se passar de 20 m
+  de distância dele.
 - **Morte e renascimento**: as regras do jogador — morto 5,0 s, revive no
   próprio posto com HP e MP cheios. Abate gera a linha de chat
   `{abatedor} abateu Boneco.`; EXP segue 0.
 - **Estado no cliente**: a cópia do spawner nasce antes da identidade chegar,
-  então o registro re-envia vitais, flags e posição de cada boneco ao peer
-  novo — sem isso, o espelho local ficaria na classe padrão até a primeira
-  mudança.
+  então o registro re-envia vitais, flags, status, telégrafo e posição de
+  cada boneco ao peer novo — sem isso, o espelho local ficaria na classe
+  padrão até a primeira mudança.
 - **Spawns**: todo servidor real nasce com os três bonecos. Sob `--autotest`
   os bonecos só nascem com a flag `--mobs`, então o `players_seen=2` e os
   cenários do marco 2 continuam intactos. No preview (`Ver o campo`) os
   bonecos existem localmente e o peão local resolve Golpe, as 30 habilidades,
-  TAB e cooldowns sozinho: o preview é o servidor de um peão só. A câmera do
-  preview segue só o peão do jogador, nunca um boneco.
+  corrida, indicadores e cooldowns sozinho: o preview é o servidor de um
+  peão só. A câmera do preview segue só o peão do jogador, nunca um boneco.
 - **Cenário `mob`** (cliente único `black_mage`, servidor `--autotest
-  --mobs`, orçamento 45 s): espera o boneco, desce até z 30, cruza a linha
-  central pelo lado oeste (x ≤ −5, o plinto bloqueia o centro), desce até
-  z ≤ −36, trava TAB, lança duas Fireballs (mínimo 140 ≥ 130, sempre
-  letal), confere a morte, espera 5,5 s e confere o renascimento no posto
-  com 130 HP; aproxima do boneco central até z ≤ −42, apanha o
-  contra-ataque (HP < 80) e recua até z ≥ −36. Linha de passe:
+  --mobs`, orçamento 45 s): aproxima do acampamento oeste, abate o boneco
+  sul de fora da visão com Fireball, confere a morte e o renascimento no
+  posto após 5 s com 130 HP, então entra na visão/alcance do boneco central
+  e apanha o contra-ataque telegrafado (`HP < 80`). Linha de passe:
   `selftest: mob kill=1 hitback=1 respawn=1`.
 - **Clique**: clicar num slot da barra é idêntico a apertar a tecla dele.
   Habilidade ofensiva sem alvo travado não gasta nada e mostra a dica
@@ -337,9 +340,38 @@ passa a medir os 30 m a partir do peão, não a partir da câmera. O cenário
 `aim` fixa a regra por classe:
 `selftest: aim class=<código> far=<0|1> near=1`.
 
+## Combate e UX — addendum de 2026-12-03
+
+Sexto override do dono: leitura de combate e sensação de impacto sem mudar
+nenhuma constante nem cenário do marco 2.
+
+- **Barra de habilidades**: slots de 64 px com número da tecla, nome e custo
+  de MP, cores vivas quando prontas e escurecimento exclusivo durante a
+  recarga. MP insuficiente pinta só o custo de vermelho; slots 7–0 vazios
+  ficam em contorno suave; segurar a tecla ilumina o slot; passar o mouse
+  mostra o cartão construído dos campos de `SkillData`.
+- **Corrida no Shift**: livre (sem estamina), multiplica a velocidade por
+  1,5× sobre slow e haste, viaja com `server_move(dir, sprint)` e toca
+  `Running_A`. Cenário `sprint`: `selftest: sprint ok`.
+- **Indicadores no chão**: segurar `2`–`6` desenha o alcance/área da
+  habilidade (`AimShapes` + `AimIndicator`), soltar lança e `Esc` cancela;
+  um toque rápido lança de imediato. Golpe (`1`/clique) segue instantâneo e
+  pisca o setor frontal para todos; Explosive Arrow pulsa o raio de 3 m
+  durante os 3 s de atraso.
+- **Números flutuantes e quadro de alvo**: evento de acerto enviado só ao
+  atacante e à vítima (`CombatText`): HP em vermelho (crítico maior em
+  dourado), MP queimado/restaurado em azul, cura em verde, e palavras
+  `Parry`, `Evade` e `Immune`. Um quadro abaixo do retrato mostra nome,
+  classe, HP, MP e status do peão sob a cruz.
+- **Status e impacto**: sincronização completa de status ativos com
+  distintivos sobre a cabeça e pílulas cronometradas ao lado do retrato
+  (furtividade inimiga continua oculta). Sensação de golpe com clipe de
+  ataque, `Hit_A`, recuo apenas visual (posição do servidor não muda),
+  tremor de câmera e pausa de animação de 70 ms nos dois peões.
+
 ## Fora do escopo do milestone 3
 
-- Malhas, animações e VFX novos; sons; números de dano flutuantes.
+- Malhas, animações e VFX novos de artistas; sons.
 - Undead: o bônus contra mortos-vivos sai das tabelas (decisão do dono).
 - Ajuste de qualquer constante do marco 2. Mudar um número é outro marco.
 - Hierarquia de honra, EXP acima de 0, nível acima de 1, economia.
@@ -396,3 +428,23 @@ class melee-only, measures the 30 m crosshair window from the pawn instead of
 the camera, sweeps each flight step so no body is skipped, and locks the
 rule per class with the `aim` scenario (`selftest: aim class=<code>
 far=<0|1> near=1`).
+
+The 2026-12-03 battle-UX addendum upgrades combat readability without
+touching M2 constants: 64 px skill slots (bright when ready, dark only on
+cooldown, key badge, MP cost, hover card), free 1.5x Shift sprint (`sprint`
+scenario), hold-to-aim ground indicators on keys 2-6 with Golpe arc flashes
+and Explosive Arrow blast circles, floating HP/MP combat text delivered only
+to attacker and victim, a target frame under the portrait, full status
+badges/timers, visual-only recoil with hit-pause and camera shake, and a
+west-camp mob AI (`MobAI`) that wanders, chases on 10 m sight or ranged hit,
+telegraphs a dodgeable 0.6 s red sector before swinging, and leashes at 20 m.
+
+The 2026-12-03 battle-UX addendum upgrades combat readability without
+touching M2 constants: 64 px skill slots (bright when ready, dark only on
+cooldown, key badge, MP cost, hover card), free 1.5x Shift sprint (`sprint`
+scenario), hold-to-aim ground indicators on keys 2-6 with Golpe arc flashes
+and Explosive Arrow blast circles, floating HP/MP combat text delivered only
+to attacker and victim, a target frame under the portrait, full status
+badges/timers, visual-only recoil with hit-pause and camera shake, and a
+west-camp mob AI (`MobAI`) that wanders, chases on 10 m sight or ranged hit,
+telegraphs a dodgeable 0.6 s red sector before swinging, and leashes at 20 m.
