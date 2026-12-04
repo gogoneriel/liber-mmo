@@ -456,7 +456,7 @@ func _detonate_blast(blast: Dictionary) -> void:
 			continue
 		var amount := SkillEngine.roll_int(pawn.rng, blast["bounds"])
 		var result: Dictionary = SkillEngine.damage(pawn.rng, {}, caster_id, pawn.state, amount, "physical", sim_clock, true)
-		pawn.after_damage(caster_name, result)
+		pawn.after_damage(caster_name, result, caster_id, center)
 
 
 ## Announce a pending Explosive Arrow blast so every viewer sees its pulsing

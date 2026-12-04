@@ -149,3 +149,43 @@ static func flags(statuses: Dictionary, now: float) -> Dictionary:
 		"polymorph": has(statuses, "polymorph", now),
 		"stealth": has(statuses, "stealth", now),
 	}
+
+
+## Short badge code and color for every status key, shared by overhead tags
+## and the HUD status row.
+const BADGES := {
+	"stun": {"code": "STN", "color": Color(1.0, 0.85, 0.25), "debuff": true},
+	"root": {"code": "ROT", "color": Color(0.85, 0.55, 0.25), "debuff": true},
+	"slow": {"code": "SLW", "color": Color(0.45, 0.78, 1.0), "debuff": true},
+	"polymorph": {"code": "PLY", "color": Color(0.95, 0.45, 0.85), "debuff": true},
+	"vulnerability": {"code": "VUL", "color": Color(1.0, 0.32, 0.32), "debuff": true},
+	"provoke": {"code": "PRV", "color": Color(1.0, 0.55, 0.22), "debuff": true},
+	"dot": {"code": "DOT", "color": Color(0.75, 0.25, 0.95), "debuff": true},
+	"stealth": {"code": "STL", "color": Color(0.72, 0.72, 0.85), "debuff": false},
+	"haste": {"code": "HST", "color": Color(0.35, 0.95, 0.95), "debuff": false},
+	"evasion": {"code": "EVA", "color": Color(0.45, 0.95, 0.65), "debuff": false},
+	"bless": {"code": "BLS", "color": Color(1.0, 0.92, 0.45), "debuff": false},
+	"guardian": {"code": "GRD", "color": Color(0.45, 0.68, 1.0), "debuff": false},
+	"stance": {"code": "PRY", "color": Color(0.9, 0.92, 1.0), "debuff": false},
+	"absorb": {"code": "SHD", "color": Color(0.55, 0.85, 1.0), "debuff": false},
+	"mana_shield": {"code": "MSH", "color": Color(0.35, 0.55, 1.0), "debuff": false},
+	"hot": {"code": "HOT", "color": Color(0.35, 0.95, 0.45), "debuff": false},
+	"regen": {"code": "REG", "color": Color(0.3, 0.88, 0.55), "debuff": false},
+}
+
+
+## Every active status mapped to its expiry deadline on the simulation clock,
+## so clients can render overhead badges and timed HUD pills without polling.
+static func visible_statuses(statuses: Dictionary, now: float) -> Dictionary:
+	var active := {}
+	for key in statuses:
+		var entry: Variant = statuses[key]
+		if entry is Dictionary:
+			var until := float((entry as Dictionary).get("until", -1.0))
+			if until > now:
+				active[str(key)] = until
+	return active
+
+
+static func badge(key: String) -> Dictionary:
+	return BADGES.get(key, {"code": key.substr(0, 3).to_upper(), "color": Color.WHITE, "debuff": false})

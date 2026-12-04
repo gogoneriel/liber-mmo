@@ -70,7 +70,7 @@ static func damage(
 	var result := {
 		"dealt": 0, "evaded": false, "parried": false, "killed": false,
 		"broke_polymorph": false, "broke_stealth": false, "mp_burn": 0,
-		"invuln": false,
+		"invuln": false, "crit": false,
 	}
 	if now < float(target.get("invuln_until", -1.0)):
 		result["invuln"] = true
@@ -86,6 +86,7 @@ static func damage(
 	var dmg := float(amount)
 	if is_direct and crit_chance > 0.0 and rng.randf() < crit_chance:
 		dmg *= crit_mult
+		result["crit"] = true
 	if StatusEffects.has(attacker_statuses, "bless", now):
 		dmg *= BLESS_MULT
 	if StatusEffects.has(attacker_statuses, "provoke", now):

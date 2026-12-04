@@ -29,7 +29,11 @@ const AIM_CONE := 0.22
 const NAME_TAG_Y := 2.25
 const CLASS_TAG_Y := 1.68
 const OVERHEAD_BAR_Y := 2.85
-const MARKER_Y := 3.25
+const STATUS_TAG_Y := 3.12
+const MARKER_Y := 3.50
+const HIT_PAUSE_TIME := 0.07
+const RECOIL_DIST := 0.36
+const RECOIL_RECOVER := 7.5
 ## Which knight gear each class shows. Paladin keeps the milestone-1 set.
 const CLASS_GEAR := {
 	"paladin": {
@@ -102,6 +106,7 @@ var _target_marker: Label3D
 var _aim_indicator: AimIndicator
 ## Change-detection mirrors (server: last sent; client: last received).
 var _flag_mirror := {"stun": false, "root": false, "polymorph": false, "stealth": false}
+var _status_mirror: Dictionary = {}
 var _vitals_mirror := {"hp": -1, "alive": true, "invuln": false}
 var _last_mp_sent := -1
 
@@ -109,6 +114,7 @@ var _last_mp_sent := -1
 var knight: Node3D
 var name_tag: Label3D
 var class_tag: Label3D
+var status_tag: Label3D
 var hp_bar_root: Node3D
 var hp_bar_fill: MeshInstance3D
 var hp_bar_bg: MeshInstance3D
@@ -117,6 +123,11 @@ var flash_mesh: MeshInstance3D
 var collision_shape: CollisionShape3D
 var _base_colors: Array = []
 var flash_left := 0.0
+var _action_anim_left := 0.0
+var _hit_pause_left := 0.0
+var _recoil_offset := Vector3.ZERO
+var _cam_shake_left := 0.0
+var _cam_shake_amp := 0.0
 var class_code := "paladin"
 
 var alive: bool:
@@ -298,6 +309,17 @@ func _build_tags() -> void:
 	class_tag.outline_size = 10
 	add_child(class_tag)
 
+	status_tag = Label3D.new()
+	status_tag.text = ""
+	status_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	status_tag.modulate = Color(1.0, 0.92, 0.55)
+	status_tag.font_size = 36
+	status_tag.pixel_size = 0.0085
+	status_tag.position = Vector3(0, STATUS_TAG_Y, 0)
+	status_tag.outline_size = 10
+	status_tag.visible = false
+	add_child(status_tag)
+
 
 func _build_overhead_bar() -> void:
 	hp_bar_root = Node3D.new()
@@ -354,10 +376,12 @@ func push_initial_syncs() -> void:
 	if not (multiplayer.is_server() and Game.is_server):
 		return
 	_flag_mirror = {"stun": false, "root": false, "polymorph": false, "stealth": false}
+	_status_mirror = StatusEffects.visible_statuses(state["statuses"], Game.sim_clock)
 	_vitals_mirror = {"hp": -1, "alive": true, "invuln": false}
 	_last_mp_sent = -1
 	_sync_vitals(Game.sim_clock)
 	sync_status.rpc(_flag_mirror)
+	sync_statuses.rpc(_status_mirror)
 	sync_state.rpc(position, rotation.y, sprint_intent)
 
 
@@ -370,10 +394,12 @@ func push_initial_syncs_to(peer_id: int) -> void:
 	if not (multiplayer.is_server() and Game.is_server):
 		return
 	_flag_mirror = {"stun": false, "root": false, "polymorph": false, "stealth": false}
+	_status_mirror = StatusEffects.visible_statuses(state["statuses"], Game.sim_clock)
 	_vitals_mirror = {"hp": -1, "alive": true, "invuln": false}
 	_last_mp_sent = -1
 	_sync_vitals(Game.sim_clock)
 	sync_status.rpc_id(peer_id, _flag_mirror)
+	sync_statuses.rpc_id(peer_id, _status_mirror)
 	sync_state.rpc_id(peer_id, position, rotation.y, sprint_intent)
 
 
@@ -437,6 +463,24 @@ func _tick_visuals(delta: float) -> void:
 		flash_left = maxf(0.0, flash_left - delta)
 		if flash_left <= 0.0:
 			flash_mesh.visible = false
+	if _hit_pause_left > 0.0:
+		_hit_pause_left = maxf(0.0, _hit_pause_left - delta)
+	elif _action_anim_left > 0.0:
+		_action_anim_left = maxf(0.0, _action_anim_left - delta)
+	if knight != null and _recoil_offset.length_squared() > 0.0001:
+		_recoil_offset = _recoil_offset.move_toward(Vector3.ZERO, RECOIL_RECOVER * delta)
+		knight.position = Vector3(_recoil_offset.x, -0.3, _recoil_offset.z)
+	if arm != null:
+		if _cam_shake_left > 0.0:
+			_cam_shake_left = maxf(0.0, _cam_shake_left - delta)
+			var decay := _cam_shake_left / 0.16
+			arm.position = Vector3(
+				randf_range(-_cam_shake_amp, _cam_shake_amp) * decay,
+				1.2 + randf_range(-_cam_shake_amp, _cam_shake_amp) * decay,
+				0.0)
+		else:
+			arm.position = Vector3(0.0, 1.2, 0.0)
+	_refresh_status_tag()
 
 
 func _read_keys() -> Vector2:
@@ -494,13 +538,39 @@ func _apply_motion(dir2: Vector2, speed_mult: float) -> void:
 func _update_anim() -> void:
 	if anim == null:
 		return
+	if _hit_pause_left > 0.0:
+		anim.speed_scale = 0.0
+		return
+	anim.speed_scale = 1.0
 	var moving := global_position.distance_to(last_anim_pos) > 0.02
 	last_anim_pos = global_position
+	if _action_anim_left > 0.0:
+		return
 	var clip := "Idle"
 	if moving:
 		clip = "Running_A" if _sprinting_now() else "Walking_A"
 	if anim.current_animation != clip:
 		anim.play(clip)
+
+
+func _play_action_anim(clip: String, duration: float) -> void:
+	if anim == null or not anim.has_animation(clip):
+		return
+	_action_anim_left = duration
+	anim.stop()
+	anim.play(clip)
+
+
+func _play_attack_anim() -> void:
+	var clip := "2H_Melee_Attack_Slice" if class_code == "warrior" else "1H_Melee_Attack_Slice_Diagonal"
+	_play_action_anim(clip, 0.36)
+
+
+func _trigger_shake(amplitude: float) -> void:
+	if arm == null:
+		return
+	_cam_shake_left = 0.16
+	_cam_shake_amp = maxf(_cam_shake_amp, amplitude)
 
 
 ## ------------------------------------------------------- server authority --
@@ -592,9 +662,10 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 		if Game.preview:
 			target_pawn.flash_left = 0.12
 			target_pawn.flash_mesh.visible = true
-		target_pawn.after_damage(str(info.get("name", "?")), result)
+		target_pawn.after_damage(str(info.get("name", "?")), result, owner_id, position)
 	if Game.preview:
 		AimIndicator.spawn_swing_flash(get_tree(), position, rotation.y)
+		_play_attack_anim()
 	else:
 		sync_swing.rpc(owner_id, hit_ids, hps, position, rotation.y)
 	_sync_vitals(now)
@@ -674,7 +745,9 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 		return
 	if key == "mana_draw":
 		var pct := SkillEngine.roll_int(rng, skill["mana_restore"])
-		SkillEngine.restore_mp(state, int(round(float(state["max_mp"]) * float(pct) / 100.0)))
+		var restored := SkillEngine.restore_mp(state, int(round(float(state["max_mp"]) * float(pct) / 100.0)))
+		if restored > 0:
+			_emit_hit_event(owner_id, {"mp_restore": restored, "attacker_id": owner_id, "direct": false})
 		return
 	if key == "mana_shield":
 		StatusEffects.apply(statuses, "mana_shield", now, float(skill["mana_shield_time"]), {"rate": float(skill["mana_shield"])})
@@ -682,8 +755,10 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 	if key == "remedy" or key == "cure":
 		var healed := _pawn_by_id(queued_cast_target)
 		if healed != null:
-			SkillEngine.heal(healed.state, SkillEngine.roll_int(rng, skill["heal"]))
+			var healed_amt := SkillEngine.heal(healed.state, SkillEngine.roll_int(rng, skill["heal"]))
 			healed._sync_vitals(now)
+			if healed_amt > 0:
+				healed._emit_hit_event(owner_id, {"heal": healed_amt, "attacker_id": owner_id, "direct": false})
 		return
 	if key == "magic_shield":
 		var shielded := _pawn_by_id(queued_cast_target)
@@ -730,7 +805,7 @@ func _direct_hit(skill: Dictionary, target_pawn: CharacterBody3D, now: float) ->
 		float(skill.get("crit_chance", 0.0)), float(skill.get("crit_mult", 1.0)))
 	if not bool(result.get("parried", false)) and not bool(result.get("evaded", false)) and not bool(result.get("invuln", false)):
 		_apply_hit_statuses(skill, target_pawn, now)
-	target_pawn.after_damage(str(info.get("name", "?")), result)
+	target_pawn.after_damage(str(info.get("name", "?")), result, owner_id, position)
 
 
 ## The rider effects of a landed hit.
@@ -825,6 +900,8 @@ func projectile_hit(skill: Dictionary, caster_id: int, caster_name: String, cast
 		if not bool(result.get("parried", false)) and not bool(result.get("evaded", false)) and not bool(result.get("invuln", false)):
 			StatusEffects.dispel(statuses, now)
 			_sync_status_flags(now)
+		else:
+			_emit_hit_event(caster_id, _hit_payload(result, caster_id, impact_pos, true))
 		return
 	var result: Dictionary
 	if skill.has("damage"):
@@ -847,7 +924,7 @@ func projectile_hit(skill: Dictionary, caster_id: int, caster_name: String, cast
 				"radius": float(skill["blast_radius"]),
 			})
 			Game.announce_blast(impact_pos, float(skill["blast_radius"]), float(skill["blast_delay"]))
-	after_damage(caster_name, result)
+	after_damage(caster_name, result, caster_id, impact_pos)
 
 
 ## Ally-or-self: the locked ally in range, or the caster's own id.
@@ -960,14 +1037,18 @@ func _server_status_step(capped: float, now: float) -> void:
 	var events := StatusEffects.tick(statuses, now)
 	for dot_event in events["dot"]:
 		var dot: Dictionary = dot_event
+		var dot_by := int(dot.get("by", -1))
 		var result: Dictionary = SkillEngine.damage(
-			rng, {}, int(dot.get("by", -1)), state,
+			rng, {}, dot_by, state,
 			int(round(float(dot["dps"]))), str(dot["dtype"]), now, false)
+		_emit_hit_event(dot_by, _hit_payload(result, dot_by, position, false))
 		if bool(result.get("killed", false)):
 			_server_die(str(dot.get("by_name", "O veneno")))
 	if alive:
 		for heal_amount in events["heal"]:
-			SkillEngine.heal(state, int(heal_amount))
+			var healed_amt := SkillEngine.heal(state, int(heal_amount))
+			if healed_amt > 0:
+				_emit_hit_event(owner_id, {"heal": healed_amt, "attacker_id": owner_id, "direct": false})
 	var expired := StatusEffects.prune(statuses, now)
 	if not (events["dot"] as Array).is_empty() or not (events["heal"] as Array).is_empty() or not expired.is_empty():
 		_sync_status_flags(now)
@@ -989,13 +1070,74 @@ func _server_die(killer_name: String) -> void:
 
 
 ## Server (or preview): post-damage bookkeeping on the target.
-func after_damage(attacker_name: String, result: Dictionary) -> void:
-	if Game.preview:
+func after_damage(attacker_name: String, result: Dictionary, attacker_id: int = -1, attacker_pos: Vector3 = Vector3.ZERO) -> void:
+	if Game.preview and int(result.get("dealt", 0)) > 0:
 		flash_left = 0.12
 		flash_mesh.visible = true
+	_emit_hit_event(attacker_id, _hit_payload(result, attacker_id, attacker_pos, true))
 	if bool(result.get("killed", false)) and alive:
 		_server_die(attacker_name)
 	_sync_vitals(Game.sim_clock)
+
+
+func _hit_payload(result: Dictionary, attacker_id: int, attacker_pos: Vector3, direct: bool) -> Dictionary:
+	return {
+		"dealt": int(result.get("dealt", 0)),
+		"mp_burn": int(result.get("mp_burn", 0)),
+		"crit": bool(result.get("crit", false)),
+		"parried": bool(result.get("parried", false)),
+		"evaded": bool(result.get("evaded", false)),
+		"invuln": bool(result.get("invuln", false)),
+		"attacker_id": attacker_id,
+		"attacker_pos": attacker_pos,
+		"direct": direct,
+	}
+
+
+## Deliver one hit/heal popup only to the attacker and the victim (battle-feel
+## addendum). Preview fires locally when the solo player dealt or took it.
+func _emit_hit_event(attacker_id: int, ev: Dictionary) -> void:
+	var has_content := int(ev.get("dealt", 0)) > 0 or int(ev.get("mp_burn", 0)) > 0 \
+		or int(ev.get("heal", 0)) > 0 or int(ev.get("mp_restore", 0)) > 0 \
+		or bool(ev.get("parried", false)) or bool(ev.get("evaded", false)) or bool(ev.get("invuln", false))
+	if not has_content:
+		return
+	if Game.preview:
+		# In preview, the solo human pawn has owner_id == 1 and is_mob == false.
+		if not is_mob or attacker_id == 1:
+			_on_hit_event(ev)
+		return
+	if not (multiplayer.is_server() and Game.is_server):
+		return
+	if not is_mob and Game.players.has(owner_id):
+		sync_hit_event.rpc_id(owner_id, ev)
+	if attacker_id > 0 and attacker_id != owner_id and Game.players.has(attacker_id):
+		sync_hit_event.rpc_id(attacker_id, ev)
+
+
+func _on_hit_event(ev: Dictionary) -> void:
+	CombatText.spawn_event(get_tree(), global_position, ev)
+	var dealt := int(ev.get("dealt", 0))
+	if not bool(ev.get("direct", false)) or dealt <= 0:
+		return
+	_play_action_anim("Hit_A", 0.26)
+	_hit_pause_left = HIT_PAUSE_TIME
+	var attacker_pos: Vector3 = ev.get("attacker_pos", position)
+	var away := Vector3(position.x - attacker_pos.x, 0.0, position.z - attacker_pos.z)
+	if away.length_squared() > 0.0001:
+		var local_away := away.normalized().rotated(Vector3.UP, -rotation.y)
+		_recoil_offset = local_away * RECOIL_DIST
+		if knight != null:
+			knight.position = Vector3(_recoil_offset.x, -0.3, _recoil_offset.z)
+	var crit := bool(ev.get("crit", false))
+	if arm != null:
+		_trigger_shake(0.18 if crit else 0.12)
+	var attacker_id := int(ev.get("attacker_id", -1))
+	var atk := _pawn_by_id(attacker_id)
+	if atk != null and atk != self:
+		atk._hit_pause_left = HIT_PAUSE_TIME
+		if atk.arm != null:
+			atk._trigger_shake(0.15 if crit else 0.09)
 
 
 ## Server: push vitals when they changed. HP, life and invulnerability sync
@@ -1018,12 +1160,14 @@ func absi(value: int) -> int:
 	return value if value >= 0 else -value
 
 
-## Push the status flags when they changed. Preview has no RPC peer, so the
-## mirror is written locally and the mesh refreshes in the same frame.
+## Push the status flags and full status deadlines when they changed. Preview
+## has no RPC peer, so the mirrors are written locally in the same frame.
 func _sync_status_flags(now: float) -> void:
 	var flags := StatusEffects.flags(state["statuses"], now)
+	var active := StatusEffects.visible_statuses(state["statuses"], now)
 	if Game.preview:
 		_flag_mirror = flags
+		_status_mirror = active
 		_apply_visual_state()
 		return
 	if not (multiplayer.is_server() and Game.is_server):
@@ -1035,6 +1179,18 @@ func _sync_status_flags(now: float) -> void:
 	if changed:
 		_flag_mirror = flags
 		sync_status.rpc(flags)
+	if _statuses_changed(active, _status_mirror):
+		_status_mirror = active
+		sync_statuses.rpc(active)
+
+
+func _statuses_changed(a: Dictionary, b: Dictionary) -> bool:
+	if a.size() != b.size():
+		return true
+	for key in a:
+		if not b.has(key) or absf(float(a[key]) - float(b[key])) > 0.05:
+			return true
+	return false
 
 
 func _pawn_by_id(peer_id: int) -> CharacterBody3D:
@@ -1389,6 +1545,9 @@ func sync_vitals(hp: float, mp: float, is_alive: bool, invuln_until: float, max_
 @rpc("authority", "call_remote", "reliable")
 func sync_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_pos: Vector3 = Vector3.ZERO, swing_yaw: float = 0.0) -> void:
 	AimIndicator.spawn_swing_flash(get_tree(), swing_pos, swing_yaw)
+	var atk := _pawn_by_id(attacker_id)
+	if atk != null:
+		atk._play_attack_anim()
 	for hit_id in hit_ids:
 		var victim := _pawn_by_id(int(hit_id))
 		if victim != null:
@@ -1398,6 +1557,19 @@ func sync_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_pos: Ve
 		state["hp"] = hps[owner_id]
 		_apply_visual_state()
 		_update_overhead_bar()
+
+
+## Server -> attacker and victim only: floating numbers and impact feel.
+@rpc("authority", "call_remote", "reliable")
+func sync_hit_event(ev: Dictionary) -> void:
+	_on_hit_event(ev)
+
+
+## Server -> everyone: every visible status mapped to its expiry deadline.
+@rpc("authority", "call_remote", "reliable")
+func sync_statuses(active: Dictionary) -> void:
+	_status_mirror = active
+	_refresh_status_tag()
 
 
 ## Server -> owner: the slot cooldown is armed only after acceptance.
@@ -1424,6 +1596,47 @@ func sync_status(flags: Dictionary) -> void:
 
 func stealthed() -> bool:
 	return bool(_flag_mirror.get("stealth", false))
+
+
+## Active statuses visible to the HUD / overhead badges, pruned to `now`.
+func active_statuses(now: float) -> Dictionary:
+	var source := _status_mirror
+	if Game.preview and state.has("statuses"):
+		source = StatusEffects.visible_statuses(state["statuses"], now)
+	var out := {}
+	for key in source:
+		var until := float(source[key])
+		if until > now:
+			out[str(key)] = until
+	return out
+
+
+func _refresh_status_tag() -> void:
+	if status_tag == null:
+		return
+	var is_local := (Game.preview and not is_mob) \
+			or (not Game.preview and not Game.is_server and owner_id == multiplayer.get_unique_id())
+	var same_faction := str(info.get("faction", "aethor")) == str(Game.my_faction)
+	var hidden := stealthed() and not (is_local or same_faction)
+	if not alive or hidden:
+		status_tag.visible = false
+		return
+	var active := active_statuses(Game.clock())
+	var codes: Array = []
+	var has_debuff := false
+	for key in active:
+		if str(key) == "stealth" and not (is_local or same_faction):
+			continue
+		var meta := StatusEffects.badge(str(key))
+		codes.append("[%s]" % str(meta["code"]))
+		if bool(meta.get("debuff", false)):
+			has_debuff = true
+	if codes.is_empty():
+		status_tag.visible = false
+		return
+	status_tag.text = " ".join(codes)
+	status_tag.modulate = Color(1.0, 0.55, 0.45) if has_debuff else Color(0.55, 0.92, 1.0)
+	status_tag.visible = true
 
 
 func _update_overhead_bar() -> void:

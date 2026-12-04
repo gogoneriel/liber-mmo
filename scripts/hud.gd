@@ -43,6 +43,14 @@ var hp_text: Label
 var mp_bar: ProgressBar
 var mp_text: Label
 var portrait_name: Label
+var status_row: HFlowContainer
+var target_panel: PanelContainer
+var target_name_label: Label
+var target_hp_bar: ProgressBar
+var target_hp_text: Label
+var target_mp_bar: ProgressBar
+var target_mp_text: Label
+var target_status_label: Label
 var banner_panel: PanelContainer
 var banner_title: Label
 var banner_reason: Label
@@ -69,6 +77,8 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	Game.chat_received.connect(_on_chat)
 	_build_portrait()
+	_build_status_row()
+	_build_target_frame()
 	_build_scoreboard()
 	_build_crosshair()
 	_build_minimap()
@@ -104,6 +114,8 @@ func _process(_delta: float) -> void:
 	_track_local_pawn()
 	_place_crosshair()
 	_refresh_portrait()
+	_refresh_status_row()
+	_refresh_target_frame()
 	_refresh_clock_and_scores()
 	_refresh_skill_bar()
 	minimap.queue_redraw()
@@ -208,6 +220,121 @@ func _refresh_portrait() -> void:
 	mp_bar.max_value = max_mp
 	mp_bar.value = mp
 	mp_text.text = "MP  %d / %d" % [int(mp), int(max_mp)]
+
+
+## Timed buff/debuff badges beside the portrait (battle-feel addendum).
+func _build_status_row() -> void:
+	status_row = HFlowContainer.new()
+	status_row.position = Vector2(272, 14)
+	status_row.size = Vector2(106, 120)
+	status_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	status_row.add_theme_constant_override("h_separation", 4)
+	status_row.add_theme_constant_override("v_separation", 4)
+	add_child(status_row)
+
+
+func _refresh_status_row() -> void:
+	if status_row == null:
+		return
+	for child in status_row.get_children():
+		child.queue_free()
+	if local_pawn == null or not is_instance_valid(local_pawn) or not local_pawn.alive:
+		return
+	var now := Game.clock()
+	var active: Dictionary = local_pawn.active_statuses(now)
+	for key in active:
+		var remaining := maxf(0.0, float(active[key]) - now)
+		if remaining <= 0.0:
+			continue
+		var meta := StatusEffects.badge(str(key))
+		var pill := PanelContainer.new()
+		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var style := StyleBoxFlat.new()
+		var col: Color = meta["color"]
+		style.bg_color = Color(col.r * 0.22, col.g * 0.22, col.b * 0.22, 0.9)
+		style.border_color = col
+		style.set_border_width_all(1)
+		style.set_corner_radius_all(4)
+		style.content_margin_left = 4
+		style.content_margin_right = 4
+		style.content_margin_top = 1
+		style.content_margin_bottom = 1
+		pill.add_theme_stylebox_override("panel", style)
+		var text := "%s %.0fs" % [str(meta["code"]), ceil(remaining)] if remaining >= 10.0 else "%s %.1fs" % [str(meta["code"]), remaining]
+		pill.add_child(_label(text, 10, col))
+		status_row.add_child(pill)
+
+
+## Target frame under the portrait: name, class, HP, MP and statuses of the
+## pawn currently under the crosshair.
+func _build_target_frame() -> void:
+	target_panel = _panel()
+	target_panel.position = Vector2(12, 120)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 3)
+	target_name_label = _label("", 14, GOLD)
+	box.add_child(target_name_label)
+	target_hp_bar = _bar(Color(0.85, 0.2, 0.2), 240)
+	box.add_child(target_hp_bar)
+	target_hp_text = _label("", 10, Color(0.85, 0.6, 0.6))
+	box.add_child(target_hp_text)
+	target_mp_bar = _bar(Color(0.3, 0.55, 1.0), 240)
+	box.add_child(target_mp_bar)
+	target_mp_text = _label("", 10, Color(0.6, 0.7, 1.0))
+	box.add_child(target_mp_text)
+	target_status_label = _label("", 10, Color(0.9, 0.9, 0.95))
+	box.add_child(target_status_label)
+	target_panel.add_child(box)
+	target_panel.visible = false
+	add_child(target_panel)
+
+
+func _refresh_target_frame() -> void:
+	if target_panel == null:
+		return
+	if local_pawn == null or not is_instance_valid(local_pawn) or int(local_pawn.target_id) == 0:
+		target_panel.visible = false
+		return
+	var target: CharacterBody3D = null
+	var tid := int(local_pawn.target_id)
+	for node in get_tree().get_nodes_in_group("players"):
+		var pawn := node as CharacterBody3D
+		if pawn != null and pawn.owner_id == tid:
+			target = pawn
+			break
+	if target == null or not target.alive:
+		target_panel.visible = false
+		return
+	var faction := str(target.info.get("faction", "aethor"))
+	var same_faction := faction == str(Game.my_faction)
+	if not same_faction and target.stealthed():
+		target_panel.visible = false
+		return
+	target_panel.visible = true
+	target_name_label.text = "%s  ·  %s" % [str(target.info.get("name", "?")), SkillData.display_name(target.class_code)]
+	target_name_label.add_theme_color_override("font_color", Game.nation_color(faction))
+	var max_hp := maxf(1.0, float(target.state.get("max_hp", 100)))
+	var max_mp := maxf(1.0, float(target.state.get("max_mp", 1)))
+	var hp := float(target.state.get("hp", 0.0))
+	var mp := float(target.state.get("mp", 0.0))
+	target_hp_bar.max_value = max_hp
+	target_hp_bar.value = hp
+	target_hp_text.text = "HP  %d / %d" % [int(hp), int(max_hp)]
+	target_mp_bar.max_value = max_mp
+	target_mp_bar.value = mp
+	target_mp_text.text = "MP  %d / %d" % [int(mp), int(max_mp)]
+	var now := Game.clock()
+	var active: Dictionary = target.active_statuses(now)
+	var tags: Array = []
+	for key in active:
+		if str(key) == "stealth" and not same_faction:
+			continue
+		var rem := maxf(0.0, float(active[key]) - now)
+		if rem > 0.0:
+			var meta := StatusEffects.badge(str(key))
+			tags.append("%s %.1fs" % [str(meta["code"]), rem])
+	target_status_label.text = "  ".join(tags)
+	target_status_label.visible = not tags.is_empty()
 
 
 ## --------------------------------------------------------------- scoreboard --
