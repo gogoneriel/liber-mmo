@@ -6,17 +6,27 @@ extends RefCounted
 ## duration and keeps the strongest magnitude; different keys coexist. No
 ## scene tree, no state.
 ##
-## Keys: stun, root, slow{value}, polymorph, stealth{break_on_damage},
+## Keys: stun, root, slow{value}, silence, blind, sleep, shrink{by},
+## polymorph, stealth{break_on_damage, persist, exit, move_cap},
 ## haste{value}, evasion{value}, bless, guardian, vulnerability{value},
-## provoke{by}, stance, absorb{pool}, mana_shield{rate}, dot{dps, dtype,
-## interval, next_tick}, hot{amount, interval, next_tick},
+## provoke{by}, stance, absorb{pool}, mana_shield{rate, cost}, leech{ratio},
+## aegis{charges, ratio, reflect, reflect_ready}, skill_ward{charges},
+## crit_buff{chance, mult}, damage_buff{value},
+## blade_storm{radius, amount, dtype, interval, next_tick},
+## ground_pool{radius, amount, dtype, origin_x, origin_z, slow, interval, next_tick},
+## sanctuary{radius, hp, mp, interval, next_tick}, trap{x, z, radius, damage},
+## echo0..echoN{ox, oz, ratio},
+## dot{dps, dtype, interval, next_tick}, hot{amount, interval, next_tick},
 ## regen{amount, interval, next_tick}.
 
 const STANCE_WINDOW := 5.0
 const POLYMORPH_SPEED := 0.8
 
 ## Beneficial keys Dispel Shot can remove.
-const BENEFICIAL := ["bless", "guardian", "haste", "evasion", "absorb", "mana_shield", "stance", "regen", "hot"]
+const BENEFICIAL := ["bless", "guardian", "haste", "evasion", "absorb", "mana_shield", "stance", "regen", "hot", "leech", "aegis", "skill_ward", "blade_storm", "crit_buff", "damage_buff", "sanctuary"]
+
+## Harmful keys Cleanse removes, stun first so "the first debuff" can be a stun.
+const HARMFUL := ["stun", "sleep", "polymorph", "root", "silence", "blind", "shrink", "slow", "vulnerability", "dot", "provoke"]
 
 
 static func has(statuses: Dictionary, key: String, now: float) -> bool:
@@ -53,14 +63,14 @@ static func value(statuses: Dictionary, key: String, field: String) -> float:
 	return 0.0
 
 
-## Stun or polymorph blocks skills and the Golpe.
+## Stun, sleep or polymorph blocks skills and the Golpe.
 static func can_act(statuses: Dictionary, now: float) -> bool:
-	return not has(statuses, "stun", now) and not has(statuses, "polymorph", now)
+	return not has(statuses, "stun", now) and not has(statuses, "polymorph", now) and not has(statuses, "sleep", now)
 
 
-## Stun and root block movement; polymorph only slows it.
+## Stun, sleep and root block movement; polymorph only slows it.
 static func can_move(statuses: Dictionary, now: float) -> bool:
-	return not has(statuses, "stun", now) and not has(statuses, "root", now)
+	return not has(statuses, "stun", now) and not has(statuses, "root", now) and not has(statuses, "sleep", now)
 
 
 ## Movement speed multiplier: haste stacks with slow; polymorph walks at 0.8;
@@ -89,12 +99,11 @@ static func stance_active(statuses: Dictionary, now: float) -> bool:
 	return has(statuses, "stance", now)
 
 
-## Advance dot/hot/regen timers. Returns the events due this frame:
-## {"dot": [{"dps": float, "dtype": String}], "heal": [int]} — the caller
-## applies the damage pipeline or the heal for each event.
+## Advance dot/hot/regen/pulse/sanctuary timers. Returns the events due
+## this frame. The caller applies damage, healing, or the ally pulse.
 static func tick(statuses: Dictionary, now: float) -> Dictionary:
-	var events := {"dot": [], "heal": []}
-	for key in ["dot", "hot", "regen"]:
+	var events := {"dot": [], "heal": [], "pulse": [], "aid": []}
+	for key in ["dot", "hot", "regen", "blade_storm", "ground_pool", "sanctuary"]:
 		var entry: Variant = statuses.get(key)
 		if not (entry is Dictionary):
 			continue
@@ -103,11 +112,31 @@ static func tick(statuses: Dictionary, now: float) -> Dictionary:
 		var next_tick := float(e.get("next_tick", INF))
 		# A tick instant inside the window pays, even when the frame that
 		# reaches it overshot the deadline: 25/s for 6 s is six ticks.
+		# Blade Storm at 1 s for 30 s is thirty pulses, the last on the deadline.
 		if next_tick > until:
 			continue
 		if now >= next_tick:
 			if key == "dot":
 				(events["dot"] as Array).append({"dps": float(e.get("dps", 0.0)), "dtype": str(e.get("dtype", "physical"))})
+			elif key == "blade_storm" or key == "ground_pool":
+				var pulse := {
+					"radius": float(e.get("radius", 0.0)),
+					"amount": float(e.get("amount", 0.0)),
+					"dtype": str(e.get("dtype", "physical")),
+				}
+				if e.has("origin_x"):
+					pulse["origin_x"] = float(e.get("origin_x", 0.0))
+					pulse["origin_z"] = float(e.get("origin_z", 0.0))
+				if float(e.get("slow", 0.0)) > 0.0:
+					pulse["slow"] = float(e.get("slow", 0.0))
+					pulse["slow_time"] = float(e.get("slow_time", 0.0))
+				(events["pulse"] as Array).append(pulse)
+			elif key == "sanctuary":
+				(events["aid"] as Array).append({
+					"radius": float(e.get("radius", 0.0)),
+					"hp": int(e.get("hp", 0)),
+					"mp": int(e.get("mp", 0)),
+				})
 			else:
 				(events["heal"] as Array).append(int(e.get("amount", 0)))
 			e["next_tick"] = next_tick + float(e.get("interval", 1.0))
@@ -141,13 +170,73 @@ static func dispel(statuses: Dictionary, now: float) -> String:
 	return best_key
 
 
-## The four flags the clients see for tag words, mesh hiding and scale.
+## Remove the first harmful status, or every harmful status. Returns how
+## many were removed. Stun is first in the list, so a single cleanse can
+## take a stun.
+static func cleanse(statuses: Dictionary, now: float, all_of_them: bool) -> int:
+	var removed := 0
+	for key in HARMFUL:
+		if has(statuses, key, now):
+			statuses.erase(key)
+			removed += 1
+			if not all_of_them:
+				return removed
+	return removed
+
+
+## An action breaks stealth unless the status persists (Predator). The
+## returned exit rides on the hit that broke it.
+static func release_on_action(statuses: Dictionary) -> Dictionary:
+	var info := {"broke": false, "exit": "", "exit_stun": 0.0}
+	if not statuses.has("stealth"):
+		return info
+	var entry: Dictionary = statuses["stealth"]
+	if bool(entry.get("persist", false)):
+		return info
+	info["broke"] = true
+	info["exit"] = str(entry.get("exit", ""))
+	info["exit_stun"] = float(entry.get("exit_stun", 0.0))
+	statuses.erase("stealth")
+	return info
+
+
+## Living echoes. Each one adds `ratio` of a landed hit, and one enemy hit
+## that reaches an echo erases that echo.
+static func echo_count(statuses: Dictionary, now: float) -> int:
+	var count := 0
+	for key in statuses:
+		if str(key).begins_with("echo") and has(statuses, str(key), now):
+			count += 1
+	return count
+
+
+static func echo_damage(dealt: int, statuses: Dictionary, now: float) -> int:
+	if dealt < 1:
+		return 0
+	var extra := 0
+	for key in statuses:
+		if str(key).begins_with("echo") and has(statuses, str(key), now):
+			extra += int(round(float(dealt) * value(statuses, str(key), "ratio")))
+	return extra
+
+
+static func kill_echo(statuses: Dictionary, now: float) -> bool:
+	for key in statuses.keys():
+		if str(key).begins_with("echo") and has(statuses, str(key), now):
+			statuses.erase(key)
+			return true
+	return false
+
+
+## The flags the clients see for tag words, mesh hiding and scale.
 static func flags(statuses: Dictionary, now: float) -> Dictionary:
 	return {
 		"stun": has(statuses, "stun", now),
 		"root": has(statuses, "root", now) and not has(statuses, "stun", now),
 		"polymorph": has(statuses, "polymorph", now),
 		"stealth": has(statuses, "stealth", now),
+		"sleep": has(statuses, "sleep", now),
+		"shrink": has(statuses, "shrink", now),
 	}
 
 
@@ -156,6 +245,10 @@ static func flags(statuses: Dictionary, now: float) -> Dictionary:
 const BADGES := {
 	"stun": {"code": "STN", "color": Color(1.0, 0.85, 0.25), "debuff": true},
 	"root": {"code": "ROT", "color": Color(0.85, 0.55, 0.25), "debuff": true},
+	"silence": {"code": "SIL", "color": Color(0.75, 0.75, 0.85), "debuff": true},
+	"blind": {"code": "BLD", "color": Color(0.55, 0.55, 0.6), "debuff": true},
+	"sleep": {"code": "SLP", "color": Color(0.62, 0.55, 0.95), "debuff": true},
+	"shrink": {"code": "SHR", "color": Color(0.75, 0.45, 0.95), "debuff": true},
 	"slow": {"code": "SLW", "color": Color(0.45, 0.78, 1.0), "debuff": true},
 	"polymorph": {"code": "PLY", "color": Color(0.95, 0.45, 0.85), "debuff": true},
 	"vulnerability": {"code": "VUL", "color": Color(1.0, 0.32, 0.32), "debuff": true},
@@ -171,6 +264,15 @@ const BADGES := {
 	"mana_shield": {"code": "MSH", "color": Color(0.35, 0.55, 1.0), "debuff": false},
 	"hot": {"code": "HOT", "color": Color(0.35, 0.95, 0.45), "debuff": false},
 	"regen": {"code": "REG", "color": Color(0.3, 0.88, 0.55), "debuff": false},
+	"leech": {"code": "LCH", "color": Color(0.85, 0.25, 0.35), "debuff": false},
+	"aegis": {"code": "AEG", "color": Color(0.95, 0.85, 0.45), "debuff": false},
+	"skill_ward": {"code": "WAD", "color": Color(0.65, 0.85, 1.0), "debuff": false},
+	"blade_storm": {"code": "STM", "color": Color(1.0, 0.55, 0.25), "debuff": false},
+	"ground_pool": {"code": "RAIN", "color": Color(0.45, 0.25, 0.7), "debuff": false},
+	"sanctuary": {"code": "SNC", "color": Color(0.85, 0.95, 0.55), "debuff": false},
+	"crit_buff": {"code": "CRT", "color": Color(1.0, 0.75, 0.3), "debuff": false},
+	"damage_buff": {"code": "DMG", "color": Color(1.0, 0.55, 0.35), "debuff": false},
+	"trap": {"code": "TRP", "color": Color(0.9, 0.45, 0.2), "debuff": false},
 }
 
 
@@ -188,4 +290,6 @@ static func visible_statuses(statuses: Dictionary, now: float) -> Dictionary:
 
 
 static func badge(key: String) -> Dictionary:
+	if str(key).begins_with("echo"):
+		return {"code": "CLN", "color": Color(0.55, 0.45, 0.75), "debuff": false}
 	return BADGES.get(key, {"code": key.substr(0, 3).to_upper(), "color": Color.WHITE, "debuff": false})

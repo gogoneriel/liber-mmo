@@ -21,40 +21,47 @@ static func run() -> Dictionary:
 	if not is_equal_approx(AimShapes.sector_half_angle(0.5), PI / 3.0):
 		failures.append("sector_half_angle(0.5) is not 60 degrees")
 
-	# Explosive Arrow -> projectile lane with 3 m blast_radius.
-	var exp_arrow := AimShapes.shape_for(SkillData.get_class_slot("archer", 2))
-	if str(exp_arrow.get("kind", "")) != "lane" \
-			or not is_equal_approx(float(exp_arrow.get("range", 0.0)), 18.0) \
-			or not is_equal_approx(float(exp_arrow.get("width", 0.0)), AimShapes.LANE_WIDTH) \
-			or not is_equal_approx(float(exp_arrow.get("blast_radius", 0.0)), 3.0):
-		failures.append("Explosive Arrow did not map to 18 m lane + 3 m blast_radius")
+	# Pinning Shot -> 18 m lane, no blast.
+	var pinning := AimShapes.shape_for(SkillData.get_class_slot("archer", 1))
+	if str(pinning.get("kind", "")) != "lane" \
+			or not is_equal_approx(float(pinning.get("range", 0.0)), 18.0) \
+			or not is_equal_approx(float(pinning.get("width", 0.0)), AimShapes.LANE_WIDTH) \
+			or pinning.has("blast_radius"):
+		failures.append("Pinning Shot did not map to an 18 m lane")
 
-	# Fireball -> 16 m lane without blast_radius.
-	var fireball := AimShapes.shape_for(SkillData.get_class_slot("black_mage", 2))
-	if str(fireball.get("kind", "")) != "lane" \
-			or not is_equal_approx(float(fireball.get("range", 0.0)), 16.0) \
-			or fireball.has("blast_radius"):
-		failures.append("Fireball did not map to 16 m lane without blast_radius")
+	# Crescent Cut -> 14 m lane with a 3 m burst.
+	var crescent := AimShapes.shape_for(SkillData.get_class_slot("warrior", 6))
+	if str(crescent.get("kind", "")) != "lane" \
+			or not is_equal_approx(float(crescent.get("range", 0.0)), 14.0) \
+			or not is_equal_approx(float(crescent.get("blast_radius", 0.0)), 3.0):
+		failures.append("Crescent Cut did not map to a 14 m lane + 3 m blast")
+
+	# Dark Bolt -> 16 m lane without blast_radius.
+	var bolt := AimShapes.shape_for(SkillData.get_class_slot("black_mage", 4))
+	if str(bolt.get("kind", "")) != "lane" \
+			or not is_equal_approx(float(bolt.get("range", 0.0)), 16.0) \
+			or bolt.has("blast_radius"):
+		failures.append("Dark Bolt did not map to a 16 m lane without blast_radius")
 
 	# Instant enemy & dash skills -> range ring (not ally).
-	var bash := AimShapes.shape_for(SkillData.get_class_slot("paladin", 1))
-	if str(bash.get("kind", "")) != "ring" or not is_equal_approx(float(bash.get("radius", 0.0)), 3.0) or bool(bash.get("ally", false)):
-		failures.append("Shield Bash did not map to 3 m enemy ring")
-	var charge := AimShapes.shape_for(SkillData.get_class_slot("warrior", 4))
+	var hook := AimShapes.shape_for(SkillData.get_class_slot("paladin", 1))
+	if str(hook.get("kind", "")) != "ring" or not is_equal_approx(float(hook.get("radius", 0.0)), 8.0) or bool(hook.get("ally", false)):
+		failures.append("Hook did not map to 8 m enemy ring")
+	var charge := AimShapes.shape_for(SkillData.get_class_slot("warrior", 1))
 	if str(charge.get("kind", "")) != "ring" or not is_equal_approx(float(charge.get("radius", 0.0)), 8.0) or bool(charge.get("ally", false)):
 		failures.append("Charge did not map to 8 m dash ring")
 
-	# Ally skill -> ally ring.
-	var remedy := AimShapes.shape_for(SkillData.get_class_slot("paladin", 2))
-	if str(remedy.get("kind", "")) != "ring" or not is_equal_approx(float(remedy.get("radius", 0.0)), 12.0) or not bool(remedy.get("ally", false)):
-		failures.append("Remedy did not map to 12 m ally ring")
+	# Ally skill -> ally ring. Cure stays the ally example; Paladin no longer has one.
+	var cure := AimShapes.shape_for(SkillData.get_class_slot("white_mage", 2))
+	if str(cure.get("kind", "")) != "ring" or not is_equal_approx(float(cure.get("radius", 0.0)), 14.0) or not bool(cure.get("ally", false)):
+		failures.append("Cure did not map to 14 m ally ring")
 
-	# Self area (Provoke) -> 5 m circle; self buff (Guardian) -> SELF_RADIUS circle.
-	var provoke := AimShapes.shape_for(SkillData.get_class_slot("paladin", 4))
-	if str(provoke.get("kind", "")) != "circle" or not is_equal_approx(float(provoke.get("radius", 0.0)), 5.0):
-		failures.append("Provoke did not map to 5 m circle")
-	var guardian := AimShapes.shape_for(SkillData.get_class_slot("paladin", 5))
-	if str(guardian.get("kind", "")) != "circle" or not is_equal_approx(float(guardian.get("radius", 0.0)), AimShapes.SELF_RADIUS):
-		failures.append("Guardian did not map to SELF_RADIUS circle")
+	# Self area (Still Field) -> 4 m circle; self buff (Sanctum) -> SELF_RADIUS circle.
+	var still_field := AimShapes.shape_for(SkillData.get_class_slot("paladin", 4))
+	if str(still_field.get("kind", "")) != "circle" or not is_equal_approx(float(still_field.get("radius", 0.0)), 4.0):
+		failures.append("Still Field did not map to 4 m circle")
+	var sanctum := AimShapes.shape_for(SkillData.get_class_slot("paladin", 5))
+	if str(sanctum.get("kind", "")) != "circle" or not is_equal_approx(float(sanctum.get("radius", 0.0)), AimShapes.SELF_RADIUS):
+		failures.append("Sanctum did not map to SELF_RADIUS circle")
 
 	return {"pass": failures.is_empty(), "failures": failures}

@@ -162,18 +162,18 @@ static func run() -> Dictionary:
 	if int(result["dealt"]) != 60 or int(target["hp"]) != 40 or int(result["mp_burn"]) != 40 or not is_equal_approx(float(target["mp"]), 60.0):
 		failures.append("mana shield did not convert 40% to MP")
 
-	# Damage breaks Hide and polymorph; Camouflage holds.
+	# Damage breaks Vanish and polymorph; Fade holds.
 	target = fresh_target()
 	(target["statuses"] as Dictionary)["stealth"] = {"until": 20.0, "at": 0.0, "break_on_damage": true}
 	(target["statuses"] as Dictionary)["polymorph"] = {"until": 20.0, "at": 0.0}
 	result = SkillEngine.damage(rng, {}, 9, target, 10, "physical", 10.0, true)
 	if not bool(result["broke_stealth"]) or not bool(result["broke_polymorph"]):
-		failures.append("damage did not break hide or polymorph")
+		failures.append("damage did not break vanish or polymorph")
 	target = fresh_target()
 	(target["statuses"] as Dictionary)["stealth"] = {"until": 20.0, "at": 0.0, "break_on_damage": false}
 	result = SkillEngine.damage(rng, {}, 9, target, 10, "physical", 10.0, true)
 	if bool(result["broke_stealth"]):
-		failures.append("damage broke camouflage")
+		failures.append("damage broke fade")
 
 	# Heals clamp at max HP and never touch the dead.
 	var wounded := fresh_target()

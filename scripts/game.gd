@@ -34,6 +34,8 @@ var preview := false
 var my_name := "Ralph"
 var my_faction := "aethor"
 var my_class := "paladin"
+## Paladin evolution picks, "key=branch,key=branch". Empty is every base effect.
+var my_evolutions := ""
 var server_address := "127.0.0.1"
 ## peer id -> { "name": String, "faction": String, "class": String }
 var players := {}
@@ -125,7 +127,7 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 func _on_connected_to_server() -> void:
-	register.rpc_id(1, my_name, my_faction, my_class)
+	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions)
 
 
 func _on_connection_failed() -> void:
@@ -142,7 +144,7 @@ func _on_server_disconnected() -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func register(p_name: String, p_faction: String, p_class: String) -> void:
+func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String) -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -150,10 +152,12 @@ func register(p_name: String, p_faction: String, p_class: String) -> void:
 	if clean_name.is_empty():
 		clean_name = "Player%d" % sender
 	var faction := p_faction if FACTIONS.has(p_faction) else "aethor"
+	var class_code := SkillData.normalize_class(p_class)
 	players[sender] = {
 		"name": clean_name,
 		"faction": faction,
-		"class": SkillData.normalize_class(p_class),
+		"class": class_code,
+		"evolutions": SkillData.sanitize_evolutions(class_code, p_evolutions),
 	}
 	_sync_players()
 	# The dummy identities precede the spawner packet on the same ordered

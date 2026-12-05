@@ -31,6 +31,9 @@ static func can_cast(caster: Dictionary, skill: Dictionary, slot: int, now: floa
 	var statuses: Dictionary = caster.get("statuses", {})
 	if not StatusEffects.can_act(statuses, now):
 		return "cc"
+	# Silence blocks skills only. The Golpe never asks can_cast.
+	if StatusEffects.has(statuses, "silence", now):
+		return "silence"
 	if float(caster.get("mp", 0.0)) < float(skill.get("mp", 0.0)):
 		return "mp"
 	var next_cast: Dictionary = caster.get("next_cast", {})
@@ -39,22 +42,27 @@ static func can_cast(caster: Dictionary, skill: Dictionary, slot: int, now: floa
 	return ""
 
 
-## Pay the cost of an accepted cast: MP down, the slot cooldown set, stealth
-## broken (any skill use breaks stealth, per the milestone-3 contract).
+## Pay the cost of an accepted cast: MP down, the slot cooldown set. Using
+## a skill breaks stealth, except Predator, which persists through an action.
+## The exit of a broken stealth rides on this cast.
 static func commit(caster: Dictionary, skill: Dictionary, slot: int, now: float) -> void:
 	caster["mp"] = float(caster.get("mp", 0.0)) - float(skill.get("mp", 0.0))
 	var next_cast: Dictionary = caster.get("next_cast", {})
 	next_cast[slot] = now + float(skill.get("cooldown", 0.0))
 	var statuses: Dictionary = caster.get("statuses", {})
-	if statuses.has("stealth"):
-		statuses.erase("stealth")
+	var released := StatusEffects.release_on_action(statuses)
+	if bool(released.get("broke", false)):
+		caster["stealth_exit"] = str(released.get("exit", ""))
+		caster["stealth_exit_stun"] = float(released.get("exit_stun", 0.0))
 
 
-## The shared damage pipeline. Direct hits test the target's stance and
-## evasion first; then crit, bless and provoke on the attacker side;
-## vulnerability, guardian, absorb and mana shield on the target side.
-## Mutates the target dictionary; invulnerable targets ignore the whole
-## hit. Returns what happened so the caller can sync and chat.
+## The shared damage pipeline. A skill cast with Sanctum charges left is
+## erased before anything else. Direct hits then test stance and evasion;
+## crit, bless and provoke on the attacker side; vulnerability, guardian
+## and Aegis on the target; the physical pool soaks what Aegis left;
+## mana shield last. Invulnerable targets ignore the whole hit. Leech and
+## reflect are reported for the caller to pay. `is_skill` marks one cast,
+## not a Blade Storm tick and not the Golpe.
 static func damage(
 		rng: RandomNumberGenerator,
 		attacker_statuses: Dictionary,
@@ -66,16 +74,20 @@ static func damage(
 		is_direct: bool,
 		crit_chance: float = 0.0,
 		crit_mult: float = 1.0,
+		is_skill: bool = false,
 ) -> Dictionary:
 	var result := {
 		"dealt": 0, "evaded": false, "parried": false, "killed": false,
 		"broke_polymorph": false, "broke_stealth": false, "mp_burn": 0,
-		"invuln": false, "crit": false,
+		"invuln": false, "crit": false, "warded": false, "leech": 0, "reflect": 0,
 	}
 	if now < float(target.get("invuln_until", -1.0)):
 		result["invuln"] = true
 		return result
 	var statuses: Dictionary = target.get("statuses", {})
+	if is_skill and _spend_skill_ward(statuses, now):
+		result["warded"] = true
+		return result
 	if is_direct and StatusEffects.stance_active(statuses, now):
 		result["parried"] = true
 		statuses.erase("stance")
@@ -83,12 +95,29 @@ static func damage(
 	if is_direct and StatusEffects.evades(rng, statuses, now):
 		result["evaded"] = true
 		return result
+	# A blinded attacker’s direct hits deal nothing. Shrink makes this
+	# attacker’s direct hits against the caster who shrank them deal nothing.
+	if is_direct and StatusEffects.has(attacker_statuses, "blind", now):
+		result["evaded"] = true
+		return result
+	if is_direct and StatusEffects.has(attacker_statuses, "shrink", now):
+		var guarded := int(StatusEffects.value(attacker_statuses, "shrink", "by"))
+		if guarded == int(target.get("id", -1)):
+			result["evaded"] = true
+			return result
 	var dmg := float(amount)
-	if is_direct and crit_chance > 0.0 and rng.randf() < crit_chance:
-		dmg *= crit_mult
+	var chance := crit_chance
+	var mult := crit_mult
+	if StatusEffects.has(attacker_statuses, "crit_buff", now):
+		chance += StatusEffects.value(attacker_statuses, "crit_buff", "chance")
+		mult = maxf(mult, StatusEffects.value(attacker_statuses, "crit_buff", "mult"))
+	if is_direct and chance > 0.0 and rng.randf() < chance:
+		dmg *= mult if mult > 0.0 else 1.0
 		result["crit"] = true
 	if StatusEffects.has(attacker_statuses, "bless", now):
 		dmg *= BLESS_MULT
+	if StatusEffects.has(attacker_statuses, "damage_buff", now):
+		dmg *= 1.0 + StatusEffects.value(attacker_statuses, "damage_buff", "value")
 	if StatusEffects.has(attacker_statuses, "provoke", now):
 		var redirect: int = int(StatusEffects.value(attacker_statuses, "provoke", "by"))
 		if redirect != int(target.get("id", -1)):
@@ -97,6 +126,8 @@ static func damage(
 		dmg *= 1.0 + StatusEffects.value(statuses, "vulnerability", "value")
 	if StatusEffects.has(statuses, "guardian", now):
 		dmg *= GUARDIAN_MULT
+	if is_direct:
+		dmg = _apply_aegis(statuses, now, dmg, result)
 	if damage_type == "physical" and StatusEffects.has(statuses, "absorb", now):
 		var pool := StatusEffects.value(statuses, "absorb", "pool")
 		var absorbed := minf(pool, dmg)
@@ -106,10 +137,16 @@ static func damage(
 		dmg -= absorbed
 	if StatusEffects.has(statuses, "mana_shield", now):
 		var rate := StatusEffects.value(statuses, "mana_shield", "rate")
-		var convert := minf(float(target.get("mp", 0.0)), dmg * rate)
-		target["mp"] = float(target.get("mp", 0.0)) - convert
-		dmg -= convert
-		result["mp_burn"] = int(round(convert))
+		var cost := StatusEffects.value(statuses, "mana_shield", "cost")
+		if cost <= 0.0:
+			cost = 1.0
+		var hp_save := dmg * rate
+		var affordable := float(target.get("mp", 0.0)) / cost
+		hp_save = minf(hp_save, affordable)
+		var spent := hp_save * cost
+		target["mp"] = float(target.get("mp", 0.0)) - spent
+		dmg -= hp_save
+		result["mp_burn"] = int(round(spent))
 	dmg = maxf(0.0, round(dmg))
 	var dealt := int(dmg)
 	if dealt >= 1:
@@ -118,11 +155,61 @@ static func damage(
 		if StatusEffects.has(statuses, "polymorph", now):
 			statuses.erase("polymorph")
 			result["broke_polymorph"] = true
+		if StatusEffects.has(statuses, "sleep", now):
+			statuses.erase("sleep")
+		if StatusEffects.has(statuses, "shrink", now):
+			statuses.erase("shrink")
 		if StatusEffects.has(statuses, "stealth", now) and bool((statuses["stealth"] as Dictionary).get("break_on_damage", false)):
 			statuses.erase("stealth")
 			result["broke_stealth"] = true
 		result["killed"] = int(target["hp"]) == 0
+		if StatusEffects.has(attacker_statuses, "leech", now):
+			result["leech"] = int(round(float(dealt) * StatusEffects.value(attacker_statuses, "leech", "ratio")))
 	return result
+
+
+## Sanctum: one enemy cast spends one charge and lands nothing. Returns
+## true when the hit was erased. A charge count of 0 drops the status.
+static func _spend_skill_ward(statuses: Dictionary, now: float) -> bool:
+	if not StatusEffects.has(statuses, "skill_ward", now):
+		return false
+	var entry: Dictionary = statuses["skill_ward"]
+	var charges := int(entry.get("charges", 0))
+	if charges <= 0:
+		statuses.erase("skill_ward")
+		return false
+	charges -= 1
+	if charges <= 0:
+		statuses.erase("skill_ward")
+	else:
+		entry["charges"] = float(charges)
+	return true
+
+
+## Aegis: the next direct hits deal less. The first hit can also reflect
+## a share of the pre-reduction amount. The pool absorbs whatever is left.
+static func _apply_aegis(statuses: Dictionary, now: float, dmg: float, result: Dictionary) -> float:
+	if not StatusEffects.has(statuses, "aegis", now):
+		return dmg
+	var entry: Dictionary = statuses["aegis"]
+	var charges := int(entry.get("charges", 0))
+	if charges <= 0:
+		statuses.erase("aegis")
+		return dmg
+	var ratio := float(entry.get("ratio", 0.0))
+	var pre := dmg
+	var reflect_ready := bool(entry.get("reflect_ready", false))
+	var reflect_ratio := float(entry.get("reflect", 0.0))
+	dmg *= 1.0 - ratio
+	charges -= 1
+	if reflect_ready:
+		result["reflect"] = int(round(pre * reflect_ratio))
+	if charges <= 0:
+		statuses.erase("aegis")
+	else:
+		entry["charges"] = float(charges)
+		entry["reflect_ready"] = false
+	return dmg
 
 
 ## Heal a living target, clamped to its max HP. Returns the healed amount.

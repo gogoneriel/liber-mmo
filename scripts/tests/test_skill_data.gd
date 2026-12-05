@@ -54,14 +54,15 @@ static func run() -> Dictionary:
 	if SkillData.first_active() != 0:
 		failures.append("first_active is not 0")
 
-	# Milestone-3 layer: every class has exactly five kit skills in slots
-	# 1..5, slot 0 is the universal Golpe, 6..9 inactive, and the classless
+	# Milestone-3 layer: six kit skills in slots 1..6 for every class since
+	# the 2026-12-05 addenda. Slot 0 is the universal Golpe. The classless
 	# view stays intact.
 	for code in SkillData.CLASSES:
 		var kit := SkillData.get_kit(code)
-		if kit.size() != 5:
-			failures.append("kit %s does not have five skills" % code)
-		for index in range(1, 6):
+		var kit_size := 6
+		if kit.size() != kit_size:
+			failures.append("kit %s does not have %d skills" % [code, kit_size])
+		for index in range(1, kit_size + 1):
 			var cslot := SkillData.get_class_slot(code, index)
 			if not bool(cslot.get("active", false)) or str(cslot.get("name", "")).is_empty():
 				failures.append("class %s slot %d is not an active named skill" % [code, index])
@@ -71,7 +72,7 @@ static func run() -> Dictionary:
 				failures.append("class %s slot %d has no cooldown" % [code, index])
 		if str(SkillData.get_class_slot(code, 0).get("name", "")) != "Golpe":
 			failures.append("class %s slot 0 is not the Golpe" % code)
-		for index in range(6, 10):
+		for index in range(kit_size + 1, 10):
 			if bool(SkillData.get_class_slot(code, index).get("active", true)):
 				failures.append("class %s slot %d is active" % [code, index])
 		if not SkillData.get_class_slot(code, -1).is_empty() or not SkillData.get_class_slot(code, 10).is_empty():
@@ -86,7 +87,7 @@ static func run() -> Dictionary:
 		failures.append("druid is a valid class")
 	if str(SkillData.display_name("black_mage")) != "Black Mage":
 		failures.append("black_mage display name is wrong")
-	if SkillData.get_kit("druid").size() != 5:
+	if SkillData.get_kit("druid").size() != 6:
 		failures.append("druid fallback kit is not the paladin kit")
 
 	return {"pass": failures.is_empty(), "failures": failures}

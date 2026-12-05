@@ -90,8 +90,8 @@ func _build_menu() -> void:
 	root.add_child(background)
 
 	var panel := PanelContainer.new()
-	panel.position = Vector2(440, 50)
-	panel.custom_minimum_size = Vector2(400, 600)
+	panel.position = Vector2(420, 12)
+	panel.custom_minimum_size = Vector2(640, 0)
 	var style := StyleBoxFlat.new()
 	style.bg_color = PANEL
 	style.set_corner_radius_all(16)
@@ -156,6 +156,7 @@ func _build_menu() -> void:
 		if code == selected_class:
 			class_button = class_btn
 	box.add_child(classes)
+	_build_evolutions(box)
 
 	box.add_child(_field_label("Endereço do servidor"))
 	address_edit = LineEdit.new()
@@ -211,6 +212,7 @@ func _remember_player() -> void:
 		Game.my_name = "Ralph"
 	Game.my_faction = selected_faction
 	Game.my_class = selected_class
+	Game.my_evolutions = SkillData.sanitize_evolutions(selected_class, _evolution_string())
 
 
 func _on_preview_pressed() -> void:
@@ -291,3 +293,75 @@ func _select_class(class_code: String) -> void:
 	for child in parent.get_children():
 		if child is Button:
 			child.button_pressed = str(child.get_meta("class")) == class_code
+	evolution_picks.clear()
+	if evolution_box != null:
+		_fill_evolutions()
+
+
+var evolution_box: VBoxContainer
+var evolution_picks := {}
+var evolution_buttons := {}
+
+
+func _build_evolutions(box: VBoxContainer) -> void:
+	evolution_box = VBoxContainer.new()
+	evolution_box.add_theme_constant_override("separation", 4)
+	box.add_child(evolution_box)
+	_fill_evolutions()
+
+
+func _fill_evolutions() -> void:
+	if evolution_box == null:
+		return
+	for child in evolution_box.get_children():
+		evolution_box.remove_child(child)
+		child.free()
+	evolution_buttons.clear()
+	evolution_box.add_child(_field_label("Evolução"))
+	var rows: Array = SkillData.evolution_rows(selected_class)
+	for row in rows:
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 6)
+		var name := Label.new()
+		name.text = str(row["name"])
+		name.custom_minimum_size = Vector2(150, 0)
+		name.add_theme_font_size_override("font_size", 13)
+		name.add_theme_color_override("font_color", Color(0.9, 0.9, 0.95))
+		line.add_child(name)
+		var buttons := {}
+		for branch in row["branches"]:
+			var button := Button.new()
+			button.text = str(branch["label"])
+			button.toggle_mode = true
+			button.custom_minimum_size = Vector2(0, 28)
+			button.pressed.connect(_pick_evolution.bind(str(row["key"]), str(branch["id"])))
+			line.add_child(button)
+			buttons[str(branch["id"])] = button
+		evolution_buttons[str(row["key"])] = buttons
+		evolution_box.add_child(line)
+	evolution_box.visible = not rows.is_empty()
+
+
+func _pick_evolution(skill_key: String, branch: String) -> void:
+	if str(evolution_picks.get(skill_key, "")) == branch:
+		evolution_picks.erase(skill_key)
+	else:
+		evolution_picks[skill_key] = branch
+	_refresh_evolution_buttons()
+
+
+func _refresh_evolution_buttons() -> void:
+	for skill_key in evolution_buttons:
+		var buttons: Dictionary = evolution_buttons[skill_key]
+		var picked := str(evolution_picks.get(skill_key, ""))
+		for branch_id in buttons:
+			(buttons[branch_id] as Button).button_pressed = str(branch_id) == picked
+
+
+func _evolution_string() -> String:
+	var parts: PackedStringArray = []
+	for skill_key in evolution_picks:
+		var branch := str(evolution_picks[skill_key])
+		if not branch.is_empty():
+			parts.append("%s=%s" % [skill_key, branch])
+	return ",".join(parts)
