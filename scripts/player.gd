@@ -122,7 +122,7 @@ var target_id := 0
 var _target_marker: Label3D
 var _aim_indicator: AimIndicator
 ## Change-detection mirrors (server: last sent; client: last received).
-var _flag_mirror := {"stun": false, "root": false, "polymorph": false, "stealth": false}
+var _flag_mirror := {"stun": false, "root": false, "polymorph": false, "stealth": false, "sleep": false, "shrink": false}
 var _status_mirror: Dictionary = {}
 var _vitals_mirror := {"hp": -1, "alive": true, "invuln": false}
 var _last_mp_sent := -1
@@ -150,6 +150,12 @@ var _recoil_offset := Vector3.ZERO
 var _cam_shake_left := 0.0
 var _cam_shake_amp := 0.0
 var class_code := "paladin"
+## "key=branch,key=branch" locked at register. Empty ships every base effect.
+var evolutions := ""
+var _zone_ring: MeshInstance3D
+var _zone_ring_radius := -1.0
+var _zone_kind := ""
+var _echo_visuals: Array = []
 ## The mesh identity this pawn's body was built from (ClassData.mesh).
 var mesh_code := ""
 ## Clip names on the body's AnimationPlayer: resolved per mesh, because the
@@ -182,13 +188,14 @@ func _ready() -> void:
 	if not custom_info.is_empty():
 		info = custom_info
 	elif Game.preview:
-		info = {"name": Game.my_name, "faction": Game.my_faction, "class": Game.my_class}
+		info = {"name": Game.my_name, "faction": Game.my_faction, "class": Game.my_class, "evolutions": Game.my_evolutions}
 	else:
 		info = Game.players.get(owner_id,
 			Game.npcs.get(owner_id, {"name": "Player%d" % owner_id, "faction": "aethor", "class": "paladin"}))
 	if not Game.players_changed.is_connected(_refresh_info):
 		Game.players_changed.connect(_refresh_info)
 	class_code = SkillData.normalize_class(str(info.get("class", "paladin")))
+	evolutions = str(info.get("evolutions", ""))
 	is_mob = is_mob or str(info.get("faction", "")) == MobData.FACTION
 	mesh_code = ClassData.mesh(class_code)
 	rng.seed = owner_id * 7919 + 13
@@ -254,6 +261,7 @@ func _refresh_info() -> void:
 	if not (fresh is Dictionary) or (fresh as Dictionary).is_empty():
 		return
 	info = fresh
+	evolutions = str((fresh as Dictionary).get("evolutions", ""))
 	var new_class := SkillData.normalize_class(str((fresh as Dictionary).get("class", "paladin")))
 	if new_class != class_code:
 		class_code = new_class
@@ -516,7 +524,7 @@ func _build_flash() -> void:
 func push_initial_syncs() -> void:
 	if not (Game.is_server and multiplayer.is_server()):
 		return
-	_flag_mirror = {"stun": false, "root": false, "polymorph": false, "stealth": false}
+	_flag_mirror = {"stun": false, "root": false, "polymorph": false, "stealth": false, "sleep": false, "shrink": false}
 	_status_mirror = StatusEffects.visible_statuses(state["statuses"], Game.sim_clock)
 	_vitals_mirror = {"hp": -1, "alive": true, "invuln": false}
 	_last_mp_sent = -1
@@ -534,7 +542,7 @@ func push_initial_syncs() -> void:
 func push_initial_syncs_to(peer_id: int) -> void:
 	if not (Game.is_server and multiplayer.is_server()):
 		return
-	_flag_mirror = {"stun": false, "root": false, "polymorph": false, "stealth": false}
+	_flag_mirror = {"stun": false, "root": false, "polymorph": false, "stealth": false, "sleep": false, "shrink": false}
 	_status_mirror = StatusEffects.visible_statuses(state["statuses"], Game.sim_clock)
 	_vitals_mirror = {"hp": -1, "alive": true, "invuln": false}
 	_last_mp_sent = -1
@@ -572,6 +580,8 @@ func _physics_process(delta: float) -> void:
 	if _telegraph != null and _telegraph.visible:
 		_telegraph.global_position = Vector3(position.x, AimIndicator.GROUND_Y, position.z)
 		_telegraph.rotation = Vector3(0.0, _telegraph_yaw, 0.0)
+	_refresh_zone_ring()
+	_refresh_echoes()
 
 
 ## Preview parity: gravity, jump, motion and the full combat/status/respawn
@@ -812,13 +822,27 @@ func _server_move_step(capped: float, now: float, phase: String) -> void:
 			sync_jump.rpc(grounded)
 			_jump_landing_due = true
 	var factor := StatusEffects.speed_factor(statuses, now)
+	var move_cap := -1.0
+	if StatusEffects.has(statuses, "stealth", now):
+		var stealth_entry: Dictionary = statuses["stealth"]
+		if stealth_entry.has("move_cap"):
+			move_cap = float(stealth_entry["move_cap"])
+	# Predator's base line breaks as soon as you steer. The walk branch
+	# clamps speed instead, so a slow step stays invisible.
+	if move_cap >= 0.0 and move_cap < 1.0 and intent.length() > 0.2:
+		statuses.erase("stealth")
+		move_cap = -1.0
+		_sync_status_flags(now)
 	if phase == "encerrada" or factor <= 0.0:
 		# Frozen steering still falls: keep gravity moving the pawn.
 		velocity.x = 0.0
 		velocity.z = 0.0
 		move_and_slide()
 	else:
-		_apply_motion(intent, factor * (SPRINT_MULT if sprint_intent else 1.0))
+		var speed_mult := factor * (SPRINT_MULT if sprint_intent else 1.0)
+		if move_cap >= 1.0 and speed_mult > 0.0:
+			speed_mult = minf(speed_mult, move_cap / SPEED)
+		_apply_motion(intent, speed_mult)
 	if is_on_floor():
 		air_jumps_used = 0
 		if _jump_landing_due:
@@ -840,8 +864,12 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 	if not CombatRules.can_accept(now, float(next_cast.get(0, 0.0)), alive, phase_running):
 		return
 	var statuses: Dictionary = state["statuses"]
-	if statuses.has("stealth"):
-		statuses.erase("stealth")
+	if not StatusEffects.can_act(statuses, now):
+		return
+	var released := StatusEffects.release_on_action(statuses)
+	if bool(released.get("broke", false)):
+		state["stealth_exit"] = str(released.get("exit", ""))
+		state["stealth_exit_stun"] = float(released.get("exit_stun", 0.0))
 	next_cast[0] = now + SkillData.ATTACK_COOLDOWN
 	_note_cast(0, float(next_cast[0]))
 	# The arc stays frontal. Turn toward the enemy under the crosshair when
@@ -857,6 +885,7 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 		# walls and the plinth are the same as every other arrow.
 		if AimRules.basic_attack_mode(class_code, face.length()) == "arrow":
 			_spawn_projectile(SkillData.basic_arrow(), now, faced.owner_id)
+			_clear_stealth_exit()
 			return
 
 	var targets: Array = []
@@ -877,9 +906,20 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 		var target_pawn := _pawn_by_id(int(hit_id))
 		if target_pawn == null:
 			continue
+		if _echo_in_reach(target_pawn, position, SkillData.ATTACK_RANGE):
+			continue
+		var chance := 0.0
+		var mult := 1.0
+		if str(state.get("stealth_exit", "")) == "crit":
+			chance = 1.0
+			mult = 1.5
 		var result: Dictionary = SkillEngine.damage(
 			rng, statuses, owner_id, target_pawn.state,
-			SkillData.ATTACK_DAMAGE, "physical", now, true)
+			SkillData.ATTACK_DAMAGE, "physical", now, true, chance, mult)
+		if str(state.get("stealth_exit", "")) == "stun" and int(result.get("dealt", 0)) >= 1:
+			StatusEffects.apply(target_pawn.state["statuses"], "stun", now, float(state.get("stealth_exit_stun", 2.0)))
+			target_pawn._sync_status_flags(now)
+		_pay_on_hit(owner_id, target_pawn, result, now)
 		hps[int(hit_id)] = int(target_pawn.state["hp"])
 		if Game.preview:
 			target_pawn.flash_left = 0.12
@@ -890,6 +930,7 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 		_play_attack_anim()
 	else:
 		sync_swing.rpc(owner_id, hit_ids, hps, position, rotation.y)
+	_clear_stealth_exit()
 	_sync_vitals(now)
 
 
@@ -899,7 +940,7 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 	var slot := queued_cast_slot
 	var target_id := queued_cast_target
 	queued_cast_slot = -1
-	var skill := SkillData.get_class_slot(class_code, slot)
+	var skill := _skill(slot)
 	if skill.is_empty() or not bool(skill.get("active", false)):
 		return
 	var reason := SkillEngine.can_cast(state, skill, slot, now, phase_running)
@@ -922,9 +963,17 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 		queued_cast_target = _resolve_ally_id(target_id, float(skill.get("range", 0.0)))
 	SkillEngine.commit(state, skill, slot, now)
 	_resolve_skill(skill, now)
+	_clear_stealth_exit()
 	_sync_vitals(now)
 	_sync_status_flags(now)
 	_note_cast(slot, float((state["next_cast"] as Dictionary).get(slot, 0.0)))
+	# An accepted cast plays the caster's attack clip everywhere: the
+	# strike clip doubles as the cast pose, so a mage at range reads as
+	# casting and an archer's skill shot reads as a shot.
+	if Game.preview:
+		_play_attack_anim()
+	else:
+		sync_cast_anim.rpc(owner_id)
 
 
 ## The field-driven kit resolution. Every branch reads the skill dictionary
@@ -972,15 +1021,21 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 			_emit_hit_event(owner_id, {"mp_restore": restored, "attacker_id": owner_id, "direct": false})
 		return
 	if key == "mana_shield":
-		StatusEffects.apply(statuses, "mana_shield", now, float(skill["mana_shield_time"]), {"rate": float(skill["mana_shield"])})
+		StatusEffects.apply(statuses, "mana_shield", now, float(skill["mana_shield_time"]), {
+			"rate": float(skill["mana_shield"]),
+			"cost": float(skill.get("mana_shield_cost", 1.0)),
+		})
 		return
 	if key == "remedy" or key == "cure":
 		var healed := _pawn_by_id(queued_cast_target)
 		if healed != null:
-			var healed_amt := SkillEngine.heal(healed.state, SkillEngine.roll_int(rng, skill["heal"]))
+			var healed_amt := SkillEngine.roll_int(rng, skill["heal"])
+			var got := SkillEngine.heal(healed.state, healed_amt)
 			healed._sync_vitals(now)
-			if healed_amt > 0:
-				healed._emit_hit_event(owner_id, {"heal": healed_amt, "attacker_id": owner_id, "direct": false})
+			if got > 0:
+				healed._emit_hit_event(owner_id, {"heal": got, "attacker_id": owner_id, "direct": false})
+			if skill.has("heal_radius"):
+				_heal_allies_near(healed, float(skill["heal_radius"]), healed_amt, now)
 		return
 	if key == "magic_shield":
 		var shielded := _pawn_by_id(queued_cast_target)
@@ -1002,6 +1057,34 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 				{"amount": int(skill["hot"]), "interval": float(skill["hot_interval"])})
 			regen_target._sync_status_flags(now)
 		return
+	if key == "aegis":
+		StatusEffects.apply(statuses, "aegis", now, float(skill["aegis_time"]), {
+			"charges": float(skill["aegis_charges"]),
+			"ratio": float(skill["aegis"]),
+			"reflect": float(skill.get("aegis_reflect", 0.0)),
+			"reflect_ready": float(skill.get("aegis_reflect", 0.0)) > 0.0,
+		})
+		return
+	if key == "blood_pact":
+		StatusEffects.apply(statuses, "leech", now, float(skill["leech_time"]), {"ratio": float(skill["leech"])})
+		return
+	if key == "sanctum":
+		StatusEffects.apply(statuses, "skill_ward", now, float(skill["skill_ward_time"]), {"charges": float(skill["skill_ward"])})
+		StatusEffects.apply(statuses, "absorb", now, float(skill["absorb_time"]), {"pool": float(skill["absorb"])})
+		return
+	if key == "blade_storm":
+		StatusEffects.apply(statuses, "blade_storm", now, float(skill["pulse_time"]), {
+			"radius": float(skill["radius"]),
+			"amount": float(skill["pulse"]),
+			"dtype": str(skill.get("damage_type", "physical")),
+			"interval": float(skill.get("pulse_interval", 1.0)),
+		})
+		return
+	if key == "still_field":
+		_hit_enemies_in_radius(skill, float(skill["radius"]), now)
+		return
+	if _resolve_extra(skill, now):
+		return
 
 	# Enemy skills: projectiles fly, dashes move, the rest hit at once.
 	if delivery == "projectile":
@@ -1010,23 +1093,313 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 	var target_pawn := _pawn_by_id(queued_cast_target)
 	if target_pawn == null:
 		return
+	if key == "hook":
+		# An invulnerable pawn ignores the pull and the root together.
+		if now < float(target_pawn.state.get("invuln_until", -1.0)):
+			return
+		_pull_enemy(target_pawn, float(skill.get("pull", 2.0)))
+		if skill.has("root"):
+			StatusEffects.apply(target_pawn.state["statuses"], "root", now, float(skill["root"]))
+			target_pawn._sync_status_flags(now)
+		return
 	if key == "charge":
 		_dash_to(target_pawn, float(skill.get("dash_stop", 2.0)), float(skill["range"]))
-	elif key == "shadow_step":
+	elif skill.has("teleport_behind"):
 		_step_behind(target_pawn, float(skill.get("teleport_behind", 1.2)))
 	_direct_hit(skill, target_pawn, now)
 
 
+## Skills the original key chain does not name. Returns true when this cast
+## is fully resolved.
+func _resolve_extra(skill: Dictionary, now: float) -> bool:
+	var kind := str(skill.get("target", "self"))
+	var statuses: Dictionary = state["statuses"]
+	if skill.has("stealth"):
+		var data := {
+			"break_on_damage": bool(skill.get("stealth_break_on_damage", true)),
+			"persist": bool(skill.get("stealth_persist", false)),
+			"exit": str(skill.get("stealth_exit", "")),
+			"exit_stun": float(skill.get("stealth_exit_stun", 0.0)),
+		}
+		if skill.has("move_cap"):
+			data["move_cap"] = float(skill["move_cap"])
+		StatusEffects.apply(statuses, "stealth", now, float(skill["stealth"]), data)
+		if skill.has("haste"):
+			StatusEffects.apply(statuses, "haste", now, float(skill.get("buff_time", skill["stealth"])), {"value": float(skill["haste"])})
+		return true
+	if skill.has("clones"):
+		_summon_echoes(skill, now)
+		return true
+	if skill.has("trap_time"):
+		statuses["trap"] = {
+			"until": now + float(skill["trap_time"]),
+			"at": now,
+			"x": position.x,
+			"z": position.z,
+			"radius": float(skill["trap_radius"]),
+			"damage": int(skill["trap_damage"]),
+			"dot": float(skill.get("trap_dot", 0.0)),
+			"dot_time": float(skill.get("trap_dot_time", 0.0)),
+			"slow": float(skill.get("trap_slow", 0.0)),
+			"slow_time": float(skill.get("trap_slow_time", 0.0)),
+		}
+		return true
+	if skill.has("sanctuary_hp"):
+		StatusEffects.apply(statuses, "sanctuary", now, float(skill["sanctuary_time"]), {
+			"hp": int(skill["sanctuary_hp"]),
+			"mp": int(skill["sanctuary_mp"]),
+			"radius": float(skill["radius"]),
+			"interval": float(skill["sanctuary_interval"]),
+		})
+		return true
+	if skill.has("cleanse"):
+		_cast_cleanse(skill, now)
+		return true
+	if skill.has("absorb") and kind == "ally":
+		_cast_absorb(skill, now)
+		return true
+	if kind == "self" and skill.has("hot"):
+		StatusEffects.apply(statuses, "hot", now, float(skill["hot_time"]),
+			{"amount": int(skill["hot"]), "interval": float(skill["hot_interval"])})
+		return true
+	if kind == "self" and skill.has("crit_chance") and not skill.has("damage"):
+		StatusEffects.apply(statuses, "crit_buff", now, float(skill["buff_time"]),
+			{"chance": float(skill["crit_chance"]), "mult": float(skill.get("crit_mult", 1.5))})
+		return true
+	if kind == "self" and (skill.has("haste") or skill.has("damage_bonus")) and not skill.has("damage"):
+		var window := float(skill.get("buff_time", 0.0))
+		if skill.has("haste"):
+			StatusEffects.apply(statuses, "haste", now, window, {"value": float(skill["haste"])})
+		if skill.has("damage_bonus"):
+			StatusEffects.apply(statuses, "damage_buff", now, window, {"value": float(skill["damage_bonus"])})
+		return true
+	if kind == "self" and skill.has("blind"):
+		_tag_enemies(skill, "blind", float(skill["blind"]), now)
+		if skill.has("backstep"):
+			_step_back(float(skill["backstep"]))
+		return true
+	if kind == "self" and skill.has("sleep"):
+		_tag_enemies(skill, "sleep", float(skill["sleep"]), now)
+		return true
+	if kind == "self" and skill.has("radius") and skill.has("damage"):
+		_hit_enemies_in_radius(skill, float(skill["radius"]), now)
+		if skill.has("backstep"):
+			_step_back(float(skill["backstep"]))
+		return true
+	if bool(skill.get("leap", false)):
+		var leapt := _pawn_by_id(queued_cast_target)
+		if leapt != null:
+			_dash_to(leapt, float(skill.get("dash_stop", 2.0)), float(skill["range"]))
+		_hit_enemies_in_radius(skill, float(skill["radius"]), now)
+		return true
+	if bool(skill.get("ground", false)):
+		_place_pool(skill, now)
+		return true
+	if skill.has("shrink"):
+		_cast_shrink(skill, now)
+		return true
+	if kind == "enemy" and skill.has("radius") and skill.has("damage") and str(skill.get("delivery", "instant")) != "projectile":
+		var marked := _pawn_by_id(queued_cast_target)
+		if marked != null:
+			_hit_enemies_near(marked.position, skill, float(skill["radius"]), now)
+		return true
+	return false
+
+
+func _clear_stealth_exit() -> void:
+	state.erase("stealth_exit")
+	state.erase("stealth_exit_stun")
+
+
+func _summon_echoes(skill: Dictionary, now: float) -> void:
+	var statuses: Dictionary = state["statuses"]
+	for key in statuses.keys():
+		if str(key).begins_with("echo"):
+			statuses.erase(key)
+	var offsets: Array[Vector2] = [Vector2(1.2, 0.4), Vector2(-1.2, 0.4), Vector2(0.0, -1.3)]
+	var count := mini(int(skill["clones"]), offsets.size())
+	var until := now + float(skill["clone_time"])
+	for i in count:
+		statuses["echo%d" % i] = {
+			"until": until,
+			"at": now,
+			"ox": offsets[i].x,
+			"oz": offsets[i].y,
+			"ratio": float(skill["clone_ratio"]),
+		}
+
+
+func _cast_cleanse(skill: Dictionary, now: float) -> void:
+	var ally := _pawn_by_id(queued_cast_target)
+	if ally == null:
+		ally = self
+	StatusEffects.cleanse(ally.state["statuses"], now, int(skill.get("cleanse", 1)) > 1)
+	if skill.has("cleanse_heal"):
+		var got := SkillEngine.heal(ally.state, int(skill["cleanse_heal"]))
+		if got > 0:
+			ally._emit_hit_event(owner_id, {"heal": got, "attacker_id": owner_id, "direct": false})
+	ally._sync_vitals(now)
+	ally._sync_status_flags(now)
+
+
+func _cast_absorb(skill: Dictionary, now: float) -> void:
+	var ally := _pawn_by_id(queued_cast_target)
+	if ally == null:
+		ally = self
+	_give_absorb(ally, skill, now)
+	if not skill.has("absorb_radius"):
+		return
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == ally or not other.alive:
+			continue
+		if str(other.info.get("faction", "")) != str(info.get("faction", "")):
+			continue
+		if Vector2(other.position.x - ally.position.x, other.position.z - ally.position.z).length() > float(skill["absorb_radius"]):
+			continue
+		_give_absorb(other, skill, now)
+
+
+func _give_absorb(pawn: CharacterBody3D, skill: Dictionary, now: float) -> void:
+	StatusEffects.apply(pawn.state["statuses"], "absorb", now, float(skill["absorb_time"]), {"pool": float(skill["absorb"])})
+	pawn._sync_status_flags(now)
+
+
+func _heal_allies_near(center: CharacterBody3D, radius: float, amount: int, now: float) -> void:
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == center or not other.alive:
+			continue
+		if str(other.info.get("faction", "")) != str(info.get("faction", "")):
+			continue
+		if Vector2(other.position.x - center.position.x, other.position.z - center.position.z).length() > radius:
+			continue
+		var got := SkillEngine.heal(other.state, amount)
+		other._sync_vitals(now)
+		if got > 0:
+			other._emit_hit_event(owner_id, {"heal": got, "attacker_id": owner_id, "direct": false})
+
+
+func _tag_enemies(skill: Dictionary, status_key: String, duration: float, now: float) -> void:
+	var radius := float(skill.get("radius", 0.0))
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == self or not other.alive:
+			continue
+		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
+			continue
+		if Vector2(other.position.x - position.x, other.position.z - position.z).length() > radius:
+			continue
+		if now < float(other.state.get("invuln_until", -1.0)):
+			continue
+		StatusEffects.apply(other.state["statuses"], status_key, now, duration)
+		other._sync_status_flags(now)
+
+
+func _cast_shrink(skill: Dictionary, now: float) -> void:
+	var marked := _pawn_by_id(queued_cast_target)
+	if marked == null:
+		return
+	var victims: Array[CharacterBody3D] = []
+	if skill.has("shrink_radius"):
+		var radius := float(skill["shrink_radius"])
+		for node in get_tree().get_nodes_in_group("players"):
+			var other := node as CharacterBody3D
+			if not other.alive:
+				continue
+			if str(other.info.get("faction", "")) == str(info.get("faction", "")):
+				continue
+			if Vector2(other.position.x - marked.position.x, other.position.z - marked.position.z).length() > radius:
+				continue
+			victims.append(other)
+	else:
+		victims.append(marked)
+	for pawn in victims:
+		if now < float(pawn.state.get("invuln_until", -1.0)):
+			continue
+		StatusEffects.apply(pawn.state["statuses"], "slow", now, float(skill["slow_time"]), {"value": float(skill["slow"])})
+		StatusEffects.apply(pawn.state["statuses"], "shrink", now, float(skill["shrink"]), {"by": owner_id})
+		pawn._sync_status_flags(now)
+
+
+func _place_pool(skill: Dictionary, now: float) -> void:
+	var marked := _pawn_by_id(queued_cast_target)
+	if marked == null:
+		return
+	var interval := float(skill.get("pulse_interval", 1.0))
+	state["statuses"]["ground_pool"] = {
+		"until": now + float(skill["pulse_time"]),
+		"at": now,
+		"radius": float(skill["radius"]),
+		"amount": float(skill["pulse"]),
+		"dtype": str(skill.get("damage_type", "magic")),
+		"interval": interval,
+		"next_tick": now + interval,
+		"origin_x": marked.position.x,
+		"origin_z": marked.position.z,
+		"slow": float(skill.get("pulse_slow", 0.0)),
+		"slow_time": float(skill.get("pulse_slow_time", 0.0)),
+	}
+
+
+func _step_back(distance: float) -> void:
+	var dir := Vector2(-sin(rotation.y), -cos(rotation.y))
+	var candidate := Vector2(position.x, position.z)
+	var step := 0.4
+	var walked := 0.0
+	while walked < distance:
+		var advance := minf(step, distance - walked)
+		var next := candidate + dir * advance
+		if absf(next.x) > ARENA_HALF or absf(next.y) > ARENA_HALF:
+			break
+		if next.length() < PLINTH_RADIUS + 0.5:
+			break
+		candidate = next
+		walked += advance
+	position = Vector3(candidate.x, position.y, candidate.y)
+	_note_position()
+
+
+func _hit_enemies_near(origin: Vector3, skill: Dictionary, radius: float, now: float) -> void:
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == self or not other.alive:
+			continue
+		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
+			continue
+		if Vector2(other.position.x - origin.x, other.position.z - origin.z).length() > radius:
+			continue
+		_direct_hit(skill, other, now)
+
+
 ## One direct skill hit plus its rider effects. A pipeline-blocked hit
-## (parry, evasion, invulnerability) lands nothing.
+## (parry, evasion, invulnerability) lands nothing. An echo in reach dies
+## instead of the owner.
 func _direct_hit(skill: Dictionary, target_pawn: CharacterBody3D, now: float) -> void:
+	var reach := float(skill.get("range", 0.0))
+	if reach <= 0.0:
+		reach = float(skill.get("radius", SkillData.ATTACK_RANGE))
+	if _echo_in_reach(target_pawn, position, reach):
+		return
+	var chance := float(skill.get("crit_chance", 0.0))
+	var mult := float(skill.get("crit_mult", 1.0))
+	var exit := str(state.get("stealth_exit", skill.get("stealth_exit", "")))
+	if exit == "crit":
+		chance = 1.0
+		mult = maxf(mult, 1.5)
 	var amount := SkillEngine.roll_int(rng, skill["damage"])
 	var result: Dictionary = SkillEngine.damage(
 		rng, state["statuses"], owner_id, target_pawn.state,
 		amount, str(skill.get("damage_type", "physical")), now, true,
-		float(skill.get("crit_chance", 0.0)), float(skill.get("crit_mult", 1.0)))
-	if not bool(result.get("parried", false)) and not bool(result.get("evaded", false)) and not bool(result.get("invuln", false)):
+		chance, mult, true)
+	if not bool(result.get("parried", false)) and not bool(result.get("evaded", false)) \
+			and not bool(result.get("invuln", false)) and not bool(result.get("warded", false)):
 		_apply_hit_statuses(skill, target_pawn, now)
+		var exit_stun := float(state.get("stealth_exit_stun", skill.get("stealth_exit_stun", 0.0)))
+		if exit == "stun" and exit_stun > 0.0:
+			StatusEffects.apply(target_pawn.state["statuses"], "stun", now, exit_stun)
+			target_pawn._sync_status_flags(now)
+	_pay_on_hit(owner_id, target_pawn, result, now)
 	target_pawn.after_damage(str(info.get("name", "?")), result, owner_id, position)
 
 
@@ -1041,6 +1414,8 @@ func _apply_hit_statuses(skill: Dictionary, target_pawn: CharacterBody3D, now: f
 		StatusEffects.apply(target_statuses, "vulnerability", now, float(skill["vulnerability_time"]), {"value": float(skill["vulnerability"])})
 	if skill.has("root"):
 		StatusEffects.apply(target_statuses, "root", now, float(skill["root"]))
+	if skill.has("silence"):
+		StatusEffects.apply(target_statuses, "silence", now, float(skill["silence"]))
 	if skill.has("dot"):
 		StatusEffects.apply(target_statuses, "dot", now, float(skill["dot_time"]),
 			{"dps": float(skill["dot"]), "dtype": str(skill.get("dot_type", "physical")), "interval": 1.0,
@@ -1072,6 +1447,108 @@ func _dash_to(target_pawn: CharacterBody3D, stop_distance: float, max_distance: 
 	_note_position()
 
 
+## Drag the enemy to `stop_distance` metres in front of this pawn. Walls
+## and the plinth stop the slide the same way a dash does.
+func _pull_enemy(target_pawn: CharacterBody3D, stop_distance: float) -> void:
+	var forward := Vector2(sin(rotation.y), cos(rotation.y))
+	var dest := Vector2(position.x, position.z) + forward * stop_distance
+	var start := Vector2(target_pawn.position.x, target_pawn.position.z)
+	var travel := dest - start
+	var distance := travel.length()
+	if distance < 0.05:
+		return
+	var dir := travel / distance
+	var candidate := start
+	var step := 0.4
+	var walked := 0.0
+	while walked < distance:
+		var advance := minf(step, distance - walked)
+		var next := candidate + dir * advance
+		if absf(next.x) > ARENA_HALF or absf(next.y) > ARENA_HALF:
+			break
+		if next.length() < PLINTH_RADIUS + 0.5:
+			break
+		candidate = next
+		walked += advance
+	target_pawn.position = Vector3(candidate.x, target_pawn.position.y, candidate.y)
+	var face := Vector2(position.x - candidate.x, position.z - candidate.y)
+	if face.length_squared() > 0.0001:
+		target_pawn.rotation.y = atan2(face.x, face.y)
+	target_pawn._note_position()
+
+
+## One skill cast against every living enemy inside `radius`.
+func _hit_enemies_in_radius(skill: Dictionary, radius: float, now: float) -> void:
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == self or not other.alive:
+			continue
+		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
+			continue
+		if Vector2(other.position.x - position.x, other.position.z - position.z).length() > radius:
+			continue
+		_direct_hit(skill, other, now)
+
+
+## One pulse: not a direct hit and not a skill cast. A ground pool stays
+## on the point it was placed; Blade Storm follows the caster.
+func _blade_storm_pulse(pulse: Dictionary, now: float) -> void:
+	var radius := float(pulse.get("radius", 0.0))
+	var amount := int(round(float(pulse.get("amount", 0.0))))
+	var dtype := str(pulse.get("dtype", "physical"))
+	var origin := Vector2(position.x, position.z)
+	if pulse.has("origin_x"):
+		origin = Vector2(float(pulse["origin_x"]), float(pulse["origin_z"]))
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == self or not other.alive:
+			continue
+		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
+			continue
+		if Vector2(other.position.x - origin.x, other.position.z - origin.y).length() > radius:
+			continue
+		var result: Dictionary = SkillEngine.damage(
+			rng, state["statuses"], owner_id, other.state,
+			amount, dtype, now, false)
+		if float(pulse.get("slow", 0.0)) > 0.0 and not bool(result.get("invuln", false)):
+			StatusEffects.apply(other.state["statuses"], "slow", now, float(pulse.get("slow_time", 0.0)), {"value": float(pulse["slow"])})
+			other._sync_status_flags(now)
+		_pay_on_hit(owner_id, other, result, now)
+		other.after_damage(str(info.get("name", "?")), result, owner_id, position)
+
+
+## Leech heals the attacker. Reflect chips the attacker and does not
+## itself count as a direct hit, so Aegis cannot bounce it back.
+func _pay_on_hit(attacker_id: int, target_pawn: CharacterBody3D, result: Dictionary, now: float) -> void:
+	var leech_amt := int(result.get("leech", 0))
+	var attacker := _pawn_by_id(attacker_id)
+	if leech_amt > 0 and attacker != null and attacker.alive:
+		var healed := SkillEngine.heal(attacker.state, leech_amt)
+		if healed > 0:
+			attacker._emit_hit_event(attacker_id, {"heal": healed, "attacker_id": attacker_id, "direct": false})
+			attacker._sync_vitals(now)
+	if attacker != null and attacker.alive and int(result.get("dealt", 0)) >= 1:
+		var extra := StatusEffects.echo_damage(int(result["dealt"]), attacker.state["statuses"], now)
+		if extra > 0 and target_pawn.alive:
+			var echo_hit: Dictionary = SkillEngine.damage(
+				rng, {}, attacker_id, target_pawn.state, extra, "physical", now, false)
+			target_pawn.after_damage(str(attacker.info.get("name", "?")), echo_hit, attacker_id, attacker.position)
+	var reflect_amt := int(result.get("reflect", 0))
+	if reflect_amt <= 0 or attacker == null or attacker == target_pawn or not attacker.alive:
+		return
+	var back_statuses: Dictionary = target_pawn.state["statuses"]
+	var back: Dictionary = SkillEngine.damage(
+		rng, back_statuses, target_pawn.owner_id, attacker.state,
+		reflect_amt, "physical", now, false)
+	var back_leech := int(back.get("leech", 0))
+	if back_leech > 0 and target_pawn.alive:
+		var healed_back := SkillEngine.heal(target_pawn.state, back_leech)
+		if healed_back > 0:
+			target_pawn._emit_hit_event(target_pawn.owner_id, {"heal": healed_back, "attacker_id": target_pawn.owner_id, "direct": false})
+			target_pawn._sync_vitals(now)
+	attacker.after_damage(str(target_pawn.info.get("name", "?")), back, target_pawn.owner_id, target_pawn.position)
+
+
 func _step_behind(target_pawn: CharacterBody3D, gap: float) -> void:
 	var target_yaw := float(target_pawn.rotation.y)
 	var behind := Vector3(
@@ -1098,6 +1575,10 @@ func _spawn_projectile(skill: Dictionary, now: float, aim_target: int) -> void:
 			dir = to_aim.normalized()
 	if dir.length_squared() < 0.001:
 		dir = Vector3(0.0, 0.0, -1.0)
+	var payload: Dictionary = skill.duplicate(true)
+	if str(state.get("stealth_exit", "")) != "":
+		payload["stealth_exit"] = str(state.get("stealth_exit", ""))
+		payload["stealth_exit_stun"] = float(state.get("stealth_exit_stun", 0.0))
 	get_tree().call_group("world", "spawn_projectile", {
 		"caster_id": owner_id,
 		"caster_name": str(info.get("name", "?")),
@@ -1106,7 +1587,7 @@ func _spawn_projectile(skill: Dictionary, now: float, aim_target: int) -> void:
 		"dir": dir,
 		"speed": 30.0 if str(skill.get("projectile", "arrow")) == "arrow" else 20.0,
 		"range": float(skill["range"]),
-		"skill": skill.duplicate(true),
+		"skill": payload,
 		"at": now,
 	})
 
@@ -1115,27 +1596,47 @@ func _spawn_projectile(skill: Dictionary, now: float, aim_target: int) -> void:
 func projectile_hit(skill: Dictionary, caster_id: int, caster_name: String, caster_faction: String, impact_pos: Vector3, now: float) -> void:
 	if str(info.get("faction", "aethor")) == caster_faction:
 		return
+	if _echo_in_reach(self, impact_pos, 1.6):
+		return
+	var caster := _pawn_by_id(caster_id)
+	var attacker_statuses: Dictionary = {} if caster == null else caster.state["statuses"]
 	var key := str(skill["key"])
 	var statuses: Dictionary = state["statuses"]
+	var chance := float(skill.get("crit_chance", 0.0))
+	var mult := float(skill.get("crit_mult", 1.0))
+	if str(skill.get("stealth_exit", "")) == "crit":
+		chance = 1.0
+		mult = maxf(mult, 1.5)
 	if key == "dispel_shot":
-		var result: Dictionary = SkillEngine.damage(rng, {}, caster_id, state, 0, "physical", now, true)
-		if not bool(result.get("parried", false)) and not bool(result.get("evaded", false)) and not bool(result.get("invuln", false)):
+		var result: Dictionary = SkillEngine.damage(rng, attacker_statuses, caster_id, state, 0, "physical", now, true, 0.0, 1.0, true)
+		var blocked := bool(result.get("warded", false)) or bool(result.get("parried", false)) \
+			or bool(result.get("evaded", false)) or bool(result.get("invuln", false))
+		if not blocked:
 			StatusEffects.dispel(statuses, now)
 			_sync_status_flags(now)
-		else:
+		elif not bool(result.get("warded", false)):
 			_emit_hit_event(caster_id, _hit_payload(result, caster_id, impact_pos, true))
+		_pay_on_hit(caster_id, self, result, now)
 		return
 	var result: Dictionary
 	if skill.has("damage"):
 		var amount := SkillEngine.roll_int(rng, skill["damage"])
-		result = SkillEngine.damage(rng, {}, caster_id, state, amount,
-			str(skill.get("damage_type", "physical")), now, true,
-			float(skill.get("crit_chance", 0.0)), float(skill.get("crit_mult", 1.0)))
+		result = SkillEngine.damage(rng, attacker_statuses, caster_id, state, amount,
+			str(skill.get("damage_type", "physical")), now, true, chance, mult, true)
 	else:
-		result = SkillEngine.damage(rng, {}, caster_id, state, 0, "magic", now, true)
-	if not bool(result.get("parried", false)) and not bool(result.get("evaded", false)) and not bool(result.get("invuln", false)):
+		result = SkillEngine.damage(rng, attacker_statuses, caster_id, state, 0, "magic", now, true, chance, mult, true)
+	var blocked_hit := bool(result.get("parried", false)) or bool(result.get("evaded", false)) \
+			or bool(result.get("invuln", false)) or bool(result.get("warded", false))
+	if not blocked_hit:
 		_apply_hit_statuses(skill, self, now)
-		if key == "explosive_arrow":
+		if str(skill.get("stealth_exit", "")) == "stun":
+			StatusEffects.apply(statuses, "stun", now, float(skill.get("stealth_exit_stun", 2.0)))
+			_sync_status_flags(now)
+		if skill.has("blast_radius") and not skill.has("blast_delay"):
+			_splash_from(skill, caster_id, caster_name, impact_pos, now, attacker_statuses)
+		elif float(skill.get("splash", 0.0)) > 0.0:
+			_splash_stun(skill, impact_pos, now, caster_faction)
+		elif key == "explosive_arrow":
 			Game.pending_blasts.append({
 				"at": now + float(skill["blast_delay"]),
 				"pos": impact_pos,
@@ -1146,7 +1647,152 @@ func projectile_hit(skill: Dictionary, caster_id: int, caster_name: String, cast
 				"radius": float(skill["blast_radius"]),
 			})
 			Game.announce_blast(impact_pos, float(skill["blast_radius"]), float(skill["blast_delay"]))
+	_pay_on_hit(caster_id, self, result, now)
 	after_damage(caster_name, result, caster_id, impact_pos)
+
+
+## An enemy hit that reaches a living echo kills that echo and does not
+## land on the owner. `reach` is the distance from the attacker.
+func _echo_in_reach(target_pawn: CharacterBody3D, from_pos: Vector3, reach: float) -> bool:
+	if target_pawn == null or not target_pawn.state.has("statuses"):
+		return false
+	var statuses: Dictionary = target_pawn.state["statuses"]
+	var now := Game.clock()
+	var best := ""
+	var best_dist := reach
+	for key in statuses.keys():
+		if not str(key).begins_with("echo") or not StatusEffects.has(statuses, str(key), now):
+			continue
+		var entry: Dictionary = statuses[key]
+		var yaw := float(target_pawn.rotation.y)
+		var forward := Vector2(sin(yaw), cos(yaw))
+		var right := Vector2(cos(yaw), -sin(yaw))
+		var world := Vector2(target_pawn.position.x, target_pawn.position.z) + right * float(entry.get("ox", 0.0)) + forward * float(entry.get("oz", 0.0))
+		var dist := Vector2(from_pos.x, from_pos.z).distance_to(world)
+		if dist <= reach and (best.is_empty() or dist < best_dist):
+			best = str(key)
+			best_dist = dist
+	if best.is_empty():
+		return false
+	statuses.erase(best)
+	target_pawn._sync_status_flags(now)
+	return true
+
+
+func _echo_world(entry: Dictionary) -> Vector2:
+	var forward := Vector2(sin(rotation.y), cos(rotation.y))
+	var right := Vector2(cos(rotation.y), -sin(rotation.y))
+	return Vector2(position.x, position.z) + right * float(entry.get("ox", 0.0)) + forward * float(entry.get("oz", 0.0))
+
+
+func _splash_from(skill: Dictionary, caster_id: int, caster_name: String, impact_pos: Vector3, now: float, attacker_statuses: Dictionary) -> void:
+	var radius := float(skill["blast_radius"])
+	var caster_faction := ""
+	var caster := _pawn_by_id(caster_id)
+	if caster != null:
+		caster_faction = str(caster.info.get("faction", ""))
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == self or not other.alive:
+			continue
+		if str(other.info.get("faction", "")) == caster_faction:
+			continue
+		if Vector2(other.position.x - impact_pos.x, other.position.z - impact_pos.z).length() > radius:
+			continue
+		var amount := SkillEngine.roll_int(rng, skill["blast_damage"])
+		var result: Dictionary = SkillEngine.damage(
+			rng, attacker_statuses, caster_id, other.state,
+			amount, str(skill.get("damage_type", "physical")), now, true, 0.0, 1.0, false)
+		if not bool(result.get("parried", false)) and not bool(result.get("evaded", false)) \
+				and not bool(result.get("invuln", false)):
+			_apply_hit_statuses(skill, other, now)
+		_pay_on_hit(caster_id, other, result, now)
+		other.after_damage(caster_name, result, caster_id, impact_pos)
+
+
+func _splash_stun(skill: Dictionary, impact_pos: Vector3, now: float, caster_faction: String) -> void:
+	var radius := float(skill["splash"])
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == self or not other.alive:
+			continue
+		if str(other.info.get("faction", "")) == caster_faction:
+			continue
+		if Vector2(other.position.x - impact_pos.x, other.position.z - impact_pos.z).length() > radius:
+			continue
+		if now < float(other.state.get("invuln_until", -1.0)):
+			continue
+		StatusEffects.apply(other.state["statuses"], "stun", now, float(skill.get("stun", 0.0)))
+		other._sync_status_flags(now)
+
+
+func _sanctuary_pulse(aid: Dictionary, now: float) -> void:
+	var radius := float(aid.get("radius", 0.0))
+	var hp := int(aid.get("hp", 0))
+	var mp := int(aid.get("mp", 0))
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if not other.alive:
+			continue
+		if other != self and str(other.info.get("faction", "")) != str(info.get("faction", "")):
+			continue
+		if Vector2(other.position.x - position.x, other.position.z - position.z).length() > radius:
+			continue
+		var got := SkillEngine.heal(other.state, hp)
+		var restored := SkillEngine.restore_mp(other.state, mp)
+		if got > 0:
+			other._emit_hit_event(owner_id, {"heal": got, "attacker_id": owner_id, "direct": false})
+		if restored > 0:
+			other._emit_hit_event(owner_id, {"mp_restore": restored, "attacker_id": owner_id, "direct": false})
+		other._sync_vitals(now)
+
+
+func _check_trap(now: float) -> void:
+	var statuses: Dictionary = state["statuses"]
+	if not StatusEffects.has(statuses, "trap", now):
+		return
+	var entry: Dictionary = statuses["trap"]
+	var pos := Vector2(float(entry.get("x", 0.0)), float(entry.get("z", 0.0)))
+	var radius := float(entry.get("radius", 0.0))
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == self or not other.alive:
+			continue
+		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
+			continue
+		if Vector2(other.position.x, other.position.z).distance_to(pos) > radius:
+			continue
+		_detonate_trap(entry, now)
+		statuses.erase("trap")
+		_sync_status_flags(now)
+		return
+
+
+func _detonate_trap(entry: Dictionary, now: float) -> void:
+	var pos := Vector3(float(entry.get("x", position.x)), position.y, float(entry.get("z", position.z)))
+	var radius := float(entry.get("radius", 0.0))
+	var amount := int(entry.get("damage", 0))
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == self or not other.alive:
+			continue
+		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
+			continue
+		if Vector2(other.position.x - pos.x, other.position.z - pos.z).length() > radius:
+			continue
+		var result: Dictionary = SkillEngine.damage(
+			rng, {}, owner_id, other.state, amount, "physical", now, true, 0.0, 1.0, false)
+		if not bool(result.get("parried", false)) and not bool(result.get("evaded", false)) \
+				and not bool(result.get("invuln", false)):
+			if float(entry.get("dot", 0.0)) > 0.0:
+				StatusEffects.apply(other.state["statuses"], "dot", now, float(entry["dot_time"]),
+					{"dps": float(entry["dot"]), "dtype": "physical", "interval": 1.0,
+					 "by": owner_id, "by_name": str(info.get("name", "?"))})
+			if float(entry.get("slow", 0.0)) > 0.0:
+				StatusEffects.apply(other.state["statuses"], "slow", now, float(entry["slow_time"]), {"value": float(entry["slow"])})
+			other._sync_status_flags(now)
+		_pay_on_hit(owner_id, other, result, now)
+		other.after_damage(str(info.get("name", "?")), result, owner_id, pos)
 
 
 ## Ally-or-self: the locked ally in range, or the caster's own id.
@@ -1302,12 +1948,22 @@ func _server_status_step(capped: float, now: float) -> void:
 		if bool(result.get("killed", false)):
 			_server_die(str(dot.get("by_name", "O veneno")))
 	if alive:
+		for pulse_event in events["pulse"]:
+			_blade_storm_pulse(pulse_event, now)
+	if alive:
 		for heal_amount in events["heal"]:
 			var healed_amt := SkillEngine.heal(state, int(heal_amount))
 			if healed_amt > 0:
 				_emit_hit_event(owner_id, {"heal": healed_amt, "attacker_id": owner_id, "direct": false})
+	if alive:
+		for aid_event in events["aid"]:
+			_sanctuary_pulse(aid_event, now)
+	if alive:
+		_check_trap(now)
 	var expired := StatusEffects.prune(statuses, now)
-	if not (events["dot"] as Array).is_empty() or not (events["heal"] as Array).is_empty() or not expired.is_empty():
+	var pulsed := not (events["pulse"] as Array).is_empty()
+	var aided := not (events["aid"] as Array).is_empty()
+	if not (events["dot"] as Array).is_empty() or not (events["heal"] as Array).is_empty() or pulsed or aided or not expired.is_empty():
 		_sync_status_flags(now)
 	_sync_vitals(now)
 
@@ -1512,7 +2168,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			else:
 				var slot := _key_to_slot(key)
 				if slot >= 1:
-					var skill := SkillData.get_class_slot(class_code, slot)
+					var skill := _skill(slot)
 					if bool(skill.get("active", false)):
 						held_slot = slot
 						if _aim_indicator != null:
@@ -1542,7 +2198,7 @@ func request_cast(slot: int) -> void:
 		else:
 			server_attack.rpc_id(1, aimed_id)
 		return
-	var skill := SkillData.get_class_slot(class_code, slot)
+	var skill := _skill(slot)
 	if skill.is_empty() or not bool(skill.get("active", false)):
 		return
 	var delivery := str(skill.get("delivery", "instant"))
@@ -1579,10 +2235,15 @@ func request_cast(slot: int) -> void:
 
 
 func _key_to_slot(key: int) -> int:
-	for slot in range(1, 6):
+	# Keys 2 through 7 are kit slots 1 through 6. Paladin's special is key 7.
+	for slot in range(1, 7):
 		if key == KEY_2 + slot - 1:
 			return slot
 	return -1
+
+
+func _skill(slot: int) -> Dictionary:
+	return SkillData.get_class_slot(class_code, slot, evolutions)
 
 
 ## Screen position of the reticle. Not the viewport center: that pixel is the
@@ -1810,6 +2471,15 @@ func sync_vitals(hp: float, mp: float, is_alive: bool, invuln_until: float, max_
 	_update_overhead_bar()
 
 
+## Server -> everyone: one accepted cast, so every screen plays the
+## caster's cast pose (the strike clip, a staff thrust, a bow shot).
+@rpc("authority", "call_remote", "reliable")
+func sync_cast_anim(caster_id: int) -> void:
+	var caster := _pawn_by_id(caster_id)
+	if caster != null:
+		caster._play_attack_anim()
+
+
 ## Server -> everyone: one accepted Golpe, the ids hit and their HP after.
 @rpc("authority", "call_remote", "reliable")
 func sync_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_pos: Vector3 = Vector3.ZERO, swing_yaw: float = 0.0) -> void:
@@ -1880,6 +2550,8 @@ func sync_status(flags: Dictionary) -> void:
 		"root": bool(flags.get("root", false)),
 		"polymorph": bool(flags.get("polymorph", false)),
 		"stealth": bool(flags.get("stealth", false)),
+		"sleep": bool(flags.get("sleep", false)),
+		"shrink": bool(flags.get("shrink", false)),
 	}
 	_apply_visual_state()
 
@@ -1901,6 +2573,90 @@ func active_statuses(now: float) -> Dictionary:
 		if until > now:
 			out[str(key)] = until
 	return out
+
+
+## Blade Storm and Sanctuary follow the caster. Black Rain stays on the
+## point where the enemy stood when it was cast.
+func _refresh_zone_ring() -> void:
+	var now := Game.clock()
+	var active := active_statuses(now)
+	var kind := ""
+	var radius := 0.0
+	var tint := Color(1.0, 0.85, 0.3)
+	var at := position
+	if alive and active.has("blade_storm"):
+		kind = "blade_storm"
+		radius = float(_skill(6).get("radius", 3.0))
+	elif alive and active.has("sanctuary"):
+		kind = "sanctuary"
+		radius = float(_skill(6).get("radius", 5.0))
+		tint = Color(0.85, 0.95, 0.45)
+	elif alive and active.has("ground_pool"):
+		kind = "ground_pool"
+		radius = float(_skill(5).get("radius", 4.0))
+		tint = Color(0.45, 0.28, 0.75)
+		if state.has("statuses") and (state["statuses"] as Dictionary).has("ground_pool"):
+			var pool: Dictionary = state["statuses"]["ground_pool"]
+			at = Vector3(float(pool.get("origin_x", position.x)), position.y, float(pool.get("origin_z", position.z)))
+	if kind.is_empty():
+		if _zone_ring != null:
+			_zone_ring.visible = false
+		_zone_kind = ""
+		return
+	if _zone_ring == null:
+		_zone_ring = MeshInstance3D.new()
+		_zone_ring.top_level = true
+		_zone_ring.material_override = AimIndicator._indicator_material()
+		add_child(_zone_ring)
+	if _zone_kind != kind or not is_equal_approx(_zone_ring_radius, radius):
+		var mesh := ArrayMesh.new()
+		AimIndicator._circle_surface(mesh, radius, tint)
+		_zone_ring.mesh = mesh
+		_zone_ring_radius = radius
+		_zone_kind = kind
+	_zone_ring.visible = true
+	_zone_ring.global_position = Vector3(at.x, AimIndicator.GROUND_Y, at.z)
+
+
+func _refresh_echoes() -> void:
+	var entries := _echo_entries()
+	var hidden := not alive
+	while _echo_visuals.size() < entries.size() and knight != null:
+		var copy := knight.duplicate()
+		copy.name = "echo_%d" % _echo_visuals.size()
+		add_child(copy)
+		for mesh in copy.find_children("*", "MeshInstance3D", true, false):
+			var mat := StandardMaterial3D.new()
+			mat.albedo_color = Color(0.42, 0.32, 0.68, 0.55)
+			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+			(mesh as MeshInstance3D).material_override = mat
+		_echo_visuals.append(copy)
+	for i in _echo_visuals.size():
+		var node := _echo_visuals[i] as Node3D
+		var on := i < entries.size() and not hidden
+		node.visible = on
+		if not on:
+			continue
+		var entry: Dictionary = entries[i]
+		node.position = Vector3(float(entry.get("ox", 0.0)), 0.0, float(entry.get("oz", 0.0)))
+		node.scale = _body_scale
+
+
+func _echo_entries() -> Array:
+	var now := Game.clock()
+	var entries: Array = []
+	if state.has("statuses"):
+		var statuses: Dictionary = state["statuses"]
+		for key in statuses:
+			if str(key).begins_with("echo") and StatusEffects.has(statuses, str(key), now):
+				entries.append(statuses[key])
+		return entries
+	var offsets: Array[Vector2] = [Vector2(1.2, 0.4), Vector2(-1.2, 0.4), Vector2(0.0, -1.3)]
+	var active := active_statuses(now)
+	for i in offsets.size():
+		if active.has("echo%d" % i):
+			entries.append({"ox": offsets[i].x, "oz": offsets[i].y})
+	return entries
 
 
 func _refresh_status_tag() -> void:
@@ -2005,7 +2761,7 @@ func _apply_visual_state() -> void:
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
 			mat.albedo_color = Color(base.r, base.g, base.b, 1.0)
 
-	if bool(_flag_mirror.get("polymorph", false)):
+	if bool(_flag_mirror.get("polymorph", false)) or bool(_flag_mirror.get("shrink", false)):
 		knight.scale = _body_scale * 0.5
 	else:
 		knight.scale = _body_scale
@@ -2016,9 +2772,13 @@ func _apply_visual_state() -> void:
 			name_tag.text = "† %s" % display
 		elif bool(_flag_mirror.get("stun", false)):
 			name_tag.text = "%s (atordoado)" % display
+		elif bool(_flag_mirror.get("sleep", false)):
+			name_tag.text = "%s (sono)" % display
 		elif bool(_flag_mirror.get("root", false)):
 			name_tag.text = "%s (preso)" % display
 		elif bool(_flag_mirror.get("polymorph", false)):
 			name_tag.text = "%s (bicho)" % display
+		elif bool(_flag_mirror.get("shrink", false)):
+			name_tag.text = "%s (pequeno)" % display
 		else:
 			name_tag.text = display

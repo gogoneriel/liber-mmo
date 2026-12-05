@@ -1,68 +1,93 @@
 extends RefCounted
-## Archer kit locked to docs/design/milestone-3.md: Dispel Shot, Explosive
-## Arrow, Weakening Shot, Leg Shot, Camouflage. Every damaging skill flies
-## as an arrow at 30 m/s.
+## Archer kit locked to the 2026-12-05 addendum: Pinning Shot, Arrow Rain,
+## Backstep Volley, Fade, Explosive Trap, Predator.
 
 
 static func run() -> Dictionary:
 	var failures: Array[String] = []
 	var kit := SkillData.get_kit("archer")
+	if kit.size() != 6:
+		failures.append("archer kit is not six skills")
 
-	if kit.size() != 5:
-		failures.append("archer kit is not five skills")
+	var pin: Dictionary = kit[0]
+	if str(pin.get("key")) != "pinning_shot" or int(pin.get("mp")) != 18 or not is_equal_approx(float(pin.get("cooldown")), 50.0) \
+			or not is_equal_approx(float(pin.get("range")), 18.0) or not is_equal_approx(float(pin.get("stun")), 3.0) \
+			or str(pin.get("delivery")) != "projectile" or not (pin.get("damage") == Vector2i(12, 12)):
+		failures.append("Pinning Shot does not match the brief")
 
-	var dispel: Dictionary = kit[0]
-	if str(dispel.get("key")) != "dispel_shot" or int(dispel.get("mp")) != 15 or not is_equal_approx(float(dispel.get("cooldown")), 12.0) \
-			or str(dispel.get("delivery")) != "projectile" or str(dispel.get("projectile")) != "arrow" \
-			or not is_equal_approx(float(dispel.get("range")), 20.0) or int(dispel.get("dispel")) != 1:
-		failures.append("Dispel Shot does not match the brief")
-	if dispel.has("damage"):
-		failures.append("Dispel Shot deals damage")
+	var rain: Dictionary = kit[1]
+	if str(rain.get("key")) != "arrow_rain" or int(rain.get("mp")) != 24 or not is_equal_approx(float(rain.get("cooldown")), 50.0) \
+			or not is_equal_approx(float(rain.get("range")), 16.0) or not is_equal_approx(float(rain.get("radius")), 4.0) \
+			or not (rain.get("damage") == Vector2i(28, 28)):
+		failures.append("Arrow Rain does not match the brief")
 
-	var explosive: Dictionary = kit[1]
-	if str(explosive.get("key")) != "explosive_arrow" or int(explosive.get("mp")) != 30 or not is_equal_approx(float(explosive.get("cooldown")), 6.0) \
-			or not (explosive.get("damage") == Vector2i(35, 50)) or not (explosive.get("blast_damage") == Vector2i(70, 100)) \
-			or not is_equal_approx(float(explosive.get("blast_radius")), 3.0) or not is_equal_approx(float(explosive.get("blast_delay")), 3.0) \
-			or not is_equal_approx(float(explosive.get("range")), 18.0) or str(explosive.get("projectile")) != "arrow":
-		failures.append("Explosive Arrow does not match the brief")
+	var volley: Dictionary = kit[2]
+	if str(volley.get("key")) != "backstep_volley" or int(volley.get("mp")) != 22 or not is_equal_approx(float(volley.get("cooldown")), 50.0) \
+			or not is_equal_approx(float(volley.get("radius")), 3.5) or not is_equal_approx(float(volley.get("backstep")), 5.0) \
+			or not (volley.get("damage") == Vector2i(24, 24)):
+		failures.append("Backstep Volley does not match the brief")
 
-	var weakening: Dictionary = kit[2]
-	if str(weakening.get("key")) != "weakening_shot" or int(weakening.get("mp")) != 25 or not is_equal_approx(float(weakening.get("cooldown")), 8.0) \
-			or not (weakening.get("damage") == Vector2i(45, 65)) or not is_equal_approx(float(weakening.get("vulnerability")), 0.2) \
-			or not is_equal_approx(float(weakening.get("vulnerability_time")), 15.0) or not is_equal_approx(float(weakening.get("range")), 20.0):
-		failures.append("Weakening Shot does not match the brief")
+	var fade: Dictionary = kit[3]
+	if str(fade.get("key")) != "fade" or int(fade.get("mp")) != 20 or not is_equal_approx(float(fade.get("cooldown")), 40.0) \
+			or not is_equal_approx(float(fade.get("stealth")), 20.0) or bool(fade.get("stealth_break_on_damage", true)):
+		failures.append("Fade does not match the brief")
 
-	var leg_shot: Dictionary = kit[3]
-	if str(leg_shot.get("key")) != "leg_shot" or int(leg_shot.get("mp")) != 22 or not is_equal_approx(float(leg_shot.get("cooldown")), 10.0) \
-			or not (leg_shot.get("damage") == Vector2i(40, 60)) or not is_equal_approx(float(leg_shot.get("slow")), 0.4) \
-			or not is_equal_approx(float(leg_shot.get("slow_time")), 6.0) or not is_equal_approx(float(leg_shot.get("range")), 18.0):
-		failures.append("Leg Shot does not match the brief")
+	var trap: Dictionary = kit[4]
+	if str(trap.get("key")) != "explosive_trap" or int(trap.get("mp")) != 28 or not is_equal_approx(float(trap.get("cooldown")), 120.0) \
+			or not is_equal_approx(float(trap.get("trap_time")), 120.0) or int(trap.get("trap_damage")) != 40 \
+			or not is_equal_approx(float(trap.get("trap_radius")), 3.0):
+		failures.append("Explosive Trap does not match the brief")
 
-	var camouflage: Dictionary = kit[4]
-	if str(camouflage.get("key")) != "camouflage" or int(camouflage.get("mp")) != 35 or not is_equal_approx(float(camouflage.get("cooldown")), 40.0) \
-			or not is_equal_approx(float(camouflage.get("stealth")), 20.0) or bool(camouflage.get("stealth_break_on_damage")):
-		failures.append("Camouflage does not match the brief")
+	var predator: Dictionary = kit[5]
+	if str(predator.get("key")) != "predator" or int(predator.get("mp")) != 16 or not is_equal_approx(float(predator.get("cooldown")), 60.0) \
+			or not is_equal_approx(float(predator.get("stealth")), 10.0) or not bool(predator.get("stealth_persist", false)) \
+			or not is_equal_approx(float(predator.get("move_cap")), 0.4):
+		failures.append("Predator does not match the brief")
+	if SkillData.get_class_slot("archer", 6)["key"] != "predator":
+		failures.append("Predator is not slot 7")
 
-	# Every arrow flies at 30 m/s (the engine maps "arrow" to 30, "bolt" to 20).
-	for index in range(4):
-		if str(kit[index].get("projectile")) == "arrow":
-			continue
-		failures.append("archer skill %d does not fly an arrow" % index)
+	if not is_equal_approx(float(SkillData.get_class_slot("archer", 1, "pinning_shot=duration").get("stun")), 5.0) \
+			or not is_equal_approx(float(SkillData.get_class_slot("archer", 1, "pinning_shot=area").get("splash")), 3.0):
+		failures.append("Pinning Shot evolutions did not apply")
+	if not is_equal_approx(float(SkillData.get_class_slot("archer", 2, "arrow_rain=poison").get("dot")), 6.0) \
+			or not is_equal_approx(float(SkillData.get_class_slot("archer", 2, "arrow_rain=slow").get("slow")), 0.35):
+		failures.append("Arrow Rain evolutions did not apply")
+	if not is_equal_approx(float(SkillData.get_class_slot("archer", 3, "backstep_volley=poison").get("dot")), 6.0) \
+			or not is_equal_approx(float(SkillData.get_class_slot("archer", 3, "backstep_volley=slow").get("slow")), 0.35):
+		failures.append("Backstep Volley evolutions did not apply")
+	var crit_fade: Dictionary = SkillData.get_class_slot("archer", 4, "fade=crit")
+	var stun_fade: Dictionary = SkillData.get_class_slot("archer", 4, "fade=stun")
+	if str(crit_fade.get("stealth_exit")) != "crit" or str(stun_fade.get("stealth_exit")) != "stun" \
+			or not is_equal_approx(float(stun_fade.get("stealth_exit_stun")), 2.0):
+		failures.append("Fade evolutions did not apply")
+	var poison_trap: Dictionary = SkillData.get_class_slot("archer", 5, "explosive_trap=poison")
+	var slow_trap: Dictionary = SkillData.get_class_slot("archer", 5, "explosive_trap=slow")
+	if not is_equal_approx(float(poison_trap.get("trap_dot")), 8.0) or not is_equal_approx(float(poison_trap.get("trap_dot_time")), 5.0) \
+			or not is_equal_approx(float(slow_trap.get("trap_slow")), 0.50) or not is_equal_approx(float(slow_trap.get("trap_slow_time")), 4.0):
+		failures.append("Explosive Trap evolutions did not apply")
+	if not is_equal_approx(float(SkillData.get_class_slot("archer", 6, "predator=walk").get("move_cap")), 3.2) \
+			or not is_equal_approx(float(SkillData.get_class_slot("archer", 6, "predator=duration").get("stealth")), 16.0):
+		failures.append("Predator evolutions did not apply")
 
-	# Signature behavior: Dispel Shot removes the most recent beneficial
-	# status; Camouflage survives damage while Hide would not.
-	var statuses := {}
-	StatusEffects.apply(statuses, "bless", 0.0, 300.0)
-	StatusEffects.apply(statuses, "haste", 1.0, 10.0, {"value": 0.25})
-	StatusEffects.apply(statuses, "stealth", 2.0, float(camouflage["stealth"]), {"break_on_damage": false})
-	if StatusEffects.dispel(statuses, 2.5) != "haste" or statuses.has("haste"):
-		failures.append("Dispel Shot did not remove the most recent buff")
-	var rng := RandomNumberGenerator.new()
-	var target := {"id": 1, "hp": 90, "mp": 0.0, "max_hp": 90, "max_mp": 0, "alive": true, "invuln_until": -1.0, "statuses": statuses, "next_cast": {}}
-	var result: Dictionary = SkillEngine.damage(rng, {}, 9, target, 10, "physical", 3.0, true)
-	if bool(result["broke_stealth"]):
-		failures.append("Camouflage broke on damage")
-	if not statuses.has("stealth"):
-		failures.append("Camouflage vanished without damage")
+	# Arming a trap stores one dictionary. A second arm replaces it.
+	var armed := {}
+	armed["trap"] = {"until": 120.0, "at": 0.0, "x": 1.0, "z": 2.0, "radius": 3.0, "damage": 40}
+	if not StatusEffects.has(armed, "trap", 10.0) or int((armed["trap"] as Dictionary)["damage"]) != 40:
+		failures.append("the trap was not armed")
+	armed["trap"] = {"until": 200.0, "at": 50.0, "x": 4.0, "z": 5.0, "radius": 3.0, "damage": 40}
+	if not is_equal_approx(float((armed["trap"] as Dictionary)["x"]), 4.0):
+		failures.append("a new trap did not replace the old one")
+
+	# Predator survives an action. Fade does not, and reports its exit.
+	var predator_state := {}
+	StatusEffects.apply(predator_state, "stealth", 0.0, 10.0, {"persist": true, "break_on_damage": false, "move_cap": 0.4})
+	var held := StatusEffects.release_on_action(predator_state)
+	if bool(held.get("broke", true)) or not StatusEffects.has(predator_state, "stealth", 1.0):
+		failures.append("Predator broke on an action")
+	var fade_state := {}
+	StatusEffects.apply(fade_state, "stealth", 0.0, 20.0, {"persist": false, "break_on_damage": false, "exit": "crit", "exit_stun": 0.0})
+	var broke := StatusEffects.release_on_action(fade_state)
+	if not bool(broke.get("broke", false)) or str(broke.get("exit")) != "crit" or StatusEffects.has(fade_state, "stealth", 1.0):
+		failures.append("Fade did not break on an action with a crit exit")
 
 	return {"pass": failures.is_empty(), "failures": failures}

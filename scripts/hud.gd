@@ -572,7 +572,7 @@ func _build_skill_bar() -> void:
 		style.border_color = PANEL_LINE
 		slot.add_theme_stylebox_override("panel", style)
 
-		var skill := SkillData.get_class_slot(Game.my_class, i)
+		var skill := SkillData.get_class_slot(Game.my_class, i, Game.my_evolutions)
 		var active := bool(skill.get("active", false))
 
 		if active:
@@ -776,16 +776,73 @@ func _tooltip_lines(skill: Dictionary) -> Array:
 	if skill.has("guardian"):
 		lines.append("Dano recebido −30%% por %s s" % _fmt_secs(float(skill["guardian"])))
 	if skill.has("haste"):
-		lines.append("+%d%% velocidade e evasão por %s s" % [
-			int(round(float(skill["haste"]) * 100.0)), _fmt_secs(float(skill.get("buff_time", 0.0)))])
+		if skill.has("evasion"):
+			lines.append("+%d%% velocidade e evasão por %s s" % [
+				int(round(float(skill["haste"]) * 100.0)), _fmt_secs(float(skill.get("buff_time", 0.0)))])
+		else:
+			lines.append("+%d%% velocidade por %s s" % [
+				int(round(float(skill["haste"]) * 100.0)), _fmt_secs(float(skill.get("buff_time", 0.0)))])
+	if skill.has("damage_bonus"):
+		lines.append("+%d%% de dano por %s s" % [
+			int(round(float(skill["damage_bonus"]) * 100.0)), _fmt_secs(float(skill.get("buff_time", 0.0)))])
+	if skill.has("crit_chance") and not skill.has("damage"):
+		lines.append("+%d%% de crítico, crítico ×%.1f, por %s s" % [
+			int(round(float(skill["crit_chance"]) * 100.0)), float(skill.get("crit_mult", 1.5)),
+			_fmt_secs(float(skill.get("buff_time", 0.0)))])
 	if skill.has("stealth"):
 		lines.append("Furtivo por %s s" % _fmt_secs(float(skill["stealth"])))
 	if skill.has("mana_shield"):
-		lines.append("40%% do dano vira perda de MP por %s s" % _fmt_secs(float(skill.get("mana_shield_time", 0.0))))
+		lines.append("%d%% do dano vira perda de MP por %s s" % [
+			int(round(float(skill["mana_shield"]) * 100.0)), _fmt_secs(float(skill.get("mana_shield_time", 0.0)))])
+	if skill.has("blind"):
+		lines.append("Cega por %s s" % _fmt_secs(float(skill["blind"])))
+	if skill.has("sleep"):
+		lines.append("Sono por %s s" % _fmt_secs(float(skill["sleep"])))
+	if skill.has("shrink"):
+		lines.append("Encolhe por %s s" % _fmt_secs(float(skill["shrink"])))
+	if skill.has("backstep"):
+		lines.append("Recua %.0f m" % float(skill["backstep"]))
+	if skill.has("clones"):
+		lines.append("%d ecos por %s s, cada um soma %d%%" % [
+			int(skill["clones"]), _fmt_secs(float(skill.get("clone_time", 0.0))),
+			int(round(float(skill.get("clone_ratio", 0.0)) * 100.0))])
+	if skill.has("trap_time"):
+		lines.append("Armadilha de %d por %s s" % [int(skill.get("trap_damage", 0)), _fmt_secs(float(skill["trap_time"]))])
+	if skill.has("cleanse"):
+		lines.append("Remove debuffs")
+	if skill.has("sanctuary_hp"):
+		lines.append("Aliados ganham %d de HP e %d de MP por segundo" % [int(skill["sanctuary_hp"]), int(skill["sanctuary_mp"])])
+	if bool(skill.get("ground", false)):
+		lines.append("Fica no chão")
+	if bool(skill.get("stealth_persist", false)):
+		lines.append("Atacar não quebra a furtividade")
 	if skill.has("regen"):
 		lines.append("Regenera vida por %s s" % _fmt_secs(float(skill["regen_time"])))
 	if skill.has("hot"):
 		lines.append("Cura %.0f a cada %s s" % [float(skill["hot"]), _fmt_secs(float(skill.get("hot_interval", 0.0)))])
+	if skill.has("silence"):
+		lines.append("Silêncio por %s s" % _fmt_secs(float(skill["silence"])))
+	if skill.has("pull"):
+		lines.append("Puxa para %.0f m à frente" % float(skill["pull"]))
+	if skill.has("leech"):
+		lines.append("%d%% do dano volta como vida por %s s" % [
+			int(round(float(skill["leech"]) * 100.0)), _fmt_secs(float(skill.get("leech_time", 0.0)))])
+	if skill.has("aegis"):
+		lines.append("Próximos %d acertos −%d%% por %s s" % [
+			int(skill["aegis_charges"]), int(round(float(skill["aegis"]) * 100.0)), _fmt_secs(float(skill.get("aegis_time", 0.0)))])
+	if float(skill.get("aegis_reflect", 0.0)) > 0.0:
+		lines.append("O primeiro acerto reflete %d%%" % int(round(float(skill["aegis_reflect"]) * 100.0)))
+	if skill.has("skill_ward"):
+		lines.append("Anula %d habilidades por %s s" % [
+			int(skill["skill_ward"]), _fmt_secs(float(skill.get("skill_ward_time", 0.0)))])
+	if skill.has("pulse"):
+		lines.append("%.0f a cada %.0f s por %s s" % [
+			float(skill["pulse"]), float(skill.get("pulse_interval", 1.0)), _fmt_secs(float(skill.get("pulse_time", 0.0)))])
+	var branch := str(skill.get("evolution", ""))
+	if not branch.is_empty():
+		var evos: Variant = skill.get("evolutions", {})
+		if evos is Dictionary and (evos as Dictionary).has(branch):
+			lines.append("Evolução: %s" % str((evos as Dictionary)[branch].get("label", branch)))
 	return lines
 
 
@@ -863,7 +920,7 @@ func _refresh_skill_bar() -> void:
 func _slot_active(index: int) -> bool:
 	if index == 0:
 		return true
-	var skill := SkillData.get_class_slot(Game.my_class, index)
+	var skill := SkillData.get_class_slot(Game.my_class, index, Game.my_evolutions)
 	return bool(skill.get("active", false))
 
 

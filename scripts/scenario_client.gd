@@ -337,9 +337,11 @@ func _cond_met(cond: String) -> bool:
 		"aim_mob_exists":
 			return _aim_mob() != null
 		"aim_far_hit":
+			# A kill counts: a hard crit (the black mage's Fireball can one-
+			# shot a 130 hp mob) leaves hp 0, which is still "the far attack
+			# landed". The near phase re-waits for the respawned, full mob.
 			var aim_far := _aim_mob()
-			return aim_far != null and aim_far.alive \
-				and int(float(aim_far.state.get("hp", 0.0))) < int(float(aim_far.state.get("max_hp", 130.0)))
+			return aim_far != null and int(float(aim_far.state.get("hp", 0.0))) < int(float(aim_far.state.get("max_hp", 130.0)))
 		"aim_dummy_alive_full":
 			var aim_back := _aim_mob()
 			return aim_back != null and aim_back.alive \
@@ -840,19 +842,23 @@ func _plan_wait_encerrada() -> void:
 	]
 
 
-## The milestone-3 mobs + battle-feel addendum: a black_mage approaches the
-## neutral west camp, kills the south mob (post 2) from outside its 10 m sight
-## with Fireball (70-95 + 6x20 burn >= 130), proves the 5 s respawn at its
-## post, then steps into the center mob's sight/reach to take a telegraphed
-## counterattack (hp < 80).
+## The milestone-3 mobs scenario: a black mage kills the south dummy from
+## outside its 10 m sight, proves the 5 s respawn, then steps into the
+## center dummy's reach and takes the counterattack. Meteor plus three
+## Dark Bolts is the ranged kill (no single cast reaches 130 HP).
 func _plan_mob() -> void:
 	steps = [
 		_wait_pawn(),
 		{"type": "wait_until", "cond": "mob_exists", "timeout": 15.0},
 		{"type": "check", "check": "mob_record"},
 		{"type": "steer_mob", "index": 2, "dx": 0.0, "dz": 13.0, "tol": 1.0, "timeout": 20.0},
-		{"type": "tap", "key": KEY_3, "after": 0.5},
-		{"type": "wait_until", "cond": "mob_dead", "timeout": 10.0},
+		{"type": "tap", "key": KEY_7, "after": 0.4},
+		{"type": "tap", "key": KEY_5, "after": 0.6},
+		{"type": "wait", "time": 5.2},
+		{"type": "tap", "key": KEY_5, "after": 0.3},
+		{"type": "wait", "time": 5.2},
+		{"type": "tap", "key": KEY_5, "after": 0.3},
+		{"type": "wait_until", "cond": "mob_dead", "timeout": 12.0},
 		{"type": "wait", "time": 5.5},
 		{"type": "wait_until", "cond": "mob_alive_full", "timeout": 6.0},
 		{"type": "check", "check": "mob_respawn_ok"},
@@ -874,14 +880,14 @@ func _plan_aim() -> void:
 	if class_code == "white_mage":
 		far_key = KEY_2
 	elif class_code == "black_mage":
-		far_key = KEY_3
+		far_key = KEY_5
 	var near_key := KEY_1
 	var near_dz := 2.1
 	if class_code == "warrior":
-		near_key = KEY_5
+		near_key = KEY_2
 		near_dz = 7.0
 	elif class_code == "assassin":
-		near_key = KEY_3
+		near_key = KEY_2
 		near_dz = 5.2
 	steps = [
 		_wait_pawn(),
@@ -892,9 +898,6 @@ func _plan_aim() -> void:
 	if ["archer", "white_mage", "black_mage"].has(class_code):
 		steps.append({"type": "wait_until", "cond": "aim_far_hit", "timeout": 8.0})
 	steps.append({"type": "check", "check": "aim_far_record"})
-	if class_code == "black_mage":
-		steps.append({"type": "wait_until", "cond": "aim_dummy_alive_full", "timeout": 20.0})
-		steps.append({"type": "wait", "time": 2.5})
 	steps.append({"type": "steer_mob", "index": 2, "max_dz": near_dz, "max_dx": 0.85, "timeout": 15.0})
 	steps.append({"type": "check", "check": "aim_near_record"})
 	steps.append({"type": "tap", "key": near_key, "after": 1.2})

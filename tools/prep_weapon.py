@@ -12,17 +12,27 @@ frame, in body units (the class bodies stand 1 unit tall):
           X = across the blade (the cutting edges), Z = the flat faces
   shield  origin = middle of the back face, +Z = out of the front face,
           +Y = toward the wide top edge
+  bow     origin = the middle of the handle, +Y = the arrow line (the way
+          the arrow flies, from the string through the belly), X = the
+          limb span, Z = the thickness normal of the bow's plane
+  staff   origin = the grip point on the shaft (grip-at counts from the
+          butt), +Y = toward the head end, X and Z = across the shaft
 
 Usage:
   python tools/prep_weapon.py <in.glb> <out.glb> --kind sword --length 0.62
   python tools/prep_weapon.py <in.glb> <out.glb> --kind shield --length 0.36
-      [--grip-at 0.5] [--flip-tip] [--flip-face]
+  python tools/prep_weapon.py <in.glb> <out.glb> --kind bow --length 0.62
+  python tools/prep_weapon.py <in.glb> <out.glb> --kind staff --length 1.1 --grip-at 0.65
+      [--grip-at 0.5] [--flip-tip] [--flip-face] [--keep-half]
 
 `--length` is the full length along +Y after scaling. `--grip-at` moves the
 sword's origin along the handle, 0 at the pommel and 1 at the guard, so a
 two-handed sword can put the leading hand near the guard. `--flip-tip` swaps
 which end is the tip (or the shield's top), `--flip-face` swaps the front
 and back when the guess is wrong; check the printed facts and a picture.
+`--keep-half` drops the vertices on one side of the wide axis before the
+frame is built, so a mesh that came back as two copies fused side by side
+keeps a single copy. Triangles that cross the cut are dropped.
 
 Only POSITION, NORMAL and TANGENT bytes are rewritten, in place; textures
 and indices are untouched. Every mesh node must sit at the scene root with
@@ -154,6 +164,97 @@ def region(gltf, index, kind):
     return acc, base, view.get("byteStride", 0) or comp * 4, comp
 
 
+def keep_half(gltf, bin_chunk):
+    """Keep the vertices on one side of the wide axis.
+
+    A generator sometimes returns two copies of a weapon fused side by side.
+    The wide axis is that split. Vertices on the negative side go, and so
+    does any triangle that crosses the cut. One mesh, one primitive, with
+    POSITION, NORMAL and TEXCOORD_0 interleaved in one buffer view.
+    """
+    mesh = gltf["meshes"][0]
+    if len(gltf["meshes"]) != 1 or len(mesh["primitives"]) != 1:
+        raise ValueError("keep-half needs one mesh and one primitive")
+    prim = mesh["primitives"][0]
+    attrs = prim["attributes"]
+    for name in ("POSITION", "NORMAL", "TEXCOORD_0"):
+        if name not in attrs:
+            raise ValueError("keep-half needs %s" % name)
+    pos = gltf["accessors"][attrs["POSITION"]]
+    view = gltf["bufferViews"][pos["bufferView"]]
+    stride = view.get("byteStride", 0) or 12
+    if pos.get("componentType") != FLOAT or pos.get("type") != "VEC3":
+        raise ValueError("keep-half needs float positions")
+    if int(pos.get("byteOffset", 0)) != 0:
+        raise ValueError("keep-half needs positions at the start of the stride")
+    base = view.get("byteOffset", 0)
+    count = pos["count"]
+    points = []
+    for i in range(count):
+        points.append(struct.unpack_from("<3f", bin_chunk, base + i * stride))
+    center, axes = principal_axes(points)
+    wide = axes[1]
+    remap = [-1] * count
+    kept = []
+    for i, point in enumerate(points):
+        if dot(sub(point, center), wide) > 0.0:
+            remap[i] = len(kept)
+            kept.append(i)
+    if len(kept) < count // 5 or len(kept) > count * 4 // 5:
+        raise ValueError("keep-half kept %d of %d vertices; the split is not a half" % (len(kept), count))
+    idx_acc = gltf["accessors"][prim["indices"]]
+    idx_view = gltf["bufferViews"][idx_acc["bufferView"]]
+    comp = idx_acc["componentType"]
+    if comp == 5123:
+        fmt, size = "<H", 2
+    elif comp == 5125:
+        fmt, size = "<I", 4
+    else:
+        raise ValueError("keep-half does not understand index type %s" % comp)
+    ibase = idx_view.get("byteOffset", 0) + idx_acc.get("byteOffset", 0)
+    new_idx = []
+    for t in range(0, idx_acc["count"], 3):
+        tri = [struct.unpack_from(fmt, bin_chunk, ibase + (t + k) * size)[0] for k in range(3)]
+        if all(remap[v] >= 0 for v in tri):
+            new_idx.extend(remap[v] for v in tri)
+    if len(new_idx) < 30:
+        raise ValueError("keep-half left %d indices" % len(new_idx))
+    vert_bytes = bytearray()
+    for i in kept:
+        vert_bytes += bin_chunk[base + i * stride:base + (i + 1) * stride]
+    idx_bytes = bytearray()
+    for v in new_idx:
+        idx_bytes += struct.pack(fmt, v)
+    geom_end = base + view["byteLength"]
+    if idx_view.get("byteOffset", 0) < geom_end:
+        geom_end = max(geom_end, idx_view["byteOffset"] + idx_view["byteLength"])
+    # The image bytes sit after the geometry. Keep them, and point every
+    # other view at its new offset.
+    tail = bytes(bin_chunk[geom_end:])
+    pad = (4 - len(vert_bytes) % 4) % 4
+    new_bin = bytearray(vert_bytes) + b"\x00" * pad + idx_bytes
+    idx_off = len(vert_bytes) + pad
+    new_bin += b"\x00" * ((4 - len(new_bin) % 4) % 4)
+    tail_off = len(new_bin)
+    new_bin += tail
+    for i, other in enumerate(gltf["bufferViews"]):
+        if i == pos["bufferView"]:
+            other["byteOffset"] = 0
+            other["byteLength"] = len(vert_bytes)
+        elif i == idx_acc["bufferView"]:
+            other["byteOffset"] = idx_off
+            other["byteLength"] = len(idx_bytes)
+        else:
+            other["byteOffset"] = other.get("byteOffset", 0) - geom_end + tail_off
+    for name in ("POSITION", "NORMAL", "TEXCOORD_0"):
+        gltf["accessors"][attrs[name]]["count"] = len(kept)
+    idx_acc["count"] = len(new_idx)
+    pos.pop("min", None)
+    pos.pop("max", None)
+    print("prep_weapon: keep-half kept %d of %d vertices, %d triangles" % (len(kept), count, len(new_idx) // 3))
+    return gltf, new_bin
+
+
 def main(argv):
     flags = [a for a in argv[1:] if a.startswith("--")]
     files = []
@@ -177,10 +278,12 @@ def main(argv):
             skip = True
         elif not arg.startswith("--"):
             files.append(arg)
-    if len(files) != 2 or kind not in ("sword", "shield") or length <= 0.0:
+    if len(files) != 2 or kind not in ("sword", "shield", "bow", "staff") or length <= 0.0:
         print(__doc__)
         return 2
     gltf, bin_chunk = read_glb(files[0])
+    if "--keep-half" in flags:
+        gltf, bin_chunk = keep_half(gltf, bin_chunk)
     scene = gltf["scenes"][gltf.get("scene", 0)]
     parents = {}
     for idx, node in enumerate(gltf["nodes"]):
@@ -305,6 +408,94 @@ def main(argv):
             "handle_radius": thin * scale,
             "guard_half_width": width[guard] * scale,
             "blade_half_width": sorted(width)[SLICES // 2] * scale,
+        }
+    elif kind == "staff":
+        # Staff: one uniform shaft with an ornate head on one end. The
+        # head end is the outer quarter with the thicker slices; the
+        # origin is the grip point at grip_at of the length up from the
+        # butt, on the shaft's centerline there.
+        quarter = SLICES // 4
+        low_head = sum(radius[:quarter]) / quarter
+        high_head = sum(radius[-quarter:]) / quarter
+        head_high = high_head >= low_head
+        if "--flip-tip" in flags:
+            head_high = not head_high
+        up = long_axis if head_high else mul(long_axis, -1.0)
+        x_axis = wide_axis
+        y_axis = up
+        z_axis = unit(cross(x_axis, y_axis))
+        if "--flip-face" in flags:
+            x_axis = mul(x_axis, -1.0)
+            z_axis = mul(z_axis, -1.0)
+        # Centerline at the grip slice: mean of the thin points there.
+        # The along values are already center-relative, so the origin's
+        # long-axis offset is the slice position itself.
+        grip_slice = min(SLICES - 1, int((grip_at - 0.5) * SLICES + SLICES / 2))
+        band = [p for p, s_ in zip(points, along)
+                if abs(s_ - (lo + (grip_slice + 0.5) * step)) <= step]
+        if not band:
+            band = points
+        gx = sum(dot(sub(p, center), wide_axis) for p in band) / len(band)
+        gz = sum(dot(sub(p, center), thin_axis) for p in band) / len(band)
+        origin = add(center, add(mul(long_axis, lo + (grip_slice + 0.5) * step),
+                                 add(mul(wide_axis, gx), mul(thin_axis, gz))))
+        scale = length / span
+        to_head = (hi - (lo + (grip_slice + 0.5) * step)) if head_high else ((lo + (grip_slice + 0.5) * step) - lo)
+        facts = {
+            "source_length": span,
+            "length": span * scale,
+            "grip_to_tip": to_head * scale,
+            "grip_to_pommel": (span - to_head) * scale,
+            "shaft_radius": min(radius[quarter:SLICES - quarter]) * scale,
+            "head_radius": max(radius) * scale,
+        }
+    elif kind == "bow":
+        # Bow: the long axis is the limb span, the wide axis is the arrow
+        # line (the limbs curve along it), the thin axis is the plane
+        # normal. The string runs tip to tip on one side; the handle sits
+        # on the other, so the arrow points from the tips' chord toward
+        # the handle.
+        mid = SLICES // 2
+        band = max(3, SLICES // 8)
+        handle = min(range(mid - band, mid + band + 1), key=lambda k: radius[k])
+        grip = [handle]
+        tip_slices = list(range(4)) + list(range(SLICES - 4, SLICES))
+        w_tip = sum(width[k] for k in tip_slices) / len(tip_slices)
+        w_handle = width[handle]
+        # width[k] is a half extent around the center; the bow plane
+        # curves toward the belly, so the middle slices reach farther on
+        # the belly side. Compare signed offsets instead: recompute the
+        # mean offset along the wide axis per slice.
+        signed = [0.0] * SLICES
+        counts = [0] * SLICES
+        for p, s_ in zip(points, along):
+            k = min(SLICES - 1, int((s_ - lo) / step))
+            d = sub(p, center)
+            signed[k] += dot(d, wide_axis)
+            counts[k] += 1
+        off_tip = sum(signed[k] / counts[k] for k in tip_slices) / len(tip_slices)
+        off_handle = signed[handle] / counts[handle]
+        up = wide_axis if off_handle > off_tip else mul(wide_axis, -1.0)
+        if "--flip-tip" in flags:
+            up = mul(up, -1.0)
+        x_axis = long_axis
+        y_axis = up
+        z_axis = unit(cross(x_axis, y_axis))
+        if "--flip-face" in flags:
+            x_axis = mul(x_axis, -1.0)
+            z_axis = mul(z_axis, -1.0)
+        grip_points = [p for p, s_ in zip(points, along) if min(SLICES - 1, int((s_ - lo) / step)) == handle]
+        gx = sum(dot(sub(p, center), wide_axis) for p in grip_points) / len(grip_points)
+        gz = sum(dot(sub(p, center), thin_axis) for p in grip_points) / len(grip_points)
+        gl = sum(dot(sub(p, center), long_axis) for p in grip_points) / len(grip_points)
+        origin = add(center, add(mul(long_axis, gl), add(mul(wide_axis, gx), mul(thin_axis, gz))))
+        scale = length / span
+        facts = {
+            "source_length": span,
+            "length": span * scale,
+            "brace": abs(off_handle - off_tip) * scale,
+            "handle_radius": radius[handle] * scale,
+            "half_span": max(width) * scale,
         }
     else:
         # Shield: thin axis is the face normal, long axis runs top to point.

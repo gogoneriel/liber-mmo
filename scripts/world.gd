@@ -49,7 +49,7 @@ func _ready() -> void:
 		# first register can land before "world" exists. Register again.
 		var peer := multiplayer.multiplayer_peer
 		if peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
-			Game.register.rpc_id(1, Game.my_name, Game.my_faction, Game.my_class)
+			Game.register.rpc_id(1, Game.my_name, Game.my_faction, Game.my_class, Game.my_evolutions)
 		_maybe_start_scenario()
 
 

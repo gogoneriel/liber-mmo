@@ -5,6 +5,7 @@ description: >-
   screen. Use after every change to scripts, scenes, or the HUD in
   liber-mmo, before saying the task is done, and when the user says play,
   test the game, or /liber-play.
+disable-model-invocation: true
 ---
 
 # Liber play

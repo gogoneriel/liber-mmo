@@ -95,69 +95,117 @@ Esquiva, Parry e Sidestep testam só acertos diretos.
 
 ## As 30 habilidades
 
-Slot 1 é o Golpe para toda classe. Habilidades ocupam os slots 2 a 6, teclas
-2 a 6, na ordem da tabela. Nomes de classe na interface: Assassin, Archer,
-Warrior, Paladin, White Mage, Black Mage.
+Slot 1 é o Golpe para toda classe. Desde o adendo de 2026-12-05, as seis
+classes ocupam as teclas 2 a 7. Os slots 8 a 0 seguem inativos. Nomes de
+classe na interface: Assassin, Archer, Warrior, Paladin, White Mage,
+Black Mage.
 
 ### Paladin — `paladin`
 
-| Slot | Habilidade | Efeito | MP | Alvo | Recarga |
-| --- | --- | --- | --- | --- | --- |
-| 2 | Shield Bash | 40–60 físico + stun 3,0 s | 25 | enemy 3 m | 12 s |
-| 3 | Remedy | cura 120–180 | 35 | ally 12 m | 8 s |
-| 4 | Nemesis | 50–70 físico + slow 40% por 6 s | 28 | enemy 3 m | 6 s |
-| 5 | Provoke | inimigos a 5 m do paladino: −30% de dano a quem não for ele, por 4 s | 20 | self (raio 5) | 12 s |
-| 6 | Guardian | −30% de dano recebido por 10 s | 40 | self | 30 s |
+Decisão do dono, 2026-12-05: este kit substitui Shield Bash, Remedy,
+Nemesis, Provoke e Guardian. Durações e recargas ficam como pedidas.
+Dano, MP, alcance e raio são os números que cabem em 100 HP e 60 MP.
+A evolução é uma escolha por habilidade, no menu, travada na conexão.
+Sem escolha, vale a linha de base. As outras cinco classes não mudam
+neste passo.
+
+Imobilizar é root: o alvo não anda e ainda dá o Golpe e usa habilidades.
+Silêncio bloqueia habilidades e não bloqueia o Golpe. Um acerto de
+habilidade é um conjuro: o tick da Blade Storm não gasta a Bolha.
+Invulnerável ignora o puxão inteiro.
+
+| Tecla | Habilidade | Efeito | MP | Alvo | Recarga | Evolução |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2 | Hook | puxa para 2 m à frente + root 6 s; dano 0 | 18 | enemy 8 m | 40 s | root 9 s **ou** alcance 12 m |
+| 3 | Aegis | próximos 3 acertos diretos −35%, janela 10 s | 15 | self | 20 s | −50% **ou** o primeiro reflete 40% |
+| 4 | Blood Pact | 50% do dano causado volta como HP por 60 s (Golpe cura 13) | 25 | self | 120 s | 90 s **ou** 70% |
+| 5 | Still Field | 22 físico + silêncio 3 s, raio 4 m | 16 | self (raio 4) | 15 s | raio 6 m **ou** silêncio 5 s |
+| 6 | Sanctum | 300 s: anula os próximos 6 conjuro inimigos e absorve 50 de dano físico | 40 | self | 120 s | 9 cargas **ou** absorve 90 |
+| 7 | Blade Storm | 5 físico a cada 1 s por 30 s, raio 3 m; não é acerto direto | 35 | self (raio 3) | 120 s | raio 5 m **ou** 40 s |
 
 ### Warrior — `warrior`
 
-| Slot | Habilidade | Efeito | MP | Alvo | Recarga |
-| --- | --- | --- | --- | --- | --- |
-| 2 | Parry | anula o próximo acerto direto em 5,0 s | 10 | self | 12 s |
-| 3 | Revitalize | cura `round(1,5% HP máx)` por tick de 1,0 s, por 45 s | 15 | self | 120 s |
-| 4 | Slash | 55–80 físico | 18 | enemy 3,5 m | 6 s |
-| 5 | Charge | avanço de até 8 m até 2,0 m do alvo + 40–60 físico + stun 3,0 s | 30 | enemy 8 m | 20 s |
-| 6 | Armor Break | 50–70 físico + vulnerability +25% físico por 12 s | 30 | enemy 3,5 m | 12 s |
+Decisão do dono, 2026-12-05: este kit substitui Parry, Revitalize, Slash,
+Charge e Armor Break. Durações e recargas ficam como pedidas. Dano, MP,
+alcance e raio cabem em 130 HP e 50 MP. A evolução é uma escolha por
+habilidade, no menu, travada na conexão. Sem escolha, vale a base.
+
+| Tecla | Habilidade | Efeito | MP | Alvo | Recarga | Evolução |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2 | Charge | avança até 2 m do alvo + 20 físico + stun 3 s | 16 | enemy 8 m | 20 s | alcance 12 m **ou** stun 5 s |
+| 3 | War Stomp | 18 físico + stun 3 s, raio 4 m | 22 | self (raio 4) | 60 s | raio 6 m **ou** stun 5 s |
+| 4 | Crushing Leap | pousa até 10 m na direção do alvo + 35 físico, raio 3,5 m | 24 | enemy 10 m | 40 s | raio 5,5 m **ou** 55 de dano |
+| 5 | Second Wind | 4 de HP por segundo durante 60 s | 20 | self | 120 s | 90 s **ou** 6 de HP/s |
+| 6 | Keen Edge | por 600 s: +20% de chance de crítico e crítico ×1,5 | 18 | self | 120 s | crítico ×2 **ou** +40% de chance |
+| 7 | Crescent Cut | projétil a 14 m, explosão de 45 físico em 3 m | 30 | enemy 14 m | 120 s | 70 de dano **ou** slow 40% por 3 s |
+
+Crushing Leap (24) e Crescent Cut (30) somam 54: a barra de 50 não abre os dois no mesmo instante. Second Wind em 4 HP/s por 60 s é o pico pedido: cura mais do que um Golpe se o guerreiro ficar no efeito, e o outro minuto da recarga de 120 s fica sem ele.
 
 ### Assassin — `assassin`
 
-| Slot | Habilidade | Efeito | MP | Alvo | Recarga |
-| --- | --- | --- | --- | --- | --- |
-| 2 | Sidestep | anula o próximo acerto direto em 5,0 s | 12 | self | 15 s |
-| 3 | Shadow Step | teleporta a 1,2 m atrás do alvo (≤ 6 m) + 50–70 físico | 25 | enemy 6 m | 12 s |
-| 4 | Venom Strike | 40–60 físico + veneno 25/s por 6 s + root 2,5 s | 28 | enemy 2,5 m | 10 s |
-| 5 | Quickstep | +25% velocidade e 15% esquiva por 10 s | 20 | self | 25 s |
-| 6 | Hide | furtividade 15 s; quebra ao usar habilidade ou ao receber dano | 30 | self | 30 s |
+Decisão do dono, 2026-12-05: este kit substitui Sidestep, Shadow Step,
+Venom Strike, Quickstep e Hide. Números cabem em 95 HP e 70 MP.
+
+Cegueira faz o acerto direto do alvo cego valer 0. Os ecos não são jogadores: não entram no placar, não registram e não seguram a relíquia. Cada eco vivo soma 50% do acerto que o assassino acerta, como físico que não é acerto direto nem conjuro. Um Golpe ou habilidade inimiga que alcança o eco mata o eco e não acerta o dono.
+
+| Tecla | Habilidade | Efeito | MP | Alvo | Recarga | Evolução |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2 | Shadow Blink | aparece a 1,2 m atrás + 15 físico + stun 3 s | 18 | enemy 8 m | 20 s | alcance 12 m **ou** stun 5 s |
+| 3 | Vanish | furtivo 20 s; dano recebido quebra | 22 | self | 40 s | +30% de velocidade nesses 20 s **ou** 30 s |
+| 4 | Blinding Powder | cegueira 5 s em raio 4 m e recuo de 4 m | 20 | self (raio 4) | 50 s | raio 6 m **ou** cegueira 8 s |
+| 5 | Killer Instinct | +40% de chance de crítico por 120 s | 25 | self | 120 s | +60% **ou** 180 s |
+| 6 | Adrenaline | +40% de velocidade por 30 s | 18 | self | 90 s | +60% **ou** 45 s |
+| 7 | Shadow Clones | 2 ecos por 30 s; cada um soma 50% e morre em 1 acerto | 40 | self | 180 s | 45 s **ou** 3 ecos |
 
 ### Archer — `archer`
 
-| Slot | Habilidade | Efeito | MP | Alvo | Recarga |
-| --- | --- | --- | --- | --- | --- |
-| 2 | Dispel Shot | remove o buff benéfico mais recente do alvo | 15 | enemy 20 m (flecha) | 12 s |
-| 3 | Explosive Arrow | 35–50 físico no impacto; 70–100 físico a 3 m do ponto de impacto 3,0 s depois, raio 3 m, inimigos | 30 | enemy 18 m (flecha) | 6 s |
-| 4 | Weakening Shot | 45–65 físico + vulnerability +20% físico por 15 s | 25 | enemy 20 m (flecha) | 8 s |
-| 5 | Leg Shot | 40–60 físico + slow 40% por 6 s | 22 | enemy 18 m (flecha) | 10 s |
-| 6 | Camouflage | furtividade 20 s; quebra ao usar habilidade | 35 | self | 40 s |
+Decisão do dono, 2026-12-05: este kit substitui Dispel Shot, Explosive
+Arrow, Weakening Shot, Leg Shot e Camouflage. Números cabem em 90 HP e
+70 MP.
+
+Fade não quebra ao receber dano; quebra no Golpe ou na habilidade, e a evolução escolhida viaja nesse acerto. Predator é a única furtividade que sobrevive a um ataque, e só enquanto a velocidade fica sob o teto (parado na base, 3,2 m/s no ramo de andar). A armadilha é uma só: um conjuro novo substitui a anterior.
+
+| Tecla | Habilidade | Efeito | MP | Alvo | Recarga | Evolução |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2 | Pinning Shot | flecha a 18 m, 12 físico + stun 3 s | 18 | enemy 18 m | 50 s | stun 5 s **ou** o impacto atordoa em 3 m |
+| 3 | Arrow Rain | 28 físico instantâneo em 4 m no alvo | 24 | enemy 16 m | 50 s | veneno 6/s por 4 s **ou** slow 35% por 3 s |
+| 4 | Backstep Volley | 24 físico em 3,5 m e recuo de 5 m | 22 | self (raio 3,5) | 50 s | veneno 6/s por 4 s **ou** slow 35% por 3 s |
+| 5 | Fade | furtivo 20 s; dano não quebra, ação quebra | 20 | self | 40 s | o acerto que quebra é crítico **ou** também atordoa 2 s |
+| 6 | Explosive Trap | armada até 120 s aos pés; 40 físico em 3 m quando um inimigo entra | 28 | self | 120 s | veneno 8/s por 5 s **ou** slow 50% por 4 s |
+| 7 | Predator | furtivo 10 s enquanto parado; atacar não quebra, andar quebra | 16 | self | 60 s | andar até 3,2 m/s ainda furtivo **ou** 16 s |
 
 ### White Mage — `white_mage`
 
-| Slot | Habilidade | Efeito | MP | Alvo | Recarga |
-| --- | --- | --- | --- | --- | --- |
-| 2 | Holy Bolt | 60–85 mágico (projétil 20 m/s) | 22 | enemy 15 m (projétil) | 2 s |
-| 3 | Cure | cura 150–220 | 40 | ally 14 m | 4 s |
-| 4 | Magic Shield | absorve até 250 de dano físico por 10 s | 45 | ally 12 m | 20 s |
-| 5 | Bless | +15% de dano físico e mágico por 300 s | 35 | ally 12 m | 10 s |
-| 6 | Regeneration | cura 30 a cada 2,0 s por 10 s (5 ticks) | 30 | ally 12 m | 15 s |
+Decisão do dono, 2026-12-05: este kit substitui Holy Bolt, Cure, Magic
+Shield, Bless e Regeneration. Números cabem em 80 HP e 130 MP.
+
+Limpar tira o primeiro efeito nocivo, e atordoamento conta. O ramo de limpar tudo tira cada um. Sanctuary é um pulso de 1 s em aliados dentro do raio, no conjurador.
+
+| Tecla | Habilidade | Efeito | MP | Alvo | Recarga | Evolução |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2 | White Rain | 32 mágico em 3 m no alvo | 18 | enemy 14 m | 12 s | raio 5 m **ou** stun 2 s |
+| 3 | Cure | cura 40 no aliado, ou em si | 24 | ally 14 m | 10 s | cura 65 **ou** também aliados a 5 m do alvo |
+| 4 | Bastion | o aliado absorve 50 de dano físico por 60 s | 35 | ally 12 m | 120 s | absorve 90 **ou** o mesmo escudo nos aliados a 4 m do alvo |
+| 5 | Zeal | +20% de velocidade e +15% de dano por 300 s | 30 | self | 60 s | +35% de velocidade **ou** +30% de dano |
+| 6 | Cleanse | remove o primeiro efeito nocivo, inclusive stun | 16 | ally 12 m | 15 s | também cura 25 **ou** remove todos |
+| 7 | Sanctuary | por 5 s, aliados a 5 m ganham 8 de HP e 6 de MP por segundo | 45 | self (raio 5) | 120 s | raio 8 m **ou** 14 de HP e 10 de MP por tick |
 
 ### Black Mage — `black_mage`
 
-| Slot | Habilidade | Efeito | MP | Alvo | Recarga |
-| --- | --- | --- | --- | --- | --- |
-| 2 | Mana Draw | recupera sorteio uniforme de 50% a 100% do MP máx | 10 | self | 120 s |
-| 3 | Fireball | 70–95 mágico + queimadura 20/s por 6 s; crítico 25% de chance, ×1,5 no dano | 28 | enemy 16 m (projétil) | 4 s |
-| 4 | Polymorph | alvo vira bicho por 15 s; quebra ao receber dano | 50 | enemy 14 m (projétil) | 40 s |
-| 5 | Shockwave | 55–75 mágico + slow 35% por 6 s | 25 | enemy 15 m (projétil) | 8 s |
-| 6 | Mana Shield | 40% do dano recebido vira perda de MP por 12 s | 40 | self | 25 s |
+Decisão do dono, 2026-12-05: este kit substitui Mana Draw, Fireball,
+Polymorph, Shockwave e o Mana Shield de 12 s. Números cabem em 80 HP e
+150 MP. A classe continua Black Mage.
+
+Miniatura guarda só o conjurador: o acerto direto desse alvo contra ele vale 0, e qualquer dano que o alvo receba acaba o efeito. Sono bloqueia movimento, Golpe e habilidades, e qualquer dano acorda. Black Rain fica no ponto em que o alvo estava; não segue o mago. Um tick dessa poça não é acerto de habilidade.
+
+| Tecla | Habilidade | Efeito | MP | Alvo | Recarga | Evolução |
+| --- | --- | --- | --- | --- | --- | --- |
+| 2 | Mana Shield | por 120 s, 40% do dano vira perda de MP a 1 MP por 1 HP; sem MP, sem conversão | 40 | self | 120 s | 60% convertido **ou** 1 MP por 2 HP |
+| 3 | Shrink | slow 40% e metade do tamanho por 6 s; o acerto dele contra você vale 0 | 22 | enemy 14 m | 40 s | 9 s **ou** todos a 4 m do alvo |
+| 4 | Slumber Mist | sono 10 s em raio 4 m; dano acorda | 28 | self (raio 4) | 60 s | 15 s **ou** raio 6 m |
+| 5 | Dark Bolt | projétil a 16 m, 28 mágico | 28 | enemy 16 m | 5 s | também slow 30% por 3 s **ou** queimadura 8/s por 4 s |
+| 6 | Black Rain | poça no ponto do alvo: 6 mágico por segundo por 10 s, raio 4 m | 32 | enemy 12 m | 20 s | cada tick também slow 30% por 2 s **ou** cada tick vale 10 |
+| 7 | Meteor | 55 mágico + stun 2 s em 4 m no alvo | 60 | enemy 16 m | 180 s | stun 4 s **ou** raio 7 m |
 
 ## Identidade visual sem malha nova
 
@@ -187,9 +235,9 @@ Warrior, Paladin, White Mage, Black Mage.
 ## HUD
 
 - Retrato: `HP {n} / {máx da classe}`; MP real `MP {n} / {máx}`, barra azul.
-- Slots 2–6: nome da habilidade da classe, tecla visível, borda dourada
+- Slots 2–7: nome da habilidade da classe, tecla visível, borda dourada
   pronta, faixa preta alfa 0,55 `restante / recarga` de baixo para cima só
-  depois do aceite do servidor. Slots 7–0 seguem inativos.
+  depois do aceite do servidor. Slots 8–0 seguem inativos.
 - Barra sobre a cabeça: fração `hp / hp máx da classe`.
 - Chat, minimapa, relíquia, placar e banner seguem as regras do marco 2.
 
@@ -369,6 +417,39 @@ nenhuma constante nem cenário do marco 2.
   ataque, `Hit_A`, recuo apenas visual (posição do servidor não muda),
   tremor de câmera e pausa de animação de 70 ms nos dois peões.
 
+## Paladino — adendo de 2026-12-05
+
+O dono trocou o kit de cinco do Paladino pelo kit de seis acima. Warrior,
+Assassin, Archer, White Mage e Black Mage continuam nas tabelas anteriores
+até o passe de cada uma. Golpe, HP 100, MP 60, regeneração de 6 MP/s e os
+cenários do marco 2 não mudam. `class-paladin` continua na linha de malha.
+Não entra cenário novo em `tools/run-test.sh`.
+
+Sanctum e Blade Storm custam 40 e 35 de MP: a barra de 60 não abre os dois
+no mesmo instante. Aegis reduz o acerto direto e só então o escudo físico
+absorve o que sobrou. O reflexo, quando escolhido, devolve 40% do dano de
+antes desse corte. Blood Pact em 50% por 60 s é o pico pedido: um Golpe
+conectado cura 13, e a outra metade da recarga de 120 s fica sem o efeito.
+
+## Cinco classes — adendo de 2026-12-05
+
+O dono trocou os kits de cinco de Warrior, Assassin, Archer, White Mage e
+Black Mage pelos kits de seis acima. A tabela do Paladino de 2026-12-05
+não se move. A frase daquele adendo que deixava as outras cinco para um
+passe seguinte fica cumprida aqui. Golpe, os cinco pares de HP/MP, a
+regeneração de 6 MP/s e os cenários do marco 2 não mudam. As linhas
+`class-*` continuam as linhas de malha. Não entra cenário novo em
+`tools/run-test.sh`.
+
+Cegueira zera o acerto direto de quem está cego. Sono é um atordoamento
+que qualquer dano limpa. Miniatura zera o acerto direto desse alvo contra
+o conjurador e acaba quando o alvo recebe dano. A poça da Black Rain fica
+num ponto fixo; o tick da Blade Storm continua seguindo o Paladino.
+Sanctuary cura HP e MP de aliados no pulso. A armadilha é uma por
+arqueiro. Os ecos somam metade do acerto do dono e morrem em um golpe
+inimigo, sem virar peão de jogador. Predator é a única furtividade que
+um ataque não quebra, e só abaixo do teto de velocidade.
+
 ## Fora do escopo do milestone 3
 
 - Malhas, animações e VFX novos de artistas; sons.
@@ -448,3 +529,26 @@ to attacker and victim, a target frame under the portrait, full status
 badges/timers, visual-only recoil with hit-pause and camera shake, and a
 west-camp mob AI (`MobAI`) that wanders, chases on 10 m sight or ranged hit,
 telegraphs a dodgeable 0.6 s red sector before swinging, and leashes at 20 m.
+
+The 2026-12-05 Paladin addendum replaces that class's five skills with six:
+Hook, Aegis, Blood Pact, Still Field, Sanctum and Blade Storm, on keys 2–7.
+Durations and cooldowns are the owner's figures; damage, MP, range and
+radius are filled against 100 HP and 60 MP. One evolution branch per skill
+is chosen on the class menu and locked for the connection; no pick ships
+the base line. The other five kits stay as they are. Golpe, the Paladin
+pool, MP regen and the milestone-2 scenarios stay. Root is the immobilize,
+silence blocks skills only, one enemy cast spends one Sanctum charge, and
+a Blade Storm tick does not.
+
+The same day's five-class addendum replaces Warrior, Assassin, Archer,
+White Mage and Black Mage the same way. Durations and cooldowns stay the
+owner's figures, including Keen Edge at 600 s, Killer Instinct at 120 s,
+Zeal at 300 s, Mana Shield at 120 s and Second Wind at 60 s. Damage, MP,
+range and radius are filled against each class pool. Paladin's table does
+not move. Blind zeroes the blinded pawn's direct hits. Sleep is a stun
+that any damage clears. Shrink zeroes that target's direct hits against
+the caster and ends when the target takes damage. Black Rain stays on a
+fixed point. Sanctuary pulses HP and MP to allies. One trap per archer.
+Clone echoes add half of the owner's hit and die to one enemy hit without
+becoming players. Predator is the only stealth an attack does not break,
+and only under its speed cap.
