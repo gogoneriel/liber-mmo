@@ -36,6 +36,30 @@ const CLASSES := {
 		"mesh": "tripo_warrior",
 		"two_handed": true,
 	},
+	"assassin": {
+		"scene": "res://assets/characters/assassin/Assassin.glb",
+		"clips": "res://assets/characters/assassin/Assassin_clips.tres",
+		"mesh": "tripo_assassin",
+		"two_handed": false,
+	},
+	"archer": {
+		"scene": "res://assets/characters/archer/Archer.glb",
+		"clips": "res://assets/characters/archer/Archer_clips.tres",
+		"mesh": "tripo_archer",
+		"two_handed": false,
+	},
+	"white_mage": {
+		"scene": "res://assets/characters/white_mage/WhiteMage.glb",
+		"clips": "res://assets/characters/white_mage/WhiteMage_clips.tres",
+		"mesh": "tripo_white_mage",
+		"two_handed": false,
+	},
+	"black_mage": {
+		"scene": "res://assets/characters/black_mage/BlackMage.glb",
+		"clips": "res://assets/characters/black_mage/BlackMage_clips.tres",
+		"mesh": "tripo_black_mage",
+		"two_handed": false,
+	},
 }
 
 const BODY_SCALE := 2.2
@@ -124,6 +148,13 @@ var _sword := {}
 var _sword_bone := -1
 var _sword_frame := Transform3D.IDENTITY
 var _sword_points := PackedVector3Array()
+## The off-hand grip weapon (the assassin's left dagger), when the table
+## hangs a second weapon.
+var _off_sword := {}
+var _off_hand := ""
+var _off_sword_bone := -1
+var _off_sword_frame := Transform3D.IDENTITY
+var _off_sword_points := PackedVector3Array()
 var _grip_centers := {}
 var _views: Array = []
 ## A strapped shield: its table entry, bone, frame on that bone, and a
@@ -474,9 +505,32 @@ func _skin_check() -> float:
 ## its vertices in its own space, so its lowest point can be followed.
 func _read_gear() -> void:
 	var entries: Array = ClassGearScript.entries(str(CLASSES[_class]["mesh"]))
+	var grip_seen := 0
 	for i in mini(entries.size(), _gear_nodes.size()):
 		var entry: Dictionary = entries[i]
-		if str(entry.get("hold", "")) == "strap" and _shield.is_empty():
+		var hold := str(entry.get("hold", "grip"))
+		if hold == "grip" and grip_seen > 0 and _off_sword.is_empty():
+			# A second grip weapon: the same numbers, for the other hand.
+			grip_seen += 1
+			_off_sword = entry
+			_off_hand = str(entry["side"])
+			_off_sword_bone = ClassGearScript.hold_bone(_skel, entry)
+			_off_sword_frame = ClassGearScript.hold_frame(_skel, entry)
+			var off_holder := _gear_nodes[i]
+			var off_to_holder := off_holder.global_transform.affine_inverse()
+			var off_n := 0
+			for node in off_holder.find_children("*", "MeshInstance3D", true, false):
+				var part := node as MeshInstance3D
+				var local := off_to_holder * part.global_transform
+				for surface in part.mesh.get_surface_count():
+					for v in (part.mesh.surface_get_arrays(surface)[Mesh.ARRAY_VERTEX] as PackedVector3Array):
+						off_n += 1
+						if off_n % 6 == 0:
+							_off_sword_points.append(local * v)
+			continue
+		if hold == "grip":
+			grip_seen += 1
+		if hold == "strap" and _shield.is_empty():
 			_shield = entry
 			_shield_bone = ClassGearScript.hold_bone(_skel, entry)
 			_shield_frame = ClassGearScript.hold_frame(_skel, entry)
@@ -855,6 +909,20 @@ func _measure() -> Dictionary:
 		legs = minf(legs, _segments_apart(base, tip, _joint(leg + "Leg"), _joint(leg + "Foot")))
 	out["blade_to_leg_bone_m"] = snappedf(legs, 0.001)
 	out["blade_to_spine_m"] = snappedf(_segments_apart(base, tip, _joint("Hips"), _joint("Neck")), 0.001)
+	if not _off_sword.is_empty():
+		var off_frame := _skel.global_transform * _skel.get_bone_global_pose(_off_sword_bone) * _off_sword_frame
+		var off_base := off_frame * Vector3(0.0, float(_off_sword["blade_from"]), 0.0)
+		var off_tip := off_frame * Vector3(0.0, float(_off_sword["tip"]), 0.0)
+		var off_along := (off_tip - off_base).normalized()
+		var off_wrist := _joint(_off_hand + "Hand")
+		var off_forearm := (off_wrist - _joint(_off_hand + "ForeArm")).normalized()
+		var off_lowest := INF
+		for point in _off_sword_points:
+			off_lowest = minf(off_lowest, (off_frame * point).y)
+		out["off_blade_elevation_deg"] = snappedf(rad_to_deg(asin(clampf(off_along.y, -1.0, 1.0))), 0.1)
+		out["off_blade_vs_forearm_deg"] = snappedf(rad_to_deg(off_forearm.angle_to(off_along)), 0.1)
+		out["off_blade_lowest_m"] = snappedf(off_lowest, 0.001)
+		out["off_palm_to_hilt_m"] = snappedf(_off_segment(_grip_center(_off_hand), off_base - off_along * 0.05, off_base + off_along * 0.08), 0.001)
 	if not _shield.is_empty():
 		var shield := _skel.global_transform * _skel.get_bone_global_pose(_shield_bone) * _shield_frame
 		var face := shield.basis.z.normalized()
@@ -1075,6 +1143,14 @@ func _print_summary(report: Dictionary) -> void:
 				else:
 					line += "  %s %.2f" % [short, row[1][key]]
 			print(line)
+	if not _off_sword.is_empty():
+		for clip in report["clips"]:
+			var off_stats: Dictionary = report["clips"][clip]["stats"]
+			var off_line := "  %-7s off blade" % clip
+			for key in ["off_blade_elevation_deg", "off_blade_vs_forearm_deg", "off_blade_lowest_m", "off_palm_to_hilt_m"]:
+				if off_stats.has(key):
+					off_line += "  %s %.2f..%.2f" % [key.trim_prefix("off_blade_").trim_prefix("off_").trim_suffix("_deg").trim_suffix("_m"), off_stats[key]["min"], off_stats[key]["max"]]
+			print(off_line)
 	if not _shield.is_empty():
 		for clip in report["clips"]:
 			var shield_stats: Dictionary = report["clips"][clip]["stats"]

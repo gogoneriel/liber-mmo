@@ -64,6 +64,73 @@ const GEAR := {
 			"shift": Vector3(-0.008, -0.06, -0.042),
 		},
 	],
+	"tripo_assassin": [
+		{
+			"id": "crystal_daggers",
+			"scene": "res://assets/characters/assassin/Assassin_dagger.glb",
+			"hold": "grip",
+			"side": "Right",
+			"lean_deg": 0.0,
+			"roll_deg": 0.0,
+			"shift": Vector3.ZERO,
+			"blade_from": 0.0,
+			"tip": 0.243,
+		},
+		{
+			"id": "crystal_daggers",
+			"scene": "res://assets/characters/assassin/Assassin_dagger.glb",
+			"hold": "grip",
+			"side": "Left",
+			"lean_deg": 0.0,
+			"roll_deg": 0.0,
+			"shift": Vector3.ZERO,
+			"blade_from": 0.0,
+			"tip": 0.243,
+		},
+	],
+	"tripo_archer": [
+		{
+			"id": "crystal_bow",
+			"scene": "res://assets/characters/archer/Archer_bow.glb",
+			"hold": "grip",
+			"side": "Left",
+			"lean_deg": 0.0,
+			# The bow's plane rides along the forearm, so the string runs in
+			# front of the gauntlet instead of through it.
+			"roll_deg": 90.0,
+			"shift": Vector3.ZERO,
+			# In the bow's grip space the "blade" line is the arrow: from
+			# the handle out along the arrow's flight.
+			"blade_from": 0.0,
+			"tip": 0.3,
+		},
+	],
+	"tripo_white_mage": [
+		{
+			"id": "radiant_staff",
+			"scene": "res://assets/characters/white_mage/WhiteMage_radiant_staff.glb",
+			"hold": "grip",
+			"side": "Right",
+			"lean_deg": 0.0,
+			"roll_deg": 0.0,
+			"shift": Vector3.ZERO,
+			"blade_from": 0.0,
+			"tip": 0.286,
+		},
+	],
+	"tripo_black_mage": [
+		{
+			"id": "shadow_staff",
+			"scene": "res://assets/characters/black_mage/BlackMage_shadow_staff.glb",
+			"hold": "grip",
+			"side": "Right",
+			"lean_deg": 0.0,
+			"roll_deg": 0.0,
+			"shift": Vector3.ZERO,
+			"blade_from": 0.0,
+			"tip": 0.286,
+		},
+	],
 }
 
 const FINGERS := ["Index", "Middle", "Ring", "Pinky"]
