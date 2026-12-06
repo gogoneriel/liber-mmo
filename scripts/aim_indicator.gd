@@ -59,7 +59,9 @@ func show_skill(skill: Dictionary) -> void:
 		return
 	_last_valid = -1
 	var blast_r := float(_shape.get("blast_radius", 0.0))
-	if blast_r > 0.0:
+	if _shape.has("place"):
+		_blast_mark.mesh = _circle_mesh(float(_shape["place"]), GOLD)
+	elif blast_r > 0.0:
 		_blast_mark.mesh = _circle_mesh(blast_r, BLAST_RED)
 	else:
 		_blast_mark.visible = false
@@ -106,17 +108,25 @@ func update_frame() -> void:
 		_blast_mark.visible = false
 	else:
 		rotation = Vector3.ZERO
-		_blast_mark.visible = false
+		if not _shape.has("place"):
+			_blast_mark.visible = false
+	if _shape.has("place"):
+		_follow_place_mark()
 	var verdict := _valid_now()
 	if verdict != _last_valid or _mesh_node.mesh == null:
 		_build(verdict)
 		_last_valid = verdict
+		if _shape.has("place"):
+			var tint := GOLD if verdict == 1 else INVALID
+			_blast_mark.mesh = _circle_mesh(float(_shape["place"]), tint)
 	_update_ally_mark()
 
 
 ## 1 = the aim is good (gold), 0 = nobody valid inside (dim gray),
 ## 2 = ally-or-self skill (green).
 func _valid_now() -> int:
+	if _shape.has("place"):
+		return 1 if _point_in_place_range(pawn._ground_under_cursor()) else 0
 	var kind := str(_shape.get("kind", ""))
 	if kind == "ring" and not bool(_shape.get("ally", false)):
 		var aimed: CharacterBody3D = pawn._pawn_under_crosshair()
@@ -132,6 +142,36 @@ func _valid_now() -> int:
 
 func _flat_dist(other: CharacterBody3D) -> float:
 	return Vector2(other.position.x - pawn.position.x, other.position.z - pawn.position.z).length()
+
+
+## The effect circle follows the ground under the cursor. A leap draws it
+## where the caster will land, `place_stop` metres short of that point.
+func _follow_place_mark() -> void:
+	var hit: Vector3 = pawn._ground_under_cursor()
+	if not hit.is_finite():
+		_blast_mark.visible = false
+		return
+	_blast_mark.visible = true
+	var center := _place_landing(hit)
+	_blast_mark.global_position = Vector3(center.x, GROUND_Y + 0.01, center.z)
+
+
+func _place_landing(hit: Vector3) -> Vector3:
+	var stop := float(_shape.get("place_stop", 0.0))
+	var flat := Vector2(hit.x - pawn.position.x, hit.z - pawn.position.z)
+	var dist := flat.length()
+	if stop <= 0.0 or dist <= 0.05:
+		return hit
+	var land := maxf(0.0, dist - stop)
+	var dir := flat / dist
+	return Vector3(pawn.position.x + dir.x * land, 0.0, pawn.position.z + dir.y * land)
+
+
+func _point_in_place_range(hit: Vector3) -> bool:
+	if not hit.is_finite():
+		return false
+	var flat := Vector2(hit.x - pawn.position.x, hit.z - pawn.position.z)
+	return AimRules.in_skill_range(flat.length(), float(_shape.get("place_range", 0.0)))
 
 
 ## The small green circle lands on the ally the crosshair picked, or on the
@@ -192,6 +232,31 @@ static func spawn_blast_pending(tree: SceneTree, pos: Vector3, radius: float, de
 		return
 	var node := BlastPending.new(pos, radius, delay)
 	world.add_child(node)
+
+
+## The circle a placed area leaves on the ground. `tag` replaces an older
+## mark of the same name, so a new trap removes the one it replaces.
+static func spawn_area_mark(tree: SceneTree, pos: Vector3, radius: float, seconds: float, tag := "") -> void:
+	var world := tree.get_first_node_in_group("world")
+	if world == null or radius <= 0.0:
+		return
+	if not tag.is_empty():
+		clear_area_mark(tree, tag)
+	var node := AreaMark.new(pos, radius, seconds)
+	if not tag.is_empty():
+		node.name = tag
+	world.add_child(node)
+
+
+static func clear_area_mark(tree: SceneTree, tag: String) -> void:
+	if tag.is_empty():
+		return
+	var world := tree.get_first_node_in_group("world")
+	if world == null:
+		return
+	var old := world.get_node_or_null(NodePath(tag))
+	if old != null:
+		old.queue_free()
 
 
 static func _indicator_material() -> StandardMaterial3D:
@@ -362,3 +427,30 @@ class BlastPending:
 		scale = Vector3(pulse, 1.0, pulse)
 		var fade := 1.0 - 0.35 * (_life / _delay)
 		(material_override as StandardMaterial3D).albedo_color = Color(1.0, 1.0, 1.0, fade)
+
+
+## The gold circle an area skill leaves where it resolved. It stays for the
+## effect (silence, stun, blind, sleep) or a short beat when the hit is instant.
+class AreaMark:
+	extends MeshInstance3D
+	var _seconds: float
+	var _life := 0.0
+
+	func _init(pos: Vector3, radius: float, seconds: float) -> void:
+		position = Vector3(pos.x, AimIndicator.GROUND_Y, pos.z)
+		_seconds = maxf(0.2, seconds)
+		material_override = AimIndicator._indicator_material()
+		var built := ArrayMesh.new()
+		AimIndicator._circle_surface(built, radius, AimIndicator.GOLD, Vector3.ZERO)
+		self.mesh = built
+
+	func _ready() -> void:
+		set_process(true)
+
+	func _process(delta: float) -> void:
+		_life += delta
+		if _life >= _seconds:
+			queue_free()
+			return
+		var pulse := 1.0 + 0.04 * sin(_life * 8.0)
+		scale = Vector3(pulse, 1.0, pulse)

@@ -19,7 +19,32 @@ const LANE_WIDTH := 1.8
 const SELF_RADIUS := 1.2
 
 
+## True when the skill drops a circle on a ground point: a leap, a pool,
+## a projectile burst, or an instant enemy area. Self areas stay on the caster.
+static func places_on_ground(skill: Dictionary) -> bool:
+	if skill.is_empty() or not bool(skill.get("active", false)):
+		return false
+	if bool(skill.get("leap", false)) or bool(skill.get("ground", false)):
+		return true
+	var delivery := str(skill.get("delivery", "instant"))
+	if delivery == "projectile" and skill.has("blast_radius"):
+		return true
+	return str(skill.get("target", "")) == "enemy" and skill.has("radius") and delivery != "projectile"
+
+
 static func shape_for(skill: Dictionary) -> Dictionary:
+	var shape := _geometry(skill)
+	if shape.is_empty() or not places_on_ground(skill):
+		return shape
+	# The range ring or lane stays. `place` is the circle that sits on the
+	# ground point the click will release.
+	shape["place"] = float(skill.get("radius", skill.get("blast_radius", 0.0)))
+	shape["place_range"] = maxf(0.0, float(skill.get("range", 0.0)))
+	shape["place_stop"] = float(skill.get("dash_stop", 0.0)) if bool(skill.get("leap", false)) else 0.0
+	return shape
+
+
+static func _geometry(skill: Dictionary) -> Dictionary:
 	if skill.is_empty() or not bool(skill.get("active", false)):
 		return {}
 	var key := str(skill.get("key", "golpe"))

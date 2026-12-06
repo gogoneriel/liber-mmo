@@ -35,6 +35,10 @@ static func run() -> Dictionary:
 		failures.append("chase speed is not 0.9x")
 	if not is_equal_approx(MobData.WINDUP_TIME, 0.6):
 		failures.append("wind-up time is not 0.6 s")
+	if MobData.STRIKE_DAMAGE != 2:
+		failures.append("training strike damage is not 2")
+	if not is_equal_approx(MobData.STRIKE_COOLDOWN, 8.0):
+		failures.append("training strike cooldown is not 8 s")
 
 	# Three posts in the neutral west camp: outside the relic radius (even at
 	# full leash), clear of the central crossing, and far from every spawn.

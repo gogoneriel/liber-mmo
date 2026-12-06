@@ -477,6 +477,36 @@ func sync_blast_pending(pos: Vector3, radius: float, delay: float) -> void:
 	AimIndicator.spawn_blast_pending(get_tree(), pos, radius, delay)
 
 
+## The ground circle an area skill leaves at its resolution point. A tag
+## replaces the previous mark of that name (the armed trap).
+func announce_area(pos: Vector3, radius: float, seconds: float, tag := "") -> void:
+	if radius <= 0.0 or seconds <= 0.0:
+		return
+	if preview:
+		AimIndicator.spawn_area_mark(get_tree(), pos, radius, seconds, tag)
+	elif multiplayer.is_server():
+		sync_area_mark.rpc(pos, radius, seconds, tag)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_area_mark(pos: Vector3, radius: float, seconds: float, tag: String) -> void:
+	AimIndicator.spawn_area_mark(get_tree(), pos, radius, seconds, tag)
+
+
+func clear_area(tag: String) -> void:
+	if tag.is_empty():
+		return
+	if preview:
+		AimIndicator.clear_area_mark(get_tree(), tag)
+	elif multiplayer.is_server():
+		sync_clear_area.rpc(tag)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_clear_area(tag: String) -> void:
+	AimIndicator.clear_area_mark(get_tree(), tag)
+
+
 ## --- Sync ---------------------------------------------------------------------
 
 func _sync_frame(capped: float) -> void:
