@@ -17,7 +17,15 @@ the arm. The weight fades to nothing at 1.5 times the radius. The upper
 arm radius is wide on purpose: shoulder armor rides on that bone. Freed
 weight goes to the vertex's other bones when they already carry a fifth
 of it, and otherwise to the two nearest of the hips, spine and leg bones.
-Vertex data is rewritten in place; nothing else in the file changes.
+The fingers rest on the thighs in the bind pose, so thigh armor can also
+carry finger weight inside those radii. A vertex with both hand and leg
+weight on one side goes wholly to the side that carries more of it, and a
+hand vertex whose mesh neighbours mostly follow the leg follows the leg
+too, as does a hand island that touches the leg more than it is big.
+Triangles still welding a hand vertex to a leg vertex are collapsed.
+Otherwise a raised hand pulls a strip of thigh up with it.
+Vertex and index data are rewritten in place; nothing else in the file
+changes.
 Prints how many vertices changed per arm part. Exits non-zero when
 nothing changed.
 """
@@ -102,6 +110,133 @@ def to_segment(point, start, end):
     span = sum(v * v for v in along)
     at = 0.0 if span == 0.0 else max(0.0, min(1.0, sum((point[k] - start[k]) * along[k] for k in range(3)) / span))
     return math.dist(point, [start[k] + along[k] * at for k in range(3)])
+
+
+def limb_of(name):
+    """("Left", "hand") for a hand, finger or forearm joint, ("Left", "leg") for a thigh or shin."""
+    for side in ("Left", "Right"):
+        if name.startswith(side + "Hand") or name == side + "ForeArm":
+            return side, "hand"
+        if name in (side + "UpLeg", side + "Leg"):
+            return side, "leg"
+    return None
+
+
+def split_hand_leg(gltf, chunk, prim, names, joints, weights):
+    """Give each vertex one owner between a hand and the leg it rests on."""
+    shares = []
+    for row in range(joints.count):
+        share = {}
+        for joint, weight in zip(joints.get(row), weights.get(row)):
+            if weight > 0.0:
+                share[names[joint]] = share.get(names[joint], 0.0) + weight
+        shares.append(share)
+
+    def limb_total(share, side, limb):
+        return sum(v for n, v in share.items() if limb_of(n) == (side, limb))
+
+    def owner(share):
+        for side in ("Left", "Right"):
+            for limb in ("hand", "leg"):
+                if limb_total(share, side, limb) > 0.5 * sum(share.values()):
+                    return side, limb
+        return None
+
+    def move(share, side, from_limb, to_limb, template=None):
+        source = template or share
+        targets = {n: v for n, v in source.items() if limb_of(n) == (side, to_limb) and v > 0.0}
+        freed = limb_total(share, side, from_limb)
+        if not targets or freed <= 0.0:
+            return False
+        for name in list(share):
+            if limb_of(name) == (side, from_limb):
+                del share[name]
+        grow = sum(targets.values())
+        for name, value in targets.items():
+            share[name] = share.get(name, 0.0) + freed * value / grow
+        return True
+
+    dirty = set()
+    for row, share in enumerate(shares):
+        for side in ("Left", "Right"):
+            hand, leg = limb_total(share, side, "hand"), limb_total(share, side, "leg")
+            if hand > 0.0 and leg > 0.0:
+                if move(share, side, "hand", "leg") if leg >= hand else move(share, side, "leg", "hand"):
+                    dirty.add(row)
+
+    index = Column(gltf, chunk, prim["indices"])
+    near = [set() for _ in shares]
+    for tri in range(0, index.count - 2, 3):
+        corner = [index.get(tri + k)[0] for k in range(3)]
+        for a in corner:
+            near[a].update(c for c in corner if c != a)
+    for _ in range(4):
+        owners = [owner(share) for share in shares]
+        flipped = 0
+        for row, share in enumerate(shares):
+            mine = owners[row]
+            if mine is None or mine[1] != "hand":
+                continue
+            legs = [n for n in near[row] if owners[n] == (mine[0], "leg")]
+            known = [n for n in near[row] if owners[n] is not None]
+            if known and len(legs) * 2 > len(known):
+                template = {}
+                for n in legs:
+                    for name, value in shares[n].items():
+                        template[name] = template.get(name, 0.0) + value
+                if move(share, mine[0], "hand", "leg", template):
+                    dirty.add(row)
+                    flipped += 1
+        if flipped == 0:
+            break
+
+    owners = [owner(share) for share in shares]
+    seen = set()
+    for start in range(len(shares)):
+        mine = owners[start]
+        if start in seen or mine is None or mine[1] != "hand":
+            continue
+        island, stack = [], [start]
+        seen.add(start)
+        while stack:
+            row = stack.pop()
+            island.append(row)
+            for n in near[row]:
+                if n not in seen and owners[n] == mine:
+                    seen.add(n)
+                    stack.append(n)
+        links = [n for row in island for n in near[row] if owners[n] == (mine[0], "leg")]
+        if len(links) * 2 < len(island):
+            continue
+        template = {}
+        for n in links:
+            for name, value in shares[n].items():
+                template[name] = template.get(name, 0.0) + value
+        for row in island:
+            if move(shares[row], mine[0], "hand", "leg", template):
+                dirty.add(row)
+
+    owners = [owner(share) for share in shares]
+    for row, share in enumerate(shares):
+        if owners[row] is None and share.get("Hips", 0.0) > 0.5 * sum(share.values()):
+            owners[row] = "hips"
+    for tri in range(0, index.count - 2, 3):
+        corner = [index.get(tri + k)[0] for k in range(3)]
+        limbs = {owners[c] for c in corner} - {None}
+        if any((side, "hand") in limbs and ((side, "leg") in limbs or "hips" in limbs) for side in ("Left", "Right")):
+            for k in range(3):
+                index.put(tri + k, [corner[0]])
+
+    counts = {}
+    slot = {name: i for i, name in enumerate(names)}
+    for row in dirty:
+        best = sorted(((v, n) for n, v in shares[row].items() if v > 0.0), reverse=True)[:4]
+        scale = sum(v for v, _ in best)
+        joints.put(row, [slot[n] for _, n in best] + [0] * (4 - len(best)))
+        weights.put(row, [v / scale for v, _ in best] + [0.0] * (4 - len(best)))
+        side = next((limb_of(n)[0] for _, n in best if limb_of(n)), "Right")
+        counts[side] = counts.get(side, 0) + 1
+    return counts
 
 
 def main(argv):
@@ -199,6 +334,10 @@ def main(argv):
                 total += 1
                 for part in touched:
                     changed[part] = changed.get(part, 0) + 1
+            if "indices" in prim:
+                for side, count in split_hand_leg(gltf, chunk, prim, names, joints, weights).items():
+                    changed[(side, "hand on leg")] = count
+                    total += count
     for part in sorted(changed):
         print("%s: %s %s: %d vertices handed to the body" % (paths[1], part[0].lower(), part[1], changed[part]))
     if total == 0:

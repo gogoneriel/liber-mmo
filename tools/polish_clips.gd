@@ -273,56 +273,51 @@ const RECIPES := {
 		"mesh": "tripo_assassin",
 		"two_handed": false,
 		"strike_kind": "double",
-		# Idle: elbows in, hands in front of the hips, blades down and forward.
-		"idle_wrist": Vector3(0.08, 0.58, 0.11),
+		# Both daggers in a reverse grip (scripts/class_gear.gd): the blade
+		# leaves the pinky side. The fist rolls with the forearm up to the
+		# first angle and bends at the wrist up to the second.
+		"reverse_grip": true,
+		"wrist_roll_deg": 60.0,
+		"wrist_limit_deg": 40.0,
+		# Idle, like the hero art: the arms hang loose beside the thighs,
+		# a little out from the body, elbows nearly straight, blades down
+		# and back. The angles tip the arm out from the body and forward.
+		"hang_out_deg": 13.0,
+		"hang_fwd_deg": 4.0,
+		"hang_reach": 0.975,
 		"idle_elevation_deg": -60.0,
-		"idle_heading_deg": 15.0,
-		# The off (left) dagger mirrors the pose; its wrist z is written in
-		# skeleton space (negative, on the left of the body).
-		"idle_off_wrist": Vector3(0.08, 0.575, -0.11),
-		"idle_off_elevation_deg": -60.0,
-		"idle_off_heading_deg": 15.0,
-		"move_wrist": Vector3(0.07, 0.58, 0.11),
+		"idle_heading_deg": 155.0,
+		# Walking and running: each arm keeps this share of the vendor's
+		# swing, the carry point moves out from the coat, blades trail.
+		"move_follow": 0.8,
+		"move_out": 0.02,
 		"move_elevation_deg": -50.0,
-		"move_heading_deg": 15.0,
-		"move_follow": 0.25,
-		"move_off_wrist": Vector3(0.07, 0.58, -0.11),
-		"move_off_elevation_deg": -50.0,
-		"move_off_heading_deg": 15.0,
-		"move_off_follow": 0.25,
-		# Two forward stabs, the right arm first, the left second. Each blade
-		# points at the opponent in front. The hit reads on the second.
-		# Keys: [t, wx, wy, wz, elevation, heading], the heading counted
-		# from forward toward each hand's outside.
-		"slash_sword": [
-			[0.0, 0.08, 0.58, 0.11, -60.0, 15.0],
-			[0.14, 0.10, 0.74, 0.14, 32.0, 8.0],
-			[0.32, 0.24, 0.78, 0.14, 2.0, 0.0],
-			[0.44, 0.14, 0.62, 0.20, -40.0, 25.0],
-			[0.52, 0.08, 0.58, 0.11, -60.0, 15.0],
-		],
-		"slash_off": [
-			[0.0, 0.08, 0.575, -0.11, -60.0, 15.0],
-			[0.55, 0.08, 0.575, -0.11, -60.0, 15.0],
-			[0.70, 0.10, 0.74, -0.14, 32.0, 8.0],
-			[0.88, 0.24, 0.78, -0.14, 2.0, 0.0],
-			[1.0, 0.14, 0.62, -0.20, -40.0, 25.0],
-			[1.1, 0.08, 0.575, -0.11, -60.0, 15.0],
-		],
-		"strike_keys": [[0.0, 1.05], [0.24, 1.88], [0.38, 2.82], [0.62, 3.2], [1.1, 3.6]],
-		"strike_hips": 0.4,
-		"strike_spine": 0.22,
-		"strike_head": 0.2,
+		"move_heading_deg": 185.0,
+		# Strike: a right stab from box_02 (`strike`), then a left slash
+		# from box_03's hook (`strike_off`). Keys map clip seconds to the
+		# vendor's: the right fist leaves its guard at 1.55 s and lands at
+		# 1.8 s; the left hook winds up at 0.4 s and crosses at 0.72 s. The
+		# torso follows the stab until the first swap key and the slash
+		# after the second.
+		"strike_keys": [[0.0, 1.55], [0.3, 1.8], [0.5, 2.0], [1.1, 2.0]],
+		"strike_off_keys": [[0.0, 0.2], [0.45, 0.4], [0.7, 0.72], [0.9, 1.0], [1.1, 1.2]],
+		"strike_body_swap": [0.38, 0.52],
+		"strike_blade_lead": 0.0,
+		"strike_hips": 0.6,
+		"strike_spine": 0.6,
+		"strike_head": 0.5,
+		"strike_drop": 0.35,
 		"run_hips": 0.7,
 		"run_lean": 0.7,
 		"jump_lead_foot": Vector3(0.1, 0.17, 0.0),
 		"jump_trail_foot": Vector3(-0.12, 0.1, 0.0),
+		# In the air the arms lift out; the blades sweep back and out.
 		"jump_sword_lift": Vector3(0.03, 0.07, 0.05),
-		"jump_sword_elevation_deg": -8.0,
-		"jump_sword_heading_deg": 40.0,
-		"jump_off_lift": Vector3(0.03, 0.07, 0.05),
-		"jump_off_elevation_deg": -8.0,
-		"jump_off_heading_deg": 40.0,
+		"jump_sword_elevation_deg": -30.0,
+		"jump_sword_heading_deg": 140.0,
+		"jump_off_lift": Vector3(0.03, 0.07, -0.05),
+		"jump_off_elevation_deg": -30.0,
+		"jump_off_heading_deg": 140.0,
 	},
 	"archer": {
 		"mesh": "tripo_archer",
@@ -490,8 +485,9 @@ func _run() -> void:
 			"hit": _make_hit(),
 			"death": _make_death(),
 			"jump": _make_jump(),
-			"hook": _make_hook(),
 		}
+		if _recipe.has("hook_keys"):
+			clips["hook"] = _make_hook()
 	else:
 		printerr("polish_clips: unknown --only=%s" % only)
 		quit(2)
@@ -539,7 +535,12 @@ func _load(path: String) -> bool:
 		printerr("polish_clips: the rig does not face +X with its right hand on +Z, 1 unit tall")
 		return false
 	# Idle is built from the rest pose, so the raw file needs no idle clip.
-	for clip in ["walk", "run", "strike", "hit", "death", "jump"]:
+	# A recipe that throws its off hand from a second preset reads it as
+	# `strike_off`.
+	var wanted := ["walk", "run", "strike", "hit", "death", "jump"]
+	if _recipe.has("strike_off_keys"):
+		wanted.append("strike_off")
+	for clip in wanted:
 		if not player.has_animation(clip):
 			printerr("polish_clips: raw file has no %s clip" % clip)
 			return false
@@ -736,6 +737,63 @@ func _hand_basis(side: String, axis: Vector3, edge: Vector3) -> Basis:
 func _hold_wrist(side: String, wrist: Vector3, axis: Vector3, edge: Vector3, pole: Vector3) -> void:
 	_ik(_b(side + "Arm"), _b(side + "ForeArm"), _b(side + "Hand"), wrist, pole)
 	_set_gq(_b(side + "Hand"), _hand_basis(side, axis, edge).get_rotation_quaternion())
+
+
+func _reverse() -> bool:
+	return bool(_recipe.get("reverse_grip", false))
+
+
+## Turn the fist from a straight wrist toward aiming its weapon along
+## `axis`: first a roll around the forearm, as far as a forearm turns, then
+## a bend no further than the recipe's wrist limit. A reverse-grip blade
+## leaves the pinky side, so aiming it outright would wring the wrist.
+func _bend_wrist(side: String, axis: Vector3) -> void:
+	var hand := _b(side + "Hand")
+	_skel.set_bone_pose_rotation(hand, _rest_rot[hand])
+	var want := axis.normalized()
+	var along := (_gp(hand) - _gp(_b(side + "ForeArm"))).normalized()
+	var have := _weapon_frame(side).basis.y.normalized()
+	var have_flat := have - along * have.dot(along)
+	var want_flat := want - along * want.dot(along)
+	if have_flat.length() > 0.05 and want_flat.length() > 0.05:
+		var roll := have_flat.signed_angle_to(want_flat, along)
+		var roll_limit := deg_to_rad(float(_recipe.get("wrist_roll_deg", 0.0)))
+		_turn(hand, along, clampf(roll, -roll_limit, roll_limit))
+	have = _weapon_frame(side).basis.y.normalized()
+	var angle := have.angle_to(want)
+	var limit := deg_to_rad(float(_recipe.get("wrist_limit_deg", 45.0)))
+	if angle > limit:
+		want = have.slerp(want, limit / angle)
+	_swing(hand, have, want)
+
+
+## Put a grip hand somewhere and aim its weapon: a reverse grip bends the
+## wrist from straight, a forward grip turns the fist with the knuckles down.
+func _place(side: String, wrist: Vector3, axis: Vector3, pole: Vector3) -> void:
+	if _reverse():
+		_ik(_b(side + "Arm"), _b(side + "ForeArm"), _b(side + "Hand"), wrist, pole)
+		_bend_wrist(side, axis)
+	else:
+		_hold_wrist(side, wrist, axis, -UP, pole)
+
+
+## Where a loosely hanging arm puts its wrist: down from the shoulder,
+## tipped out from the body and a little forward, the elbow short of straight.
+func _hang_wrist(side: String) -> Vector3:
+	var out := RIGHT if side == "Right" else -RIGHT
+	var shoulder := _gp(_b(side + "Arm"))
+	var elbow := _gp(_b(side + "ForeArm"))
+	var reach := elbow.distance_to(shoulder) + _gp(_b(side + "Hand")).distance_to(elbow)
+	var spread := deg_to_rad(float(_recipe["hang_out_deg"]))
+	var lead := deg_to_rad(float(_recipe["hang_fwd_deg"]))
+	var dir := ((-UP * cos(spread) + out * sin(spread)) * cos(lead) + FWD * sin(lead)).normalized()
+	return shoulder + dir * reach * float(_recipe["hang_reach"])
+
+
+## A hanging elbow points back and a little out.
+func _hang_pole(side: String) -> Vector3:
+	var out := RIGHT if side == "Right" else -RIGHT
+	return -FWD + out * 0.35
 
 
 ## Put the middle of a fist on a point and aim what it holds.
@@ -944,6 +1002,14 @@ func _stance(breath: float, sway: float) -> void:
 	if not _shield.is_empty():
 		# The shield arm stands in guard and rides the breath.
 		_guard(1.0, Vector3(0.0, 0.003 * breath, 0.0))
+	elif _reverse():
+		# Both arms hang loose beside the thighs, blades down and back.
+		for side in [_sword_side, _off_sword_side]:
+			var out := RIGHT if side == "Right" else -RIGHT
+			_place(side, _hang_wrist(side) + Vector3(0.0, 0.003 * breath, 0.0) + out * (0.002 * sway * out_side.z),
+				_hand_direction(side, float(_recipe["idle_elevation_deg"]) + 0.8 * breath, float(_recipe["idle_heading_deg"])),
+				_hang_pole(side))
+		return
 	elif not _off_sword.is_empty():
 		# The off dagger mirrors the sword pose and rides the breath.
 		var dagger_wrist: Vector3 = _recipe["idle_off_wrist"]
@@ -1153,6 +1219,18 @@ func _make_move(clip: String) -> Dictionary:
 ## swing around a carry point, and the blade keeps one direction. A second
 ## grip weapon gets its own share of its own arm's swing.
 func _carry_sword(wrist_mean: Vector3, follow_scale: float = 1.0, off_mean: Vector3 = Vector3.INF) -> void:
+	if _reverse() and off_mean != Vector3.INF:
+		# Each arm keeps most of the vendor's swing and its own elbow; the
+		# carry point sits a little out from the coat, the blade trails.
+		var means := {_sword_side: wrist_mean, _off_sword_side: off_mean}
+		for side in means:
+			var out := RIGHT if side == "Right" else -RIGHT
+			var swing := _gp(_b(side + "Hand")) - (means[side] as Vector3)
+			var follow := float(_recipe["move_follow"]) * follow_scale
+			var wrist := (means[side] as Vector3) + out * float(_recipe["move_out"]) + swing * follow
+			var elevation := float(_recipe["move_elevation_deg"]) + clampf(swing.x * 60.0, -8.0, 8.0) * follow_scale
+			_place(side, wrist, _hand_direction(side, elevation, float(_recipe["move_heading_deg"])), _elbow_pole(side) + out * 0.15)
+		return
 	var out_side := RIGHT if _sword_side == "Right" else -RIGHT
 	var swing := _gp(_b(_sword_side + "Hand")) - wrist_mean
 	var follow := float(_recipe["move_follow"]) * follow_scale
@@ -1256,6 +1334,8 @@ func _make_strike_chop() -> Dictionary:
 ## The assassin's double slash: two fast cuts, the sword arm first and
 ## the off arm second, over one eased source swing for the body.
 func _make_strike_double() -> Dictionary:
+	if _reverse():
+		return _make_strike_reverse()
 	var fps := 30.0
 	var count := int(round(STRIKE_SPAN * fps))
 	var keys: Array = _recipe["strike_keys"]
@@ -1274,6 +1354,61 @@ func _make_strike_double() -> Dictionary:
 		_hold_wrist(_off_sword_side, cross["wrist"],
 			_hand_direction(_off_sword_side, cross["elev"], cross["head"]), -UP, _stab_pole(_off_sword_side))
 		var blend := maxf(1.0 - _smooth(t / 0.1), _smooth((t - (STRIKE_SPAN - 0.12)) / 0.12))
+		_toward(_idle_pose, blend)
+		frames.append(_grab())
+	return {"length": STRIKE_SPAN, "loop": false, "frames": frames}
+
+
+## The reverse-grip double cut: the vendor's arms and torso throw both
+## blows, so the elbows bend and the chest turns into each one. When the
+## catalogue has no two-handed attack, the off arm comes from a second
+## preset (`strike_off`) and the torso passes from the first to the second
+## between the cuts. Only the fists are corrected, a share of the way from
+## the vendor's wrist toward the blade leading out ahead of the forearm.
+func _make_strike_reverse() -> Dictionary:
+	var fps := 30.0
+	var count := int(round(STRIKE_SPAN * fps))
+	var keys: Array = _recipe["strike_keys"]
+	var lead := float(_recipe.get("strike_blade_lead", 0.0))
+	var two_sources := _recipe.has("strike_off_keys")
+	var frames := []
+	_put(_idle_pose)
+	var stance_feet := {}
+	for side in ["Left", "Right"]:
+		stance_feet[side] = _skel.get_bone_global_pose(_b(side + "Foot"))
+	for i in count + 1:
+		var t := STRIKE_SPAN * float(i) / float(count)
+		_src("strike", _warp(keys, t))
+		if two_sources:
+			var first := _grab()
+			_src("strike_off", _warp(_recipe["strike_off_keys"], t))
+			var second := _grab()
+			var swap: Array = _recipe["strike_body_swap"]
+			_put(first)
+			_toward(second, _smooth((t - float(swap[0])) / (float(swap[1]) - float(swap[0]))))
+			_toward(first, 1.0, _chain(_sword_side, "arm"))
+			_toward(second, 1.0, _chain(_off_sword_side, "arm"))
+		_ease_hips(float(_recipe["strike_hips"]))
+		_ease_from_rest(["Spine", "Spine1", "Spine2"], float(_recipe["strike_spine"]))
+		_ease_from_rest(["Neck", "Head"], float(_recipe["strike_head"]))
+		# The boxing presets crouch into a wide stance; the boots stay where
+		# the stance has them and the hips drop only part of the way.
+		var hips := _skel.get_bone_pose_position(_hips)
+		var stance_hips: Vector3 = _idle_pose["hips"]
+		_skel.set_bone_pose_position(_hips, Vector3(stance_hips.x, lerpf(stance_hips.y, hips.y, float(_recipe["strike_drop"])), stance_hips.z))
+		for side in ["Left", "Right"]:
+			var foot: Transform3D = stance_feet[side]
+			_ik(_b(side + "UpLeg"), _b(side + "Leg"), _b(side + "Foot"), foot.origin, FWD)
+			_set_gq(_b(side + "Foot"), foot.basis.get_rotation_quaternion())
+		for side in [_sword_side, _off_sword_side]:
+			var hand := _b(side + "Hand")
+			var have := _weapon_frame(side).basis.y.normalized()
+			var forearm := (_gp(hand) - _gp(_b(side + "ForeArm"))).normalized()
+			var vendor := _skel.get_bone_pose_rotation(hand)
+			_bend_wrist(side, have.slerp(forearm, lead))
+			if lead <= 0.0:
+				_skel.set_bone_pose_rotation(hand, vendor)
+		var blend := maxf(1.0 - _smooth(t / 0.12), _smooth((t - (STRIKE_SPAN - 0.16)) / 0.16))
 		_toward(_idle_pose, blend)
 		frames.append(_grab())
 	return {"length": STRIKE_SPAN, "loop": false, "frames": frames}
@@ -1362,6 +1497,7 @@ func _make_hit() -> Dictionary:
 	_put(_idle_pose)
 	var idle_wrist := _gp(_b(_sword_side + "Hand"))
 	var idle_sword := _sword_now()
+	var idle_off_axis := _off_sword_now().basis.y.normalized() if not _off_sword.is_empty() else Vector3.ZERO
 	for i in count + 1:
 		var t := HIT_SPAN * float(i) / float(count)
 		_src("hit", minf(anim.length, t / HIT_SPAN * minf(anim.length, 1.0)))
@@ -1374,7 +1510,9 @@ func _make_hit() -> Dictionary:
 		var wrist := idle_wrist + Vector3(-0.02, 0.035, 0.0) * shock
 		wrist.y += _skel.get_bone_pose_position(_hips).y - (_idle_pose["hips"] as Vector3).y
 		var axis := idle_sword.basis.y.normalized().rotated(RIGHT, deg_to_rad(10.0) * shock)
-		_hold_wrist(_sword_side, wrist, axis, -UP, -FWD + (RIGHT if _sword_side == "Right" else -RIGHT) * 0.5)
+		_place(_sword_side, wrist, axis, -FWD + (RIGHT if _sword_side == "Right" else -RIGHT) * 0.5)
+		if _reverse():
+			_bend_wrist(_off_sword_side, idle_off_axis)
 		var blend := maxf(1.0 - _smooth(t / 0.06), _smooth((t - 0.33) / (HIT_SPAN - 0.33)))
 		_toward(_idle_pose, blend)
 		frames.append(_grab())
@@ -1473,7 +1611,7 @@ func _make_jump() -> Dictionary:
 		# The sword swings up in the air and comes back for the landing.
 		var wrist := idle_wrist + (_recipe["jump_sword_lift"] as Vector3) * Vector3(1.0, 1.0, out_side.z) * lift
 		var axis := idle_sword.basis.y.normalized().slerp(_direction(float(_recipe["jump_sword_elevation_deg"]), float(_recipe["jump_sword_heading_deg"])), lift)
-		_hold_wrist(_sword_side, wrist, axis, -UP, -FWD + out_side * 0.5)
+		_place(_sword_side, wrist, axis, -FWD + out_side * 0.5)
 		# The off arm swings wide for balance.
 		if not _shield.is_empty():
 			# The shield lifts and swings out a little.
@@ -1484,7 +1622,7 @@ func _make_jump() -> Dictionary:
 			var off_out := RIGHT if _off_sword_side == "Right" else -RIGHT
 			var off_axis := (_off_sword_now().basis.y.normalized()).slerp(
 				_hand_direction(_off_sword_side, float(_recipe["jump_off_elevation_deg"]), float(_recipe["jump_off_heading_deg"])), lift)
-			_hold_wrist(_off_sword_side, dagger_wrist, off_axis, -UP, -FWD + off_out * 0.5)
+			_place(_off_sword_side, dagger_wrist, off_axis, -FWD + off_out * 0.5)
 		else:
 			var wide: Vector3 = _recipe["jump_off_wrist"]
 			var off_wrist := idle_off_wrist.lerp(Vector3(wide.x, wide.y, -out_side.z * wide.z), lift)
