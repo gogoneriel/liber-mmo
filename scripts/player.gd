@@ -110,6 +110,15 @@ var queued_cast_slot := -1
 var queued_cast_target := 0
 ## Horizontal aim, the same yaw W uses. sin/cos of it is the shot direction.
 var queued_cast_yaw := PI
+## Ground point a left click released, in XZ. Ignored unless the flag is set.
+var queued_cast_point := Vector2.ZERO
+var queued_cast_has_point := false
+## Set by the click, consumed by request_cast before the cast is queued.
+var _pending_point := Vector2.ZERO
+var _pending_has_point := false
+## The point the cast that is resolving right now was released on.
+var _cast_point := Vector2.ZERO
+var _cast_has_point := false
 var queued_jump := false
 var air_jumps_used := 0
 ## Server only: a jump is in the air, so its landing still has to be told
@@ -603,7 +612,23 @@ func _local_step(capped: float) -> void:
 		var factor := StatusEffects.speed_factor(state["statuses"], now)
 		# Sprint rides on top of every status factor; dummies never sprint.
 		var sprint_mult := SPRINT_MULT if (not is_mob and _read_sprint()) else 1.0
-		_apply_motion(intent if is_mob else camera_intent(), maxf(factor, 0.0) * sprint_mult)
+		var steer := intent if is_mob else camera_intent()
+		# Same Predator rule as the server step: a cap under 1 m/s breaks
+		# as soon as you steer. The walk branch clamps instead.
+		var move_cap := -1.0
+		var statuses: Dictionary = state["statuses"]
+		if not is_mob and StatusEffects.has(statuses, "stealth", now):
+			var stealth_entry: Dictionary = statuses["stealth"]
+			if stealth_entry.has("move_cap"):
+				move_cap = float(stealth_entry["move_cap"])
+		if move_cap >= 0.0 and move_cap < 1.0 and steer.length() > 0.2:
+			statuses.erase("stealth")
+			move_cap = -1.0
+			_sync_status_flags(now)
+		var speed_mult := maxf(factor, 0.0) * sprint_mult
+		if move_cap >= 1.0 and speed_mult > 0.0:
+			speed_mult = minf(speed_mult, move_cap / SPEED)
+		_apply_motion(steer, speed_mult)
 		if is_on_floor():
 			air_jumps_used = 0
 			_cut_jump_anim()
@@ -870,7 +895,12 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 	if bool(released.get("broke", false)):
 		state["stealth_exit"] = str(released.get("exit", ""))
 		state["stealth_exit_stun"] = float(released.get("exit_stun", 0.0))
-	next_cast[0] = now + SkillData.ATTACK_COOLDOWN
+	var swing_damage := SkillData.ATTACK_DAMAGE
+	var swing_cooldown := SkillData.ATTACK_COOLDOWN
+	if is_mob:
+		swing_damage = MobData.STRIKE_DAMAGE
+		swing_cooldown = MobData.STRIKE_COOLDOWN
+	next_cast[0] = now + swing_cooldown
 	_note_cast(0, float(next_cast[0]))
 	# The arc stays frontal. Turn toward the enemy under the crosshair when
 	# that enemy is already inside Golpe reach, so the swing meets them.
@@ -915,7 +945,7 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 			mult = 1.5
 		var result: Dictionary = SkillEngine.damage(
 			rng, statuses, owner_id, target_pawn.state,
-			SkillData.ATTACK_DAMAGE, "physical", now, true, chance, mult)
+			swing_damage, "physical", now, true, chance, mult)
 		if str(state.get("stealth_exit", "")) == "stun" and int(result.get("dealt", 0)) >= 1:
 			StatusEffects.apply(target_pawn.state["statuses"], "stun", now, float(state.get("stealth_exit_stun", 2.0)))
 			target_pawn._sync_status_flags(now)
@@ -939,7 +969,10 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 		return
 	var slot := queued_cast_slot
 	var target_id := queued_cast_target
+	var has_point := queued_cast_has_point
+	var point := queued_cast_point
 	queued_cast_slot = -1
+	queued_cast_has_point = false
 	var skill := _skill(slot)
 	if skill.is_empty() or not bool(skill.get("active", false)):
 		return
@@ -948,9 +981,14 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 		return
 	var delivery := str(skill.get("delivery", "instant"))
 	var kind := str(skill.get("target", "self"))
+	# A click on the ground is the center. Out of range spends nothing.
 	# Projectiles fly along the camera yaw and may miss. A body skill with
 	# nobody under the crosshair is refused before it spends MP.
-	if delivery != "projectile" and (kind == "enemy" or kind == "dash"):
+	if AimShapes.places_on_ground(skill) and has_point:
+		var aimed_flat := Vector2(point.x - position.x, point.y - position.z)
+		if not AimRules.in_skill_range(aimed_flat.length(), float(skill.get("range", 0.0))):
+			return
+	elif delivery != "projectile" and (kind == "enemy" or kind == "dash"):
 		var target_pawn := _pawn_by_id(target_id)
 		if target_pawn == null or not target_pawn.alive:
 			return
@@ -962,7 +1000,10 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 	elif kind == "ally":
 		queued_cast_target = _resolve_ally_id(target_id, float(skill.get("range", 0.0)))
 	SkillEngine.commit(state, skill, slot, now)
+	_cast_has_point = has_point
+	_cast_point = point
 	_resolve_skill(skill, now)
+	_cast_has_point = false
 	_clear_stealth_exit()
 	_sync_vitals(now)
 	_sync_status_flags(now)
@@ -1082,6 +1123,7 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 		return
 	if key == "still_field":
 		_hit_enemies_in_radius(skill, float(skill["radius"]), now)
+		_mark_area(position, float(skill["radius"]), _area_mark_time(skill))
 		return
 	if _resolve_extra(skill, now):
 		return
@@ -1143,6 +1185,7 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 			"slow": float(skill.get("trap_slow", 0.0)),
 			"slow_time": float(skill.get("trap_slow_time", 0.0)),
 		}
+		_mark_area(position, float(skill["trap_radius"]), float(skill["trap_time"]), "trap_%d" % owner_id)
 		return true
 	if skill.has("sanctuary_hp"):
 		StatusEffects.apply(statuses, "sanctuary", now, float(skill["sanctuary_time"]), {
@@ -1174,23 +1217,32 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 			StatusEffects.apply(statuses, "damage_buff", now, window, {"value": float(skill["damage_bonus"])})
 		return true
 	if kind == "self" and skill.has("blind"):
+		var dusted := position
 		_tag_enemies(skill, "blind", float(skill["blind"]), now)
+		_mark_area(dusted, float(skill["radius"]), _area_mark_time(skill))
 		if skill.has("backstep"):
 			_step_back(float(skill["backstep"]))
 		return true
 	if kind == "self" and skill.has("sleep"):
 		_tag_enemies(skill, "sleep", float(skill["sleep"]), now)
+		_mark_area(position, float(skill["radius"]), _area_mark_time(skill))
 		return true
 	if kind == "self" and skill.has("radius") and skill.has("damage"):
+		var stomped := position
 		_hit_enemies_in_radius(skill, float(skill["radius"]), now)
+		_mark_area(stomped, float(skill["radius"]), _area_mark_time(skill))
 		if skill.has("backstep"):
 			_step_back(float(skill["backstep"]))
 		return true
 	if bool(skill.get("leap", false)):
-		var leapt := _pawn_by_id(queued_cast_target)
-		if leapt != null:
-			_dash_to(leapt, float(skill.get("dash_stop", 2.0)), float(skill["range"]))
+		if _cast_has_point:
+			_dash_toward(_cast_point, float(skill.get("dash_stop", 2.0)), float(skill["range"]))
+		else:
+			var leapt := _pawn_by_id(queued_cast_target)
+			if leapt != null:
+				_dash_to(leapt, float(skill.get("dash_stop", 2.0)), float(skill["range"]))
 		_hit_enemies_in_radius(skill, float(skill["radius"]), now)
+		_mark_area(position, float(skill["radius"]), _area_mark_time(skill))
 		return true
 	if bool(skill.get("ground", false)):
 		_place_pool(skill, now)
@@ -1199,9 +1251,16 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 		_cast_shrink(skill, now)
 		return true
 	if kind == "enemy" and skill.has("radius") and skill.has("damage") and str(skill.get("delivery", "instant")) != "projectile":
-		var marked := _pawn_by_id(queued_cast_target)
-		if marked != null:
-			_hit_enemies_near(marked.position, skill, float(skill["radius"]), now)
+		var origin := position
+		if _cast_has_point:
+			origin = Vector3(_cast_point.x, position.y, _cast_point.y)
+		else:
+			var marked := _pawn_by_id(queued_cast_target)
+			if marked == null:
+				return true
+			origin = marked.position
+		_hit_enemies_near(origin, skill, float(skill["radius"]), now)
+		_mark_area(origin, float(skill["radius"]), _area_mark_time(skill))
 		return true
 	return false
 
@@ -1323,9 +1382,17 @@ func _cast_shrink(skill: Dictionary, now: float) -> void:
 
 
 func _place_pool(skill: Dictionary, now: float) -> void:
-	var marked := _pawn_by_id(queued_cast_target)
-	if marked == null:
-		return
+	var origin_x := position.x
+	var origin_z := position.z
+	if _cast_has_point:
+		origin_x = _cast_point.x
+		origin_z = _cast_point.y
+	else:
+		var marked := _pawn_by_id(queued_cast_target)
+		if marked == null:
+			return
+		origin_x = marked.position.x
+		origin_z = marked.position.z
 	var interval := float(skill.get("pulse_interval", 1.0))
 	state["statuses"]["ground_pool"] = {
 		"until": now + float(skill["pulse_time"]),
@@ -1335,8 +1402,8 @@ func _place_pool(skill: Dictionary, now: float) -> void:
 		"dtype": str(skill.get("damage_type", "magic")),
 		"interval": interval,
 		"next_tick": now + interval,
-		"origin_x": marked.position.x,
-		"origin_z": marked.position.z,
+		"origin_x": origin_x,
+		"origin_z": origin_z,
 		"slow": float(skill.get("pulse_slow", 0.0)),
 		"slow_time": float(skill.get("pulse_slow_time", 0.0)),
 	}
@@ -1426,7 +1493,11 @@ func _apply_hit_statuses(skill: Dictionary, target_pawn: CharacterBody3D, now: f
 
 
 func _dash_to(target_pawn: CharacterBody3D, stop_distance: float, max_distance: float) -> void:
-	var flat := Vector2(target_pawn.position.x - position.x, target_pawn.position.z - position.z)
+	_dash_toward(Vector2(target_pawn.position.x, target_pawn.position.z), stop_distance, max_distance)
+
+
+func _dash_toward(flat_target: Vector2, stop_distance: float, max_distance: float) -> void:
+	var flat := Vector2(flat_target.x - position.x, flat_target.y - position.z)
 	if flat.length() < 0.001:
 		return
 	var dir := flat.normalized()
@@ -1575,7 +1646,16 @@ func _spawn_projectile(skill: Dictionary, now: float, aim_target: int) -> void:
 			dir = to_aim.normalized()
 	if dir.length_squared() < 0.001:
 		dir = Vector3(0.0, 0.0, -1.0)
+	var flight := float(skill["range"])
+	if _cast_has_point:
+		var to_point := Vector3(_cast_point.x - position.x, 0.0, _cast_point.y - position.z)
+		if to_point.length() > 0.05 and to_point.length() <= float(skill.get("range", 0.0)) + 0.05:
+			dir = to_point.normalized()
+			flight = to_point.length()
 	var payload: Dictionary = skill.duplicate(true)
+	if _cast_has_point and skill.has("blast_radius"):
+		payload["placed"] = true
+		_mark_area(Vector3(_cast_point.x, position.y, _cast_point.y), float(skill["blast_radius"]), _area_mark_time(skill))
 	if str(state.get("stealth_exit", "")) != "":
 		payload["stealth_exit"] = str(state.get("stealth_exit", ""))
 		payload["stealth_exit_stun"] = float(state.get("stealth_exit_stun", 0.0))
@@ -1586,10 +1666,17 @@ func _spawn_projectile(skill: Dictionary, now: float, aim_target: int) -> void:
 		"from": from,
 		"dir": dir,
 		"speed": 30.0 if str(skill.get("projectile", "arrow")) == "arrow" else 20.0,
-		"range": float(skill["range"]),
+		"range": flight,
 		"skill": payload,
 		"at": now,
 	})
+
+
+## A placed burst reached its ground point with no body in the way.
+## The splash and the circle are the same ones a body hit would leave.
+func projectile_ground_blast(skill: Dictionary, impact_pos: Vector3, now: float) -> void:
+	var statuses: Dictionary = state["statuses"] if state.has("statuses") else {}
+	_splash_from(skill, owner_id, str(info.get("name", "?")), impact_pos, now, statuses)
 
 
 ## Server: a flying projectile reached this pawn. Resolve its payload.
@@ -1708,6 +1795,8 @@ func _splash_from(skill: Dictionary, caster_id: int, caster_name: String, impact
 			_apply_hit_statuses(skill, other, now)
 		_pay_on_hit(caster_id, other, result, now)
 		other.after_damage(caster_name, result, caster_id, impact_pos)
+	if not bool(skill.get("placed", false)):
+		_mark_area(impact_pos, radius, _area_mark_time(skill))
 
 
 func _splash_stun(skill: Dictionary, impact_pos: Vector3, now: float, caster_faction: String) -> void:
@@ -1764,6 +1853,7 @@ func _check_trap(now: float) -> void:
 			continue
 		_detonate_trap(entry, now)
 		statuses.erase("trap")
+		Game.clear_area("trap_%d" % owner_id)
 		_sync_status_flags(now)
 		return
 
@@ -2142,7 +2232,33 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			arm.spring_length = clampf(arm.spring_length + 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
 		elif button.pressed and button.button_index == MOUSE_BUTTON_LEFT:
-			request_cast(0)
+			# A held skill is waiting for a confirm. The click launches that
+			# slot. A ground area uses the point under the cursor, and a
+			# click past its range leaves the aim up. With nothing held,
+			# the click stays the Golpe.
+			if held_slot > 0:
+				var skill := _skill(held_slot)
+				if AimShapes.places_on_ground(skill):
+					var hit := _ground_under_cursor()
+					var flat := Vector2(hit.x - position.x, hit.z - position.z)
+					if hit.is_finite() and AimRules.in_skill_range(flat.length(), float(skill.get("range", 0.0))):
+						var slot := held_slot
+						held_slot = 0
+						if _aim_indicator != null:
+							_aim_indicator.hide_all()
+						_pending_has_point = true
+						_pending_point = Vector2(hit.x, hit.z)
+						request_cast(slot)
+					get_viewport().set_input_as_handled()
+				else:
+					var slot := held_slot
+					held_slot = 0
+					if _aim_indicator != null:
+						_aim_indicator.hide_all()
+					request_cast(slot)
+					get_viewport().set_input_as_handled()
+			else:
+				request_cast(0)
 	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		var motion := event as InputEventMouseMotion
 		_cam_yaw -= motion.relative.x * CAM_SENS
@@ -2200,12 +2316,21 @@ func request_cast(slot: int) -> void:
 		return
 	var skill := _skill(slot)
 	if skill.is_empty() or not bool(skill.get("active", false)):
+		_pending_has_point = false
 		return
+	var has_point := _pending_has_point
+	var point := _pending_point
+	_pending_has_point = false
 	var delivery := str(skill.get("delivery", "instant"))
 	var kind := str(skill.get("target", "self"))
 	var aim_id := 0
 	var aim_yaw := _camera_aim_yaw()
-	if delivery == "projectile":
+	if AimShapes.places_on_ground(skill) and has_point:
+		var flat := Vector2(point.x - position.x, point.y - position.z)
+		if not AimRules.in_skill_range(flat.length(), float(skill.get("range", 0.0))):
+			return
+		aim_yaw = atan2(flat.x, flat.y)
+	elif delivery == "projectile":
 		var shot := _pawn_under_crosshair()
 		if shot != null and str(shot.info.get("faction", "")) != str(info.get("faction", "")):
 			var shot_flat := Vector2(shot.position.x - position.x, shot.position.z - position.z)
@@ -2215,9 +2340,13 @@ func request_cast(slot: int) -> void:
 	elif delivery != "projectile" and (kind == "enemy" or kind == "dash"):
 		var aimed := _pawn_under_crosshair()
 		if aimed == null or str(aimed.info.get("faction", "")) == str(info.get("faction", "")):
+			# The frame already marked this pawn. A click on that same frame
+			# still counts when the ray misses the head for one event.
+			aimed = _pawn_by_id(target_id)
+		if aimed == null or aimed == self or str(aimed.info.get("faction", "")) == str(info.get("faction", "")):
 			return
-		var flat := Vector2(aimed.position.x - position.x, aimed.position.z - position.z)
-		if not AimRules.in_skill_range(flat.length(), float(skill.get("range", 0.0))):
+		var body_flat := Vector2(aimed.position.x - position.x, aimed.position.z - position.z)
+		if not AimRules.in_skill_range(body_flat.length(), float(skill.get("range", 0.0))):
 			return
 		aim_id = aimed.owner_id
 	elif kind == "ally":
@@ -2230,8 +2359,10 @@ func request_cast(slot: int) -> void:
 		queued_cast_slot = slot
 		queued_cast_target = aim_id
 		queued_cast_yaw = aim_yaw
+		queued_cast_point = point
+		queued_cast_has_point = has_point
 	else:
-		server_cast.rpc_id(1, slot, aim_id, aim_yaw)
+		server_cast.rpc_id(1, slot, aim_id, aim_yaw, point.x, point.y, has_point)
 
 
 func _key_to_slot(key: int) -> int:
@@ -2244,6 +2375,36 @@ func _key_to_slot(key: int) -> int:
 
 func _skill(slot: int) -> Dictionary:
 	return SkillData.get_class_slot(class_code, slot, evolutions)
+
+
+## How long the ground circle stays. A rider (silence, stun, blind, sleep)
+## keeps it for that window. An instant hit keeps it long enough to read.
+func _area_mark_time(skill: Dictionary) -> float:
+	for key in ["silence", "stun", "blind", "sleep"]:
+		var seconds := float(skill.get(key, 0.0))
+		if seconds > 0.0:
+			return seconds
+	return 1.5
+
+
+func _mark_area(at: Vector3, radius: float, seconds: float, tag := "") -> void:
+	Game.announce_area(at, radius, seconds, tag)
+
+
+## Where the cursor meets the ground. Infinite when the ray misses the plane.
+func _ground_under_cursor() -> Vector3:
+	var cam := _view_camera()
+	if cam == null:
+		return Vector3(INF, 0.0, INF)
+	var origin := cam.project_ray_origin(get_viewport().get_mouse_position())
+	var dir := cam.project_ray_normal(get_viewport().get_mouse_position())
+	if absf(dir.y) < 0.00001:
+		return Vector3(INF, 0.0, INF)
+	var t := -origin.y / dir.y
+	if t < 0.0:
+		return Vector3(INF, 0.0, INF)
+	var hit := origin + dir * t
+	return Vector3(hit.x, 0.0, hit.z)
 
 
 ## Screen position of the reticle. Not the viewport center: that pixel is the
@@ -2305,7 +2466,7 @@ func _pawn_under_crosshair() -> CharacterBody3D:
 		var flat := Vector2(other.position.x - position.x, other.position.z - position.z)
 		if flat.length() > TARGET_RANGE:
 			continue
-		var along := _ray_capsule_t(origin, dir, other.global_position)
+		var along := _ray_aim_body_t(origin, dir, other)
 		if along >= 0.0 and along < best_t:
 			best_t = along
 			best = other
@@ -2324,22 +2485,44 @@ func _pawn_under_crosshair() -> CharacterBody3D:
 		var flat := Vector2(other.position.x - position.x, other.position.z - position.z)
 		if flat.length() > TARGET_RANGE:
 			continue
-		var to_body := other.global_position + Vector3(0.0, 0.6, 0.0) - origin
-		if to_body.length_squared() < 0.0001:
-			continue
-		var angle := dir.angle_to(to_body)
+		var angle := _angle_to_visual_body(origin, dir, other)
 		if angle < best_angle:
 			best_angle = angle
 			best = other
 	return best
 
 
-## Ray parameter of the closest hit on the pawn capsule (radius 0.4, height
-## 1.8, centered on the body), or -1 when the ray misses or starts behind.
-## The cylinder covers the straight section; the two spheres close the caps.
-func _ray_capsule_t(origin: Vector3, dir: Vector3, center: Vector3) -> float:
-	var radius := 0.4
-	var half := 0.5
+## The aim ray uses the visible body, not the 1.8 m gameplay capsule. The
+## mesh stands `height` metres from its foot offset, so a crosshair on the
+## head of a 2.2 m pawn still meets the body. Radius stays 0.4.
+func _ray_aim_body_t(origin: Vector3, dir: Vector3, other: CharacterBody3D) -> float:
+	var spec: Dictionary = MESH_BODIES.get(other.mesh_code, MESH_BODIES["kaykit_knight"])
+	var foot := float(spec.get("y", -0.9))
+	var body_h := float(spec.get("height", 2.2))
+	var mid := foot + body_h * 0.5
+	var half := maxf(0.05, body_h * 0.5 - 0.4)
+	return _ray_capsule_t(origin, dir, other.global_position + Vector3(0.0, mid, 0.0), 0.4, half)
+
+
+## Smallest angle from the reticle ray to the visible body, feet to head.
+func _angle_to_visual_body(origin: Vector3, dir: Vector3, other: CharacterBody3D) -> float:
+	var spec: Dictionary = MESH_BODIES.get(other.mesh_code, MESH_BODIES["kaykit_knight"])
+	var foot := float(spec.get("y", -0.9))
+	var body_h := float(spec.get("height", 2.2))
+	var best := 99.0
+	for share in [0.2, 0.55, 0.9]:
+		var to_body := other.global_position + Vector3(0.0, foot + body_h * share, 0.0) - origin
+		if to_body.length_squared() < 0.0001:
+			return 0.0
+		best = minf(best, dir.angle_to(to_body))
+	return best
+
+
+## Ray parameter of the closest hit on a vertical capsule, or -1 when the
+## ray misses or starts behind. `half` is the cylinder half-length; the
+## spheres of `radius` close the caps. The gameplay capsule is radius 0.4,
+## cylinder half 0.5 (height 1.8). The aim ray passes a taller one.
+func _ray_capsule_t(origin: Vector3, dir: Vector3, center: Vector3, radius := 0.4, half := 0.5) -> float:
 	var local_origin := origin - center
 	var radial_a := dir.x * dir.x + dir.z * dir.z
 	var best := -1.0
@@ -2433,12 +2616,14 @@ func server_jump() -> void:
 ## Owning client -> server: one cast edge, the pawn under the crosshair
 ## (0 when the shot just flies forward) and the camera's horizontal yaw.
 @rpc("any_peer", "call_remote", "reliable")
-func server_cast(slot: int, aim_target: int, aim_yaw: float) -> void:
+func server_cast(slot: int, aim_target: int, aim_yaw: float, aim_x: float = 0.0, aim_z: float = 0.0, has_point: bool = false) -> void:
 	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:
 		if slot >= 1 and slot <= 9:
 			queued_cast_slot = slot
 			queued_cast_target = aim_target
 			queued_cast_yaw = aim_yaw
+			queued_cast_point = Vector2(aim_x, aim_z)
+			queued_cast_has_point = has_point
 
 
 ## Server -> everyone: authoritative position at 20 Hz.
@@ -2622,12 +2807,18 @@ func _refresh_echoes() -> void:
 	var entries := _echo_entries()
 	var hidden := not alive
 	while _echo_visuals.size() < entries.size() and knight != null:
-		var copy := knight.duplicate()
+		# A live duplicate of the rigged body collapses the skin, so the
+		# echo instantiates the same scene the pawn was built from.
+		var body: Dictionary = MESH_BODIES.get(mesh_code, MESH_BODIES["kaykit_knight"])
+		var body_scene: PackedScene = load(str(body["scene"]))
+		var copy := body_scene.instantiate() as Node3D
 		copy.name = "echo_%d" % _echo_visuals.size()
+		copy.rotation.y = float(body.get("yaw", 0.0))
 		add_child(copy)
+		ClassGear.attach(copy, mesh_code)
 		for mesh in copy.find_children("*", "MeshInstance3D", true, false):
 			var mat := StandardMaterial3D.new()
-			mat.albedo_color = Color(0.42, 0.32, 0.68, 0.55)
+			mat.albedo_color = Color(0.55, 0.35, 0.9, 0.55)
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			(mesh as MeshInstance3D).material_override = mat
 		_echo_visuals.append(copy)
@@ -2638,7 +2829,7 @@ func _refresh_echoes() -> void:
 		if not on:
 			continue
 		var entry: Dictionary = entries[i]
-		node.position = Vector3(float(entry.get("ox", 0.0)), 0.0, float(entry.get("oz", 0.0)))
+		node.position = Vector3(float(entry.get("ox", 0.0)), _body_y, float(entry.get("oz", 0.0)))
 		node.scale = _body_scale
 
 

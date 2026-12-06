@@ -63,7 +63,13 @@ func _server_flight(capped: float, now: float) -> void:
 	var step := dir * speed * capped
 	var next_pos := position + step
 	remaining -= step.length()
-	if remaining <= 0.0 or absf(next_pos.x) >= WALL_LIMIT or absf(next_pos.z) >= WALL_LIMIT or Vector2(next_pos.x, next_pos.z).length() <= PLINTH_RADIUS:
+	var blocked := absf(next_pos.x) >= WALL_LIMIT or absf(next_pos.z) >= WALL_LIMIT or Vector2(next_pos.x, next_pos.z).length() <= PLINTH_RADIUS
+	if remaining <= 0.0 or blocked:
+		# A click-placed burst ends on the ground point even when no body
+		# stood there. A wall stops it short of that point.
+		if bool(skill.get("placed", false)) and skill.has("blast_radius"):
+			var at := position if blocked else next_pos
+			_explode_placed(at, now)
 		queue_free()
 		return
 	# The segment from the last position to the next one tests, so a fast
@@ -88,6 +94,14 @@ func _server_flight(capped: float, now: float) -> void:
 	if _sync_accum >= SYNC_INTERVAL:
 		_sync_accum = 0.0
 		sync_pos.rpc(position)
+
+
+func _explode_placed(at: Vector3, now: float) -> void:
+	for node in get_tree().get_nodes_in_group("players"):
+		var pawn := node as CharacterBody3D
+		if pawn.owner_id == caster_id:
+			pawn.projectile_ground_blast(skill, at, now)
+			return
 
 
 @rpc("authority", "call_remote", "unreliable_ordered")

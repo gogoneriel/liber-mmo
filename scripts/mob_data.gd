@@ -25,6 +25,12 @@ const CHASE_SPEED := 0.9
 const RETURN_SPEED := 0.85
 ## Locked-facing telegraph window before a mob's Golpe resolves.
 const WINDUP_TIME := 0.6
+## Training strike. The player's Golpe stays 25 damage and 0.8 s. A Boneco
+## hits for 2 and waits 8 s, so a class can stand in the camp and read a
+## skill without the bar emptying. One point still breaks Vanish, ticks a
+## shield, and drops the mob scenario's HP below 80.
+const STRIKE_DAMAGE := 2
+const STRIKE_COOLDOWN := 8.0
 ## Three posts in a neutral camp on the west side of the arena: staggered so
 ## their lines do not stack under a south approach, clear of the central
 ## relic radius (even at full leash), clear of the plinth crossing, and
