@@ -51,6 +51,10 @@ func _ready() -> void:
 		if peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
 			Game.register.rpc_id(1, Game.my_name, Game.my_faction, Game.my_class, Game.my_evolutions)
 		_maybe_start_scenario()
+	elif Game.is_server and multiplayer.is_server():
+		# A register can arrive before this world exists. Spawn anyone
+		# already on the roster once the spawner is in the tree.
+		_spawn_connected_players.call_deferred()
 
 
 func _physics_process(delta: float) -> void:
@@ -136,6 +140,13 @@ func _spawn_mobs() -> void:
 
 
 ## Server: create the pawn of a registered player.
+func _spawn_connected_players() -> void:
+	if not (Game.is_server and multiplayer.is_server()):
+		return
+	for id in Game.players.keys():
+		spawn_player(int(id))
+
+
 func spawn_player(id: int) -> void:
 	if not (Game.is_server and multiplayer.is_server()):
 		return
@@ -352,9 +363,12 @@ func _build_players_root() -> void:
 		return
 	spawner = MultiplayerSpawner.new()
 	spawner.name = "Spawner"
-	spawner.spawn_path = players_root.get_path()
 	spawner.add_spawnable_scene("res://scenes/player.tscn")
 	add_child(spawner)
+	# Relative to the spawner. An absolute path from get_path() is rejected
+	# while this node is still entering the tree, and that peer never
+	# receives the pawns.
+	spawner.spawn_path = NodePath("../Players")
 
 
 func _build_projectiles_root() -> void:
@@ -365,6 +379,6 @@ func _build_projectiles_root() -> void:
 		return
 	projectile_spawner = MultiplayerSpawner.new()
 	projectile_spawner.name = "ProjectileSpawner"
-	projectile_spawner.spawn_path = projectiles_root.get_path()
 	projectile_spawner.add_spawnable_scene("res://scenes/projectile.tscn")
 	add_child(projectile_spawner)
+	projectile_spawner.spawn_path = NodePath("../Projectiles")

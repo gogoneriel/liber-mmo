@@ -342,6 +342,12 @@ func _build_body() -> void:
 			var action := anim.get_animation(clip)
 			if action:
 				action.loop_mode = Animation.LOOP_NONE
+		for clip_name in ["hook", "aegis", "blood_pact", "still_field", "sanctum", "blade_storm"]:
+			if not anim.has_animation(clip_name):
+				continue
+			var once := anim.get_animation(clip_name)
+			if once:
+				once.loop_mode = Animation.LOOP_NONE
 		if not _anim_idle.is_empty():
 			anim.play(_anim_idle)
 
@@ -763,6 +769,19 @@ func _play_action_anim(clip: String, duration: float, speed: float = 1.0) -> voi
 		anim.play(clip, CLIP_BLEND)
 
 
+## An accepted cast. A body that has a clip named for the skill plays that
+## clip for its own length. Paladin skills use that name. The Golpe stays
+## the strike, and a class whose body has no such clip stays on the strike.
+func _play_cast_anim(slot: int) -> void:
+	var skill := _skill(slot)
+	var key := str(skill.get("key", ""))
+	if anim != null and not key.is_empty() and anim.has_animation(key):
+		var length := _clip_length(key)
+		_play_action_anim(key, maxf(length, 0.2), 1.0)
+		return
+	_play_attack_anim()
+
+
 func _play_attack_anim() -> void:
 	if not _anim_strike.is_empty():
 		var length := _clip_length(_anim_strike)
@@ -1008,13 +1027,13 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 	_sync_vitals(now)
 	_sync_status_flags(now)
 	_note_cast(slot, float((state["next_cast"] as Dictionary).get(slot, 0.0)))
-	# An accepted cast plays the caster's attack clip everywhere: the
-	# strike clip doubles as the cast pose, so a mage at range reads as
-	# casting and an archer's skill shot reads as a shot.
+	# An accepted cast plays on every screen. A Paladin skill plays the
+	# clip of its own name. The Golpe stays the strike, and every other
+	# class stays on the strike.
 	if Game.preview:
-		_play_attack_anim()
+		_play_cast_anim(slot)
 	else:
-		sync_cast_anim.rpc(owner_id)
+		sync_cast_anim.rpc(owner_id, slot)
 
 
 ## The field-driven kit resolution. Every branch reads the skill dictionary
@@ -2656,13 +2675,12 @@ func sync_vitals(hp: float, mp: float, is_alive: bool, invuln_until: float, max_
 	_update_overhead_bar()
 
 
-## Server -> everyone: one accepted cast, so every screen plays the
-## caster's cast pose (the strike clip, a staff thrust, a bow shot).
+## Server -> everyone: one accepted cast. The slot picks the clip.
 @rpc("authority", "call_remote", "reliable")
-func sync_cast_anim(caster_id: int) -> void:
+func sync_cast_anim(caster_id: int, slot: int) -> void:
 	var caster := _pawn_by_id(caster_id)
 	if caster != null:
-		caster._play_attack_anim()
+		caster._play_cast_anim(slot)
 
 
 ## Server -> everyone: one accepted Golpe, the ids hit and their HP after.
