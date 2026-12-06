@@ -342,7 +342,7 @@ func _build_body() -> void:
 			var action := anim.get_animation(clip)
 			if action:
 				action.loop_mode = Animation.LOOP_NONE
-		for clip_name in ["hook", "aegis", "blood_pact", "still_field", "sanctum", "blade_storm"]:
+		for clip_name in ["hook", "aegis", "blood_pact", "still_field", "sanctum", "blade_storm", "charge", "war_stomp", "crushing_leap", "second_wind", "keen_edge", "crescent_cut"]:
 			if not anim.has_animation(clip_name):
 				continue
 			var once := anim.get_animation(clip_name)
@@ -770,8 +770,9 @@ func _play_action_anim(clip: String, duration: float, speed: float = 1.0) -> voi
 
 
 ## An accepted cast. A body that has a clip named for the skill plays that
-## clip for its own length. Paladin skills use that name. The Golpe stays
-## the strike, and a class whose body has no such clip stays on the strike.
+## clip for its own length. Paladin and Warrior skills use that name. The
+## Golpe stays the strike, and a class whose body has no such clip stays
+## on the strike.
 func _play_cast_anim(slot: int) -> void:
 	var skill := _skill(slot)
 	var key := str(skill.get("key", ""))
@@ -1027,9 +1028,9 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 	_sync_vitals(now)
 	_sync_status_flags(now)
 	_note_cast(slot, float((state["next_cast"] as Dictionary).get(slot, 0.0)))
-	# An accepted cast plays on every screen. A Paladin skill plays the
-	# clip of its own name. The Golpe stays the strike, and every other
-	# class stays on the strike.
+	# An accepted cast plays on every screen. A Paladin or Warrior skill
+	# plays the clip of its own name. The Golpe stays the strike, and
+	# every other class stays on the strike.
 	if Game.preview:
 		_play_cast_anim(slot)
 	else:

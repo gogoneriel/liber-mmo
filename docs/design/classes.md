@@ -58,9 +58,9 @@ for every class. The paladin's kite shield is a separate rigid model, but
 it stays in the crimson-and-gold class colors, so the nation color still
 rides on the name tag for every class. Accepted skill casts play the
 caster's strike clip on every screen, so a mage at range reads as casting
-and an archer's skill shot reads as a shot. Each Paladin skill plays the
-clip of its own name; the Golpe stays the strike; the other classes stay
-on the strike. The HUD shows skill cooldowns, a target frame,
+and an archer's skill shot reads as a shot. Each Paladin skill and each
+Warrior skill plays the clip of its own name; the Golpe stays the strike;
+the other classes stay on the strike. The HUD shows skill cooldowns, a target frame,
 status badges with timers, and floating HP/MP numbers for hits you deal and
 take; honor ranks are still not on screen.
 
