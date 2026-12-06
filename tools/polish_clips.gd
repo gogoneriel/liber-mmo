@@ -130,6 +130,81 @@ const RECIPES := {
 		"jump_sword_lift": Vector3(0.05, 0.13, 0.08),
 		"jump_sword_elevation_deg": -22.0,
 		"jump_sword_heading_deg": 70.0,
+		# Hook: the sword hand leaves the hip, reaches forward, and yanks
+		# back. Keys are [t, wx, wy, wz, elevation, heading]. The shield
+		# arm is not in this path; every frame re-applies the guard.
+		"hook_span": 0.8,
+		"hook_keys": [
+			[0.00, 0.012, 0.552, 0.205, -16.0, 22.0],
+			[0.18, 0.16, 0.64, 0.12, -6.0, 10.0],
+			[0.36, 0.28, 0.70, 0.06, 2.0, 4.0],
+			[0.52, 0.02, 0.56, 0.18, -24.0, 20.0],
+			[0.80, 0.012, 0.552, 0.205, -16.0, 22.0],
+		],
+		# How far the sword foot steps forward, in skeleton units, at mid clip.
+		# The shield foot stays planted so the kite shield does not meet a thigh.
+		"hook_step": 0.14,
+		"hook_lean_deg": 14.0,
+		# The other Paladin skills. Each clip is one gesture and returns
+		# to the stance. Sword keys are [t, wx, wy, wz, elevation, heading].
+		# guard_peak is the shield-wrist shift at mid clip (x forward, y up,
+		# z out to the shield side); a negative z crosses the chest.
+		# lean_deg tips the chest (positive is back). yaw_deg turns the
+		# spine and the feet in place and returns. The hips stay put.
+		"skill_clips": {
+			"aegis": {
+				"span": 0.8,
+				"guard_peak": Vector3(0.05, 0.20, -0.22),
+				"lean_deg": 8.0,
+				"sword": [
+					[0.00, 0.012, 0.552, 0.205, -16.0, 22.0],
+					[0.80, 0.012, 0.552, 0.205, -16.0, 22.0],
+				],
+			},
+			"blood_pact": {
+				"span": 0.8,
+				"sword": [
+					[0.00, 0.012, 0.552, 0.205, -16.0, 22.0],
+					[0.30, 0.10, 0.78, 0.06, 58.0, 8.0],
+					[0.48, 0.10, 0.78, 0.06, 58.0, 8.0],
+					[0.80, 0.012, 0.552, 0.205, -16.0, 22.0],
+				],
+			},
+			"still_field": {
+				"span": 0.8,
+				"lean_deg": -10.0,
+				"step": 0.02,
+				"sword": [
+					[0.00, 0.012, 0.552, 0.205, -16.0, 22.0],
+					[0.32, 0.28, 0.50, 0.10, -72.0, 6.0],
+					[0.50, 0.28, 0.50, 0.10, -72.0, 6.0],
+					[0.80, 0.012, 0.552, 0.205, -16.0, 22.0],
+				],
+			},
+			"sanctum": {
+				"span": 0.8,
+				"guard_peak": Vector3(0.08, 0.16, -0.16),
+				"lean_deg": 6.0,
+				"sword": [
+					[0.00, 0.012, 0.552, 0.205, -16.0, 22.0],
+					[0.34, 0.02, 0.94, 0.06, 74.0, 8.0],
+					[0.52, 0.02, 0.94, 0.06, 74.0, 8.0],
+					[0.80, 0.012, 0.552, 0.205, -16.0, 22.0],
+				],
+			},
+			"blade_storm": {
+				"span": 0.8,
+				"yaw_deg": 36.0,
+				"sword": [
+					[0.00, 0.012, 0.552, 0.205, -16.0, 22.0],
+					[0.14, 0.04, 0.72, 0.34, 12.0, 58.0],
+					[0.30, 0.14, 0.94, 0.08, 68.0, 10.0],
+					[0.46, 0.10, 0.76, -0.06, 16.0, -36.0],
+					[0.62, 0.04, 0.50, 0.10, -42.0, 6.0],
+					[0.80, 0.012, 0.552, 0.205, -16.0, 22.0],
+				],
+			},
+		},
 	},
 	"assassin": {
 		"mesh": "tripo_assassin",
@@ -324,8 +399,11 @@ func _initialize() -> void:
 func _run() -> void:
 	await process_frame
 	var args := OS.get_cmdline_user_args()
-	if args.size() != 3 or not RECIPES.has(str(args[0])):
-		printerr("usage: -s tools/polish_clips.gd -- <%s> <raw.glb> <out.json>" % "|".join(RECIPES.keys()))
+	var only := ""
+	if args.size() == 4 and str(args[3]).begins_with("--only="):
+		only = str(args[3]).substr(7)
+	if (args.size() != 3 and args.size() != 4) or not RECIPES.has(str(args[0])):
+		printerr("usage: -s tools/polish_clips.gd -- <%s> <raw.glb> <out.json> [--only=hook|skills|<skill>]" % "|".join(RECIPES.keys()))
 		quit(2)
 		return
 	_class = str(args[0])
@@ -333,15 +411,28 @@ func _run() -> void:
 	if not _load(str(args[1])):
 		quit(1)
 		return
-	var clips := {
-		"idle": _make_idle(),
-		"walk": _make_move("walk"),
-		"run": _make_move("run"),
-		"strike": _make_strike(),
-		"hit": _make_hit(),
-		"death": _make_death(),
-		"jump": _make_jump(),
-	}
+	var clips := {}
+	if only == "hook":
+		clips["hook"] = _make_hook()
+	elif only == "skills" or _skill_clip_names().has(only):
+		var wanted: Array = _skill_clip_names() if only == "skills" else [only]
+		for skill_name in wanted:
+			clips[str(skill_name)] = _make_skill(str(skill_name))
+	elif only.is_empty():
+		clips = {
+			"idle": _make_idle(),
+			"walk": _make_move("walk"),
+			"run": _make_move("run"),
+			"strike": _make_strike(),
+			"hit": _make_hit(),
+			"death": _make_death(),
+			"jump": _make_jump(),
+			"hook": _make_hook(),
+		}
+	else:
+		printerr("polish_clips: unknown --only=%s" % only)
+		quit(2)
+		return
 	var out := {"class": _class, "clips": {}}
 	for clip in clips:
 		out["clips"][clip] = _pack(clips[clip])
@@ -844,6 +935,92 @@ func _make_idle() -> Dictionary:
 	if not _shield.is_empty():
 		print("polish_clips: guard twists the forearm %.0f degrees at the elbow in the stance" % _forearm_twist(str(_shield["side"])))
 	return {"length": length, "loop": true, "frames": frames}
+
+
+## ------------------------------------------------------------------ hook --
+
+## Paladin Hook. Built from the stance, not from a vendor swing, so it can
+## be appended without resampling the clips that are already polished.
+## The sword arm reaches forward and yanks back to the hip. The off foot
+## takes one short step and returns. The shield arm stays in guard. The
+## hips keep the stance, so the pawn does not slide.
+func _make_hook() -> Dictionary:
+	var length := float(_recipe.get("hook_span", 0.8))
+	var fps := 30.0
+	var count := int(round(length * fps))
+	var keys: Array = _recipe["hook_keys"]
+	var step := float(_recipe.get("hook_step", 0.08))
+	var lean := float(_recipe.get("hook_lean_deg", 12.0))
+	var out_side := RIGHT if _sword_side == "Right" else -RIGHT
+	var frames := []
+	for i in count + 1:
+		var t := length * float(i) / float(count)
+		_stance(0.0, 0.0)
+		# Positive RIGHT tips the chest back. The reach leans the other way.
+		var reach := _smooth(t / 0.36) * (1.0 - _smooth((t - 0.52) / 0.28))
+		_turn(_b("Spine"), RIGHT, deg_to_rad(-lean * reach))
+		_turn(_b("Spine1"), RIGHT, deg_to_rad(-lean * 0.4 * reach))
+		_turn(_b("Head"), RIGHT, deg_to_rad(3.0 * reach))
+		var point := _path(keys, t)
+		_hold_wrist(_sword_side, point["wrist"], _direction(point["elev"], point["head"]), -UP, _wide_pole(_sword_side))
+		_guard()
+		var planted := sin(clampf(t / length, 0.0, 1.0) * PI)
+		_plant(_sword_side, FWD * (-0.022 + step * planted) + UP * (0.04 * planted) + out_side * 0.008, -16.0 * out_side.z)
+		frames.append(_grab())
+		if i == 0 or i == int(count * 0.36 / length) or i == int(count * 0.52 / length) or i == count:
+			var tip := _sword_tip()
+			var foot := _gp(_b(_off_side + "Foot"))
+			print("polish_clips: hook t=%.2f tip=(%.3f, %.3f, %.3f) foot_x=%.3f hips_x=%.3f" % [t, tip.x, tip.y, tip.z, foot.x, _skel.get_bone_pose_position(_hips).x])
+	return {"length": length, "loop": false, "frames": frames}
+
+
+func _skill_clip_names() -> Array:
+	if not _recipe.has("skill_clips"):
+		return []
+	return (_recipe["skill_clips"] as Dictionary).keys()
+
+
+## One Paladin skill gesture, built from the stance the same way Hook is.
+## The sword follows its keys. The shield stays in guard, shifted only when
+## the gesture crosses it over the chest. Feet may take a short step or
+## pivot in place. The hips keep the stance.
+func _make_skill(skill_name: String) -> Dictionary:
+	var spec: Dictionary = (_recipe["skill_clips"] as Dictionary)[skill_name]
+	var length := float(spec.get("span", 0.8))
+	var fps := 30.0
+	var count := int(round(length * fps))
+	var sword: Array = spec["sword"]
+	var guard_peak: Vector3 = spec.get("guard_peak", Vector3.ZERO)
+	var lean := float(spec.get("lean_deg", 0.0))
+	var yaw := float(spec.get("yaw_deg", 0.0))
+	var step := float(spec.get("step", 0.0))
+	var out_side := RIGHT if _sword_side == "Right" else -RIGHT
+	var frames := []
+	for i in count + 1:
+		var t := length * float(i) / float(count)
+		var pulse := sin(clampf(t / length, 0.0, 1.0) * PI)
+		_stance(0.0, 0.0)
+		if absf(lean) > 0.01:
+			_turn(_b("Spine"), RIGHT, deg_to_rad(lean * pulse))
+			_turn(_b("Spine1"), RIGHT, deg_to_rad(lean * 0.35 * pulse))
+		if absf(yaw) > 0.01:
+			_turn(_b("Spine"), UP, deg_to_rad(yaw * pulse))
+			_turn(_b("Spine1"), UP, deg_to_rad(yaw * 0.2 * pulse))
+		var point := _path(sword, t)
+		_hold_wrist(_sword_side, point["wrist"], _direction(point["elev"], point["head"]), -UP, _wide_pole(_sword_side))
+		_guard(1.0, guard_peak * pulse)
+		if step > 0.001:
+			_plant(_sword_side, FWD * (-0.022 + step * pulse) + out_side * 0.008, -16.0 * out_side.z)
+		if absf(yaw) > 0.01:
+			_plant(_sword_side, FWD * -0.022 + out_side * 0.008, (-16.0 + yaw * pulse) * out_side.z)
+			_plant(_off_side, FWD * 0.028 - out_side * 0.004, (4.0 + yaw * pulse) * out_side.z)
+		frames.append(_grab())
+		if i == 0 or i == count / 2 or i == count:
+			var tip := _sword_tip()
+			var shield_side := str(_shield.get("side", "Left"))
+			var shield_hand := _gp(_b(shield_side + "Hand"))
+			print("polish_clips: %s t=%.2f tip=(%.3f, %.3f, %.3f) shield=(%.3f, %.3f, %.3f) hips=(%.3f, %.3f)" % [skill_name, t, tip.x, tip.y, tip.z, shield_hand.x, shield_hand.y, shield_hand.z, _skel.get_bone_pose_position(_hips).x, _skel.get_bone_pose_position(_hips).z])
+	return {"length": length, "loop": false, "frames": frames}
 
 
 ## ------------------------------------------------------------ walk and run --

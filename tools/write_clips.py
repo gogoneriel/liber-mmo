@@ -9,6 +9,11 @@ back into the file.
 
 Usage:
     python tools/write_clips.py <raw.glb> <clips.json> <out.glb>
+    python tools/write_clips.py <body.glb> <clips.json> <out.glb> append
+
+`append` keeps every animation the JSON does not name, and replaces the
+ones it does. A Hook pass uses it so idle, walk, run, strike, hit, death
+and jump stay byte-for-byte the clips already in the body.
 
 Every clip gets one shared time accessor and one rotation track per bone,
 plus a translation track on the hips. Bones are matched by name; Godot
@@ -25,7 +30,7 @@ MAGIC = 0x46546C67
 JSON_TYPE = 0x4E4F534A
 BIN_TYPE = 0x004E4942
 FLOAT = 5126
-CLIP_ORDER = ["idle", "walk", "run", "strike", "hit", "death", "jump"]
+CLIP_ORDER = ["idle", "walk", "run", "strike", "hit", "death", "jump", "hook"]
 
 
 def read_glb(path):
@@ -56,9 +61,12 @@ def write_glb(path, gltf, bin_chunk):
         handle.write(bin_padded)
 
 
-def drop_animations(gltf, bin_chunk):
-    """Remove the animations and every accessor and view only they used,
-    then rebuild the binary chunk without those bytes."""
+def drop_animations(gltf, bin_chunk, keep_names=None):
+    """Remove animations and every accessor and view only they used,
+    then rebuild the binary chunk without those bytes.
+
+    keep_names, when set, keeps those animations and drops the rest of
+    the animation list. None drops every animation."""
     used_acc = set()
 
     def walk(node):
@@ -77,8 +85,12 @@ def drop_animations(gltf, bin_chunk):
             for value in node:
                 walk(value)
 
-    dropped = [str(a.get("name")) for a in gltf.get("animations", [])]
-    gltf["animations"] = []
+    if keep_names is None:
+        dropped = [str(a.get("name")) for a in gltf.get("animations", [])]
+        gltf["animations"] = []
+    else:
+        dropped = [str(a.get("name")) for a in gltf.get("animations", []) if str(a.get("name")) not in keep_names]
+        gltf["animations"] = [a for a in gltf.get("animations", []) if str(a.get("name")) in keep_names]
     walk({key: value for key, value in gltf.items() if key not in ("accessors", "bufferViews", "buffers")})
     accessors = gltf.get("accessors", [])
     acc_map = {}
@@ -135,13 +147,18 @@ def drop_animations(gltf, bin_chunk):
 
 
 def main(argv):
-    if len(argv) != 4:
+    if len(argv) not in (4, 5) or (len(argv) == 5 and argv[4] != "append"):
         print(__doc__)
         return 2
+    append = len(argv) == 5
     gltf, bin_chunk = read_glb(argv[1])
     with open(argv[2], encoding="utf-8") as handle:
         clips = json.load(handle)["clips"]
-    dropped, out = drop_animations(gltf, bin_chunk)
+    if append:
+        keep = {str(a.get("name")) for a in gltf.get("animations", [])} - set(clips)
+        dropped, out = drop_animations(gltf, bin_chunk, keep)
+    else:
+        dropped, out = drop_animations(gltf, bin_chunk)
     node_of = {}
     for index, node in enumerate(gltf["nodes"]):
         node_of[str(node.get("name", "")).replace(":", "_")] = index
