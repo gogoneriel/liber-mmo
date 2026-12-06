@@ -9,7 +9,8 @@ extends RefCounted
 ## keeps its shape and sits in the fist in every clip.
 ##
 ## The hold is measured from the rig's rest pose, not typed in by hand. A
-## "grip" hold runs the hilt through the tunnel the curled fingers make. A
+## "grip" hold runs the hilt through the tunnel the curled fingers make; its
+## blade leaves the thumb side, or the pinky side when `reverse` is set. A
 ## "strap" hold lays a shield on the outside of the forearm, its face
 ## pointing where the back of the hand points and its top toward the thumb.
 ## `lean_deg` tips the weapon toward the knuckles, `roll_deg` turns it
@@ -70,6 +71,7 @@ const GEAR := {
 			"scene": "res://assets/characters/assassin/Assassin_dagger.glb",
 			"hold": "grip",
 			"side": "Right",
+			"reverse": true,
 			"lean_deg": 0.0,
 			"roll_deg": 0.0,
 			"shift": Vector3.ZERO,
@@ -81,6 +83,7 @@ const GEAR := {
 			"scene": "res://assets/characters/assassin/Assassin_dagger.glb",
 			"hold": "grip",
 			"side": "Left",
+			"reverse": true,
 			"lean_deg": 0.0,
 			"roll_deg": 0.0,
 			"shift": Vector3.ZERO,
@@ -200,6 +203,8 @@ static func hold_frame(skel: Skeleton3D, entry: Dictionary) -> Transform3D:
 	var strapped := str(entry.get("hold", "grip")) == "strap"
 	var frame := strap_frame(skel, entry) if strapped else grip_frame(skel, str(entry["side"]))
 	var basis := frame.basis
+	if bool(entry.get("reverse", false)):
+		basis = basis.rotated(basis.x.normalized(), PI)
 	basis = basis.rotated(basis.z.normalized(), deg_to_rad(float(entry.get("lean_deg", 0.0))))
 	basis = basis.rotated(basis.y.normalized(), deg_to_rad(float(entry.get("roll_deg", 0.0))))
 	return Transform3D(basis, frame.origin + basis * (entry.get("shift", Vector3.ZERO) as Vector3))

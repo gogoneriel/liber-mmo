@@ -19,11 +19,15 @@ generator faithfully made a slim model), assassin
 hero art (each approved first), and every weapon is a separate rigid model
 hung on hand or forearm bones by `scripts/class_gear.gd`: the warrior's
 greatsword in both hands, the paladin's longsword with the kite shield
-strapped on the left forearm, one crystal dagger on each of the assassin's
-hands, the bow on the archer's left hand, and one staff per mage. The
+strapped on the left forearm, one crystal dagger reverse-gripped in each
+of the assassin's hands (blade out of the pinky side, resting low at her
+sides like the hero art), the bow on the archer's left hand, and one staff
+per mage. The
 blades never bend or shrink with the rig, the shield stays strapped through
 every clip, and each class clip is class-specific: a two-handed cut, a
-one-handed cut behind a shield, a fast double slash (one hit per press),
+one-handed cut behind a shield, a reverse-grip stab then slash (one hit
+per press; the right arm comes from the Tripo `box_02` preset and the left
+from `box_03`, with the feet planted on the idle stance),
 a bow draw and release, and a one-handed staff jab that doubles as the
 cast pose for every skill. The white mage's
 radiant staff and the black mage's shadow staff read clearly apart: the
@@ -37,7 +41,10 @@ floats, broken root motion), so `tools/graft_animations.py` grafts the
 clean standalone retarget clips onto the vendor's rigged model GLB
 (decoded from meshopt first), and `tools/prune_mesh_clusters.py` drops
 any stray floating fragments (clusters whose bounds touch the body are kept,
-so held weapons segmented by crystal spacers survive). The vendor's idle
+so held weapons segmented by crystal spacers survive).
+`tools/fix_cloth_weights.py` takes cloth off the arm bones and gives thigh
+vertices back to the leg where the resting fingers touched them, so a
+raised hand never drags a strip of coat with it. The vendor's idle
 retarget barely leaves the rig's A-pose rest and its sway cycle is 15.3 s
 long, so `tools/fix_idle_pose.py` re-anchors the arm chain onto the walk
 clip's neutral hang, amplifies the arm and torso sway, and compresses the
