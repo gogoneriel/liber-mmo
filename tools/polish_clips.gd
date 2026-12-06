@@ -89,6 +89,69 @@ const RECIPES := {
 		"jump_sword_lift": Vector3(0.04, 0.09, 0.06),
 		"jump_sword_elevation_deg": -38.0,
 		"jump_sword_heading_deg": 62.0,
+		# The six Warrior skills. Each clip is one gesture and returns to
+		# the stance. home=stance copies the solved idle sword into the
+		# first and last frame, because this idle has no fixed elevation.
+		# Sword keys are the middle only: [t, wx, wy, wz, elevation, heading].
+		# lean_deg tips the chest (positive is back). A step is the sword
+		# foot. A stamp lifts the off foot and puts it back down. yaw_deg
+		# turns the spine and the feet in place. The hips stay put.
+		"skill_clips": {
+			"charge": {
+				"span": 0.8,
+				"home": "stance",
+				"lean_deg": -14.0,
+				"step": 0.12,
+				"sword": [
+					[0.34, 0.30, 0.70, 0.06, -8.0, 6.0],
+					[0.50, 0.30, 0.70, 0.06, -8.0, 6.0],
+				],
+			},
+			"war_stomp": {
+				"span": 0.8,
+				"home": "stance",
+				"stamp": 0.16,
+				"sword": [
+					[0.32, 0.16, 0.78, 0.02, 2.0, -55.0],
+					[0.50, 0.16, 0.78, 0.02, 2.0, -55.0],
+				],
+			},
+			"crushing_leap": {
+				"span": 0.8,
+				"home": "stance",
+				"sword": [
+					[0.24, 0.02, 0.96, 0.05, 76.0, 8.0],
+					[0.42, 0.02, 0.96, 0.05, 76.0, 8.0],
+					[0.62, 0.30, 0.50, 0.08, -58.0, 6.0],
+				],
+			},
+			"second_wind": {
+				"span": 0.8,
+				"home": "stance",
+				"sword": [
+					[0.32, 0.12, 0.80, 0.04, 58.0, 8.0],
+					[0.50, 0.12, 0.80, 0.04, 58.0, 8.0],
+				],
+			},
+			"keen_edge": {
+				"span": 0.8,
+				"home": "stance",
+				"sword": [
+					[0.26, 0.18, 0.72, 0.20, 4.0, 48.0],
+					[0.48, 0.20, 0.70, -0.06, 2.0, -28.0],
+				],
+			},
+			"crescent_cut": {
+				"span": 0.8,
+				"home": "stance",
+				"yaw_deg": 34.0,
+				"sword": [
+					[0.16, 0.06, 0.74, 0.32, 12.0, 68.0],
+					[0.34, 0.22, 0.82, 0.04, 10.0, 8.0],
+					[0.52, 0.12, 0.72, -0.14, 6.0, -42.0],
+				],
+			},
+		},
 	},
 	"paladin": {
 		"mesh": "tripo_paladin",
@@ -980,20 +1043,40 @@ func _skill_clip_names() -> Array:
 	return (_recipe["skill_clips"] as Dictionary).keys()
 
 
-## One Paladin skill gesture, built from the stance the same way Hook is.
-## The sword follows its keys. The shield stays in guard, shifted only when
-## the gesture crosses it over the chest. Feet may take a short step or
-## pivot in place. The hips keep the stance.
+## One skill gesture, built from the stance the same way Hook is.
+## The sword follows its keys. A shield stays in guard, shifted only when
+## the gesture crosses it over the chest. A two-handed sword keeps the
+## other fist on the hilt for every frame. Feet may take a short step, a
+## stamp, or pivot in place. The hips keep the stance.
 func _make_skill(skill_name: String) -> Dictionary:
 	var spec: Dictionary = (_recipe["skill_clips"] as Dictionary)[skill_name]
 	var length := float(spec.get("span", 0.8))
 	var fps := 30.0
 	var count := int(round(length * fps))
 	var sword: Array = spec["sword"]
+	if str(spec.get("home", "")) == "stance":
+		_stance(0.0, 0.0)
+		var home_wrist := _gp(_b(_sword_side + "Hand"))
+		var axis := _sword_now().basis.y.normalized()
+		var home_elev := rad_to_deg(asin(clampf(axis.y, -1.0, 1.0)))
+		var home_out := RIGHT if _sword_side == "Right" else -RIGHT
+		var flat := Vector3(axis.x, 0.0, axis.z)
+		var home_head := 0.0
+		if flat.length() > 0.05:
+			flat = flat.normalized()
+			home_head = rad_to_deg(atan2(flat.dot(home_out), flat.dot(FWD)))
+		var keyed: Array = sword.duplicate()
+		sword = [[0.0, home_wrist.x, home_wrist.y, home_wrist.z, home_elev, home_head]]
+		for row in keyed:
+			sword.append(row)
+		sword.append([length, home_wrist.x, home_wrist.y, home_wrist.z, home_elev, home_head])
+		print("polish_clips: %s home wrist=(%.3f, %.3f, %.3f) elev=%.1f head=%.1f" % [skill_name, home_wrist.x, home_wrist.y, home_wrist.z, home_elev, home_head])
 	var guard_peak: Vector3 = spec.get("guard_peak", Vector3.ZERO)
 	var lean := float(spec.get("lean_deg", 0.0))
 	var yaw := float(spec.get("yaw_deg", 0.0))
 	var step := float(spec.get("step", 0.0))
+	var stamp := float(spec.get("stamp", 0.0))
+	var two_handed := bool(_recipe.get("two_handed", false))
 	var out_side := RIGHT if _sword_side == "Right" else -RIGHT
 	var frames := []
 	for i in count + 1:
@@ -1008,18 +1091,22 @@ func _make_skill(skill_name: String) -> Dictionary:
 			_turn(_b("Spine1"), UP, deg_to_rad(yaw * 0.2 * pulse))
 		var point := _path(sword, t)
 		_hold_wrist(_sword_side, point["wrist"], _direction(point["elev"], point["head"]), -UP, _wide_pole(_sword_side))
+		if two_handed:
+			_second_hand(1.0)
 		_guard(1.0, guard_peak * pulse)
 		if step > 0.001:
 			_plant(_sword_side, FWD * (-0.022 + step * pulse) + out_side * 0.008, -16.0 * out_side.z)
+		if stamp > 0.001:
+			_plant(_off_side, FWD * 0.028 - out_side * 0.004 + UP * (stamp * pulse), 4.0 * out_side.z)
 		if absf(yaw) > 0.01:
 			_plant(_sword_side, FWD * -0.022 + out_side * 0.008, (-16.0 + yaw * pulse) * out_side.z)
 			_plant(_off_side, FWD * 0.028 - out_side * 0.004, (4.0 + yaw * pulse) * out_side.z)
 		frames.append(_grab())
 		if i == 0 or i == count / 2 or i == count:
 			var tip := _sword_tip()
-			var shield_side := str(_shield.get("side", "Left"))
-			var shield_hand := _gp(_b(shield_side + "Hand"))
-			print("polish_clips: %s t=%.2f tip=(%.3f, %.3f, %.3f) shield=(%.3f, %.3f, %.3f) hips=(%.3f, %.3f)" % [skill_name, t, tip.x, tip.y, tip.z, shield_hand.x, shield_hand.y, shield_hand.z, _skel.get_bone_pose_position(_hips).x, _skel.get_bone_pose_position(_hips).z])
+			var other_side := str(_shield.get("side", _off_side))
+			var other_hand := _gp(_b(other_side + "Hand"))
+			print("polish_clips: %s t=%.2f tip=(%.3f, %.3f, %.3f) off=(%.3f, %.3f, %.3f) hips=(%.3f, %.3f)" % [skill_name, t, tip.x, tip.y, tip.z, other_hand.x, other_hand.y, other_hand.z, _skel.get_bone_pose_position(_hips).x, _skel.get_bone_pose_position(_hips).z])
 	return {"length": length, "loop": false, "frames": frames}
 
 
