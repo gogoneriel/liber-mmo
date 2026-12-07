@@ -1,0 +1,90 @@
+extends RefCounted
+## Torre Infinita formulas: rotating trios, a 40 EXP floor, and a level cost
+## that climbs by 50. War MobData stays the three warrior Bonecos.
+
+
+static func run() -> Dictionary:
+	var failures: Array[String] = []
+
+	var floor1: Array = TowerData.trio(1)
+	if floor1.size() != 3 or str(floor1[0]) != "warrior" or str(floor1[1]) != "archer" or str(floor1[2]) != "black_mage":
+		failures.append("floor 1 is not Warrior, Archer, Black Mage")
+	if TowerData.boss_class(1) != "warrior":
+		failures.append("floor 1 boss is not the warrior")
+
+	var floor2: Array = TowerData.trio(2)
+	if str(floor2[0]) != "paladin" or str(floor2[1]) != "assassin" or str(floor2[2]) != "white_mage":
+		failures.append("floor 2 does not bring the other three classes")
+	if TowerData.boss_class(2) != "paladin":
+		failures.append("floor 2 boss is not the paladin")
+
+	var wrapped: Array = TowerData.trio(7)
+	if str(wrapped[0]) != "warrior" or str(wrapped[1]) != "archer" or str(wrapped[2]) != "black_mage":
+		failures.append("floor 7 does not wrap to the floor 1 trio")
+
+	var seen := {}
+	for floor_n in 6:
+		for code in TowerData.trio(floor_n + 1):
+			seen[str(code)] = true
+	if seen.size() != 6:
+		failures.append("six floors do not cover all six classes")
+
+	if TowerData.KILL_EXP != 8 or TowerData.CLEAR_EXP != 16:
+		failures.append("the floor split is not 8 per enemy and 16 on the clear")
+	if TowerData.KILL_EXP * 3 + TowerData.CLEAR_EXP != 40:
+		failures.append("a floor does not pay 40 EXP")
+	if TowerData.kill_exp(false) != 8 or TowerData.kill_exp(true) != 0:
+		failures.append("the boss pays kill EXP")
+
+	if TowerData.xp_to_next(1) != 50 or TowerData.xp_to_next(2) != 100 or TowerData.xp_to_next(3) != 150:
+		failures.append("level cost is not 50 times the current level")
+
+	var after_floor := TowerData.grant(1, 0, 40)
+	if int(after_floor["level"]) != 1 or int(after_floor["exp"]) != 40:
+		failures.append("floor 1 does not leave level 1 at 40/50")
+	var ding := TowerData.grant(1, 40, 40)
+	if int(ding["level"]) != 2 or int(ding["exp"]) != 30:
+		failures.append("floor 2 does not reach level 2 with 30 left")
+	var jumped := TowerData.grant(1, 0, 200)
+	if int(jumped["level"]) != 3 or int(jumped["exp"]) != 50:
+		failures.append("a 200 EXP grant does not stop at level 3 with 50")
+
+	if not is_equal_approx(TowerData.stat_multiplier(1), 1.0):
+		failures.append("level 1 has a stat bonus")
+	if not is_equal_approx(TowerData.stat_multiplier(2), 1.05):
+		failures.append("level 2 is not +5%")
+	if not is_equal_approx(TowerData.stat_multiplier(3), 1.10):
+		failures.append("level 3 is not +10%")
+	if TowerData.scaled_stat(100, 1) != 100 or TowerData.scaled_stat(100, 2) != 105:
+		failures.append("HP does not gain 5% per level above 1")
+	if TowerData.scaled_stat(130, 2) != 137:
+		failures.append("warrior HP at level 2 is not 137")
+	if TowerData.scale_outgoing(25, 1) != 25 or TowerData.scale_outgoing(25, 2) != 26:
+		failures.append("outgoing damage does not follow the level multiplier")
+	if TowerData.scale_outgoing(0, 4) != 0:
+		failures.append("a zero hit grew")
+
+	if TowerData.enemy_hp("warrior", 1) != 130 or TowerData.enemy_hp("warrior", 2) != 260:
+		failures.append("enemy HP is not class HP times the floor")
+	if TowerData.enemy_hp("archer", 1) != 90 or TowerData.enemy_hp("black_mage", 1) != 80:
+		failures.append("floor 1 does not keep the archer and black mage HP")
+	if TowerData.boss_hp("warrior", 1) != 260:
+		failures.append("the floor 1 boss is not double the warrior")
+	if TowerData.enemy_strike(1) != MobData.STRIKE_DAMAGE or TowerData.enemy_strike(3) != 6:
+		failures.append("enemy strike is not the training hit times the floor")
+	if TowerData.boss_strike(1) != 4 or TowerData.boss_strike(2) != 8:
+		failures.append("boss strike is not double the floor strike")
+
+	if not is_equal_approx(TowerData.BOSS_VISUAL, 1.5):
+		failures.append("the boss mesh scale is not 1.5")
+	if TowerData.BOSS_POST != Vector3(-42.0, 1.5, 0.0):
+		failures.append("the boss post moved")
+	if TowerData.PLAYER_SPAWN != Vector3(-18.0, 1.5, 0.0):
+		failures.append("the tower spawn moved")
+	if TowerData.ENEMY_NAME != "Enemy" or TowerData.BOSS_NAME != "Boss":
+		failures.append("tower names are not Enemy and Boss")
+
+	if MobData.NAME != "Boneco" or MobData.CLASS != "warrior" or MobData.POSTS.size() != 3:
+		failures.append("tower data changed the war mob contract")
+
+	return {"pass": failures.is_empty(), "failures": failures}

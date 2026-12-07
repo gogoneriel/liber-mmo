@@ -25,6 +25,7 @@ var _ring: CSGCylinder3D
 var _crystal_material: StandardMaterial3D
 var _ring_material: StandardMaterial3D
 var _gold := Color(1.0, 0.8, 0.25)
+var _tower_clearing := false
 
 
 func _ready() -> void:
@@ -58,6 +59,8 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
+	if Game.preview and Game.tower:
+		_watch_tower_floor()
 	# The local client reads its own input and sends the intent to the server
 	# at 20 Hz, like the design premises say.
 	if multiplayer.multiplayer_peer == null or multiplayer.is_server():
@@ -95,16 +98,85 @@ func _maybe_start_scenario() -> void:
 	add_child(driver)
 
 
-## Solo view: one local pawn at the Arbone spawn, no server, plus the three
-## training dummies so the preview bench is a full solo fight club.
+## Solo view. Ver o campo keeps the Arbone spawn and the three training
+## dummies. Torre Infinita stands east of the same camp and spawns the floor.
 func _spawn_preview() -> void:
 	var pawn := PLAYER_SCENE.instantiate()
 	pawn.name = "preview"
-	pawn.position = SPAWNS["aethor"]
+	if Game.tower:
+		pawn.position = TowerData.PLAYER_SPAWN
+	else:
+		pawn.position = SPAWNS["aethor"]
 	players_root.add_child(pawn)
-	_spawn_mob_instances()
+	if Game.tower:
+		_spawn_tower_floor()
+	else:
+		_spawn_mob_instances()
 	var hud := preload("res://scenes/hud.tscn").instantiate()
 	add_child(hud)
+
+
+## The current floor: three class enemies on the war posts, and a boss behind them.
+func _spawn_tower_floor() -> void:
+	var floor_n := Game.tower_floor
+	var classes: Array = TowerData.trio(floor_n)
+	for index in classes.size():
+		_add_tower_body(str(classes[index]), MobData.POSTS[index], false, floor_n, index)
+	_add_tower_body(TowerData.boss_class(floor_n), TowerData.BOSS_POST, true, floor_n, 3)
+
+
+func _add_tower_body(class_code: String, post: Vector3, boss: bool, floor_n: int, index: int) -> void:
+	var id := MobData.mob_id(index)
+	var body := PLAYER_SCENE.instantiate()
+	body.name = str(id)
+	body.custom_info = {
+		"name": TowerData.BOSS_NAME if boss else TowerData.ENEMY_NAME,
+		"faction": MobData.FACTION,
+		"class": class_code,
+		"boss": boss,
+		"floor": floor_n,
+	}
+	body.is_mob = true
+	body.spawn_override = post
+	body.has_spawn_override = true
+	body.position = post
+	players_root.add_child(body)
+
+
+## A level-up rescales the solo pawn. The floor's enemies keep the HP they spawned with.
+func refresh_tower_player() -> void:
+	for child in players_root.get_children():
+		if child.is_mob:
+			continue
+		if child.has_method("apply_tower_growth"):
+			child.apply_tower_growth()
+
+
+## All four bodies down: pay the clear, then open the next floor.
+func _watch_tower_floor() -> void:
+	if _tower_clearing or not Game.tower:
+		return
+	var found := false
+	for child in players_root.get_children():
+		if not child.is_mob:
+			continue
+		found = true
+		if child.alive:
+			return
+	if not found:
+		return
+	_tower_clearing = true
+	Game.add_tower_exp(TowerData.CLEAR_EXP)
+	Game.tower_floor += 1
+	var doomed: Array = []
+	for child in players_root.get_children():
+		if child.is_mob:
+			doomed.append(child)
+	for child in doomed:
+		players_root.remove_child(child)
+		child.free()
+	_spawn_tower_floor()
+	_tower_clearing = false
 
 
 ## Build the three dummies as plain pawns with a fixed identity and post.

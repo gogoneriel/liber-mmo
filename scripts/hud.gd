@@ -141,6 +141,7 @@ func _process(_delta: float) -> void:
 	_refresh_status_row()
 	_refresh_target_frame()
 	_refresh_clock_and_scores()
+	_refresh_tower_exp()
 	_refresh_skill_bar()
 	minimap.queue_redraw()
 
@@ -402,6 +403,8 @@ func _build_scoreboard() -> void:
 	obj_box.add_child(relic_label)
 	objective.add_child(obj_box)
 	root.add_child(objective)
+	if Game.tower:
+		root.visible = false
 
 	# Full width, content centered, so a wider window keeps the war block in the middle.
 	var center := CenterContainer.new()
@@ -424,6 +427,10 @@ func _nation_column(columns: HBoxContainer, code: String) -> Label:
 
 
 func _refresh_clock_and_scores() -> void:
+	if Game.tower:
+		score_center.visible = false
+		return
+	score_center.visible = true
 	var seconds := int(Game.c_seconds_left)
 	var minutes := seconds / 60
 	seconds = seconds % 60
@@ -945,6 +952,15 @@ func _build_exp_bar() -> void:
 	add_child(exp_caption)
 
 
+func _refresh_tower_exp() -> void:
+	if not Game.tower or exp_bar == null or exp_caption == null:
+		return
+	var need := TowerData.xp_to_next(Game.tower_level)
+	exp_bar.max_value = float(need)
+	exp_bar.value = float(Game.tower_exp)
+	exp_caption.text = "Andar %d    Nível %d    EXP %d/%d" % [Game.tower_floor, Game.tower_level, Game.tower_exp, need]
+
+
 ## ------------------------------------------------------------------- banner --
 
 func _build_banner() -> void:
@@ -1034,7 +1050,10 @@ func _layout_fixed() -> void:
 	_pin(menu_row, 1.0, 1.0, 1.0, 1.0, -EDGE - menu_sz.x, -28.0 - menu_sz.y, -EDGE, -28.0)
 	exp_bar.custom_minimum_size = Vector2(0, 10)
 	_pin(exp_bar, 0.0, 1.0, 1.0, 1.0, EDGE, -20.0, -EDGE, -10.0)
-	_pin(exp_caption, 0.0, 1.0, 0.0, 1.0, EDGE, -34.0, EDGE + 108.0, -20.0)
+	if Game.tower:
+		_pin(exp_caption, 0.0, 1.0, 1.0, 1.0, EDGE, -36.0, -EDGE, -20.0)
+	else:
+		_pin(exp_caption, 0.0, 1.0, 0.0, 1.0, EDGE, -34.0, EDGE + 108.0, -20.0)
 	_pin(banner_panel, 0.5, 0.5, 0.5, 0.5, -260.0, -80.0, 260.0, 80.0)
 
 

@@ -222,6 +222,13 @@ func _ready() -> void:
 		"statuses": {},
 		"next_cast": {},
 	}
+	if Game.tower and is_mob:
+		var floor_n := int(info.get("floor", 1))
+		var mob_hp := TowerData.boss_hp(class_code, floor_n) if bool(info.get("boss", false)) else TowerData.enemy_hp(class_code, floor_n)
+		state["hp"] = mob_hp
+		state["max_hp"] = mob_hp
+	elif Game.tower:
+		apply_tower_growth()
 
 	_build_body()
 	_build_tags()
@@ -234,6 +241,9 @@ func _ready() -> void:
 	# cam.current — the last dummy to spawn used to steal the view.
 	var local_view := (Game.preview and not is_mob) \
 			or (not Game.preview and not multiplayer.is_server() and owner_id == multiplayer.get_unique_id())
+	if Game.tower and not is_mob:
+		# The camp is due west of the tower spawn. Look at it.
+		_cam_yaw = PI / 2.0
 	if local_view:
 		arm = SpringArm3D.new()
 		arm.spring_length = CAM_DIST
@@ -316,6 +326,11 @@ func _build_body() -> void:
 	knight.position.y = _body_y
 	knight.rotation.y = float(body.get("yaw", 0.0))
 	knight.scale = _body_scale
+	if Game.tower and is_mob and bool(info.get("boss", false)):
+		# Mesh only. The capsule above stays radius 0.4 and height 1.8.
+		_body_scale *= TowerData.BOSS_VISUAL
+		_body_height *= TowerData.BOSS_VISUAL
+		knight.scale = _body_scale
 	add_child(knight)
 	# A body made empty-handed gets its sword or shield hung on the hand
 	# bone here, before _apply_gear caches the materials: the weapon then
@@ -920,6 +935,11 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 	if is_mob:
 		swing_damage = MobData.STRIKE_DAMAGE
 		swing_cooldown = MobData.STRIKE_COOLDOWN
+		if Game.tower:
+			var floor_n := int(info.get("floor", Game.tower_floor))
+			swing_damage = TowerData.boss_strike(floor_n) if bool(info.get("boss", false)) else TowerData.enemy_strike(floor_n)
+	else:
+		swing_damage = tower_outgoing(swing_damage)
 	next_cast[0] = now + swing_cooldown
 	_note_cast(0, float(next_cast[0]))
 	# The arc stays frontal. Turn toward the enemy under the crosshair when
@@ -934,7 +954,10 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 		# instead of the arc (basic-arrow addendum). The flight sweep, the
 		# walls and the plinth are the same as every other arrow.
 		if AimRules.basic_attack_mode(class_code, face.length()) == "arrow":
-			_spawn_projectile(SkillData.basic_arrow(), now, faced.owner_id)
+			var arrow := SkillData.basic_arrow()
+			if Game.tower and is_mob:
+				arrow["damage"] = Vector2i(swing_damage, swing_damage)
+			_spawn_projectile(arrow, now, faced.owner_id)
 			_clear_stealth_exit()
 			return
 
@@ -1474,7 +1497,7 @@ func _direct_hit(skill: Dictionary, target_pawn: CharacterBody3D, now: float) ->
 	if exit == "crit":
 		chance = 1.0
 		mult = maxf(mult, 1.5)
-	var amount := SkillEngine.roll_int(rng, skill["damage"])
+	var amount := tower_outgoing(SkillEngine.roll_int(rng, skill["damage"]))
 	var result: Dictionary = SkillEngine.damage(
 		rng, state["statuses"], owner_id, target_pawn.state,
 		amount, str(skill.get("damage_type", "physical")), now, true,
@@ -1585,7 +1608,7 @@ func _hit_enemies_in_radius(skill: Dictionary, radius: float, now: float) -> voi
 ## on the point it was placed; Blade Storm follows the caster.
 func _blade_storm_pulse(pulse: Dictionary, now: float) -> void:
 	var radius := float(pulse.get("radius", 0.0))
-	var amount := int(round(float(pulse.get("amount", 0.0))))
+	var amount := tower_outgoing(int(round(float(pulse.get("amount", 0.0)))))
 	var dtype := str(pulse.get("dtype", "physical"))
 	var origin := Vector2(position.x, position.z)
 	if pulse.has("origin_x"):
@@ -1728,6 +1751,8 @@ func projectile_hit(skill: Dictionary, caster_id: int, caster_name: String, cast
 	var result: Dictionary
 	if skill.has("damage"):
 		var amount := SkillEngine.roll_int(rng, skill["damage"])
+		if caster != null:
+			amount = caster.tower_outgoing(amount)
 		result = SkillEngine.damage(rng, attacker_statuses, caster_id, state, amount,
 			str(skill.get("damage_type", "physical")), now, true, chance, mult, true)
 	else:
@@ -1807,6 +1832,8 @@ func _splash_from(skill: Dictionary, caster_id: int, caster_name: String, impact
 		if Vector2(other.position.x - impact_pos.x, other.position.z - impact_pos.z).length() > radius:
 			continue
 		var amount := SkillEngine.roll_int(rng, skill["blast_damage"])
+		if caster != null:
+			amount = caster.tower_outgoing(amount)
 		var result: Dictionary = SkillEngine.damage(
 			rng, attacker_statuses, caster_id, other.state,
 			amount, str(skill.get("damage_type", "physical")), now, true, 0.0, 1.0, false)
@@ -1881,7 +1908,7 @@ func _check_trap(now: float) -> void:
 func _detonate_trap(entry: Dictionary, now: float) -> void:
 	var pos := Vector3(float(entry.get("x", position.x)), position.y, float(entry.get("z", position.z)))
 	var radius := float(entry.get("radius", 0.0))
-	var amount := int(entry.get("damage", 0))
+	var amount := tower_outgoing(int(entry.get("damage", 0)))
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
 		if other == self or not other.alive:
@@ -2011,6 +2038,9 @@ func _set_telegraph(active: bool, yaw: float) -> void:
 func _server_respawn_step(now: float) -> void:
 	if alive:
 		return
+	# Tower bodies stay down. The player's death already left for the menu.
+	if Game.tower:
+		return
 	if not RespawnRules.respawn_due(died_at, now):
 		return
 	_server_revive(now + RespawnRules.INVULN_SECONDS)
@@ -2051,9 +2081,13 @@ func _server_status_step(capped: float, now: float) -> void:
 	for dot_event in events["dot"]:
 		var dot: Dictionary = dot_event
 		var dot_by := int(dot.get("by", -1))
+		var dot_amount := int(round(float(dot["dps"])))
+		var dot_attacker := _pawn_by_id(dot_by)
+		if dot_attacker != null:
+			dot_amount = dot_attacker.tower_outgoing(dot_amount)
 		var result: Dictionary = SkillEngine.damage(
 			rng, {}, dot_by, state,
-			int(round(float(dot["dps"]))), str(dot["dtype"]), now, false)
+			dot_amount, str(dot["dtype"]), now, false)
 		_emit_hit_event(dot_by, _hit_payload(result, dot_by, position, false))
 		if bool(result.get("killed", false)):
 			_server_die(str(dot.get("by_name", "O veneno")))
@@ -2092,6 +2126,10 @@ func _server_die(killer_name: String) -> void:
 	collision_shape.set_deferred("disabled", true)
 	_play_death_anim()
 	Game.report_kill(killer_name, str(info.get("name", "?")))
+	if Game.tower and is_mob:
+		Game.add_tower_exp(TowerData.kill_exp(bool(info.get("boss", false))))
+	elif Game.tower:
+		Game.end_tower()
 	_sync_vitals(Game.sim_clock)
 	_sync_status_flags(Game.sim_clock)
 
@@ -2190,6 +2228,27 @@ func _sync_vitals(now: float) -> void:
 
 func absi(value: int) -> int:
 	return value if value >= 0 else -value
+
+
+## Level growth for the solo tower pawn. Enemies skip this; their HP is the floor's.
+func apply_tower_growth() -> void:
+	if not Game.tower or is_mob:
+		return
+	var new_hp := TowerData.scaled_stat(ClassData.max_hp(class_code), Game.tower_level)
+	var new_mp := TowerData.scaled_stat(ClassData.max_mp(class_code), Game.tower_level)
+	var old_hp := maxi(1, int(state["max_hp"]))
+	var old_mp := maxi(1, int(state["max_mp"]))
+	state["hp"] = mini(new_hp, maxi(1, int(round(float(state["hp"]) * float(new_hp) / float(old_hp)))))
+	state["mp"] = minf(float(new_mp), float(state["mp"]) * float(new_mp) / float(old_mp))
+	state["max_hp"] = new_hp
+	state["max_mp"] = new_mp
+
+
+## The tower's +5% per level on this pawn's own hits. Mobs and the war return the base.
+func tower_outgoing(amount: int) -> int:
+	if not Game.tower or is_mob or amount <= 0:
+		return amount
+	return TowerData.scale_outgoing(amount, Game.tower_level)
 
 
 ## Push the status flags and full status deadlines when they changed. Preview
