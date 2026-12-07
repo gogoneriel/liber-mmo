@@ -31,6 +31,12 @@ var is_server := false
 var autotest := false
 ## Solo battlefield view from the menu. No peer, so the window always has a camera.
 var preview := false
+## Torre Infinita: the same solo field, with floors instead of the war dummies.
+var tower := false
+var tower_floor := 1
+var tower_level := 1
+var tower_exp := 0
+var _tower_closing := false
 var my_name := "Ralph"
 var my_faction := "aethor"
 var my_class := "paladin"
@@ -81,6 +87,7 @@ var c_banner_left := 0.0
 
 func start_server() -> Error:
 	preview = false
+	tower = false
 	is_server = true
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_server(PORT, MAX_PLAYERS)
@@ -95,6 +102,7 @@ func start_server() -> Error:
 
 func start_client(address: String) -> Error:
 	preview = false
+	tower = false
 	server_address = address
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_client(address, PORT)
@@ -417,6 +425,47 @@ func _reset_round() -> void:
 
 
 ## Kill credit: the chat line for a death, by name.
+## A fresh tower visit: floor 1, level 1, empty EXP.
+func begin_tower() -> void:
+	tower = true
+	preview = true
+	is_server = false
+	_tower_closing = false
+	tower_floor = 1
+	tower_level = 1
+	tower_exp = 0
+
+
+## Death ends the visit. The menu is the only record, and it starts over.
+func end_tower() -> void:
+	if _tower_closing:
+		return
+	_tower_closing = true
+	tower = false
+	preview = false
+	tower_floor = 1
+	tower_level = 1
+	tower_exp = 0
+	var tree := get_tree()
+	if tree != null:
+		tree.call_deferred("change_scene_to_file", "res://scenes/main.tscn")
+
+
+## Bank EXP. A level-up rescales the solo pawn and leaves the remainder.
+func add_tower_exp(amount: int) -> void:
+	if not tower or amount <= 0:
+		return
+	var before := tower_level
+	var granted := TowerData.grant(tower_level, tower_exp, amount)
+	tower_level = int(granted["level"])
+	tower_exp = int(granted["exp"])
+	if tower_level == before:
+		return
+	var world := get_tree().get_first_node_in_group("world")
+	if world != null and world.has_method("refresh_tower_player"):
+		world.refresh_tower_player()
+
+
 func report_kill(killer_name: String, victim_name: String) -> void:
 	if preview:
 		chat_received.emit("", "", "%s abateu %s." % [killer_name, victim_name], false)
@@ -459,6 +508,11 @@ func _detonate_blast(blast: Dictionary) -> void:
 		if Vector2(pawn.position.x - center.x, pawn.position.z - center.z).length() > float(blast["radius"]):
 			continue
 		var amount := SkillEngine.roll_int(pawn.rng, blast["bounds"])
+		if tower:
+			for node in get_tree().get_nodes_in_group("players"):
+				if int(node.owner_id) == caster_id and node.has_method("tower_outgoing"):
+					amount = node.tower_outgoing(amount)
+					break
 		var result: Dictionary = SkillEngine.damage(pawn.rng, {}, caster_id, pawn.state, amount, "physical", sim_clock, true)
 		pawn.after_damage(caster_name, result, caster_id, center)
 

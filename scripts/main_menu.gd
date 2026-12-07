@@ -3,6 +3,7 @@ extends Node
 ## "Criar servidor". Headless modes:
 ##   godot --headless -- --server            -> server, no window
 ##   godot --headless -- --client --autotest -> selftest client
+##   godot -- --tower                        -> solo Torre Infinita
 ## Client args: --address=, --faction=, --name= (16-char cut), --class=,
 ## --scenario=, --expect-players=. Server args: --match-seconds=N (5..480,
 ## only with --server and --autotest together).
@@ -40,6 +41,9 @@ func _ready() -> void:
 		return
 	if "--preview" in args:
 		_start_preview()
+		return
+	if "--tower" in args:
+		_start_tower()
 		return
 	if "--client" in args:
 		var address := "127.0.0.1"
@@ -182,6 +186,12 @@ func _build_menu() -> void:
 	preview.pressed.connect(_on_preview_pressed)
 	box.add_child(preview)
 
+	var tower := Button.new()
+	tower.text = "Torre Infinita"
+	tower.custom_minimum_size = Vector2(0, 40)
+	tower.pressed.connect(_on_tower_pressed)
+	box.add_child(tower)
+
 	var hint := Label.new()
 	hint.text = "Servidor sem janela: godot --headless -- --server"
 	hint.add_theme_font_size_override("font_size", 11)
@@ -223,8 +233,23 @@ func _on_preview_pressed() -> void:
 func _start_preview() -> void:
 	join_waiting = false
 	multiplayer.multiplayer_peer = null
+	Game.tower = false
 	Game.preview = true
 	Game.is_server = false
+	if Game.my_name.is_empty():
+		Game.my_name = "Ralph"
+	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
+
+
+func _on_tower_pressed() -> void:
+	_remember_player()
+	_start_tower()
+
+
+func _start_tower() -> void:
+	join_waiting = false
+	multiplayer.multiplayer_peer = null
+	Game.begin_tower()
 	if Game.my_name.is_empty():
 		Game.my_name = "Ralph"
 	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
