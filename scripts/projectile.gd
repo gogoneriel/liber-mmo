@@ -30,18 +30,39 @@ func _ready() -> void:
 	box.size = Vector3(0.09, 0.09, 0.7)
 	dart.mesh = box
 	dart.rotation.y = atan2(dir.x, dir.z)
+	var tint := FxLibrary.color_for_key(str(skill.get("key", "")))
+	if FxLibrary.family_for(str(skill.get("key", ""))) == "":
+		tint = Color(0.85, 0.6, 0.3) if str(skill.get("projectile", "bolt")) == "arrow" else Color(0.45, 0.2, 0.7)
 	var mat := StandardMaterial3D.new()
-	if str(skill.get("projectile", "bolt")) == "arrow":
-		mat.albedo_color = Color(0.85, 0.6, 0.3)
-		mat.emission = Color(1.0, 0.7, 0.3)
-	else:
-		mat.albedo_color = Color(0.55, 0.75, 1.0)
-		mat.emission = Color(0.4, 0.65, 1.0)
+	mat.albedo_color = tint
+	mat.emission = tint
 	mat.emission_enabled = true
 	mat.emission_energy_multiplier = 2.5
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	dart.material_override = mat
+	if str(skill.get("key", "")) == "meteor":
+		box.size = Vector3(0.55, 0.55, 0.55)
 	add_child(dart)
+	if DisplayServer.get_name() != "headless" and not Game.autotest:
+		var trail := GPUParticles3D.new()
+		trail.amount = 18
+		trail.lifetime = 0.35
+		var process := ParticleProcessMaterial.new()
+		process.direction = Vector3(0.0, 0.0, -1.0)
+		process.spread = 12.0
+		process.initial_velocity_min = 0.2
+		process.initial_velocity_max = 0.8
+		process.gravity = Vector3.ZERO
+		process.scale_min = 0.04
+		process.scale_max = 0.1
+		trail.process_material = process
+		var puff := SphereMesh.new()
+		puff.radius = 0.04
+		puff.height = 0.08
+		trail.draw_pass_1 = puff
+		trail.material_override = mat
+		trail.emitting = true
+		add_child(trail)
 
 
 func _physics_process(delta: float) -> void:

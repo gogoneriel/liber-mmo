@@ -66,6 +66,7 @@ const OVERHEAD_BAR_DY := 1.05
 const STATUS_TAG_DY := 1.32
 const MARKER_DY := 1.70
 const HIT_PAUSE_TIME := 0.07
+const HIT_PAUSE_CRIT := 0.12
 const RECOIL_DIST := 0.36
 const RECOIL_RECOVER := 7.5
 ## Seconds one clip takes to melt into the next, so a strike out of a run
@@ -208,6 +209,12 @@ var _anim_strike := ""
 var _anim_hit := ""
 var _anim_death := ""
 var _anim_jump := ""
+## strike, then strike_b, then strike_c. Missing names fall back to strike.
+var _anim_strikes: Array[String] = []
+## True when the swing waiting on the server came from Auto, so a landed
+## melee Golpe may lunge.
+var queued_from_auto := false
+var _aura_nodes: Dictionary = {}
 ## Playback rate locked while a strike, hit, or death clip is on screen.
 var _action_anim_speed := 1.0
 ## Base scale and resting Y offset of the body mesh, from MESH_BODIES.
@@ -374,6 +381,11 @@ func _build_body() -> void:
 	# fades and flashes with the body.
 	ClassGear.attach(knight, mesh_code)
 	_apply_gear()
+	if DisplayServer.get_name() != "headless" and not Game.autotest:
+		var trail := WeaponTrail.new()
+		trail.name = "WeaponTrail"
+		add_child(trail)
+		trail.setup(self)
 	anim = knight.find_child("AnimationPlayer", true, false) as AnimationPlayer
 	if anim:
 		# Godot 4.3 loads a mesh imported by 4.6 with an empty animation
@@ -445,6 +457,9 @@ func _resolve_clips() -> void:
 	_anim_hit = ""
 	_anim_death = ""
 	_anim_jump = ""
+	_anim_strikes = []
+	var strike_b := ""
+	var strike_c := ""
 	for clip_name in anim.get_animation_list():
 		var lower := str(clip_name).to_lower()
 		if _anim_idle.is_empty() and lower.contains("idle"):
@@ -453,14 +468,24 @@ func _resolve_clips() -> void:
 			_anim_walk = str(clip_name)
 		elif _anim_run.is_empty() and (lower.contains("running") or lower.contains("run")):
 			_anim_run = str(clip_name)
-		elif _anim_strike.is_empty() and lower.contains("strike"):
+		elif lower == "strike":
 			_anim_strike = str(clip_name)
+		elif lower == "strike_b":
+			strike_b = str(clip_name)
+		elif lower == "strike_c":
+			strike_c = str(clip_name)
 		elif _anim_hit.is_empty() and lower.contains("hit"):
 			_anim_hit = str(clip_name)
 		elif _anim_death.is_empty() and lower.contains("death"):
 			_anim_death = str(clip_name)
 		elif _anim_jump.is_empty() and lower.contains("jump"):
 			_anim_jump = str(clip_name)
+	if not _anim_strike.is_empty():
+		_anim_strikes.append(_anim_strike)
+	if not strike_b.is_empty():
+		_anim_strikes.append(strike_b)
+	if not strike_c.is_empty():
+		_anim_strikes.append(strike_c)
 
 
 ## Show the placeholder gear (knight fallback only) and tint its shield
@@ -849,7 +874,9 @@ func _play_action_anim(clip: String, duration: float, speed: float = 1.0) -> voi
 func _play_cast_anim(slot: int) -> void:
 	var skill := _skill(slot)
 	var key := str(skill.get("key", ""))
-	AudioDirector.play_pawn(AudioDirector.cast_cue(class_code, key), self)
+	var pitch := 0.82 if FxLibrary.is_ultimate(key) else 1.0
+	AudioDirector.play_pawn(AudioDirector.cast_cue(class_code, key), self, pitch)
+	FxLibrary.spawn_cast(get_tree(), key, global_position, rotation.y)
 	if anim != null and not key.is_empty() and anim.has_animation(key):
 		var length := _clip_length(key)
 		_play_action_anim(key, maxf(length, 0.2), 1.0)
@@ -857,15 +884,20 @@ func _play_cast_anim(slot: int) -> void:
 	_play_attack_anim()
 
 
-func _play_attack_anim() -> void:
-	AudioDirector.play_pawn(AudioDirector.golpe_cue(class_code), self)
-	if not _anim_strike.is_empty():
-		var length := _clip_length(_anim_strike)
+func _play_attack_anim(variant: int = 0) -> void:
+	# `variant` is the clip index. A class that does not cycle stays on strike.
+	var index := 0 if not AttackVariants.cycles(class_code) else posmod(variant, AttackVariants.COUNT)
+	AudioDirector.play_pawn(AudioDirector.golpe_cue(class_code, index), self, 0.9 + float(index) * 0.08)
+	var clip := _anim_strike
+	if index < _anim_strikes.size():
+		clip = _anim_strikes[index]
+	if not clip.is_empty():
+		var length := _clip_length(clip)
 		var span := 1.1
-		_play_action_anim(_anim_strike, span, length / span if length > 0.05 else 1.0)
+		_play_action_anim(clip, span, length / span if length > 0.05 else 1.0)
 		return
-	var clip := "2H_Melee_Attack_Slice" if class_code == "warrior" else "1H_Melee_Attack_Slice_Diagonal"
-	_play_action_anim(clip, 0.36)
+	var fallback := "2H_Melee_Attack_Slice" if class_code == "warrior" else "1H_Melee_Attack_Slice_Diagonal"
+	_play_action_anim(fallback, 0.36)
 
 
 func _play_death_anim() -> void:
@@ -983,6 +1015,8 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 	if not queued_swing:
 		return
 	queued_swing = false
+	var from_auto := queued_from_auto
+	queued_from_auto = false
 	var swing_target := queued_swing_target
 	queued_swing_target = 0
 	var next_cast: Dictionary = state["next_cast"]
@@ -1006,7 +1040,11 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 	else:
 		swing_damage = tower_outgoing(swing_damage)
 	next_cast[0] = now + swing_cooldown
+	var swings_before := accepted_swings
 	_note_cast(0, float(next_cast[0]))
+	if not Game.preview:
+		accepted_swings += 1
+	var variant := AttackVariants.variant_for_swing(class_code, swings_before)
 	# The arc stays frontal. Turn toward the enemy under the crosshair when
 	# that enemy is already inside Golpe reach, so the swing meets them.
 	var faced := _pawn_by_id(swing_target)
@@ -1023,6 +1061,7 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 			if Game.tower and is_mob:
 				arrow["damage"] = Vector2i(swing_damage, swing_damage)
 			_spawn_projectile(arrow, now, faced.owner_id)
+			_present_swing(variant, [], {}, [], [], [])
 			_clear_stealth_exit()
 			return
 
@@ -1040,11 +1079,16 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 		})
 	var hit_ids: Array = CombatRules.resolve(owner_id, position, rotation.y, str(info.get("faction", "aethor")), targets)
 	var hps := {}
+	var results: Array = []
+	var lunge_at := Vector3.ZERO
+	var lunge := false
 	for hit_id in hit_ids:
 		var target_pawn := _pawn_by_id(int(hit_id))
 		if target_pawn == null:
+			results.append({})
 			continue
 		if _echo_in_reach(target_pawn, position, SkillData.ATTACK_RANGE):
+			results.append({})
 			continue
 		var chance := 0.0
 		var mult := 1.0
@@ -1059,17 +1103,61 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 			target_pawn._sync_status_flags(now)
 		_pay_on_hit(owner_id, target_pawn, result, now)
 		hps[int(hit_id)] = int(target_pawn.state["hp"])
+		results.append(result)
+		if not lunge and from_auto and AttackVariants.lunges(class_code) and int(result.get("dealt", 0)) >= 1:
+			lunge = true
+			lunge_at = target_pawn.position
 		if Game.preview:
 			target_pawn.flash_left = 0.12
 			target_pawn.flash_mesh.visible = true
-		target_pawn.after_damage(str(info.get("name", "?")), result, owner_id, position)
-	if Game.preview:
-		AimIndicator.spawn_swing_flash(get_tree(), position, rotation.y)
-		_play_attack_anim()
-	else:
-		sync_swing.rpc(owner_id, hit_ids, hps, position, rotation.y)
+		# The swing's own blood rides on sync_swing, so this hit does not bleed twice.
+		target_pawn.after_damage(str(info.get("name", "?")), result, owner_id, position, "physical", false)
+	if lunge:
+		_lunge_toward(lunge_at)
+	var flags := AttackVariants.hit_flags(results)
+	_present_swing(variant, hit_ids, hps, flags["bleeds"], flags["crits"], flags["killeds"])
 	_clear_stealth_exit()
 	_sync_vitals(now)
+
+
+func _present_swing(variant: int, hit_ids: Array, hps: Dictionary, bleeds: Array, crits: Array, killeds: Array) -> void:
+	if Game.preview:
+		AimIndicator.spawn_swing_flash(get_tree(), position, rotation.y)
+		_play_attack_anim(variant)
+		_spill_blood(hit_ids, bleeds, crits, killeds)
+		return
+	sync_swing.rpc(owner_id, hit_ids, hps, position, rotation.y, variant, bleeds, crits, killeds)
+
+
+func _spill_blood(hit_ids: Array, bleeds: Array, crits: Array, killeds: Array) -> void:
+	var i := 0
+	for hit_id in hit_ids:
+		var bleed := i < bleeds.size() and bool(bleeds[i])
+		var crit := i < crits.size() and bool(crits[i])
+		var killed := i < killeds.size() and bool(killeds[i])
+		i += 1
+		if not bleed and not killed:
+			continue
+		var victim := _pawn_by_id(int(hit_id))
+		if victim == null:
+			continue
+		BloodFx.spurt(get_tree(), victim.global_position, victim.global_position - global_position, crit, killed)
+
+
+func _lunge_toward(target: Vector3) -> void:
+	var flat := Vector3(target.x - position.x, 0.0, target.z - position.z)
+	var dist := flat.length()
+	if dist < 0.2:
+		return
+	var step := minf(AttackVariants.LUNGE_DIST, maxf(0.0, dist - 1.2))
+	if step < 0.01:
+		return
+	var next := position + flat.normalized() * step
+	if Vector2(next.x, next.z).length() < 3.4:
+		return
+	position.x = clampf(next.x, -ARENA_HALF, ARENA_HALF)
+	position.z = clampf(next.z, -ARENA_HALF, ARENA_HALF)
+	_note_position()
 
 
 func _server_cast_step(now: float, phase_running: bool) -> void:
@@ -1231,7 +1319,7 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 		return
 	if key == "still_field":
 		_hit_enemies_in_radius(skill, float(skill["radius"]), now)
-		_mark_area(position, float(skill["radius"]), _area_mark_time(skill))
+		_mark_area(position, float(skill["radius"]), _area_mark_time(skill), "", str(skill.get("key", "")))
 		return
 	if _resolve_extra(skill, now):
 		return
@@ -1293,7 +1381,7 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 			"slow": float(skill.get("trap_slow", 0.0)),
 			"slow_time": float(skill.get("trap_slow_time", 0.0)),
 		}
-		_mark_area(position, float(skill["trap_radius"]), float(skill["trap_time"]), "trap_%d" % owner_id)
+		_mark_area(position, float(skill["trap_radius"]), float(skill["trap_time"]), "trap_%d" % owner_id, str(skill.get("key", "")))
 		return true
 	if skill.has("sanctuary_hp"):
 		StatusEffects.apply(statuses, "sanctuary", now, float(skill["sanctuary_time"]), {
@@ -1327,18 +1415,18 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 	if kind == "self" and skill.has("blind"):
 		var dusted := position
 		_tag_enemies(skill, "blind", float(skill["blind"]), now)
-		_mark_area(dusted, float(skill["radius"]), _area_mark_time(skill))
+		_mark_area(dusted, float(skill["radius"]), _area_mark_time(skill), "", str(skill.get("key", "")))
 		if skill.has("backstep"):
 			_step_back(float(skill["backstep"]))
 		return true
 	if kind == "self" and skill.has("sleep"):
 		_tag_enemies(skill, "sleep", float(skill["sleep"]), now)
-		_mark_area(position, float(skill["radius"]), _area_mark_time(skill))
+		_mark_area(position, float(skill["radius"]), _area_mark_time(skill), "", str(skill.get("key", "")))
 		return true
 	if kind == "self" and skill.has("radius") and skill.has("damage"):
 		var stomped := position
 		_hit_enemies_in_radius(skill, float(skill["radius"]), now)
-		_mark_area(stomped, float(skill["radius"]), _area_mark_time(skill))
+		_mark_area(stomped, float(skill["radius"]), _area_mark_time(skill), "", str(skill.get("key", "")))
 		if skill.has("backstep"):
 			_step_back(float(skill["backstep"]))
 		return true
@@ -1350,7 +1438,7 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 			if leapt != null:
 				_dash_to(leapt, float(skill.get("dash_stop", 2.0)), float(skill["range"]))
 		_hit_enemies_in_radius(skill, float(skill["radius"]), now)
-		_mark_area(position, float(skill["radius"]), _area_mark_time(skill))
+		_mark_area(position, float(skill["radius"]), _area_mark_time(skill), "", str(skill.get("key", "")))
 		return true
 	if bool(skill.get("ground", false)):
 		_place_pool(skill, now)
@@ -1368,7 +1456,7 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 				return true
 			origin = marked.position
 		_hit_enemies_near(origin, skill, float(skill["radius"]), now)
-		_mark_area(origin, float(skill["radius"]), _area_mark_time(skill))
+		_mark_area(origin, float(skill["radius"]), _area_mark_time(skill), "", str(skill.get("key", "")))
 		return true
 	return false
 
@@ -1575,7 +1663,7 @@ func _direct_hit(skill: Dictionary, target_pawn: CharacterBody3D, now: float) ->
 			StatusEffects.apply(target_pawn.state["statuses"], "stun", now, exit_stun)
 			target_pawn._sync_status_flags(now)
 	_pay_on_hit(owner_id, target_pawn, result, now)
-	target_pawn.after_damage(str(info.get("name", "?")), result, owner_id, position)
+	target_pawn.after_damage(str(info.get("name", "?")), result, owner_id, position, str(skill.get("damage_type", "physical")))
 
 
 ## The rider effects of a landed hit.
@@ -1693,7 +1781,7 @@ func _blade_storm_pulse(pulse: Dictionary, now: float) -> void:
 			StatusEffects.apply(other.state["statuses"], "slow", now, float(pulse.get("slow_time", 0.0)), {"value": float(pulse["slow"])})
 			other._sync_status_flags(now)
 		_pay_on_hit(owner_id, other, result, now)
-		other.after_damage(str(info.get("name", "?")), result, owner_id, position)
+		other.after_damage(str(info.get("name", "?")), result, owner_id, position, dtype)
 
 
 ## Leech heals the attacker. Reflect chips the attacker and does not
@@ -1763,7 +1851,7 @@ func _spawn_projectile(skill: Dictionary, now: float, aim_target: int) -> void:
 	var payload: Dictionary = skill.duplicate(true)
 	if _cast_has_point and skill.has("blast_radius"):
 		payload["placed"] = true
-		_mark_area(Vector3(_cast_point.x, position.y, _cast_point.y), float(skill["blast_radius"]), _area_mark_time(skill))
+		_mark_area(Vector3(_cast_point.x, position.y, _cast_point.y), float(skill["blast_radius"]), _area_mark_time(skill), "", str(skill.get("key", "")))
 	if str(state.get("stealth_exit", "")) != "":
 		payload["stealth_exit"] = str(state.get("stealth_exit", ""))
 		payload["stealth_exit_stun"] = float(state.get("stealth_exit_stun", 0.0))
@@ -1845,7 +1933,8 @@ func projectile_hit(skill: Dictionary, caster_id: int, caster_name: String, cast
 			})
 			Game.announce_blast(impact_pos, float(skill["blast_radius"]), float(skill["blast_delay"]))
 	_pay_on_hit(caster_id, self, result, now)
-	after_damage(caster_name, result, caster_id, impact_pos)
+	FxLibrary.spawn_impact(get_tree(), key, impact_pos)
+	after_damage(caster_name, result, caster_id, impact_pos, str(skill.get("damage_type", "physical")))
 
 
 ## An enemy hit that reaches a living echo kills that echo and does not
@@ -1906,9 +1995,9 @@ func _splash_from(skill: Dictionary, caster_id: int, caster_name: String, impact
 				and not bool(result.get("invuln", false)):
 			_apply_hit_statuses(skill, other, now)
 		_pay_on_hit(caster_id, other, result, now)
-		other.after_damage(caster_name, result, caster_id, impact_pos)
+		other.after_damage(caster_name, result, caster_id, impact_pos, str(skill.get("damage_type", "physical")))
 	if not bool(skill.get("placed", false)):
-		_mark_area(impact_pos, radius, _area_mark_time(skill))
+		_mark_area(impact_pos, radius, _area_mark_time(skill), "", str(skill.get("key", "")))
 
 
 func _splash_stun(skill: Dictionary, impact_pos: Vector3, now: float, caster_faction: String) -> void:
@@ -2207,16 +2296,27 @@ func _server_die(killer_name: String) -> void:
 
 
 ## Server (or preview): post-damage bookkeeping on the target.
-func after_damage(attacker_name: String, result: Dictionary, attacker_id: int = -1, attacker_pos: Vector3 = Vector3.ZERO) -> void:
+func after_damage(attacker_name: String, result: Dictionary, attacker_id: int = -1, attacker_pos: Vector3 = Vector3.ZERO, damage_type: String = "physical", bleed: bool = true) -> void:
 	if is_mob and attacker_id > 0:
 		MobAI.on_damaged(_mob_ai, attacker_id)
 	if Game.preview and int(result.get("dealt", 0)) > 0:
 		flash_left = 0.12
 		flash_mesh.visible = true
 	_emit_hit_event(attacker_id, _hit_payload(result, attacker_id, attacker_pos, true))
+	if bleed and damage_type == "physical" and int(result.get("dealt", 0)) >= 1:
+		_broadcast_blood(attacker_pos, bool(result.get("crit", false)), bool(result.get("killed", false)))
 	if bool(result.get("killed", false)) and alive:
 		_server_die(attacker_name)
 	_sync_vitals(Game.sim_clock)
+
+
+func _broadcast_blood(attacker_pos: Vector3, crit: bool, killed: bool) -> void:
+	var direction := global_position - attacker_pos
+	if Game.preview:
+		BloodFx.spurt(get_tree(), global_position, direction, crit, killed)
+		return
+	if Game.is_server and multiplayer.is_server():
+		sync_blood.rpc(global_position, direction, crit, killed)
 
 
 func _hit_payload(result: Dictionary, attacker_id: int, attacker_pos: Vector3, direct: bool) -> Dictionary:
@@ -2264,7 +2364,6 @@ func _on_hit_event(ev: Dictionary) -> void:
 	var length := _clip_length(clip)
 	var span := 0.55
 	_play_action_anim(clip, span, length / span if length > 0.05 else 1.0)
-	_hit_pause_left = HIT_PAUSE_TIME
 	var attacker_pos: Vector3 = ev.get("attacker_pos", position)
 	var away := Vector3(position.x - attacker_pos.x, 0.0, position.z - attacker_pos.z)
 	if away.length_squared() > 0.0001:
@@ -2273,12 +2372,13 @@ func _on_hit_event(ev: Dictionary) -> void:
 		if knight != null:
 			knight.position = Vector3(_recoil_offset.x, _body_y, _recoil_offset.z)
 	var crit := bool(ev.get("crit", false))
+	_hit_pause_left = HIT_PAUSE_CRIT if crit else HIT_PAUSE_TIME
 	if arm != null:
-		_trigger_shake(0.18 if crit else 0.12)
+		_trigger_shake(0.22 if crit else 0.12)
 	var attacker_id := int(ev.get("attacker_id", -1))
 	var atk := _pawn_by_id(attacker_id)
 	if atk != null and atk != self:
-		atk._hit_pause_left = HIT_PAUSE_TIME
+		atk._hit_pause_left = HIT_PAUSE_CRIT if crit else HIT_PAUSE_TIME
 		if atk.arm != null:
 			atk._trigger_shake(0.15 if crit else 0.09)
 
@@ -2769,8 +2869,9 @@ func _tick_auto_attack() -> void:
 	if Game.preview:
 		queued_swing = true
 		queued_swing_target = locked.owner_id
+		queued_from_auto = true
 	else:
-		server_attack.rpc_id(1, locked.owner_id)
+		server_attack.rpc_id(1, locked.owner_id, true)
 
 
 ## One cast request from the owning client, by key or by a HUD slot.
@@ -2783,8 +2884,9 @@ func request_cast(slot: int) -> void:
 		if Game.preview:
 			queued_swing = true
 			queued_swing_target = aimed_id
+			queued_from_auto = false
 		else:
-			server_attack.rpc_id(1, aimed_id)
+			server_attack.rpc_id(1, aimed_id, false)
 		return
 	var skill := _skill(slot)
 	if skill.is_empty() or not bool(skill.get("active", false)):
@@ -2870,8 +2972,8 @@ func _area_mark_time(skill: Dictionary) -> float:
 	return 1.5
 
 
-func _mark_area(at: Vector3, radius: float, seconds: float, tag := "") -> void:
-	Game.announce_area(at, radius, seconds, tag)
+func _mark_area(at: Vector3, radius: float, seconds: float, tag := "", skill_key := "") -> void:
+	Game.announce_area(at, radius, seconds, tag, skill_key)
 
 
 ## Where the cursor meets the ground. Infinite when the ray misses the plane.
@@ -3244,10 +3346,11 @@ func server_move(dir: Vector2, sprint: bool = false, face_id: int = 0) -> void:
 ## basic arrow between melee reach and the shot range. A scenario row with
 ## no lock still sends the enemy on the forward ray.
 @rpc("any_peer", "call_remote", "reliable")
-func server_attack(aim_target: int = 0) -> void:
+func server_attack(aim_target: int = 0, from_auto: bool = false) -> void:
 	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:
 		queued_swing = true
 		queued_swing_target = aim_target
+		queued_from_auto = from_auto
 
 
 ## Owning client -> server: one jump edge on SPACE.
@@ -3314,11 +3417,12 @@ func sync_cast_anim(caster_id: int, slot: int) -> void:
 
 ## Server -> everyone: one accepted Golpe, the ids hit and their HP after.
 @rpc("authority", "call_remote", "reliable")
-func sync_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_pos: Vector3 = Vector3.ZERO, swing_yaw: float = 0.0) -> void:
+func sync_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_pos: Vector3 = Vector3.ZERO, swing_yaw: float = 0.0, variant: int = 0, bleeds: Array = [], crits: Array = [], killeds: Array = []) -> void:
 	AimIndicator.spawn_swing_flash(get_tree(), swing_pos, swing_yaw)
 	var atk := _pawn_by_id(attacker_id)
 	if atk != null:
-		atk._play_attack_anim()
+		atk._play_attack_anim(variant)
+		atk._spill_blood(hit_ids, bleeds, crits, killeds)
 	for hit_id in hit_ids:
 		var victim := _pawn_by_id(int(hit_id))
 		if victim != null:
@@ -3328,6 +3432,11 @@ func sync_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_pos: Ve
 		state["hp"] = hps[owner_id]
 		_apply_visual_state()
 		_update_overhead_bar()
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_blood(at: Vector3, direction: Vector3, crit: bool, killed: bool) -> void:
+	BloodFx.spurt(get_tree(), at, direction, crit, killed)
 
 
 ## Server -> attacker and victim only: floating numbers and impact feel.
@@ -3498,6 +3607,7 @@ func _echo_entries() -> Array:
 
 
 func _refresh_status_tag() -> void:
+	FxLibrary.sync_auras(self, _status_mirror)
 	if status_tag == null:
 		return
 	var is_local := (Game.preview and not is_mob) \
@@ -3565,6 +3675,7 @@ func _apply_visual_state() -> void:
 	# stealth window that has ended cannot leave the body transparent.
 	if Game.preview and state.has("statuses"):
 		_flag_mirror = StatusEffects.flags(state["statuses"], Game.clock())
+		_status_mirror = StatusEffects.visible_statuses(state["statuses"], Game.clock())
 	# Preview has no peer, so "local" is the human's pawn and never a dummy.
 	# The second clause is not evaluated while Game.preview is true.
 	var is_local := (Game.preview and not is_mob) \
@@ -3597,7 +3708,10 @@ func _apply_visual_state() -> void:
 			mat.albedo_color = Color(base.r, base.g, base.b, 0.55)
 		else:
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_DISABLED
-			mat.albedo_color = Color(base.r, base.g, base.b, 1.0)
+			var max_hp := maxi(1, int(state.get("max_hp", 100)))
+			var lost := clampf(1.0 - float(state.get("hp", max_hp)) / float(max_hp), 0.0, 1.0)
+			var stained := base.lerp(Color(0.42, 0.04, 0.04), lost * 0.55)
+			mat.albedo_color = Color(stained.r, stained.g, stained.b, 1.0)
 
 	if bool(_flag_mirror.get("polymorph", false)) or bool(_flag_mirror.get("shrink", false)):
 		knight.scale = _body_scale * 0.5

@@ -539,18 +539,20 @@ func sync_blast_pending(pos: Vector3, radius: float, delay: float) -> void:
 
 ## The ground circle an area skill leaves at its resolution point. A tag
 ## replaces the previous mark of that name (the armed trap).
-func announce_area(pos: Vector3, radius: float, seconds: float, tag := "") -> void:
+func announce_area(pos: Vector3, radius: float, seconds: float, tag := "", skill_key := "") -> void:
 	if radius <= 0.0 or seconds <= 0.0:
 		return
 	if preview:
 		AimIndicator.spawn_area_mark(get_tree(), pos, radius, seconds, tag)
+		FxLibrary.spawn_zone(get_tree(), skill_key, pos, radius)
 	elif multiplayer.is_server():
-		sync_area_mark.rpc(pos, radius, seconds, tag)
+		sync_area_mark.rpc(pos, radius, seconds, tag, skill_key)
 
 
 @rpc("authority", "call_remote", "reliable")
-func sync_area_mark(pos: Vector3, radius: float, seconds: float, tag: String) -> void:
+func sync_area_mark(pos: Vector3, radius: float, seconds: float, tag: String, skill_key: String = "") -> void:
 	AimIndicator.spawn_area_mark(get_tree(), pos, radius, seconds, tag)
+	FxLibrary.spawn_zone(get_tree(), skill_key, pos, radius)
 
 
 func clear_area(tag: String) -> void:

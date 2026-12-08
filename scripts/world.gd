@@ -100,7 +100,8 @@ func _physics_process(delta: float) -> void:
 			Game.autotest = false
 			print("selftest: ok player=%s name=%s faction=%s players_seen=%d"
 				% [multiplayer.get_unique_id(), me.info.get("name", "?"), me.info.get("faction", "?"), seen])
-			get_tree().quit(0)
+			# Stay up until the test harness kills the process. Quitting here
+			# despawns this pawn before the slower client can count it.
 	_update_relig_visuals()
 
 
