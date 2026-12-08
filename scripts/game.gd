@@ -15,6 +15,8 @@ const NATIONS := {
 	## Training dummies: a color and a tag name, not a nation — never in
 	## FACTIONS, never selectable, never a relic pole or a banner winner.
 	"mob": {"name": "Boneco", "color": Color(0.55, 0.15, 0.15)},
+	## The tower shopkeeper. A tag color only, never a nation and never a target.
+	"npc": {"name": "Alquimista", "color": Color(0.62, 0.48, 0.82)},
 }
 const FACTIONS := ["aethor", "drakhar", "uni"]
 const REASON_TEXT := {
@@ -36,6 +38,16 @@ var tower := false
 var tower_floor := 1
 var tower_level := 1
 var tower_exp := 0
+## Session Ouro. Kept across the menu, a tower death, and a war join.
+## The server copy for a match lives in _wallets; this is the local mirror.
+signal wallet_changed
+const GOLD_CAP := 99999
+const POTION_CAP := 999
+var gold := 0
+var potions := {}
+var potion_slots: Array = ["", "", "", ""]
+var potion_ready_at := 0.0
+var _wallets := {}
 ## True while a tower card covers the fight. Pawns do not move or swing.
 var tower_hold := false
 ## Language of this visit. Not written to disk. Default is Brazilian Portuguese.
@@ -133,13 +145,14 @@ func _on_peer_disconnected(id: int) -> void:
 		return
 	if players.has(id):
 		players.erase(id)
+	_wallets.erase(id)
 	_sync_players()
 	_match_dirty = true
 	get_tree().call_group("world", "despawn_player", id)
 
 
 func _on_connected_to_server() -> void:
-	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions)
+	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload())
 
 
 func _on_connection_failed() -> void:
@@ -156,7 +169,7 @@ func _on_server_disconnected() -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String) -> void:
+func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}) -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -171,6 +184,7 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 		"class": class_code,
 		"evolutions": SkillData.sanitize_evolutions(class_code, p_evolutions),
 	}
+	_adopt_wallet(sender, p_wallet)
 	_sync_players()
 	# The dummy identities precede the spawner packet on the same ordered
 	# channel, so a fresh client builds the right gear and tag on arrival.
@@ -428,6 +442,209 @@ func _reset_round() -> void:
 	_relic_dirty = true
 
 
+## What this process carries into a war. Cooldown crosses the process
+## boundary as seconds left, because the two clocks are not the same.
+func wallet_payload() -> Dictionary:
+	return {
+		"gold": gold,
+		"potions": potions.duplicate(true),
+		"slots": potion_slots.duplicate(),
+		"cooldown": maxf(0.0, potion_ready_at - clock()),
+	}
+
+
+func _sanitize_wallet(raw: Dictionary) -> Dictionary:
+	var pots := {}
+	var incoming: Variant = raw.get("potions", {})
+	if incoming is Dictionary:
+		for id in PotionRules.ORDER:
+			var count := clampi(int((incoming as Dictionary).get(id, 0)), 0, POTION_CAP)
+			if count > 0:
+				pots[id] = count
+	var slots := PotionRules.empty_slots()
+	var raw_slots: Variant = raw.get("slots", [])
+	if raw_slots is Array:
+		for i in mini(PotionRules.SHORTCUTS, (raw_slots as Array).size()):
+			var id := str((raw_slots as Array)[i])
+			if PotionRules.known(id):
+				slots[i] = id
+	return {
+		"gold": clampi(int(raw.get("gold", 0)), 0, GOLD_CAP),
+		"potions": pots,
+		"slots": slots,
+		"ready_at": sim_clock + clampf(float(raw.get("cooldown", 0.0)), 0.0, PotionRules.COOLDOWN),
+	}
+
+
+func _adopt_wallet(peer_id: int, raw: Dictionary) -> void:
+	_wallets[peer_id] = _sanitize_wallet(raw)
+	_push_wallet(peer_id)
+
+
+func _server_wallet(peer_id: int) -> Dictionary:
+	if not _wallets.has(peer_id):
+		_wallets[peer_id] = _sanitize_wallet({})
+	return _wallets[peer_id]
+
+
+func _push_wallet(peer_id: int) -> void:
+	if not (is_server and multiplayer.is_server()) or not players.has(peer_id):
+		return
+	var w: Dictionary = _wallets[peer_id]
+	var left := maxf(0.0, float(w["ready_at"]) - sim_clock)
+	sync_wallet.rpc_id(peer_id, int(w["gold"]), (w["potions"] as Dictionary).duplicate(true), (w["slots"] as Array).duplicate(), left)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_wallet(p_gold: int, p_potions: Dictionary, p_slots: Array, cooldown_left: float) -> void:
+	gold = clampi(p_gold, 0, GOLD_CAP)
+	potions = p_potions.duplicate(true)
+	potion_slots = PotionRules.empty_slots()
+	for i in mini(PotionRules.SHORTCUTS, p_slots.size()):
+		var id := str(p_slots[i])
+		potion_slots[i] = id if PotionRules.known(id) else ""
+	potion_ready_at = clock() + maxf(0.0, cooldown_left)
+	wallet_changed.emit()
+
+
+## Preview and the tower spend here. A war spend goes through the server.
+func buy_potion(sku: String, count: int) -> String:
+	if not preview:
+		return "closed"
+	if not PotionRules.known(sku) or not (count in GoldRules.BUNDLE_COUNTS):
+		return "sku"
+	var price := GoldRules.bundle_price(int(PotionRules.sku(sku)["price"]), count)
+	if gold < price:
+		return "gold"
+	gold -= price
+	potions[sku] = mini(POTION_CAP, int(potions.get(sku, 0)) + count)
+	var slot := PotionRules.auto_slot(potion_slots, sku)
+	if slot >= 0 and str(potion_slots[slot]).is_empty():
+		potion_slots[slot] = sku
+	wallet_changed.emit()
+	return ""
+
+
+## Put a sku on a shortcut, or clear it. The same sku leaves its old key.
+func assign_potion(index: int, sku: String) -> void:
+	if not preview or index < 0 or index >= PotionRules.SHORTCUTS:
+		return
+	if not sku.is_empty() and not PotionRules.known(sku):
+		return
+	for i in potion_slots.size():
+		if str(potion_slots[i]) == sku and not sku.is_empty():
+			potion_slots[i] = ""
+	potion_slots[index] = sku
+	wallet_changed.emit()
+
+
+func drink_local(pawn: Node, index: int) -> String:
+	var wallet := {
+		"potions": potions,
+		"slots": potion_slots,
+		"ready_at": potion_ready_at,
+	}
+	var reason := _drink_wallet(wallet, pawn, index, clock(), false)
+	potion_ready_at = float(wallet["ready_at"])
+	if reason == "":
+		wallet_changed.emit()
+		AudioDirector.play_pawn("potion_drink", pawn)
+	return reason
+
+
+func drink_authoritative(peer_id: int, pawn: Node, index: int) -> String:
+	if not (is_server and multiplayer.is_server()):
+		return "closed"
+	var wallet := _server_wallet(peer_id)
+	var reason := _drink_wallet(wallet, pawn, index, sim_clock, true)
+	if reason == "":
+		_push_wallet(peer_id)
+		if pawn.has_method("potion_drank"):
+			pawn.potion_drank.rpc_id(peer_id)
+	return reason
+
+
+func _drink_wallet(wallet: Dictionary, pawn: Node, index: int, now: float, _syncing: bool) -> String:
+	var slots: Array = wallet["slots"]
+	if index < 0 or index >= slots.size():
+		return "empty"
+	var sku := str(slots[index])
+	var pots: Dictionary = wallet["potions"]
+	var count := int(pots.get(sku, 0))
+	if sku.is_empty() or count <= 0:
+		return "empty"
+	var reason := PotionRules.can_drink(pawn.state, sku, now, float(wallet.get("ready_at", 0.0)))
+	if reason != "":
+		return reason
+	var gained := PotionRules.restore(pawn.state, sku)
+	if gained <= 0:
+		return "full"
+	if count <= 1:
+		pots.erase(sku)
+	else:
+		pots[sku] = count - 1
+	wallet["ready_at"] = now + PotionRules.COOLDOWN
+	var kind := str(PotionRules.sku(sku).get("kind", "hp"))
+	if kind == "mp":
+		pawn._emit_hit_event(int(pawn.owner_id), {"mp_restore": gained, "attacker_id": int(pawn.owner_id), "direct": false})
+	else:
+		pawn._emit_hit_event(int(pawn.owner_id), {"heal": gained, "attacker_id": int(pawn.owner_id), "direct": false})
+	if pawn.has_method("_sync_vitals"):
+		pawn._sync_vitals(now)
+	return ""
+
+
+## Last-hit gold. Preview credits the solo pawn. A war server credits the
+## killer's wallet and tells every screen to play the burst.
+func grant_drop(at: Vector3, amount: int, winner_id: int) -> void:
+	var winner := GoldRules.winner(winner_id)
+	if amount <= 0 or winner == 0:
+		return
+	if preview:
+		if winner == 1:
+			gold = mini(GOLD_CAP, gold + amount)
+			wallet_changed.emit()
+		_present_drop(at, amount, winner)
+		return
+	if is_server and multiplayer.is_server():
+		if players.has(winner):
+			var wallet := _server_wallet(winner)
+			wallet["gold"] = mini(GOLD_CAP, int(wallet["gold"]) + amount)
+			_push_wallet(winner)
+		sync_gold_drop.rpc(at, amount, winner)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_gold_drop(at: Vector3, amount: int, winner_id: int) -> void:
+	_present_drop(at, amount, winner_id)
+
+
+func _present_drop(at: Vector3, amount: int, winner_id: int) -> void:
+	var home: Node3D = null
+	if _drop_is_mine(winner_id):
+		home = _pawn_with_camera()
+	CoinFx.burst(get_tree(), at, amount, home)
+	AudioDirector.play_at("coin_pickup", at)
+
+
+func _drop_is_mine(winner_id: int) -> bool:
+	if preview:
+		return winner_id == 1
+	if multiplayer.multiplayer_peer == null:
+		return false
+	return winner_id == multiplayer.get_unique_id()
+
+
+func _pawn_with_camera() -> Node3D:
+	var tree := get_tree()
+	if tree == null:
+		return null
+	for node in tree.get_nodes_in_group("players"):
+		if node.get("arm") != null:
+			return node
+	return null
+
+
 ## Kill credit: the chat line for a death, by name.
 ## A fresh tower visit: floor 1, level 1, empty EXP.
 func begin_tower() -> void:
@@ -507,7 +724,7 @@ func _detonate_blast(blast: Dictionary) -> void:
 	var caster_name := str(blast.get("caster_name", "?"))
 	var caster_faction := str(blast.get("caster_faction", "aethor"))
 	for pawn in get_tree().get_nodes_in_group("players"):
-		if pawn.owner_id == caster_id or not pawn.alive:
+		if pawn.owner_id == caster_id or not pawn.alive or pawn._is_bystander():
 			continue
 		if str(pawn.info.get("faction", "aethor")) == caster_faction:
 			continue

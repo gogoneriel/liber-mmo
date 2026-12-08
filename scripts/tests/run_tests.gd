@@ -36,6 +36,8 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_audio_cues.gd",
 	"res://scripts/tests/test_attack_variants.gd",
 	"res://scripts/tests/test_fx_library.gd",
+	"res://scripts/tests/test_gold_rules.gd",
+	"res://scripts/tests/test_potion_rules.gd",
 ]
 
 

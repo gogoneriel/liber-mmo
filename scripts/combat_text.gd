@@ -54,6 +54,15 @@ static func spawn_event(tree: SceneTree, world_pos: Vector3, ev: Dictionary) -> 
 		_spawn_one(world, world_pos, "+%d MP" % mp_restore, MP_BLUE, 50, 0.95, offset_y)
 
 
+static func spawn_gold(tree: SceneTree, world_pos: Vector3, amount: int) -> void:
+	if amount <= 0:
+		return
+	var world := tree.get_first_node_in_group("world")
+	if world == null:
+		return
+	_spawn_one(world, world_pos, "+%d ouro" % amount, Color(1.0, 0.86, 0.35), 64, 1.15, 0.55)
+
+
 static func _spawn_one(parent: Node, world_pos: Vector3, label_text: String, color: Color, size: int, duration: float, extra_y: float) -> void:
 	var popup := CombatText.new()
 	popup.text = label_text
