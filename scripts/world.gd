@@ -26,6 +26,10 @@ var _crystal_material: StandardMaterial3D
 var _ring_material: StandardMaterial3D
 var _gold := Color(1.0, 0.8, 0.25)
 var _tower_clearing := false
+var _tower_card: TowerCard
+var _floor_start_level := 1
+var _card_mode := ""
+var _spawn_after_card := false
 
 
 func _ready() -> void:
@@ -59,7 +63,7 @@ func _ready() -> void:
 
 
 func _physics_process(delta: float) -> void:
-	if Game.preview and Game.tower:
+	if Game.preview and Game.tower and not Game.tower_hold:
 		_watch_tower_floor()
 	# The local client reads its own input and sends the intent to the server
 	# at 20 Hz, like the design premises say.
@@ -109,11 +113,14 @@ func _spawn_preview() -> void:
 		pawn.position = SPAWNS["aethor"]
 	players_root.add_child(pawn)
 	if Game.tower:
+		_floor_start_level = Game.tower_level
 		_spawn_tower_floor()
 	else:
 		_spawn_mob_instances()
 	var hud := preload("res://scenes/hud.tscn").instantiate()
 	add_child(hud)
+	if Game.tower:
+		_open_first_card()
 
 
 ## The current floor: three class enemies on the war posts, and a boss behind them.
@@ -152,9 +159,56 @@ func refresh_tower_player() -> void:
 			child.apply_tower_growth()
 
 
-## All four bodies down: pay the clear, then open the next floor.
+func _open_first_card() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 100
+	_tower_card = TowerCard.new()
+	_tower_card.finished.connect(_on_tower_card_finished)
+	layer.add_child(_tower_card)
+	add_child(layer)
+	var forced := ""
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--tower-card="):
+			forced = arg.substr(13)
+	if forced == "clear":
+		_card_mode = "clear"
+		_tower_card.open_clear(2, false, Game.tower_level)
+	elif forced == "death":
+		_card_mode = "death"
+		_tower_card.open_death(Game.tower_floor, Game.tower_level)
+	else:
+		_card_mode = "enter"
+		_tower_card.open_enter()
+
+
+func _on_tower_card_finished() -> void:
+	var mode := _card_mode
+	_card_mode = ""
+	if mode == "death":
+		Game.end_tower()
+		return
+	if _spawn_after_card:
+		_spawn_after_card = false
+		_spawn_tower_floor()
+		_floor_start_level = Game.tower_level
+	Game.tower_hold = false
+
+
+## Death covers the camp, then the menu. The floor and level are the ones reached.
+func show_tower_death() -> void:
+	if _card_mode == "death":
+		return
+	if _tower_card == null:
+		Game.end_tower()
+		return
+	_card_mode = "death"
+	_spawn_after_card = false
+	_tower_card.open_death(Game.tower_floor, Game.tower_level)
+
+
+## All four bodies down: pay the clear, then the card, then the next floor.
 func _watch_tower_floor() -> void:
-	if _tower_clearing or not Game.tower:
+	if _tower_clearing or not Game.tower or _card_mode != "":
 		return
 	var found := false
 	for child in players_root.get_children():
@@ -166,8 +220,10 @@ func _watch_tower_floor() -> void:
 	if not found:
 		return
 	_tower_clearing = true
+	var started := _floor_start_level
 	Game.add_tower_exp(TowerData.CLEAR_EXP)
 	Game.tower_floor += 1
+	var leveled := Game.tower_level > started
 	var doomed: Array = []
 	for child in players_root.get_children():
 		if child.is_mob:
@@ -175,7 +231,16 @@ func _watch_tower_floor() -> void:
 	for child in doomed:
 		players_root.remove_child(child)
 		child.free()
-	_spawn_tower_floor()
+	_spawn_after_card = true
+	_card_mode = "clear"
+	if _tower_card != null:
+		_tower_card.open_clear(Game.tower_floor, leveled, Game.tower_level)
+	else:
+		_spawn_tower_floor()
+		_floor_start_level = Game.tower_level
+		_spawn_after_card = false
+		_card_mode = ""
+		Game.tower_hold = false
 	_tower_clearing = false
 
 

@@ -20,6 +20,8 @@ var status_label: Label
 var selected_faction := "aethor"
 var selected_class := "paladin"
 var join_waiting := false
+var tower_button: Button
+var lang_buttons := {}
 
 
 func _ready() -> void:
@@ -36,13 +38,19 @@ func _ready() -> void:
 		elif arg.begins_with("--class="):
 			Game.my_class = SkillData.normalize_class(arg.substr(8))
 			selected_class = Game.my_class
+		elif arg.begins_with("--lang="):
+			Game.lang = Locale.normalize(arg.substr(7))
 	if "--server" in args:
 		_start_server()
 		return
 	if "--preview" in args:
 		_start_preview()
 		return
-	if "--tower" in args:
+	# A finished visit returns here. --tower must not start that visit again.
+	var returning := Game._tower_closing
+	if returning:
+		Game._tower_closing = false
+	if "--tower" in args and not returning:
 		_start_tower()
 		return
 	if "--client" in args:
@@ -186,11 +194,13 @@ func _build_menu() -> void:
 	preview.pressed.connect(_on_preview_pressed)
 	box.add_child(preview)
 
-	var tower := Button.new()
-	tower.text = "Torre Infinita"
-	tower.custom_minimum_size = Vector2(0, 40)
-	tower.pressed.connect(_on_tower_pressed)
-	box.add_child(tower)
+	_build_languages(box)
+
+	tower_button = Button.new()
+	tower_button.text = Locale.line(Game.lang, "title")
+	tower_button.custom_minimum_size = Vector2(0, 40)
+	tower_button.pressed.connect(_on_tower_pressed)
+	box.add_child(tower_button)
 
 	var hint := Label.new()
 	hint.text = "Servidor sem janela: godot --headless -- --server"
@@ -206,6 +216,30 @@ func _build_menu() -> void:
 	box.add_child(status_label)
 
 	panel.add_child(box)
+
+
+func _build_languages(box: VBoxContainer) -> void:
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 8)
+	for code in Locale.CODES:
+		var button := Button.new()
+		button.text = Locale.name(code)
+		button.toggle_mode = true
+		button.button_pressed = code == Game.lang
+		button.pressed.connect(_select_lang.bind(code))
+		row.add_child(button)
+		lang_buttons[code] = button
+	box.add_child(row)
+
+
+func _select_lang(code: String) -> void:
+	Game.lang = Locale.normalize(code)
+	for key in lang_buttons:
+		var button: Button = lang_buttons[key]
+		button.button_pressed = str(key) == Game.lang
+	if tower_button != null:
+		tower_button.text = Locale.line(Game.lang, "title")
 
 
 func _field_label(text: String) -> Label:
@@ -250,6 +284,11 @@ func _start_tower() -> void:
 	join_waiting = false
 	multiplayer.multiplayer_peer = null
 	Game.begin_tower()
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--tower-level="):
+			var parsed := int(arg.substr(14))
+			if parsed >= 1:
+				Game.tower_level = parsed
 	if Game.my_name.is_empty():
 		Game.my_name = "Ralph"
 	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
