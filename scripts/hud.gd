@@ -235,7 +235,12 @@ func _build_portrait() -> void:
 
 
 func _refresh_portrait() -> void:
-	portrait_name.text = "%s  ·  Lv. 1  ·  %s" % [Game.my_name, SkillData.display_name(Game.my_class)]
+	var shown := SkillData.display_name(Game.my_class)
+	if Game.tower:
+		portrait_name.text = "%s  ·  %s %d  ·  %s" % [
+			Game.my_name, Locale.line(Game.lang, "level"), Game.tower_level, shown]
+	else:
+		portrait_name.text = "%s  ·  Lv. 1  ·  %s" % [Game.my_name, shown]
 	if local_pawn == null:
 		return
 	var max_hp := maxf(1.0, float(local_pawn.state.get("max_hp", 100)))
@@ -958,7 +963,10 @@ func _refresh_tower_exp() -> void:
 	var need := TowerData.xp_to_next(Game.tower_level)
 	exp_bar.max_value = float(need)
 	exp_bar.value = float(Game.tower_exp)
-	exp_caption.text = "Andar %d    Nível %d    EXP %d/%d" % [Game.tower_floor, Game.tower_level, Game.tower_exp, need]
+	exp_caption.text = "%s %d    %s %d    EXP %d/%d" % [
+		Locale.line(Game.lang, "floor"), Game.tower_floor,
+		Locale.line(Game.lang, "level"), Game.tower_level,
+		Game.tower_exp, need]
 
 
 ## ------------------------------------------------------------------- banner --

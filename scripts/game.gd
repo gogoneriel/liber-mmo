@@ -36,6 +36,10 @@ var tower := false
 var tower_floor := 1
 var tower_level := 1
 var tower_exp := 0
+## True while a tower card covers the fight. Pawns do not move or swing.
+var tower_hold := false
+## Language of this visit. Not written to disk. Default is Brazilian Portuguese.
+var lang := "pt-BR"
 var _tower_closing := false
 var my_name := "Ralph"
 var my_faction := "aethor"
@@ -431,6 +435,7 @@ func begin_tower() -> void:
 	preview = true
 	is_server = false
 	_tower_closing = false
+	tower_hold = true
 	tower_floor = 1
 	tower_level = 1
 	tower_exp = 0
@@ -443,6 +448,7 @@ func end_tower() -> void:
 	_tower_closing = true
 	tower = false
 	preview = false
+	tower_hold = false
 	tower_floor = 1
 	tower_level = 1
 	tower_exp = 0

@@ -618,6 +618,13 @@ func _physics_process(delta: float) -> void:
 ## machinery, resolved locally. Every pawn runs this for itself — the local
 ## player and the dummies — so the solo bench behaves like a one-peer server.
 func _local_step(capped: float) -> void:
+	if Game.tower_hold:
+		if alive:
+			velocity.x = 0.0
+			velocity.z = 0.0
+			velocity.y -= JumpRules.GRAVITY * capped
+			move_and_slide()
+		return
 	var now := Game.clock()
 	if alive:
 		velocity.y -= JumpRules.GRAVITY * capped
@@ -2129,7 +2136,11 @@ func _server_die(killer_name: String) -> void:
 	if Game.tower and is_mob:
 		Game.add_tower_exp(TowerData.kill_exp(bool(info.get("boss", false))))
 	elif Game.tower:
-		Game.end_tower()
+		var field := get_tree().get_first_node_in_group("world")
+		if field != null and field.has_method("show_tower_death"):
+			field.show_tower_death()
+		else:
+			Game.end_tower()
 	_sync_vitals(Game.sim_clock)
 	_sync_status_flags(Game.sim_clock)
 
