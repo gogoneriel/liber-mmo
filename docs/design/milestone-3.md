@@ -469,13 +469,18 @@ adendo de mira de 2026-12-03 para quem joga no teclado.
   básica do arqueiro entre 2,5 m e 20 m. Fora do alcance o Auto espera e
   não gasta a recarga. O botão fica ligado ao trocar de alvo e fica quieto
   enquanto o peão está morto.
-- Duplo clique esquerdo num inimigo liga o Auto. Com Auto ligado e sem
-  tecla de movimento, o peão anda até o inimigo: para a cerca de 1,9 m no
-  corpo a corpo, ou quando a flecha básica já alcança, dentro de 20 m.
-  Uma tecla de movimento ganha da caminhada enquanto está presa. O corpo
-  vira suave, cerca de 10 rad/s, para o inimigo travado o tempo todo,
-  mesmo parado ou andando de lado. Sem inimigo travado, a caminhada
-  continua virando para a direção do passo.
+- Duplo clique esquerdo num inimigo liga o Auto. Com um inimigo já
+  travado, a tecla ou o clique do Golpe também liga o Auto. Com Auto
+  ligado e sem tecla de movimento, o peão anda até o inimigo: para a
+  cerca de 1,9 m no corpo a corpo, ou quando a flecha básica já alcança,
+  dentro de 20 m. Uma tecla de movimento ganha da caminhada enquanto está
+  presa. O corpo vira suave, cerca de 10 rad/s, para o inimigo travado o
+  tempo todo, mesmo parado ou andando de lado. Sem inimigo travado, a
+  caminhada continua virando para a direção do passo.
+- Uma habilidade pronta que precisa de alcance anda até cerca de 0,6 m
+  dentro do próprio alcance, acerta o alvo travado uma vez e para.
+  Habilidade em si mesma solta no lugar. A tecla de movimento ganha
+  enquanto está presa, e outra tecla troca a habilidade da caminhada.
 - O clique direito num atalho usa a habilidade, como a tecla. Segurar o
   direito e passar pelos atalhos usa cada um uma vez. O clique esquerdo
   no atalho continua usando.
@@ -602,12 +607,16 @@ within 30 m and then the next by distance; Shift+Tab does the same for
 allies. Right-hold still orbits. Golpe stays key 1, and an Auto toggle on
 that slot repeats it at the locked enemy only while the 0.8 s cooldown is
 ready and the lock is inside the melee arc or, for an archer, the basic
-arrow. A double left click on an enemy turns Auto on. While Auto is on
+arrow. A double left click on an enemy turns Auto on. With an enemy already
+locked, the Golpe key or slot click also turns Auto on. While Auto is on
 and no movement key is held, the pawn walks in: melee stops near 1.9 m,
 and an archer stops once the basic arrow can fly, inside 20 m. A held
 movement key wins for that moment. The body turns smoothly, about 10 rad/s,
 toward the locked enemy the whole time, standing or strafing. With no
-enemy lock, walking still faces the travel direction. Right click uses a
+enemy lock, walking still faces the travel direction. A ready skill that
+needs range walks to about 0.6 m inside its own range, hits that lock
+once, and stops. A self skill casts in place. A held movement key wins,
+and another number replaces the skill being walked toward. Right click uses a
 shortcut, and holding right while sliding the
 bar uses each slot once. A ground skill drops at the locked enemy's feet
 when that lock is in range; otherwise the ring stays up until a left click

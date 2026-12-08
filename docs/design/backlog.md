@@ -371,6 +371,7 @@ merge.
 
 ## Changelog
 
+- 2026-12-08 — owner close-cast: the attack slot with an enemy locked turns Auto on, and a ready skill walks to its own range, hits that lock once, and stops.
 - 2026-12-08 — owner chase: a double left click or the Auto toggle walks to the locked enemy and attacks, and the body keeps turning toward that enemy. Movement keys still win while held.
 - 2026-12-08 — owner hard lock: left click or Tab sticks a target, right click and slide use the skill bar, Auto repeats Golpe in range. The crosshair aim addendum no longer drives the keyboard player.
 - 2026-12-03 — owner battle UX overhaul (hold-to-aim ground shapes,

@@ -15,6 +15,8 @@ const FACE_TURN := 10.0
 const CHASE_MELEE_STOP := 1.9
 ## An archer stops once the basic arrow can fly, inside its 20 m shot.
 const CHASE_ARROW_STOP := 16.0
+## A one-shot skill stops this far inside its own range, so the cast connects.
+const APPROACH_INSET := 0.6
 const SYNC_INTERVAL := 1.0 / 20.0
 const ARENA_HALF := 47.0
 const CAM_SENS := 0.003
@@ -142,6 +144,8 @@ var auto_attack := false
 var _auto_next := 0.0
 ## True while a chase has started and has not yet reached its stop distance.
 var _chase_holding := false
+## Kit slot being walked to for one cast. -1 is none. Auto is a separate chase.
+var _approach_slot := -1
 ## Server copy of the enemy the owning client is staring at. 0 is nobody.
 var face_lock := 0
 ## True on the scenario client, which has no mouse lock of its own.
@@ -623,6 +627,8 @@ func _physics_process(delta: float) -> void:
 	elif not multiplayer.is_server():
 		if remote_has_target:
 			position = position.lerp(remote_target, minf(1.0, delta * 12.0))
+	if arm != null:
+		_tick_approach()
 	_apply_camera_rig()
 	_face_overhead_bar()
 	_update_overhead_bar()
@@ -2368,7 +2374,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		var key := key_event.keycode
 		if key_event.pressed:
 			if key == KEY_1:
-				request_cast(0)
+				engage_attack()
 			elif key == KEY_SPACE:
 				if Game.preview:
 					queued_jump = true
@@ -2394,13 +2400,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			var released_slot := _key_to_slot(key)
 			if released_slot >= 1 and released_slot == held_slot:
-				var released := _skill(released_slot)
-				if not _ray_fallback and AimShapes.places_on_ground(released) and not _enemy_in_range(released):
-					return
-				held_slot = 0
-				if _aim_indicator != null:
-					_aim_indicator.hide_all()
-				request_cast(released_slot)
+				engage_skill(released_slot)
 
 
 ## Left click locks the body under the cursor. Empty ground clears the lock.
@@ -2440,28 +2440,104 @@ func _release_ground_at(point: Vector2) -> void:
 	request_cast(slot)
 
 
-## One bar click or key. A ground skill with nobody locked stays armed so
-## the next left click can place it. Everything else goes through request_cast.
+## The Golpe slot, from key 1 or a click on that slot. An enemy lock turns
+## Auto on, the same as a double left click. An ally, an empty lock, and a
+## scenario row stay a single swing.
+func engage_attack() -> void:
+	if not _ray_fallback:
+		var locked := _valid_lock()
+		if locked != null and _is_enemy(locked):
+			auto_attack = true
+			return
+	request_cast(0)
+
+
+## One bar click or key. A ready skill that needs range walks in and casts
+## once. A self skill casts here. A ground skill with nobody locked stays
+## armed so the next left click can place it.
 func cast_slot(slot: int) -> void:
 	if slot <= 0:
-		request_cast(0)
+		engage_attack()
 		return
+	engage_skill(slot)
+
+
+func engage_skill(slot: int) -> void:
 	var skill := _skill(slot)
 	if skill.is_empty() or not bool(skill.get("active", false)):
-		return
-	if not _ray_fallback and AimShapes.places_on_ground(skill) and not _enemy_in_range(skill):
-		held_slot = slot
+		held_slot = 0
 		if _aim_indicator != null:
-			_aim_indicator.show_skill(skill)
+			_aim_indicator.hide_all()
 		return
+	if _ray_fallback:
+		_finish_ready_cast(slot)
+		return
+	if not _skill_block_reason(slot, skill).is_empty():
+		held_slot = 0
+		if _aim_indicator != null:
+			_aim_indicator.hide_all()
+		return
+	var kind := str(skill.get("target", "self"))
+	var skill_range := float(skill.get("range", 0.0))
+	if kind == "ally":
+		var ally := _focus_pawn(false)
+		if ally != null and ally != self and not AimRules.in_skill_range(_flat_to(ally), skill_range):
+			_begin_approach(slot)
+			return
+		_finish_ready_cast(slot)
+		return
+	if AimShapes.places_on_ground(skill):
+		var placed := _focus_pawn(true)
+		if placed == null:
+			held_slot = slot
+			_clear_approach()
+			if _aim_indicator != null:
+				_aim_indicator.show_skill(skill)
+			return
+		if not AimRules.in_skill_range(_flat_to(placed), skill_range):
+			_begin_approach(slot)
+			return
+		_finish_ready_cast(slot)
+		return
+	if kind == "enemy" or kind == "dash" or str(skill.get("delivery", "")) == "projectile":
+		var aimed := _focus_pawn(true)
+		if aimed == null or aimed == self:
+			_clear_approach()
+			held_slot = 0
+			if _aim_indicator != null:
+				_aim_indicator.hide_all()
+			_hint_no_target()
+			return
+		if not AimRules.in_skill_range(_flat_to(aimed), skill_range):
+			_begin_approach(slot)
+			return
+		_finish_ready_cast(slot)
+		return
+	_finish_ready_cast(slot)
+
+
+func _finish_ready_cast(slot: int) -> void:
+	_clear_approach()
 	held_slot = 0
 	if _aim_indicator != null:
 		_aim_indicator.hide_all()
 	request_cast(slot)
 
 
+func _begin_approach(slot: int) -> void:
+	_approach_slot = slot
+	held_slot = 0
+	if _aim_indicator != null:
+		_aim_indicator.hide_all()
+
+
+func _clear_approach() -> void:
+	_approach_slot = -1
+
+
 func clear_lock() -> void:
 	target_id = 0
+	_clear_approach()
 
 
 ## Keys when any are held. Otherwise, while Auto is on, a step toward the
@@ -2471,11 +2547,18 @@ func steer_intent() -> Vector2:
 	if keys.length() > 0.1:
 		_chase_holding = false
 		return keys
-	if not auto_attack or not alive or is_mob:
+	if not alive or is_mob:
 		_chase_holding = false
+		_clear_approach()
 		return Vector2.ZERO
 	var statuses: Dictionary = state.get("statuses", {})
 	if not StatusEffects.can_move(statuses, Game.clock()):
+		return Vector2.ZERO
+	var approach := _approach_vector()
+	if approach.length() > 0.01:
+		return approach
+	if not auto_attack:
+		_chase_holding = false
 		return Vector2.ZERO
 	var foe := _enemy_to_face()
 	if foe == null:
@@ -2528,6 +2611,95 @@ func _should_chase(dist: float) -> bool:
 		_chase_holding = true
 		return true
 	return false
+
+
+## A step toward the skill being walked to, or zero once that cast can land.
+## Auto's closer chase takes over on the next steer, after this returns zero.
+func _approach_vector() -> Vector2:
+	if _approach_slot < 1:
+		return Vector2.ZERO
+	var skill := _skill(_approach_slot)
+	if skill.is_empty():
+		_clear_approach()
+		return Vector2.ZERO
+	var reason := _skill_block_reason(_approach_slot, skill)
+	if reason == "cc":
+		return Vector2.ZERO
+	if not reason.is_empty():
+		_clear_approach()
+		return Vector2.ZERO
+	var body := _approach_body(skill)
+	if body == null:
+		_clear_approach()
+		return Vector2.ZERO
+	var flat := Vector2(body.position.x - position.x, body.position.z - position.z)
+	var dist := flat.length()
+	if dist < 0.05 or dist <= _approach_stop(skill):
+		return Vector2.ZERO
+	return flat / dist
+
+
+func _approach_body(skill: Dictionary) -> CharacterBody3D:
+	if str(skill.get("target", "self")) == "ally":
+		var ally := _focus_pawn(false)
+		if ally == null or ally == self:
+			return null
+		return ally
+	return _focus_pawn(true)
+
+
+func _approach_stop(skill: Dictionary) -> float:
+	var reach := maxf(0.0, float(skill.get("range", 0.0)))
+	return clampf(reach - APPROACH_INSET, 0.05, maxf(0.05, reach - 0.05))
+
+
+## Cast the walked skill once it is inside its stop. Root and stun pause it.
+func _tick_approach() -> void:
+	if _approach_slot < 1 or not alive:
+		return
+	var skill := _skill(_approach_slot)
+	if skill.is_empty():
+		_clear_approach()
+		return
+	var reason := _skill_block_reason(_approach_slot, skill)
+	if reason == "cc":
+		return
+	if not reason.is_empty():
+		_clear_approach()
+		return
+	var body := _approach_body(skill)
+	if body == null:
+		_clear_approach()
+		return
+	var reach := float(skill.get("range", 0.0))
+	var dist := _flat_to(body)
+	if dist > _approach_stop(skill) or not AimRules.in_skill_range(dist, reach):
+		return
+	var slot := _approach_slot
+	if AimShapes.places_on_ground(skill):
+		_pending_has_point = true
+		_pending_point = Vector2(body.position.x, body.position.z)
+	_clear_approach()
+	request_cast(slot)
+
+
+## Why a skill must not be walked or cast. Empty means it can fire now.
+## "cc" pauses a walk that has already started.
+func _skill_block_reason(slot: int, skill: Dictionary) -> String:
+	var statuses: Dictionary = {}
+	if Game.preview:
+		statuses = state["statuses"]
+	else:
+		for key in _status_mirror:
+			statuses[str(key)] = {"until": float(_status_mirror[key]), "at": 0.0}
+	var next_cast: Dictionary = state["next_cast"]
+	var caster := {
+		"alive": bool(state.get("alive", true)),
+		"mp": float(state.get("mp", 0.0)),
+		"statuses": statuses,
+		"next_cast": next_cast,
+	}
+	return SkillEngine.can_cast(caster, skill, slot, Game.clock(), Game.c_phase != "encerrada")
 
 
 ## Smooth yaw toward the locked enemy. The camera rig runs after this and
@@ -2737,6 +2909,7 @@ func _valid_lock() -> CharacterBody3D:
 	var locked := _pawn_by_id(target_id)
 	if locked == null or locked == self or not locked.alive or (_is_enemy(locked) and locked.stealthed()):
 		target_id = 0
+		_clear_approach()
 		return null
 	return locked
 
