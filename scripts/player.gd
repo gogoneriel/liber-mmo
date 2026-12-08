@@ -2,13 +2,19 @@ extends CharacterBody3D
 ## One player pawn. The server owns every vitals, swing, cast, status, death
 ## and respawn in the `state` dictionary (the SkillEngine mutates it by
 ## reference). Clients render what the syncs say and send only movement
-## intent, attack/cast edges, the pawn under the crosshair and the camera
-## yaw the shot flies along. Movement records yaw as atan2(dir.x, dir.z)
-## so the CombatRules facing vector (sin, cos) is the pawn's visual front.
+## intent, attack/cast edges, the locked pawn and the camera yaw the shot
+## flies along. Movement records yaw as atan2(dir.x, dir.z) so the
+## CombatRules facing vector (sin, cos) is the pawn's visual front.
 
 const SPEED := 8.0
 ## Shift runs at this multiplier, free of cost (battle-feel addendum).
 const SPRINT_MULT := 1.5
+## How fast the body turns toward a locked enemy, in radians per second.
+const FACE_TURN := 10.0
+## Melee chase stops inside the 2.5 m arc so the bodies do not stack.
+const CHASE_MELEE_STOP := 1.9
+## An archer stops once the basic arrow can fly, inside its 20 m shot.
+const CHASE_ARROW_STOP := 16.0
 const SYNC_INTERVAL := 1.0 / 20.0
 const ARENA_HALF := 47.0
 const CAM_SENS := 0.003
@@ -126,9 +132,25 @@ var air_jumps_used := 0
 var _jump_landing_due := false
 var accepted_swings := 0
 
-## The pawn under the crosshair this frame (only the owning client uses it).
+## Sticky hard lock (owner id). 0 is nobody. The owning view sets it with a
+## left click or Tab, and it stays until a new lock, a clear, death or stealth.
+## A headless --scenario= row still reads the forward ray when this is 0.
 var target_id := 0
+## Golpe repeats at the locked enemy while this is on. With no movement
+## key held, the pawn also walks in until the swing can reach.
+var auto_attack := false
+var _auto_next := 0.0
+## True while a chase has started and has not yet reached its stop distance.
+var _chase_holding := false
+## Server copy of the enemy the owning client is staring at. 0 is nobody.
+var face_lock := 0
+## True on the scenario client, which has no mouse lock of its own.
+var _ray_fallback := false
 var _target_marker: Label3D
+var _lock_ring: MeshInstance3D
+var _hover_ring: MeshInstance3D
+var _lock_tint := Color(-1, -1, -1)
+var _hover_tint := Color(-1, -1, -1)
 var _aim_indicator: AimIndicator
 ## Change-detection mirrors (server: last sent; client: last received).
 var _flag_mirror := {"stun": false, "root": false, "polymorph": false, "stealth": false, "sleep": false, "shrink": false}
@@ -193,6 +215,9 @@ var alive: bool:
 
 func _ready() -> void:
 	add_to_group("players")
+	for arg in OS.get_cmdline_user_args():
+		if arg.begins_with("--scenario="):
+			_ray_fallback = true
 	owner_id = 1 if str(name) == "preview" else str(name).to_int()
 	if not custom_info.is_empty():
 		info = custom_info
@@ -263,6 +288,8 @@ func _ready() -> void:
 		_target_marker.modulate = Color(1.0, 0.85, 0.3)
 		add_child(_target_marker)
 		_target_marker.visible = false
+		_lock_ring = _make_ring()
+		_hover_ring = _make_ring()
 		_aim_indicator = AimIndicator.new()
 		_aim_indicator.setup(self)
 		add_child(_aim_indicator)
@@ -587,6 +614,8 @@ func push_initial_syncs_to(peer_id: int) -> void:
 
 func _physics_process(delta: float) -> void:
 	var capped := minf(delta, 0.1)
+	if arm != null:
+		_tick_auto_attack()
 	if Game.preview:
 		# Solo preview: this pawn is its own authority and runs the same
 		# steps the server would, with the sync sends turned into no-ops.
@@ -640,7 +669,7 @@ func _local_step(capped: float) -> void:
 		var factor := StatusEffects.speed_factor(state["statuses"], now)
 		# Sprint rides on top of every status factor; dummies never sprint.
 		var sprint_mult := SPRINT_MULT if (not is_mob and _read_sprint()) else 1.0
-		var steer := intent if is_mob else camera_intent()
+		var steer := intent if is_mob else steer_intent()
 		# Same Predator rule as the server step: a cap under 1 m/s breaks
 		# as soon as you steer. The walk branch clamps instead.
 		var move_cap := -1.0
@@ -657,6 +686,8 @@ func _local_step(capped: float) -> void:
 		if move_cap >= 1.0 and speed_mult > 0.0:
 			speed_mult = minf(speed_mult, move_cap / SPEED)
 		_apply_motion(steer, speed_mult)
+		if not is_mob:
+			_turn_toward_lock(capped)
 		if is_on_floor():
 			air_jumps_used = 0
 			_cut_jump_anim()
@@ -737,8 +768,9 @@ func _apply_motion(dir2: Vector2, speed_mult: float) -> void:
 	var dir := Vector3(dir2.x, 0.0, dir2.y)
 	# The vertical component is gravity-and-jump territory; keep it.
 	velocity = Vector3(dir.x * SPEED * speed_mult, velocity.y, dir.z * SPEED * speed_mult)
-	if dir.length() > 0.01:
+	if dir.length() > 0.01 and _enemy_to_face() == null:
 		# Movement records yaw so facing (sin, cos) is the travel direction.
+		# A locked enemy keeps that yaw for the stare instead.
 		rotation.y = atan2(dir.x, dir.z)
 	move_and_slide()
 	position.x = clampf(position.x, -ARENA_HALF, ARENA_HALF)
@@ -910,6 +942,8 @@ func _server_move_step(capped: float, now: float, phase: String) -> void:
 		if move_cap >= 1.0 and speed_mult > 0.0:
 			speed_mult = minf(speed_mult, move_cap / SPEED)
 		_apply_motion(intent, speed_mult)
+	if not is_mob:
+		_turn_toward_lock(capped)
 	if is_on_floor():
 		air_jumps_used = 0
 		if _jump_landing_due:
@@ -2322,33 +2356,8 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			arm.spring_length = clampf(arm.spring_length + 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
 		elif button.pressed and button.button_index == MOUSE_BUTTON_LEFT:
-			# A held skill is waiting for a confirm. The click launches that
-			# slot. A ground area uses the point under the cursor, and a
-			# click past its range leaves the aim up. With nothing held,
-			# the click stays the Golpe.
-			if held_slot > 0:
-				var skill := _skill(held_slot)
-				if AimShapes.places_on_ground(skill):
-					var hit := _ground_under_cursor()
-					var flat := Vector2(hit.x - position.x, hit.z - position.z)
-					if hit.is_finite() and AimRules.in_skill_range(flat.length(), float(skill.get("range", 0.0))):
-						var slot := held_slot
-						held_slot = 0
-						if _aim_indicator != null:
-							_aim_indicator.hide_all()
-						_pending_has_point = true
-						_pending_point = Vector2(hit.x, hit.z)
-						request_cast(slot)
-					get_viewport().set_input_as_handled()
-				else:
-					var slot := held_slot
-					held_slot = 0
-					if _aim_indicator != null:
-						_aim_indicator.hide_all()
-					request_cast(slot)
-					get_viewport().set_input_as_handled()
-			else:
-				request_cast(0)
+			_on_left_click(button.double_click)
+			get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		var motion := event as InputEventMouseMotion
 		_cam_yaw -= motion.relative.x * CAM_SENS
@@ -2365,12 +2374,15 @@ func _unhandled_input(event: InputEvent) -> void:
 					queued_jump = true
 				else:
 					server_jump.rpc_id(1)
-			elif key == KEY_TAB:
+			elif key == KEY_TAB or key == KEY_BACKTAB:
+				_cycle_lock(key_event.shift_pressed or key == KEY_BACKTAB)
 				get_viewport().set_input_as_handled()
-			elif key == KEY_ESCAPE and held_slot > 0:
+			elif key == KEY_ESCAPE:
+				clear_lock()
 				held_slot = 0
 				if _aim_indicator != null:
 					_aim_indicator.hide_all()
+				get_viewport().set_input_as_handled()
 			else:
 				var slot := _key_to_slot(key)
 				if slot >= 1:
@@ -2382,22 +2394,191 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			var released_slot := _key_to_slot(key)
 			if released_slot >= 1 and released_slot == held_slot:
+				var released := _skill(released_slot)
+				if not _ray_fallback and AimShapes.places_on_ground(released) and not _enemy_in_range(released):
+					return
 				held_slot = 0
 				if _aim_indicator != null:
 					_aim_indicator.hide_all()
 				request_cast(released_slot)
 
 
-## One cast request from the owning client, by key or by clicking a HUD slot.
-## Projectiles fly along the camera and can miss. A melee skill or a dash
-## with nobody under the crosshair is not sent, so it spends nothing.
-## Slot 0 always swings: the marked enemy inside the 30 m window rides
-## along, and the server turns to it inside Golpe reach or, for an archer,
-## trades the swing for a basic arrow between melee reach and the shot
-## range.
+## Left click locks the body under the cursor. Empty ground clears the lock.
+## A double click on an enemy also turns Auto on, so the pawn walks in and
+## swings. A ground skill that is already armed releases on that click: on
+## the locked enemy's feet when the click hit them and they are in range, or
+## on the ground point when the click missed everybody.
+func _on_left_click(double_click: bool = false) -> void:
+	var body := _pawn_under_cursor()
+	var armed := held_slot > 0 and AimShapes.places_on_ground(_skill(held_slot))
+	if body != null:
+		_try_lock(body)
+		if double_click and target_id == body.owner_id and _is_enemy(body):
+			auto_attack = true
+		if armed and _enemy_in_range(_skill(held_slot)):
+			var foe := _focus_pawn(true)
+			if foe != null:
+				_release_ground_at(Vector2(foe.position.x, foe.position.z))
+		return
+	clear_lock()
+	if not armed:
+		return
+	var skill := _skill(held_slot)
+	var hit := _ground_under_cursor()
+	var flat := Vector2(hit.x - position.x, hit.z - position.z)
+	if hit.is_finite() and AimRules.in_skill_range(flat.length(), float(skill.get("range", 0.0))):
+		_release_ground_at(Vector2(hit.x, hit.z))
+
+
+func _release_ground_at(point: Vector2) -> void:
+	var slot := held_slot
+	held_slot = 0
+	if _aim_indicator != null:
+		_aim_indicator.hide_all()
+	_pending_has_point = true
+	_pending_point = point
+	request_cast(slot)
+
+
+## One bar click or key. A ground skill with nobody locked stays armed so
+## the next left click can place it. Everything else goes through request_cast.
+func cast_slot(slot: int) -> void:
+	if slot <= 0:
+		request_cast(0)
+		return
+	var skill := _skill(slot)
+	if skill.is_empty() or not bool(skill.get("active", false)):
+		return
+	if not _ray_fallback and AimShapes.places_on_ground(skill) and not _enemy_in_range(skill):
+		held_slot = slot
+		if _aim_indicator != null:
+			_aim_indicator.show_skill(skill)
+		return
+	held_slot = 0
+	if _aim_indicator != null:
+		_aim_indicator.hide_all()
+	request_cast(slot)
+
+
+func clear_lock() -> void:
+	target_id = 0
+
+
+## Keys when any are held. Otherwise, while Auto is on, a step toward the
+## locked enemy until the swing can reach. A held key wins for that moment.
+func steer_intent() -> Vector2:
+	var keys := camera_intent()
+	if keys.length() > 0.1:
+		_chase_holding = false
+		return keys
+	if not auto_attack or not alive or is_mob:
+		_chase_holding = false
+		return Vector2.ZERO
+	var statuses: Dictionary = state.get("statuses", {})
+	if not StatusEffects.can_move(statuses, Game.clock()):
+		return Vector2.ZERO
+	var foe := _enemy_to_face()
+	if foe == null:
+		_chase_holding = false
+		return Vector2.ZERO
+	var flat := Vector2(foe.position.x - position.x, foe.position.z - position.z)
+	var dist := flat.length()
+	if dist < 0.05 or not _should_chase(dist):
+		return Vector2.ZERO
+	return flat / dist
+
+
+## The enemy this pawn stares at: the local lock on the owning view, the
+## id the client sent once the server is the authority.
+func _enemy_to_face() -> CharacterBody3D:
+	if is_mob:
+		return null
+	if arm != null or Game.preview:
+		var locked := _valid_lock()
+		if locked != null and _is_enemy(locked):
+			return locked
+		return null
+	if face_lock == 0:
+		return null
+	var pawn := _pawn_by_id(face_lock)
+	if pawn == null or pawn == self or not pawn.alive or not _is_enemy(pawn) or pawn.stealthed():
+		return null
+	return pawn
+
+
+func face_lock_id() -> int:
+	var foe := _enemy_to_face()
+	return foe.owner_id if foe != null else 0
+
+
+## Walk in from outside the attack window, and keep walking until the stop
+## distance, so the pawn does not stutter on the edge.
+func _should_chase(dist: float) -> bool:
+	var outer := SkillData.ATTACK_RANGE
+	var inner := CHASE_MELEE_STOP
+	if SkillData.normalize_class(class_code) == "archer":
+		outer = SkillData.BASIC_ARROW_RANGE
+		inner = CHASE_ARROW_STOP
+	if _chase_holding:
+		if dist <= inner:
+			_chase_holding = false
+			return false
+		return true
+	if dist > outer:
+		_chase_holding = true
+		return true
+	return false
+
+
+## Smooth yaw toward the locked enemy. The camera rig runs after this and
+## subtracts the body yaw, so the orbit stays put.
+func _turn_toward_lock(delta: float) -> void:
+	var foe := _enemy_to_face()
+	if foe == null:
+		return
+	var flat := Vector2(foe.position.x - position.x, foe.position.z - position.z)
+	if flat.length() < 0.05:
+		return
+	var want := atan2(flat.x, flat.y)
+	rotation.y = rotate_toward(rotation.y, want, FACE_TURN * delta)
+
+
+## Auto repeats the Golpe edge while a living enemy is locked and in reach.
+## Out of range it waits, so the 0.8 s cooldown is not spent on a miss.
+func _tick_auto_attack() -> void:
+	if not auto_attack or not alive:
+		return
+	var now := Game.clock()
+	if now < _auto_next:
+		return
+	var ready_at := 0.0
+	if state.has("next_cast"):
+		ready_at = float((state["next_cast"] as Dictionary).get(0, 0.0))
+	if now < ready_at:
+		return
+	var locked := _valid_lock()
+	if locked == null or not _is_enemy(locked):
+		return
+	var dist := _flat_to(locked)
+	var melee := AimRules.in_skill_range(dist, SkillData.ATTACK_RANGE)
+	var arrow := AimRules.basic_attack_mode(class_code, dist) == "arrow"
+	if not melee and not arrow:
+		return
+	_auto_next = now + SkillData.ATTACK_COOLDOWN
+	if Game.preview:
+		queued_swing = true
+		queued_swing_target = locked.owner_id
+	else:
+		server_attack.rpc_id(1, locked.owner_id)
+
+
+## One cast request from the owning client, by key or by a HUD slot.
+## The locked pawn is who the skill hits. A scenario row with no lock still
+## uses the forward ray. Slot 0 always swings: the locked enemy inside the
+## 30 m window rides along.
 func request_cast(slot: int) -> void:
 	if slot == 0:
-		var aimed_id := _aimed_enemy_id(TARGET_RANGE)
+		var aimed_id := _swing_target_id()
 		if Game.preview:
 			queued_swing = true
 			queued_swing_target = aimed_id
@@ -2415,36 +2596,47 @@ func request_cast(slot: int) -> void:
 	var kind := str(skill.get("target", "self"))
 	var aim_id := 0
 	var aim_yaw := _camera_aim_yaw()
+	var skill_range := float(skill.get("range", 0.0))
+	if AimShapes.places_on_ground(skill) and not has_point:
+		var grounded := _focus_pawn(true)
+		if grounded != null:
+			var ground_flat := Vector2(grounded.position.x - position.x, grounded.position.z - position.z)
+			if AimRules.in_skill_range(ground_flat.length(), skill_range):
+				has_point = true
+				point = Vector2(grounded.position.x, grounded.position.z)
+				aim_id = grounded.owner_id
+				aim_yaw = atan2(ground_flat.x, ground_flat.y)
 	if AimShapes.places_on_ground(skill) and has_point:
 		var flat := Vector2(point.x - position.x, point.y - position.z)
-		if not AimRules.in_skill_range(flat.length(), float(skill.get("range", 0.0))):
+		if not AimRules.in_skill_range(flat.length(), skill_range):
 			return
 		aim_yaw = atan2(flat.x, flat.y)
 	elif delivery == "projectile":
-		var shot := _pawn_under_crosshair()
-		if shot != null and str(shot.info.get("faction", "")) != str(info.get("faction", "")):
+		var shot := _focus_pawn(true)
+		if shot != null:
 			var shot_flat := Vector2(shot.position.x - position.x, shot.position.z - position.z)
-			if AimRules.in_skill_range(shot_flat.length(), float(skill.get("range", 0.0))):
+			if AimRules.in_skill_range(shot_flat.length(), skill_range):
 				aim_id = shot.owner_id
 				aim_yaw = atan2(shot_flat.x, shot_flat.y)
+			elif not _ray_fallback:
+				return
+		elif not _ray_fallback:
+			_hint_no_target()
+			return
 	elif delivery != "projectile" and (kind == "enemy" or kind == "dash"):
-		var aimed := _pawn_under_crosshair()
-		if aimed == null or str(aimed.info.get("faction", "")) == str(info.get("faction", "")):
-			# The frame already marked this pawn. A click on that same frame
-			# still counts when the ray misses the head for one event.
-			aimed = _pawn_by_id(target_id)
-		if aimed == null or aimed == self or str(aimed.info.get("faction", "")) == str(info.get("faction", "")):
+		var aimed := _focus_pawn(true)
+		if aimed == null or aimed == self:
+			if not _ray_fallback:
+				_hint_no_target()
 			return
 		var body_flat := Vector2(aimed.position.x - position.x, aimed.position.z - position.z)
-		if not AimRules.in_skill_range(body_flat.length(), float(skill.get("range", 0.0))):
+		if not AimRules.in_skill_range(body_flat.length(), skill_range):
 			return
 		aim_id = aimed.owner_id
 	elif kind == "ally":
-		var ally := _pawn_under_crosshair()
-		if ally != null and ally != self and str(ally.info.get("faction", "")) == str(info.get("faction", "")):
-			var ally_flat := Vector2(ally.position.x - position.x, ally.position.z - position.z)
-			if ally_flat.length() <= float(skill.get("range", 0.0)):
-				aim_id = ally.owner_id
+		var ally := _focus_pawn(false)
+		if ally != null and ally != self and _flat_to(ally) <= skill_range:
+			aim_id = ally.owner_id
 	if Game.preview:
 		queued_cast_slot = slot
 		queued_cast_target = aim_id
@@ -2510,13 +2702,126 @@ func _camera_aim_yaw() -> float:
 	return atan2(look.x, look.z)
 
 
-## Enemy under the crosshair inside `reach`, or 0 when there is nobody.
+## Enemy the Golpe should face. The lock wins. A scenario row with no lock
+## still uses the forward ray. The keyboard player with nobody locked swings
+## the frontal arc and sends 0.
+func _swing_target_id() -> int:
+	var locked := _valid_lock()
+	if locked != null and _is_enemy(locked) and _flat_to(locked) <= TARGET_RANGE:
+		return locked.owner_id
+	if _ray_fallback:
+		return _aimed_enemy_id(TARGET_RANGE)
+	return 0
+
+
+## The locked pawn when it is the kind this skill wants. A scenario row with
+## no lock still reads the forward ray. A lock of the other kind does not
+## fall through to that ray.
+func _focus_pawn(enemies: bool) -> CharacterBody3D:
+	var locked := _valid_lock()
+	if locked != null:
+		if _is_enemy(locked) == enemies:
+			return locked
+		return null
+	if not _ray_fallback:
+		return null
+	var ray := _pawn_under_crosshair()
+	if ray == null or ray == self or _is_enemy(ray) != enemies:
+		return null
+	return ray
+
+
+func _valid_lock() -> CharacterBody3D:
+	if target_id == 0:
+		return null
+	var locked := _pawn_by_id(target_id)
+	if locked == null or locked == self or not locked.alive or (_is_enemy(locked) and locked.stealthed()):
+		target_id = 0
+		return null
+	return locked
+
+
+func _is_enemy(other: CharacterBody3D) -> bool:
+	return str(other.info.get("faction", "")) != str(info.get("faction", ""))
+
+
+func _flat_to(other: CharacterBody3D) -> float:
+	return Vector2(other.position.x - position.x, other.position.z - position.z).length()
+
+
+func _enemy_in_range(skill: Dictionary) -> bool:
+	var foe := _focus_pawn(true)
+	if foe == null:
+		return false
+	return AimRules.in_skill_range(_flat_to(foe), float(skill.get("range", 0.0)))
+
+
+func _try_lock(body: CharacterBody3D) -> void:
+	if body == null or body == self or not body.alive:
+		return
+	if _is_enemy(body) and body.stealthed():
+		return
+	target_id = body.owner_id
+
+
+## Closest on-screen pawn of the asked side, then the next by distance, wrapping.
+func _cycle_lock(allies: bool) -> void:
+	var ranked: Array = []
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == null or other == self or not other.alive:
+			continue
+		var enemy := _is_enemy(other)
+		if allies == enemy:
+			continue
+		if enemy and other.stealthed():
+			continue
+		if _flat_to(other) > TARGET_RANGE or not _pawn_on_screen(other):
+			continue
+		ranked.append(other)
+	ranked.sort_custom(func(a: CharacterBody3D, b: CharacterBody3D) -> bool:
+		var da := _flat_to(a)
+		var db := _flat_to(b)
+		if absf(da - db) < 0.01:
+			return a.owner_id < b.owner_id
+		return da < db
+	)
+	if ranked.is_empty():
+		return
+	var pick: CharacterBody3D = ranked[0]
+	for i in ranked.size():
+		var pawn := ranked[i] as CharacterBody3D
+		if pawn.owner_id == target_id:
+			pick = ranked[(i + 1) % ranked.size()]
+			break
+	target_id = pick.owner_id
+
+
+func _pawn_on_screen(other: CharacterBody3D) -> bool:
+	var cam := _view_camera()
+	if cam == null:
+		return false
+	var point := other.global_position + Vector3(0.0, 1.0, 0.0)
+	if cam.is_position_behind(point) or not cam.is_position_in_frustum(point):
+		return false
+	return get_viewport().get_visible_rect().has_point(cam.unproject_position(point))
+
+
+func _hint_no_target() -> void:
+	if _ray_fallback:
+		return
+	var hud := get_tree().get_first_node_in_group("hud")
+	if hud != null and hud.has_method("hint"):
+		hud.hint("Sem alvo travado (TAB)")
+
+
+## Enemy under the forward ray inside `reach`, or 0 when there is nobody.
+## Scenario rows use this when nothing is locked.
 func _aimed_enemy_id(reach: float) -> int:
 	var aimed := _pawn_under_crosshair()
-	if aimed == null or str(aimed.info.get("faction", "")) == str(info.get("faction", "")):
+	if aimed == null or not _is_enemy(aimed):
 		return 0
-	var flat := Vector2(aimed.position.x - position.x, aimed.position.z - position.z)
-	if not AimRules.in_skill_range(flat.length(), reach):
+	if not AimRules.in_skill_range(_flat_to(aimed), reach):
 		return 0
 	return aimed.owner_id
 
@@ -2527,34 +2832,40 @@ func _view_camera() -> Camera3D:
 	return arm.get_child(0) as Camera3D
 
 
-## First living pawn whose capsule the reticle ray meets, within 30 m of
-## the shooter and in front of the camera. The reticle sits above the body.
-## The ray reaches past the camera's spring arm: the orbit camera looks at
-## the body from up to CAM_DIST_MAX behind, so a target at the 30 m window
-## edge sits that much farther from the camera than from the pawn. A
-## stealthed enemy is skipped: enemies see nothing.
+## First living pawn the forward ray meets. Scenario rows still aim this way.
 func _pawn_under_crosshair() -> CharacterBody3D:
+	return _pawn_on_ray(aim_screen_point())
+
+
+## First living pawn the cursor ray meets. A left click locks that pawn.
+func _pawn_under_cursor() -> CharacterBody3D:
+	return _pawn_on_ray(get_viewport().get_mouse_position())
+
+
+## First living pawn whose capsule `screen` meets, within 30 m of the
+## shooter and in front of the camera. The ray reaches past the camera's
+## spring arm: the orbit camera looks at the body from up to CAM_DIST_MAX
+## behind, so a target at the 30 m window edge sits that much farther from
+## the camera than from the pawn. A stealthed enemy is skipped.
+func _pawn_on_ray(screen: Vector2) -> CharacterBody3D:
 	var cam := _view_camera()
 	if cam == null:
 		return null
-	var center := aim_screen_point()
-	var origin := cam.project_ray_origin(center)
-	var dir := cam.project_ray_normal(center)
+	var origin := cam.project_ray_origin(screen)
+	var dir := cam.project_ray_normal(screen)
 	if dir.length_squared() < 0.0001:
 		return null
 	dir = dir.normalized()
 	var best: CharacterBody3D = null
 	var best_t := TARGET_RANGE + CAM_DIST_MAX
-	var my_faction := str(info.get("faction", ""))
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
 		if other == null or other == self or not other.alive:
 			continue
-		var enemy := str(other.info.get("faction", "")) != my_faction
+		var enemy := _is_enemy(other)
 		if enemy and other.stealthed():
 			continue
-		var flat := Vector2(other.position.x - position.x, other.position.z - position.z)
-		if flat.length() > TARGET_RANGE:
+		if _flat_to(other) > TARGET_RANGE:
 			continue
 		var along := _ray_aim_body_t(origin, dir, other)
 		if along >= 0.0 and along < best_t:
@@ -2569,11 +2880,10 @@ func _pawn_under_crosshair() -> CharacterBody3D:
 		var other := node as CharacterBody3D
 		if other == null or other == self or not other.alive:
 			continue
-		var enemy := str(other.info.get("faction", "")) != my_faction
+		var enemy := _is_enemy(other)
 		if enemy and other.stealthed():
 			continue
-		var flat := Vector2(other.position.x - position.x, other.position.z - position.z)
-		if flat.length() > TARGET_RANGE:
+		if _flat_to(other) > TARGET_RANGE:
 			continue
 		var angle := _angle_to_visual_body(origin, dir, other)
 		if angle < best_angle:
@@ -2651,16 +2961,57 @@ func _ray_sphere_t(origin: Vector3, dir: Vector3, center: Vector3, radius: float
 
 
 func _update_target_marker() -> void:
-	var aimed := _pawn_under_crosshair()
-	if aimed == null:
-		target_id = 0
+	var locked := _valid_lock()
+	if locked == null:
 		_target_marker.visible = false
+		if _lock_ring != null:
+			_lock_ring.visible = false
+	else:
+		var ally := not _is_enemy(locked)
+		var tint := Color(0.45, 0.75, 1.0) if ally else Color(1.0, 0.85, 0.3)
+		_target_marker.modulate = tint
+		_target_marker.visible = true
+		_target_marker.global_position = locked.position + Vector3(0, locked._body_height + MARKER_DY, 0)
+		_show_ring(_lock_ring, tint, 0.95, locked.position, true)
+	_update_hover_ring(locked)
+
+
+func _update_hover_ring(locked: CharacterBody3D) -> void:
+	if _hover_ring == null:
 		return
-	target_id = aimed.owner_id
-	var ally := str(aimed.info.get("faction", "")) == str(info.get("faction", ""))
-	_target_marker.modulate = Color(0.45, 0.75, 1.0) if ally else Color(1.0, 0.85, 0.3)
-	_target_marker.visible = true
-	_target_marker.global_position = aimed.position + Vector3(0, aimed._body_height + MARKER_DY, 0)
+	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		_hover_ring.visible = false
+		return
+	var hovered := _pawn_under_cursor()
+	if hovered == null or hovered == locked:
+		_hover_ring.visible = false
+		return
+	var tint := Color(0.45, 0.75, 1.0) if not _is_enemy(hovered) else Color(1.0, 0.85, 0.3)
+	tint = Color(tint.r * 0.55, tint.g * 0.55, tint.b * 0.55)
+	_show_ring(_hover_ring, tint, 0.72, hovered.position, false)
+
+
+func _make_ring() -> MeshInstance3D:
+	var node := MeshInstance3D.new()
+	node.top_level = true
+	node.material_override = AimIndicator._indicator_material()
+	node.visible = false
+	add_child(node)
+	return node
+
+
+func _show_ring(node: MeshInstance3D, tint: Color, radius: float, at: Vector3, lock: bool) -> void:
+	if node == null:
+		return
+	var cached := _lock_tint if lock else _hover_tint
+	if node.mesh == null or cached != tint:
+		node.mesh = AimIndicator.ring_mesh(radius, tint)
+		if lock:
+			_lock_tint = tint
+		else:
+			_hover_tint = tint
+	node.visible = true
+	node.global_position = Vector3(at.x, AimIndicator.GROUND_Y, at.z)
 
 
 func _chat_focused() -> bool:
@@ -2678,17 +3029,18 @@ func _apply_camera_rig() -> void:
 ## ------------------------------------------------------------------- syncs --
 
 @rpc("any_peer", "call_remote", "unreliable_ordered")
-func server_move(dir: Vector2, sprint: bool = false) -> void:
+func server_move(dir: Vector2, sprint: bool = false, face_id: int = 0) -> void:
 	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:
 		intent = dir
 		sprint_intent = sprint and dir.length() > 0.01
+		face_lock = face_id
 
 
-## Owning client -> server: one swing edge on key 1 or left click.
-## aim_target is the marked enemy under the crosshair inside the 30 m
-## window: the server turns to it inside Golpe reach and, for an archer,
-## trades the swing for a basic arrow between melee reach and the shot
-## range.
+## Owning client -> server: one swing edge on key 1 or Auto.
+## aim_target is the locked enemy inside the 30 m window: the server turns
+## to it inside Golpe reach and, for an archer, trades the swing for a
+## basic arrow between melee reach and the shot range. A scenario row with
+## no lock still sends the enemy on the forward ray.
 @rpc("any_peer", "call_remote", "reliable")
 func server_attack(aim_target: int = 0) -> void:
 	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:

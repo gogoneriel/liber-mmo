@@ -38,6 +38,11 @@ func _ready() -> void:
 		for arg in OS.get_cmdline_user_args():
 			if arg.begins_with("--expect-players="):
 				autotest_expected = int(arg.substr(17))
+	# The painting has to be the first frame. Building the camp inside this
+	# function kept the menu frozen, then the card's timer was already spent.
+	if Game.preview and Game.tower:
+		_open_tower_visit()
+		return
 	_build_environment()
 	_build_players_root()
 	_build_projectiles_root()
@@ -75,7 +80,7 @@ func _physics_process(delta: float) -> void:
 	_intent_accum += delta
 	if _intent_accum >= INTENT_INTERVAL:
 		_intent_accum = 0.0
-		me.server_move.rpc_id(1, me.camera_intent(), me.sprint_held())
+		me.server_move.rpc_id(1, me.steer_intent(), me.sprint_held(), me.face_lock_id())
 	if Game.autotest:
 		# The locked line is players_seen: dummies (faction mob) never count.
 		var seen := 0
@@ -102,25 +107,38 @@ func _maybe_start_scenario() -> void:
 	add_child(driver)
 
 
-## Solo view. Ver o campo keeps the Arbone spawn and the three training
-## dummies. Torre Infinita stands east of the same camp and spawns the floor.
+## Torre Infinita: paint the card, let that frame show, then load the camp
+## under it. The hold starts only after the pawns exist.
+func _open_tower_visit() -> void:
+	_floor_start_level = Game.tower_level
+	_open_first_card()
+	await get_tree().process_frame
+	if not is_inside_tree():
+		return
+	_build_environment()
+	_build_players_root()
+	_build_projectiles_root()
+	var hud := preload("res://scenes/hud.tscn").instantiate()
+	add_child(hud)
+	var pawn := PLAYER_SCENE.instantiate()
+	pawn.name = "preview"
+	pawn.position = TowerData.PLAYER_SPAWN
+	players_root.add_child(pawn)
+	_spawn_tower_floor()
+	if _tower_card != null:
+		_tower_card.arm()
+	_maybe_start_scenario()
+
+
+## Solo view. Ver o campo keeps the Arbone spawn and the three training dummies.
 func _spawn_preview() -> void:
 	var pawn := PLAYER_SCENE.instantiate()
 	pawn.name = "preview"
-	if Game.tower:
-		pawn.position = TowerData.PLAYER_SPAWN
-	else:
-		pawn.position = SPAWNS["aethor"]
+	pawn.position = SPAWNS["aethor"]
 	players_root.add_child(pawn)
-	if Game.tower:
-		_floor_start_level = Game.tower_level
-		_spawn_tower_floor()
-	else:
-		_spawn_mob_instances()
+	_spawn_mob_instances()
 	var hud := preload("res://scenes/hud.tscn").instantiate()
 	add_child(hud)
-	if Game.tower:
-		_open_first_card()
 
 
 ## The current floor: three class enemies on the war posts, and a boss behind them.
@@ -204,6 +222,7 @@ func show_tower_death() -> void:
 	_card_mode = "death"
 	_spawn_after_card = false
 	_tower_card.open_death(Game.tower_floor, Game.tower_level)
+	_tower_card.arm()
 
 
 ## All four bodies down: pay the clear, then the card, then the next floor.
@@ -235,6 +254,7 @@ func _watch_tower_floor() -> void:
 	_card_mode = "clear"
 	if _tower_card != null:
 		_tower_card.open_clear(Game.tower_floor, leveled, Game.tower_level)
+		_tower_card.arm()
 	else:
 		_spawn_tower_floor()
 		_floor_start_level = Game.tower_level

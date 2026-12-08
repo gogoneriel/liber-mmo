@@ -1,19 +1,21 @@
 class_name TowerCard
 extends Control
 ## Full-screen tower card. The Ether Tower painting, a light shade, a gold
-## title, and a nation-colored bar. Any key or click dismisses it. Waiting
-## about 4 s does the same.
+## title, and a nation-colored bar. The hold is wall-clock time and starts
+## only when the camp underneath is ready, so a load hitch cannot flash the
+## painting. A click or key still skips it after a short grace.
 
 
 signal finished
 
 const HOLD := 4.0
+const SKIP_GRACE := 0.6
 const GOLD := Color(1.0, 0.85, 0.4)
 const PAINTING := preload("res://assets/ui/ether_tower.jpg")
 
 var _open := false
-var _ticking := false
-var _left := 0.0
+var _armed := false
+var _arm_ms := 0
 var _title: Label
 var _body: VBoxContainer
 var _bar: ColorRect
@@ -112,11 +114,19 @@ func _show(title: String, lines: PackedStringArray) -> void:
 			first = false
 		_body.add_child(label)
 	_open = true
-	_ticking = false
-	_left = HOLD
+	_armed = false
+	_arm_ms = 0
 	visible = true
 	_fit()
 	Game.tower_hold = true
+
+
+## The painting is already on screen. Four seconds of real time from here.
+func arm() -> void:
+	if not _open:
+		return
+	_armed = true
+	_arm_ms = Time.get_ticks_msec()
 
 
 func _fit() -> void:
@@ -126,22 +136,26 @@ func _fit() -> void:
 	size = rect.size
 
 
-func _process(delta: float) -> void:
+func _process(_delta: float) -> void:
 	if not _open:
 		return
 	_fit()
-	# The first frames after the splash can be a long hitch. A raw delta
-	# would spend the whole hold before the painting is on screen.
-	if not _ticking:
-		_ticking = true
+	if not _armed:
 		return
-	_left -= minf(delta, 0.05)
-	if _left <= 0.0:
+	var elapsed := float(Time.get_ticks_msec() - _arm_ms) / 1000.0
+	if elapsed >= HOLD:
 		_close()
 
 
 func _input(event: InputEvent) -> void:
 	if not _open:
+		return
+	if not (event is InputEventKey or event is InputEventMouseButton):
+		return
+	# The click that left the menu, and any click while the meshes load,
+	# must not dismiss the painting. Skip stays available once it is up.
+	if not _armed or float(Time.get_ticks_msec() - _arm_ms) / 1000.0 < SKIP_GRACE:
+		get_viewport().set_input_as_handled()
 		return
 	var skip := false
 	if event is InputEventKey and event.pressed and not event.echo:

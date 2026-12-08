@@ -29,8 +29,8 @@ exatos. Velocidade continua 8 m/s para todos; Quickstep e Polymorph são os
 | Constante | Valor |
 | --- | --- |
 | Regeneração de MP | 6 MP/s para toda classe, sempre, no relógio da simulação |
-| Alvo de TAB | peões inimigos vivos e não furtivos a ≤ 30 m, ordem crescente de peer id, laço infinito |
-| Alvo de Shift+TAB | peões aliados vivos a ≤ 30 m, mesma ordem, laço infinito |
+| Alvo de TAB | inimigos vivos e não furtivos na tela, a ≤ 30 m, o mais próximo; o Tab seguinte segue a distância e volta ao primeiro |
+| Alvo de Shift+TAB | aliados vivos na tela, a ≤ 30 m, a mesma ordem |
 | Velocidade de flecha | 30 m/s |
 | Velocidade de projétil mágico | 20 m/s |
 | Janela de Parry / Sidestep | 5,0 s; expira sem anular golpe e a recarga já foi gasta |
@@ -450,6 +450,48 @@ arqueiro. Os ecos somam metade do acerto do dono e morrem em um golpe
 inimigo, sem virar peão de jogador. Predator é a única furtividade que
 um ataque não quebra, e só abaixo do teto de velocidade.
 
+## Alvo travado — adendo de 2026-12-08
+
+O dono trocou a mira da cruz pelo alvo travado. Este adendo ganha do
+adendo de mira de 2026-12-03 para quem joga no teclado.
+
+- O clique esquerdo num peão vivo trava esse peão. Aliado e inimigo travam.
+  Inimigo furtivo não trava. O clique no chão vazio, ou Esc, solta. Morto
+  ou furtivo solta sozinho.
+- Tab trava o inimigo vivo, não furtivo, mais próximo que está na tela e a
+  até 30 m. O Tab seguinte pega o próximo nessa ordem e volta ao primeiro.
+  Shift+Tab faz o mesmo com aliados vivos.
+- Segurar o botão direito no mundo gira a câmera. A roda aproxima. O
+  movimento segue a câmera.
+- O Golpe continua a tecla 1 e o primeiro atalho. Um botão Auto nesse
+  atalho, ligado, repete o Golpe no inimigo travado quando a recarga de
+  0,8 s acabou e o alvo está no alcance: arco a até 2,5 m, ou a flecha
+  básica do arqueiro entre 2,5 m e 20 m. Fora do alcance o Auto espera e
+  não gasta a recarga. O botão fica ligado ao trocar de alvo e fica quieto
+  enquanto o peão está morto.
+- Duplo clique esquerdo num inimigo liga o Auto. Com Auto ligado e sem
+  tecla de movimento, o peão anda até o inimigo: para a cerca de 1,9 m no
+  corpo a corpo, ou quando a flecha básica já alcança, dentro de 20 m.
+  Uma tecla de movimento ganha da caminhada enquanto está presa. O corpo
+  vira suave, cerca de 10 rad/s, para o inimigo travado o tempo todo,
+  mesmo parado ou andando de lado. Sem inimigo travado, a caminhada
+  continua virando para a direção do passo.
+- O clique direito num atalho usa a habilidade, como a tecla. Segurar o
+  direito e passar pelos atalhos usa cada um uma vez. O clique esquerdo
+  no atalho continua usando.
+- Habilidade de chão (salto, poça, explosão) cai nos pés do inimigo
+  travado quando ele está no alcance. Sem alvo, a tecla ou o clique
+  direito arma o anel e o próximo clique esquerdo no chão solta.
+- Sem alvo válido, habilidade ofensiva não gasta nada e o chat mostra
+  `Sem alvo travado (TAB)`.
+- A cruz some. O alvo travado ganha a marca sobre a cabeça, um anel no
+  chão (dourado no inimigo, azul no aliado) e o quadro com a faixa da
+  nação e um controle para soltar. Um anel mais fraco segue o peão sob
+  o cursor.
+- Os cenários headless (`--scenario=`) continuam marcando pelo raio à
+  frente quando não há alvo travado, para que `combat`, `aim` e `mob`
+  sigam nas linhas de sempre. O jogador no teclado não tem esse recurso.
+
 ## Fora do escopo do milestone 3
 
 - Malhas, animações e VFX novos de artistas; sons.
@@ -552,3 +594,25 @@ fixed point. Sanctuary pulses HP and MP to allies. One trap per archer.
 Clone echoes add half of the owner's hit and die to one enemy hit without
 becoming players. Predator is the only stealth an attack does not break,
 and only under its speed cap.
+
+The 2026-12-08 hard-lock addendum replaces the crosshair for the keyboard
+player. Left click locks a living pawn, empty ground or Esc clears it, and
+a dead or stealthed lock drops. Tab locks the closest on-screen enemy
+within 30 m and then the next by distance; Shift+Tab does the same for
+allies. Right-hold still orbits. Golpe stays key 1, and an Auto toggle on
+that slot repeats it at the locked enemy only while the 0.8 s cooldown is
+ready and the lock is inside the melee arc or, for an archer, the basic
+arrow. A double left click on an enemy turns Auto on. While Auto is on
+and no movement key is held, the pawn walks in: melee stops near 1.9 m,
+and an archer stops once the basic arrow can fly, inside 20 m. A held
+movement key wins for that moment. The body turns smoothly, about 10 rad/s,
+toward the locked enemy the whole time, standing or strafing. With no
+enemy lock, walking still faces the travel direction. Right click uses a
+shortcut, and holding right while sliding the
+bar uses each slot once. A ground skill drops at the locked enemy's feet
+when that lock is in range; otherwise the ring stays up until a left click
+on the ground. An offensive skill with no valid lock spends nothing and
+the chat shows `Sem alvo travado (TAB)`. The plus is gone; the lock keeps
+the overhead mark, a feet ring, and the target plate. Headless `--scenario=`
+rows still mark with the forward ray when nothing is locked, so `combat`,
+`aim`, and `mob` keep their pass lines.

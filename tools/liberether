@@ -1,23 +1,48 @@
 #!/usr/bin/env bash
 # LiberEther MMO — always the Godot 4.6.3 build, never bare `godot`.
-# Starts the local server when none is listening, then opens the menu
-# (name, nation, class, evolutions). Entrar na guerra joins that server.
+# The project is the folder that holds this script, so the desktop shortcut
+# plays the checkout as it is on disk. Starts that checkout's server when
+# port 7777 is free, then opens the menu. Entrar na guerra joins that server.
 set -u
 GODOT="${HOME}/.local/bin/godot46/Godot_v4.6.3-stable_linux.x86_64"
 SOURCE="$(readlink -f "$0")"
 ROOT="$(cd "$(dirname "$SOURCE")/.." && pwd)"
 LOG="$ROOT/build/launcher-server.log"
+PIDFILE="$ROOT/build/launcher-server.pid"
 mkdir -p "$ROOT/build"
 
+port_busy() {
+  ss -ltn 2>/dev/null | grep -q ':7777 '
+}
+
+# Stop only the server this launcher started. A test or a server started
+# some other way keeps the port, and the window joins that process.
+if [ -f "$PIDFILE" ]; then
+  old=$(tr -d '[:space:]' < "$PIDFILE" || true)
+  rm -f "$PIDFILE"
+  if [ -n "${old:-}" ] && kill -0 "$old" 2>/dev/null; then
+    kill "$old" 2>/dev/null || true
+    for _ in $(seq 1 50); do
+      if ! kill -0 "$old" 2>/dev/null && ! port_busy; then
+        break
+      fi
+      sleep 0.1
+    done
+  fi
+fi
+
 started=""
-if ! ss -ltn 2>/dev/null | grep -q ':7777 '; then
-  "$GODOT" --headless --path "$ROOT" -- --server >"$LOG" 2>&1 &
+if ! port_busy; then
+  printf 'project %s\n' "$ROOT" >"$LOG"
+  "$GODOT" --headless --path "$ROOT" -- --server >>"$LOG" 2>&1 &
   started=$!
+  printf '%s\n' "$started" >"$PIDFILE"
   for _ in $(seq 1 60); do
     if grep -q "listening" "$LOG" 2>/dev/null; then
       break
     fi
     if ! kill -0 "$started" 2>/dev/null; then
+      rm -f "$PIDFILE"
       echo "LiberEther server failed to start — see $LOG" >&2
       exit 1
     fi
@@ -29,6 +54,7 @@ fi
 rc=$?
 
 if [ -n "$started" ]; then
-  kill "$started" 2>/dev/null
+  kill "$started" 2>/dev/null || true
+  rm -f "$PIDFILE"
 fi
-exit $rc
+exit "$rc"
