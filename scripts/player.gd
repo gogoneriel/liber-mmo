@@ -877,11 +877,28 @@ func _play_cast_anim(slot: int) -> void:
 	var pitch := 0.82 if FxLibrary.is_ultimate(key) else 1.0
 	AudioDirector.play_pawn(AudioDirector.cast_cue(class_code, key), self, pitch)
 	FxLibrary.spawn_cast(get_tree(), key, global_position, rotation.y)
+	if FxLibrary.is_ultimate(key):
+		# Heavier audio layer plus the cinematic beat for the viewer.
+		AudioDirector.play_pawn(AudioDirector.cast_cue(class_code, key), self, 0.55, 3.0)
+		Hitstop.trigger(0.12)
+		ScreenFx.flash(FxLibrary.color_for_key(key))
 	if anim != null and not key.is_empty() and anim.has_animation(key):
 		var length := _clip_length(key)
 		_play_action_anim(key, maxf(length, 0.2), 1.0)
 		return
 	_play_attack_anim()
+
+
+## The Golpe's cosmetic arc, one plane per variant. The archer gets a bow
+## string snap instead of a blade arc.
+func _play_swing_fx(variant: int) -> void:
+	if not AttackVariants.cycles(class_code):
+		return
+	var tint := FxLibrary.color_for_class(class_code)
+	if class_code == "archer":
+		FxLibrary.bow_flash(get_tree(), global_position, rotation.y, tint)
+		return
+	FxLibrary.slash_arc(get_tree(), global_position, rotation.y, tint, posmod(variant, AttackVariants.COUNT))
 
 
 func _play_attack_anim(variant: int = 0) -> void:
@@ -1124,6 +1141,7 @@ func _present_swing(variant: int, hit_ids: Array, hps: Dictionary, bleeds: Array
 	if Game.preview:
 		AimIndicator.spawn_swing_flash(get_tree(), position, rotation.y)
 		_play_attack_anim(variant)
+		_play_swing_fx(variant)
 		_spill_blood(hit_ids, bleeds, crits, killeds)
 		return
 	sync_swing.rpc(owner_id, hit_ids, hps, position, rotation.y, variant, bleeds, crits, killeds)
@@ -1141,6 +1159,7 @@ func _spill_blood(hit_ids: Array, bleeds: Array, crits: Array, killeds: Array) -
 		var victim := _pawn_by_id(int(hit_id))
 		if victim == null:
 			continue
+		FxLibrary.spawn_hit(get_tree(), victim.global_position, crit, killed)
 		BloodFx.spurt(get_tree(), victim.global_position, victim.global_position - global_position, crit, killed)
 
 
@@ -1644,6 +1663,11 @@ func _direct_hit(skill: Dictionary, target_pawn: CharacterBody3D, now: float) ->
 		reach = float(skill.get("radius", SkillData.ATTACK_RANGE))
 	if _echo_in_reach(target_pawn, position, reach):
 		return
+	if str(skill.get("key", "")) == "meteor":
+		# Every viewer sees the rock fall onto the true strike point; the
+		# zone announce is the existing vehicle, so no new sync is added.
+		_mark_area(Vector3(target_pawn.position.x, position.y, target_pawn.position.z),
+			float(skill.get("radius", 4.0)), _area_mark_time(skill), "", "meteor")
 	var chance := float(skill.get("crit_chance", 0.0))
 	var mult := float(skill.get("crit_mult", 1.0))
 	var exit := str(state.get("stealth_exit", skill.get("stealth_exit", "")))
@@ -2324,6 +2348,7 @@ func _hit_payload(result: Dictionary, attacker_id: int, attacker_pos: Vector3, d
 		"dealt": int(result.get("dealt", 0)),
 		"mp_burn": int(result.get("mp_burn", 0)),
 		"crit": bool(result.get("crit", false)),
+		"killed": bool(result.get("killed", false)),
 		"parried": bool(result.get("parried", false)),
 		"evaded": bool(result.get("evaded", false)),
 		"invuln": bool(result.get("invuln", false)),
@@ -2359,7 +2384,7 @@ func _on_hit_event(ev: Dictionary) -> void:
 	var dealt := int(ev.get("dealt", 0))
 	if not bool(ev.get("direct", false)) or dealt <= 0:
 		return
-	AudioDirector.play_pawn("hit", self)
+	AudioDirector.play_pawn("hit", self, 1.0, 3.0 if bool(ev.get("crit", false)) else 0.0)
 	var clip := _anim_hit if not _anim_hit.is_empty() else "Hit_A"
 	var length := _clip_length(clip)
 	var span := 0.55
@@ -2372,15 +2397,31 @@ func _on_hit_event(ev: Dictionary) -> void:
 		if knight != null:
 			knight.position = Vector3(_recoil_offset.x, _body_y, _recoil_offset.z)
 	var crit := bool(ev.get("crit", false))
+	var killed := bool(ev.get("killed", false))
 	_hit_pause_left = HIT_PAUSE_CRIT if crit else HIT_PAUSE_TIME
-	if arm != null:
-		_trigger_shake(0.22 if crit else 0.12)
 	var attacker_id := int(ev.get("attacker_id", -1))
 	var atk := _pawn_by_id(attacker_id)
+	if arm != null:
+		# This is my screen and I took the hit.
+		_trigger_shake(0.32 if crit else 0.18)
+		if killed:
+			ScreenFx.hurt(1.0)
+			Hitstop.trigger(0.12)
+		elif crit or dealt >= 15:
+			ScreenFx.hurt(clampf(float(dealt) / 40.0, 0.35, 1.0))
+			if crit:
+				Hitstop.trigger(0.1)
 	if atk != null and atk != self:
 		atk._hit_pause_left = HIT_PAUSE_CRIT if crit else HIT_PAUSE_TIME
 		if atk.arm != null:
-			atk._trigger_shake(0.15 if crit else 0.09)
+			# I landed this hit: heavier feedback on crits and kills.
+			atk._trigger_shake(0.2 if crit else 0.12)
+			if killed:
+				ScreenFx.flash(Color(1.0, 0.9, 0.7))
+				Hitstop.trigger(0.12)
+				AudioDirector.play_pawn("hit", atk, 0.6, 4.0)
+			elif crit:
+				Hitstop.trigger(0.1)
 
 
 ## Server: push vitals when they changed. HP, life and invulnerability sync
@@ -3422,6 +3463,7 @@ func sync_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_pos: Ve
 	var atk := _pawn_by_id(attacker_id)
 	if atk != null:
 		atk._play_attack_anim(variant)
+		atk._play_swing_fx(variant)
 		atk._spill_blood(hit_ids, bleeds, crits, killeds)
 	for hit_id in hit_ids:
 		var victim := _pawn_by_id(int(hit_id))

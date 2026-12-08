@@ -40,29 +40,47 @@ func _ready() -> void:
 	mat.emission_energy_multiplier = 2.5
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	dart.material_override = mat
-	if str(skill.get("key", "")) == "meteor":
+	var is_meteor := str(skill.get("key", "")) == "meteor"
+	if is_meteor:
 		box.size = Vector3(0.55, 0.55, 0.55)
 	add_child(dart)
+	# A hot glowing core riding the nose, so the shot reads at distance.
+	var core := MeshInstance3D.new()
+	var sphere := SphereMesh.new()
+	sphere.radius = 0.3 if is_meteor else 0.16
+	sphere.height = sphere.radius * 2.0
+	core.mesh = sphere
+	core.position = Vector3(0.0, 0.0, -0.35)
+	var core_mat := StandardMaterial3D.new()
+	core_mat.albedo_color = Color(tint.r, tint.g, tint.b, 0.95)
+	core_mat.emission = tint
+	core_mat.emission_enabled = true
+	core_mat.emission_energy_multiplier = 4.0
+	core_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	core.material_override = core_mat
+	add_child(core)
 	if DisplayServer.get_name() != "headless" and not Game.autotest:
+		# A long soft tail plus a real light on the shot.
 		var trail := GPUParticles3D.new()
-		trail.amount = 18
-		trail.lifetime = 0.35
+		trail.amount = 28
+		trail.lifetime = 0.7
 		var process := ParticleProcessMaterial.new()
 		process.direction = Vector3(0.0, 0.0, -1.0)
-		process.spread = 12.0
-		process.initial_velocity_min = 0.2
-		process.initial_velocity_max = 0.8
+		process.spread = 10.0
+		process.initial_velocity_min = 0.3
+		process.initial_velocity_max = 1.2
 		process.gravity = Vector3.ZERO
-		process.scale_min = 0.04
-		process.scale_max = 0.1
+		process.scale_min = 0.07
+		process.scale_max = 0.16
 		trail.process_material = process
 		var puff := SphereMesh.new()
-		puff.radius = 0.04
-		puff.height = 0.08
+		puff.radius = 0.07
+		puff.height = 0.14
 		trail.draw_pass_1 = puff
-		trail.material_override = mat
+		trail.material_override = core_mat
 		trail.emitting = true
 		add_child(trail)
+		FxLibrary.attach_light(self, tint, 1.2, 6.0)
 
 
 func _physics_process(delta: float) -> void:

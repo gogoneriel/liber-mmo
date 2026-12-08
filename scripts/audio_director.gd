@@ -44,11 +44,11 @@ func play_ui(cue: String) -> void:
 	_play(cue, true, Vector3.ZERO, true)
 
 
-func play_pawn(cue: String, pawn: Node3D, pitch: float = 1.0) -> void:
+func play_pawn(cue: String, pawn: Node3D, pitch: float = 1.0, volume_db: float = 0.0) -> void:
 	if pawn == null:
 		return
 	var local := pawn.get("arm") != null
-	_play(cue, local, pawn.global_position, false, pitch)
+	_play(cue, local, pawn.global_position, false, pitch, volume_db)
 
 
 func play_at(cue: String, at: Vector3) -> void:
@@ -109,7 +109,7 @@ func _tick_field() -> void:
 		_match_announced = false
 
 
-func _play(cue: String, local: bool, at: Vector3, ui: bool, pitch: float = 1.0) -> void:
+func _play(cue: String, local: bool, at: Vector3, ui: bool, pitch: float = 1.0, volume_db: float = 0.0) -> void:
 	if cue == "" or not audible() or not _built:
 		return
 	var stream := _stream(cue)
@@ -127,6 +127,7 @@ func _play(cue: String, local: bool, at: Vector3, ui: bool, pitch: float = 1.0) 
 		_sfx_i = (_sfx_i + 1) % _sfx.size()
 		voice.stream = stream
 		voice.pitch_scale = pitch
+		voice.volume_db = volume_db
 		voice.play()
 		return
 	var world_voice := _world[_world_i]
@@ -134,6 +135,7 @@ func _play(cue: String, local: bool, at: Vector3, ui: bool, pitch: float = 1.0) 
 	world_voice.global_position = at
 	world_voice.stream = stream
 	world_voice.pitch_scale = pitch
+	world_voice.volume_db = volume_db
 	world_voice.play()
 
 

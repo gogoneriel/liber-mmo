@@ -24,10 +24,17 @@ static func spurt(tree: SceneTree, at: Vector3, direction: Vector3, crit: bool, 
 	if flat.length_squared() < 0.0001:
 		flat = Vector3(0.0, 0.0, 1.0)
 	flat = flat.normalized()
-	_burst(world, at + Vector3(0.0, 1.05, 0.0), flat, 1.0)
+	_burst(world, at + Vector3(0.0, 1.05, 0.0), flat, 1.3)
 	if crit:
-		_burst(world, at + Vector3(0.0, 1.15, 0.0), flat, 1.6)
-	_splat(world, Vector3(at.x, 0.04, at.z), 0.28 if crit else 0.18)
+		_burst(world, at + Vector3(0.0, 1.15, 0.0), flat, 2.1)
+	if crit or killed:
+		# The heavy beat: one more big gush from the wound.
+		_burst(world, at + Vector3(0.0, 0.95, 0.0), flat, 2.6)
+	_splat(world, Vector3(at.x, 0.04, at.z), 0.55 if crit else 0.35)
+	# Satellite splats dragged along the swing direction.
+	for i in (3 if crit else 2):
+		var drag := flat * (0.7 + 0.55 * float(i)) + Vector3(randf_range(-0.35, 0.35), 0.0, randf_range(-0.35, 0.35))
+		_splat(world, Vector3(at.x, 0.035, at.z) + drag, (0.2 - 0.05 * float(i)) * (1.4 if crit else 1.0))
 	if killed:
 		_pool(world, Vector3(at.x, 0.03, at.z))
 
@@ -37,23 +44,23 @@ static func _burst(parent: Node, at: Vector3, flat: Vector3, scale: float) -> vo
 	particles.position = at
 	particles.one_shot = true
 	particles.explosiveness = 0.95
-	particles.amount = int(56 * scale)
-	particles.lifetime = 0.42
-	particles.visibility_aabb = AABB(Vector3(-2, -1, -2), Vector3(4, 3, 4))
+	particles.amount = int(64 * scale)
+	particles.lifetime = 0.55
+	particles.visibility_aabb = AABB(Vector3(-3, -1, -3), Vector3(6, 3, 6))
 	var process := ParticleProcessMaterial.new()
 	process.direction = Vector3(flat.x, 0.55, flat.z)
 	process.spread = 26.0
-	process.initial_velocity_min = 2.2 * scale
-	process.initial_velocity_max = 5.4 * scale
+	process.initial_velocity_min = 3.2 * scale
+	process.initial_velocity_max = 7.5 * scale
 	process.gravity = Vector3(0.0, -12.0, 0.0)
-	process.scale_min = 0.04
-	process.scale_max = 0.09 * scale
+	process.scale_min = 0.07
+	process.scale_max = 0.14 * scale
 	process.damping_min = 0.4
 	process.damping_max = 1.2
 	particles.process_material = process
 	var drop := SphereMesh.new()
-	drop.radius = 0.03
-	drop.height = 0.06
+	drop.radius = 0.06
+	drop.height = 0.12
 	particles.draw_pass_1 = drop
 	var mat := StandardMaterial3D.new()
 	mat.albedo_color = BLOOD
@@ -64,7 +71,7 @@ static func _burst(parent: Node, at: Vector3, flat: Vector3, scale: float) -> vo
 	particles.material_override = mat
 	parent.add_child(particles)
 	particles.emitting = true
-	var timer := parent.get_tree().create_timer(0.7)
+	var timer := parent.get_tree().create_timer(0.9)
 	timer.timeout.connect(particles.queue_free)
 
 

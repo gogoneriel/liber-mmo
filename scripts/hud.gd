@@ -112,6 +112,7 @@ func _ready() -> void:
 	_build_menu_icons()
 	_build_exp_bar()
 	_build_banner()
+	ScreenFx.attach()
 	resized.connect(_layout_all)
 	call_deferred("_layout_all")
 

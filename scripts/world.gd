@@ -408,10 +408,12 @@ func _build_environment() -> void:
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	environment.ambient_light_energy = 1.0
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	# Glow tuned for big emissive FX: effects (energy 3+) bloom while the
+	# sand, sky and HUD stay readable.
 	environment.glow_enabled = true
-	environment.glow_intensity = 0.6
-	environment.glow_bloom = 0.12
-	environment.glow_hdr_threshold = 1.0
+	environment.glow_intensity = 0.9
+	environment.glow_bloom = 0.18
+	environment.glow_hdr_threshold = 1.1
 	var world_env := WorldEnvironment.new()
 	world_env.environment = environment
 	add_child(world_env)
