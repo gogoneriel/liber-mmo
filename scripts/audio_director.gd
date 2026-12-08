@@ -20,8 +20,8 @@ var _dipped := false
 var _built := false
 
 
-static func golpe_cue(class_code: String) -> String:
-	return AudioCues.golpe_cue(class_code)
+static func golpe_cue(class_code: String, variant: int = 0) -> String:
+	return AudioCues.golpe_cue(class_code, variant)
 
 
 static func cast_cue(class_code: String, skill_key: String) -> String:
@@ -44,11 +44,11 @@ func play_ui(cue: String) -> void:
 	_play(cue, true, Vector3.ZERO, true)
 
 
-func play_pawn(cue: String, pawn: Node3D) -> void:
+func play_pawn(cue: String, pawn: Node3D, pitch: float = 1.0) -> void:
 	if pawn == null:
 		return
 	var local := pawn.get("arm") != null
-	_play(cue, local, pawn.global_position, false)
+	_play(cue, local, pawn.global_position, false, pitch)
 
 
 func play_at(cue: String, at: Vector3) -> void:
@@ -109,7 +109,7 @@ func _tick_field() -> void:
 		_match_announced = false
 
 
-func _play(cue: String, local: bool, at: Vector3, ui: bool) -> void:
+func _play(cue: String, local: bool, at: Vector3, ui: bool, pitch: float = 1.0) -> void:
 	if cue == "" or not audible() or not _built:
 		return
 	var stream := _stream(cue)
@@ -119,19 +119,22 @@ func _play(cue: String, local: bool, at: Vector3, ui: bool) -> void:
 	print("audio: cue=%s" % label)
 	if ui:
 		_ui.stream = stream
+		_ui.pitch_scale = pitch
 		_ui.play()
 		return
 	if local:
 		var voice := _sfx[_sfx_i]
 		_sfx_i = (_sfx_i + 1) % _sfx.size()
 		voice.stream = stream
+		voice.pitch_scale = pitch
 		voice.play()
 		return
-	var voice := _world[_world_i]
+	var world_voice := _world[_world_i]
 	_world_i = (_world_i + 1) % _world.size()
-	voice.global_position = at
-	voice.stream = stream
-	voice.play()
+	world_voice.global_position = at
+	world_voice.stream = stream
+	world_voice.pitch_scale = pitch
+	world_voice.play()
 
 
 func _set_bed(cue: String) -> void:

@@ -63,7 +63,7 @@ static func path_for(cue: String) -> String:
 	return str(CUES.get(cue, ""))
 
 
-static func golpe_cue(class_code: String) -> String:
+static func golpe_cue(class_code: String, _variant: int = 0) -> String:
 	return str(GOLPE_FAMILY.get(SkillData.normalize_class(class_code), "golpe_steel"))
 
 

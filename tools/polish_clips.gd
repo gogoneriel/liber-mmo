@@ -152,6 +152,28 @@ const RECIPES := {
 				],
 			},
 		},
+		"strike_variants": {
+			"strike_b": {
+				"span": 1.1,
+				"home": "stance",
+				"lean_deg": -12.0,
+				"sword": [
+					[0.28, 0.04, 0.98, 0.06, 80.0, 4.0],
+					[0.50, 0.28, 0.58, 0.08, -8.0, 4.0],
+					[0.72, 0.30, 0.40, 0.08, -64.0, 2.0],
+				],
+			},
+			"strike_c": {
+				"span": 1.1,
+				"home": "stance",
+				"yaw_deg": 28.0,
+				"sword": [
+					[0.24, 0.08, 0.78, 0.34, 10.0, 72.0],
+					[0.48, 0.26, 0.72, 0.0, 4.0, 0.0],
+					[0.72, 0.10, 0.68, -0.30, 2.0, -72.0],
+				],
+			},
+		},
 	},
 	"paladin": {
 		"mesh": "tripo_paladin",
@@ -268,6 +290,28 @@ const RECIPES := {
 				],
 			},
 		},
+		"strike_variants": {
+			"strike_b": {
+				"span": 1.1,
+				"home": "stance",
+				"lean_deg": -8.0,
+				"sword": [
+					[0.26, 0.02, 0.96, 0.08, 76.0, 8.0],
+					[0.48, 0.22, 0.62, 0.10, -6.0, 6.0],
+					[0.70, 0.24, 0.42, 0.10, -58.0, 4.0],
+				],
+			},
+			"strike_c": {
+				"span": 1.1,
+				"home": "stance",
+				"yaw_deg": 22.0,
+				"sword": [
+					[0.22, 0.06, 0.74, 0.32, 8.0, 64.0],
+					[0.46, 0.20, 0.70, 0.02, 2.0, 4.0],
+					[0.70, 0.08, 0.66, -0.26, 0.0, -64.0],
+				],
+			},
+		},
 	},
 	"assassin": {
 		"mesh": "tripo_assassin",
@@ -318,6 +362,37 @@ const RECIPES := {
 		"jump_off_lift": Vector3(0.03, 0.07, -0.05),
 		"jump_off_elevation_deg": -30.0,
 		"jump_off_heading_deg": 140.0,
+		"strike_variants": {
+			"strike_b": {
+				"span": 0.7,
+				"sword": [
+					[0.12, 0.22, 0.78, 0.16, -20.0, 40.0],
+					[0.32, 0.34, 0.82, 0.04, 6.0, 8.0],
+					[0.48, 0.16, 0.62, 0.18, -40.0, 30.0],
+				],
+				"off": [
+					[0.0, 0.08, 0.58, -0.16, -50.0, 150.0],
+					[0.28, 0.26, 0.80, -0.06, 8.0, 20.0],
+					[0.48, 0.10, 0.58, -0.18, -46.0, 150.0],
+					[0.7, 0.08, 0.58, -0.16, -50.0, 150.0],
+				],
+			},
+			"strike_c": {
+				"span": 0.85,
+				"yaw_deg": 18.0,
+				"sword": [
+					[0.16, 0.10, 0.70, 0.28, -10.0, 70.0],
+					[0.40, 0.30, 0.74, 0.02, 4.0, 0.0],
+					[0.62, 0.12, 0.64, -0.10, -16.0, -30.0],
+				],
+				"off": [
+					[0.0, 0.08, 0.58, -0.16, -50.0, 150.0],
+					[0.36, 0.18, 0.72, -0.22, -8.0, 110.0],
+					[0.62, 0.10, 0.58, -0.16, -48.0, 150.0],
+					[0.85, 0.08, 0.58, -0.16, -50.0, 150.0],
+				],
+			},
+		},
 	},
 	"archer": {
 		"mesh": "tripo_archer",
@@ -358,6 +433,28 @@ const RECIPES := {
 		"jump_sword_elevation_deg": -10.0,
 		"jump_sword_heading_deg": 30.0,
 		"jump_off_wrist": Vector3(0.04, 0.62, 0.24),
+		"strike_variants": {
+			"strike_b": {
+				"kind": "shot",
+				"shot_wrist": Vector3(0.34, 0.92, -0.06),
+				"shot_elevation_deg": 18.0,
+				"shot_heading_deg": -6.0,
+				"shot_raise": 0.1,
+				"shot_draw": 0.28,
+				"shot_release": 0.4,
+				"draw_to": Vector3(0.12, 0.9, 0.04),
+			},
+			"strike_c": {
+				"kind": "shot",
+				"shot_wrist": Vector3(0.22, 0.62, -0.16),
+				"shot_elevation_deg": -8.0,
+				"shot_heading_deg": 16.0,
+				"shot_raise": 0.08,
+				"shot_draw": 0.22,
+				"shot_release": 0.34,
+				"draw_to": Vector3(0.06, 0.7, 0.1),
+			},
+		},
 	},
 	"white_mage": {
 		"mesh": "tripo_white_mage",
@@ -447,6 +544,8 @@ var _off_sword_side := ""
 var _chest_rest := Basis.IDENTITY
 var _foot_rest := {}
 var _idle_pose := {}
+var _gesture_book := "skill_clips"
+var _relax_sources := false
 
 
 func _initialize() -> void:
@@ -461,11 +560,12 @@ func _run() -> void:
 	if args.size() == 4 and str(args[3]).begins_with("--only="):
 		only = str(args[3]).substr(7)
 	if (args.size() != 3 and args.size() != 4) or not RECIPES.has(str(args[0])):
-		printerr("usage: -s tools/polish_clips.gd -- <%s> <raw.glb> <out.json> [--only=hook|skills|<skill>]" % "|".join(RECIPES.keys()))
+		printerr("usage: -s tools/polish_clips.gd -- <%s> <raw.glb> <out.json> [--only=hook|skills|strikes|<skill>]" % "|".join(RECIPES.keys()))
 		quit(2)
 		return
 	_class = str(args[0])
-	_recipe = RECIPES[_class]
+	_recipe = (RECIPES[_class] as Dictionary).duplicate(true)
+	_relax_sources = only == "strikes"
 	if not _load(str(args[1])):
 		quit(1)
 		return
@@ -475,6 +575,16 @@ func _run() -> void:
 	elif only == "skills" or _skill_clip_names().has(only):
 		var wanted: Array = _skill_clip_names() if only == "skills" else [only]
 		for skill_name in wanted:
+			clips[str(skill_name)] = _make_skill(str(skill_name))
+	elif only == "strikes":
+		if not _recipe.has("strike_variants"):
+			printerr("polish_clips: %s has no strike variants" % _class)
+			quit(2)
+			return
+		_stance(0.0, 0.0)
+		_idle_pose = _grab()
+		_gesture_book = "strike_variants"
+		for skill_name in (_recipe["strike_variants"] as Dictionary).keys():
 			clips[str(skill_name)] = _make_skill(str(skill_name))
 	elif only.is_empty():
 		clips = {
@@ -542,6 +652,8 @@ func _load(path: String) -> bool:
 		wanted.append("strike_off")
 	for clip in wanted:
 		if not player.has_animation(clip):
+			if _relax_sources:
+				continue
 			printerr("polish_clips: raw file has no %s clip" % clip)
 			return false
 		var anim := player.get_animation(clip)
@@ -1115,7 +1227,9 @@ func _skill_clip_names() -> Array:
 ## other fist on the hilt for every frame. Feet may take a short step, a
 ## stamp, or pivot in place. The hips keep the stance.
 func _make_skill(skill_name: String) -> Dictionary:
-	var spec: Dictionary = (_recipe["skill_clips"] as Dictionary)[skill_name]
+	var spec: Dictionary = (_recipe[_gesture_book] as Dictionary)[skill_name]
+	if str(spec.get("kind", "")) == "shot":
+		return _make_shot_variant(spec)
 	var length := float(spec.get("span", 0.8))
 	var fps := 30.0
 	var count := int(round(length * fps))
@@ -1156,7 +1270,10 @@ func _make_skill(skill_name: String) -> Dictionary:
 			_turn(_b("Spine"), UP, deg_to_rad(yaw * pulse))
 			_turn(_b("Spine1"), UP, deg_to_rad(yaw * 0.2 * pulse))
 		var point := _path(sword, t)
-		_hold_wrist(_sword_side, point["wrist"], _direction(point["elev"], point["head"]), -UP, _wide_pole(_sword_side))
+		_place(_sword_side, point["wrist"], _direction(point["elev"], point["head"]), _wide_pole(_sword_side))
+		if spec.has("off") and not _off_sword_side.is_empty():
+			var off_point := _path(spec["off"], t)
+			_place(_off_sword_side, off_point["wrist"], _hand_direction(_off_sword_side, off_point["elev"], off_point["head"]), _wide_pole(_off_sword_side))
 		if two_handed:
 			_second_hand(1.0)
 		_guard(1.0, guard_peak * pulse)
@@ -1455,6 +1572,20 @@ func _make_strike_shot() -> Dictionary:
 		_toward(_idle_pose, blend)
 		frames.append(_grab())
 	return {"length": STRIKE_SPAN, "loop": false, "frames": frames}
+
+
+## A second or third bow shot. The body still rides the strike clip; only
+## the aim line, the draw, and the release time change.
+func _make_shot_variant(spec: Dictionary) -> Dictionary:
+	var saved := {}
+	for key in ["shot_wrist", "shot_elevation_deg", "shot_heading_deg", "shot_raise", "shot_draw", "shot_release", "draw_to"]:
+		if spec.has(key):
+			saved[key] = _recipe[key]
+			_recipe[key] = spec[key]
+	var clip := _make_strike_shot()
+	for key in saved:
+		_recipe[key] = saved[key]
+	return clip
 
 
 ## The mage's jab: cock the staff back, thrust the orb forward, hold,
