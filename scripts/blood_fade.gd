@@ -14,7 +14,7 @@ func _process(delta: float) -> void:
 	var life := float(disc.get_meta("life", 6.0)) if not grow else 2.4
 	if grow:
 		var spread := clampf(_age / 0.7, 0.0, 1.0)
-		disc.scale = Vector3(lerpf(0.4, 2.4, spread), 1.0, lerpf(0.4, 2.4, spread))
+		disc.scale = Vector3(lerpf(0.5, 3.2, spread), 1.0, lerpf(0.5, 3.2, spread))
 	var mat := disc.material_override as StandardMaterial3D
 	if mat != null:
 		var fade := clampf(1.0 - maxf(0.0, (_age - life * 0.45) / (life * 0.55)), 0.0, 1.0)

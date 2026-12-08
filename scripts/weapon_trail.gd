@@ -3,8 +3,8 @@ extends MeshInstance3D
 ## A short ribbon behind the held weapon while an action clip is playing.
 ## Client-only. Headless runs never build it.
 
-const WIDTH := 0.045
-const POINTS := 7
+const WIDTH := 0.12
+const POINTS := 10
 const SCHOOL := {
 	"paladin": Color(0.95, 0.82, 0.42, 0.8),
 	"warrior": Color(0.72, 0.1, 0.08, 0.85),
@@ -34,7 +34,7 @@ func setup(pawn: CharacterBody3D) -> void:
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	mat.emission_enabled = true
 	mat.emission = Color(tint.r, tint.g, tint.b)
-	mat.emission_energy_multiplier = 1.4
+	mat.emission_energy_multiplier = 2.6
 	mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 	mat.vertex_color_use_as_albedo = true
 	material_override = mat
