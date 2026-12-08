@@ -489,6 +489,26 @@ const RECIPES := {
 		"jump_sword_elevation_deg": 20.0,
 		"jump_sword_heading_deg": 55.0,
 		"jump_off_wrist": Vector3(0.04, 0.62, 0.24),
+		# strike stays the forward thrust (the dart). These two are the
+		# raised orb and the overhead lance. Both mages share the poses.
+		"strike_variants": {
+			"strike_b": {
+				"kind": "jab",
+				"jab_wrist": Vector3(0.06, 1.28, 0.34),
+				"jab_elevation_deg": 74.0,
+				"jab_heading_deg": 18.0,
+				"jab_thrust": 0.5,
+				"jab_hold": 0.72,
+			},
+			"strike_c": {
+				"kind": "jab",
+				"jab_wrist": Vector3(0.5, 1.12, 0.06),
+				"jab_elevation_deg": 32.0,
+				"jab_heading_deg": 6.0,
+				"jab_thrust": 0.58,
+				"jab_hold": 0.74,
+			},
+		},
 	},
 	"black_mage": {
 		"mesh": "tripo_black_mage",
@@ -519,6 +539,24 @@ const RECIPES := {
 		"jump_sword_elevation_deg": 18.0,
 		"jump_sword_heading_deg": 55.0,
 		"jump_off_wrist": Vector3(0.04, 0.62, 0.24),
+		"strike_variants": {
+			"strike_b": {
+				"kind": "jab",
+				"jab_wrist": Vector3(0.06, 1.28, 0.34),
+				"jab_elevation_deg": 74.0,
+				"jab_heading_deg": 18.0,
+				"jab_thrust": 0.5,
+				"jab_hold": 0.72,
+			},
+			"strike_c": {
+				"kind": "jab",
+				"jab_wrist": Vector3(0.5, 1.12, 0.06),
+				"jab_elevation_deg": 32.0,
+				"jab_heading_deg": 6.0,
+				"jab_thrust": 0.58,
+				"jab_hold": 0.74,
+			},
+		},
 	},
 }
 
@@ -1230,6 +1268,8 @@ func _make_skill(skill_name: String) -> Dictionary:
 	var spec: Dictionary = (_recipe[_gesture_book] as Dictionary)[skill_name]
 	if str(spec.get("kind", "")) == "shot":
 		return _make_shot_variant(spec)
+	if str(spec.get("kind", "")) == "jab":
+		return _make_jab_variant(spec)
 	var length := float(spec.get("span", 0.8))
 	var fps := 30.0
 	var count := int(round(length * fps))
@@ -1588,8 +1628,23 @@ func _make_shot_variant(spec: Dictionary) -> Dictionary:
 	return clip
 
 
-## The mage's jab: cock the staff back, thrust the orb forward, hold,
-## recover. The same clip plays for every cast.
+## A second or third staff cast. The body still rides the strike clip;
+## only where the orb finishes, and how long the thrust holds, change.
+func _make_jab_variant(spec: Dictionary) -> Dictionary:
+	var saved := {}
+	for key in ["jab_wrist", "jab_elevation_deg", "jab_heading_deg", "jab_thrust", "jab_hold"]:
+		if spec.has(key):
+			saved[key] = _recipe[key]
+			_recipe[key] = spec[key]
+	var clip := _make_strike_jab()
+	for key in saved:
+		_recipe[key] = saved[key]
+	return clip
+
+
+## The mage's jab: cock the staff back, thrust the orb to the cast pose,
+## hold, recover. strike is the forward thrust. strike_b and strike_c
+## reuse this with a higher finish.
 func _make_strike_jab() -> Dictionary:
 	var fps := 30.0
 	var count := int(round(STRIKE_SPAN * fps))

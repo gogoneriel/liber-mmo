@@ -1070,6 +1070,15 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 			swing_damage = TowerData.boss_strike(floor_n) if bool(info.get("boss", false)) else TowerData.enemy_strike(floor_n)
 	else:
 		swing_damage = tower_outgoing(swing_damage)
+	# A marked enemy past the shot is not a cast. Drop it before the
+	# cooldown, so Auto can keep walking to the 16 m stop and fire there.
+	# An unlocked swing still leaves on the facing.
+	if class_code == "white_mage" or class_code == "black_mage":
+		var marked := _pawn_by_id(swing_target)
+		if marked != null and marked.alive and _is_enemy(marked):
+			var away := Vector2(marked.position.x - position.x, marked.position.z - position.z).length()
+			if away > SkillData.BASIC_ARROW_RANGE:
+				return
 	next_cast[0] = now + swing_cooldown
 	var swings_before := accepted_swings
 	_note_cast(0, float(next_cast[0]))
@@ -2209,14 +2218,16 @@ func _mob_ai_step(now: float, phase_running: bool) -> void:
 		})
 	var next_swing := float((state["next_cast"] as Dictionary).get(0, 0.0))
 	var can_act := StatusEffects.can_act(state["statuses"], now)
-	var cmd := MobAI.step(_mob_ai, position, _respawn_position(), now, next_swing, can_act, players, rng)
+	var mage := class_code == "white_mage" or class_code == "black_mage"
+	var hold := AimRules.CHASE_ARROW_STOP if mage else -1.0
+	var cmd := MobAI.step(_mob_ai, position, _respawn_position(), now, next_swing, can_act, players, rng, hold)
 	intent = cmd["intent"]
 	var face_yaw := float(cmd["face_yaw"])
 	if not is_nan(face_yaw):
 		rotation.y = face_yaw
 	if bool(cmd["swing"]):
 		queued_swing = true
-		queued_swing_target = 0
+		queued_swing_target = int(_mob_ai.get("target_id", 0)) if mage else 0
 	_update_telegraph(bool(cmd["telegraph"]), float(cmd["telegraph_yaw"]))
 
 
