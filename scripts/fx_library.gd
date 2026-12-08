@@ -240,8 +240,9 @@ static func bow_flash(tree: SceneTree, at: Vector3, yaw: float, tint: Color) -> 
 	tween.tween_property(node, ^"material_override:albedo_color:a", 0.0, 0.2)
 
 
-## A small charge flash at the staff tip when a mage's Golpe leaves the hand.
-static func staff_flash(tree: SceneTree, at: Vector3, yaw: float, tint: Color) -> void:
+## A charge flash at the staff tip when a mage's Golpe leaves the hand.
+## The dart is a small burst, the orb a larger one, the lance a short bar.
+static func staff_flash(tree: SceneTree, at: Vector3, yaw: float, tint: Color, variant: int = 0) -> void:
 	if not _live(tree):
 		return
 	var world := _world(tree)
@@ -249,8 +250,30 @@ static func staff_flash(tree: SceneTree, at: Vector3, yaw: float, tint: Color) -
 		return
 	var forward := Vector3(sin(yaw), 0.0, cos(yaw))
 	var tip := at + Vector3(0.0, 1.2, 0.0) + forward * 0.25
-	_burst(world, tip, tint, 0.9)
-	_flash_light(world, tip, tint, 2.2, 5.0, 0.18)
+	var shape := posmod(variant, 3)
+	if shape == 2:
+		var bar := MeshInstance3D.new()
+		var mesh := CylinderMesh.new()
+		mesh.top_radius = 0.04
+		mesh.bottom_radius = 0.04
+		mesh.height = 1.4
+		bar.mesh = mesh
+		bar.position = tip + forward * 0.45
+		bar.material_override = _material(tint, 0.95)
+		world.add_child(bar)
+		bar.look_at(bar.global_position + forward)
+		_admit(world, bar, 0.22)
+		var fade := world.create_tween()
+		fade.tween_property(bar, ^"material_override:albedo_color:a", 0.0, 0.2)
+	var burst_scale := 0.9
+	var energy := 2.2
+	var reach := 5.0
+	if shape == 1:
+		burst_scale = 1.6
+		energy = 3.2
+		reach = 7.0
+	_burst(world, tip, tint, burst_scale)
+	_flash_light(world, tip, tint, energy, reach, 0.18)
 	punch(tree, 0.05)
 
 

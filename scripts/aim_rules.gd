@@ -2,8 +2,9 @@ class_name AimRules
 extends RefCounted
 ## Pure static aim geometry for the milestone-3 crosshair addendum: the
 ## swept hit test a flying shot uses each flight step, the range window
-## every marked-target skill accepts, and the basic-arrow window that
-## turns an archer's Golpe into a flying arrow. No scene tree, no state.
+## every marked-target skill accepts, the basic-arrow window that turns
+## an archer's Golpe into a flying arrow, and the Auto chase window that
+## stops a ranged Golpe before the bodies meet. No scene tree, no state.
 
 ## The pawn capsule and the projectile sphere of docs/design/milestone-3.md:
 ## a shot connects with a capsule (radius 0.4) when its sphere (radius 0.5)
@@ -11,6 +12,11 @@ extends RefCounted
 const PAWN_RADIUS := 0.4
 const SHOT_RADIUS := 0.5
 const HIT_RADIUS := PAWN_RADIUS + SHOT_RADIUS
+## Melee Auto stops inside the 2.5 m arc so the bodies do not stack.
+const CHASE_MELEE_STOP := 1.9
+## Archer and mage Auto stop once the basic shot can fly, inside its 20 m
+## reach, and do not walk the rest of the way in.
+const CHASE_ARROW_STOP := 16.0
 
 
 ## The point of the segment [seg_from, seg_to] closest to `point`, clamped
@@ -52,3 +58,14 @@ static func basic_attack_mode(class_code: String, dist: float) -> String:
 			and dist <= SkillData.BASIC_ARROW_RANGE:
 		return "arrow"
 	return "melee"
+
+
+## Auto's walk window for a class: x is the outer edge, where a chase
+## starts, and y is the stop. Archer and both mages share the 20 m shot
+## and stop at 16 m. Every other class uses the melee arc and stops at
+## 1.9 m. The pawn never walks itself into the pocket inside that stop.
+static func chase_window(class_code: String) -> Vector2:
+	var code := SkillData.normalize_class(class_code)
+	if code == "archer" or code == "white_mage" or code == "black_mage":
+		return Vector2(SkillData.BASIC_ARROW_RANGE, CHASE_ARROW_STOP)
+	return Vector2(SkillData.ATTACK_RANGE, CHASE_MELEE_STOP)

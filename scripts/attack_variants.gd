@@ -1,10 +1,10 @@
 class_name AttackVariants
 extends RefCounted
-## Cosmetic Golpe cycle. Paladin, Warrior, Assassin and Archer step through
-## three strike clips. Mages stay on the one strike. Damage, range and
-## cooldown do not change with the index.
+## Cosmetic Golpe cycle. Weapon classes step through three strike clips.
+## Mages step through three bolt silhouettes on the one strike clip.
+## Damage, range and cooldown do not change with the index.
 
-const CYCLING := ["paladin", "warrior", "assassin", "archer"]
+const CYCLING := ["paladin", "warrior", "assassin", "archer", "white_mage", "black_mage"]
 const MELEE_LUNGE := ["paladin", "warrior", "assassin"]
 const COUNT := 3
 const LUNGE_DIST := 0.35
@@ -20,7 +20,7 @@ static func lunges(class_code: String) -> bool:
 
 ## `swings_before` is how many Golpes this pawn has already accepted.
 ## The next one is 0, then 1, then 2, then 0 again. A class that does not
-## cycle, including both mages, stays on 0.
+## cycle stays on 0.
 static func variant_for_swing(class_code: String, swings_before: int) -> int:
 	if not cycles(class_code):
 		return 0

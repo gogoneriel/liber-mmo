@@ -25,11 +25,6 @@ var _sync_accum := 0.0
 
 func _ready() -> void:
 	add_to_group("projectiles")
-	var dart := MeshInstance3D.new()
-	var box := BoxMesh.new()
-	box.size = Vector3(0.09, 0.09, 0.7)
-	dart.mesh = box
-	dart.rotation.y = atan2(dir.x, dir.z)
 	var tint := FxLibrary.color_for_key(str(skill.get("key", "")))
 	if FxLibrary.family_for(str(skill.get("key", ""))) == "":
 		tint = Color(0.85, 0.6, 0.3) if str(skill.get("projectile", "bolt")) == "arrow" else Color(0.45, 0.2, 0.7)
@@ -39,18 +34,39 @@ func _ready() -> void:
 	mat.emission_enabled = true
 	mat.emission_energy_multiplier = 2.5
 	mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	dart.material_override = mat
 	var is_meteor := str(skill.get("key", "")) == "meteor"
-	if is_meteor:
-		box.size = Vector3(0.55, 0.55, 0.55)
-	add_child(dart)
+	# 0 dart, 1 orb, 2 lance. Unset stays the dart, so arrows and skill bolts
+	# keep the needle they already had.
+	var shape := 0
+	if not is_meteor:
+		shape = int(posmod(int(skill.get("variant", 0)), 3))
+	if shape != 1:
+		var dart := MeshInstance3D.new()
+		var box := BoxMesh.new()
+		if is_meteor:
+			box.size = Vector3(0.55, 0.55, 0.55)
+		elif shape == 2:
+			box.size = Vector3(0.14, 0.14, 1.8)
+		else:
+			box.size = Vector3(0.09, 0.09, 0.7)
+		dart.mesh = box
+		dart.rotation.y = atan2(dir.x, dir.z)
+		dart.material_override = mat
+		add_child(dart)
 	# A hot glowing core riding the nose, so the shot reads at distance.
 	var core := MeshInstance3D.new()
 	var sphere := SphereMesh.new()
-	sphere.radius = 0.3 if is_meteor else 0.16
+	var core_radius := 0.16
+	if is_meteor:
+		core_radius = 0.3
+	elif shape == 1:
+		core_radius = 0.42
+	elif shape == 2:
+		core_radius = 0.12
+	sphere.radius = core_radius
 	sphere.height = sphere.radius * 2.0
 	core.mesh = sphere
-	core.position = Vector3(0.0, 0.0, -0.35)
+	core.position = Vector3(0.0, 0.0, -0.9 if shape == 2 else -0.35)
 	var core_mat := StandardMaterial3D.new()
 	core_mat.albedo_color = Color(tint.r, tint.g, tint.b, 0.95)
 	core_mat.emission = tint
@@ -60,27 +76,28 @@ func _ready() -> void:
 	core.material_override = core_mat
 	add_child(core)
 	if DisplayServer.get_name() != "headless" and not Game.autotest:
-		# A long soft tail plus a real light on the shot.
+		# A long soft tail plus a real light on the shot. The orb's tail is
+		# short and fat; the lance's is longer and tighter.
 		var trail := GPUParticles3D.new()
-		trail.amount = 28
-		trail.lifetime = 0.7
+		trail.amount = 20 if shape == 1 else (36 if shape == 2 else 28)
+		trail.lifetime = 0.4 if shape == 1 else (0.9 if shape == 2 else 0.7)
 		var process := ParticleProcessMaterial.new()
 		process.direction = Vector3(0.0, 0.0, -1.0)
-		process.spread = 10.0
+		process.spread = 18.0 if shape == 1 else (6.0 if shape == 2 else 10.0)
 		process.initial_velocity_min = 0.3
 		process.initial_velocity_max = 1.2
 		process.gravity = Vector3.ZERO
-		process.scale_min = 0.07
-		process.scale_max = 0.16
+		process.scale_min = 0.16 if shape == 1 else (0.05 if shape == 2 else 0.07)
+		process.scale_max = 0.32 if shape == 1 else (0.1 if shape == 2 else 0.16)
 		trail.process_material = process
 		var puff := SphereMesh.new()
-		puff.radius = 0.07
-		puff.height = 0.14
+		puff.radius = 0.14 if shape == 1 else 0.07
+		puff.height = puff.radius * 2.0
 		trail.draw_pass_1 = puff
 		trail.material_override = core_mat
 		trail.emitting = true
 		add_child(trail)
-		FxLibrary.attach_light(self, tint, 1.2, 6.0)
+		FxLibrary.attach_light(self, tint, 1.6 if shape == 1 else 1.2, 7.0 if shape == 1 else 6.0)
 
 
 func _physics_process(delta: float) -> void:

@@ -11,10 +11,6 @@ const SPEED := 8.0
 const SPRINT_MULT := 1.5
 ## How fast the body turns toward a locked enemy, in radians per second.
 const FACE_TURN := 10.0
-## Melee chase stops inside the 2.5 m arc so the bodies do not stack.
-const CHASE_MELEE_STOP := 1.9
-## An archer stops once the basic arrow can fly, inside its 20 m shot.
-const CHASE_ARROW_STOP := 16.0
 ## A one-shot skill stops this far inside its own range, so the cast connects.
 const APPROACH_INSET := 0.6
 const SYNC_INTERVAL := 1.0 / 20.0
@@ -894,7 +890,7 @@ func _play_cast_anim(slot: int) -> void:
 func _play_swing_fx(variant: int) -> void:
 	var tint := FxLibrary.color_for_class(class_code)
 	if class_code == "white_mage" or class_code == "black_mage":
-		FxLibrary.staff_flash(get_tree(), global_position, rotation.y, tint)
+		FxLibrary.staff_flash(get_tree(), global_position, rotation.y, tint, posmod(variant, AttackVariants.COUNT))
 		return
 	if not AttackVariants.cycles(class_code):
 		return
@@ -1072,7 +1068,9 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 	if class_code == "white_mage" or class_code == "black_mage":
 		_cast_has_point = false
 		queued_cast_yaw = rotation.y
-		_spawn_projectile(SkillData.basic_bolt(class_code), now, swing_target)
+		var bolt := SkillData.basic_bolt(class_code)
+		bolt["variant"] = variant
+		_spawn_projectile(bolt, now, swing_target)
 		_present_swing(variant, [], {}, [], [], [])
 		_clear_stealth_exit()
 		return
@@ -2780,13 +2778,12 @@ func face_lock_id() -> int:
 
 
 ## Walk in from outside the attack window, and keep walking until the stop
-## distance, so the pawn does not stutter on the edge.
+## distance, so the pawn does not stutter on the edge. Archer and both
+## mages share AimRules.chase_window: stop at 16 m, inside the 20 m shot.
 func _should_chase(dist: float) -> bool:
-	var outer := SkillData.ATTACK_RANGE
-	var inner := CHASE_MELEE_STOP
-	if SkillData.normalize_class(class_code) == "archer":
-		outer = SkillData.BASIC_ARROW_RANGE
-		inner = CHASE_ARROW_STOP
+	var window := AimRules.chase_window(class_code)
+	var outer := window.x
+	var inner := window.y
 	if _chase_holding:
 		if dist <= inner:
 			_chase_holding = false
