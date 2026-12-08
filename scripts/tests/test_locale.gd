@@ -1,9 +1,11 @@
 extends RefCounted
 ## The tower speaks five languages. Class names and nation names are not in
-## this table.
+## this table. The word Ether stays Ether in every language.
 
 
-const KEYS := ["title", "floor", "level", "fell", "bonus", "enter", "death"]
+const KEYS := ["title", "floor", "level", "fell", "bonus", "enter", "stair", "leave"]
+
+const ETHER_LINES := ["enter", "leave"]
 
 const EXPECTED := {
 	"pt-BR": {
@@ -12,8 +14,9 @@ const EXPECTED := {
 		"level": "Nível",
 		"fell": "Você caiu",
 		"bonus": "+5% de HP, MP e dano",
-		"enter": "Rocket, Arbone e Uni estão em guerra pelo direito de taxar o éter.",
-		"death": "Você caiu. A guerra segue contratando, e o poço segue sem taxa.",
+		"enter": "Entrando na Torre Ether",
+		"stair": "A escada do próximo andar",
+		"leave": "Você deixou a Torre Ether",
 	},
 	"en": {
 		"title": "Infinity Tower",
@@ -21,8 +24,9 @@ const EXPECTED := {
 		"level": "Level",
 		"fell": "You fell",
 		"bonus": "+5% HP, MP, and damage",
-		"enter": "Rocket, Arbone, and Uni are at war over the right to tax the ether.",
-		"death": "You fell. The war keeps hiring, and the well stays untaxed.",
+		"enter": "Entering the Ether Tower",
+		"stair": "The stair to the next floor",
+		"leave": "You left the Ether Tower",
 	},
 	"es-AR": {
 		"title": "Torre infinita",
@@ -30,8 +34,9 @@ const EXPECTED := {
 		"level": "Nivel",
 		"fell": "Te caiste",
 		"bonus": "+5% de HP, MP y daño",
-		"enter": "Rocket, Arbone y Uni están en guerra por el derecho a gravar el éter.",
-		"death": "Te caiste. La guerra sigue contratando, y el pozo sigue sin impuesto.",
+		"enter": "Entrando a la Torre Ether",
+		"stair": "La escalera del próximo piso",
+		"leave": "Dejaste la Torre Ether",
 	},
 	"fr": {
 		"title": "Tour infinie",
@@ -39,8 +44,9 @@ const EXPECTED := {
 		"level": "Niveau",
 		"fell": "Vous êtes tombé",
 		"bonus": "+5 % de PV, de PM et de dégâts",
-		"enter": "Rocket, Arbone et Uni se font la guerre pour le droit de taxer l'éther.",
-		"death": "Vous êtes tombé. La guerre continue d'engager, et le puits reste libre d'impôt.",
+		"enter": "Entrée dans la Tour Ether",
+		"stair": "L'escalier du prochain étage",
+		"leave": "Vous avez quitté la Tour Ether",
 	},
 	"de": {
 		"title": "Endloser Turm",
@@ -48,52 +54,10 @@ const EXPECTED := {
 		"level": "Stufe",
 		"fell": "Du bist gefallen",
 		"bonus": "+5 % LP, MP und Schaden",
-		"enter": "Rocket, Arbone und Uni führen Krieg um das Recht, den Äther zu besteuern.",
-		"death": "Du bist gefallen. Der Krieg wirbt weiter, und der Brunnen bleibt unbesteuert.",
+		"enter": "Eintritt in den Ether-Turm",
+		"stair": "Die Treppe zum nächsten Stock",
+		"leave": "Du hast den Ether-Turm verlassen",
 	},
-}
-
-const FLOORS := {
-	"pt-BR": [
-		"As companhias livres tomam o primeiro degrau. As coroas pagam. O poço, não.",
-		"Arbone manda moeda pela escada. Os mantos sobem mesmo assim.",
-		"Uni chama o éter de dádiva. Dádiva com taxa ainda é domínio.",
-		"Rocket quer o poço para as forjas. Aço não possui a luz.",
-		"As companhias ficam com a moeda e não dobram o joelho.",
-		"Acima das bandeiras, o éter continua sem dono.",
-	],
-	"en": [
-		"The free companies take the first stair. The crowns pay. The well does not.",
-		"Arbone sends coin up the stair. The cloaks climb anyway.",
-		"Uni calls the ether a gift. A taxed gift is still a claim.",
-		"Rocket wants the well for its forges. Steel does not own the light.",
-		"The companies keep the coin and will not kneel.",
-		"Above the banners, the ether still belongs to no one.",
-	],
-	"es-AR": [
-		"Las compañías libres toman el primer escalón. Las coronas pagan. El pozo, no.",
-		"Arbone manda moneda por la escalera. Los mantos suben igual.",
-		"Uni llama al éter un don. Un don con impuesto sigue siendo dominio.",
-		"Rocket quiere el pozo para sus forjas. El acero no es dueño de la luz.",
-		"Las compañías se quedan con la moneda y no hincan la rodilla.",
-		"Arriba de las banderas, el éter sigue sin dueño.",
-	],
-	"fr": [
-		"Les compagnies libres prennent la première marche. Les couronnes paient. Le puits, non.",
-		"Arbone envoie sa monnaie dans l'escalier. Les manteaux montent quand même.",
-		"Uni appelle l'éther un don. Un don taxé reste une prise.",
-		"Rocket veut le puits pour ses forges. L'acier ne possède pas la lumière.",
-		"Les compagnies gardent la monnaie et ne plient pas le genou.",
-		"Au-dessus des bannières, l'éther n'est toujours à personne.",
-	],
-	"de": [
-		"Die freien Kompanien nehmen die erste Stufe. Die Kronen zahlen. Der Brunnen nicht.",
-		"Arbone schickt Münze die Treppe hinauf. Die Mäntel steigen trotzdem.",
-		"Uni nennt den Äther ein Geschenk. Ein Geschenk mit Steuer bleibt ein Anspruch.",
-		"Rocket will den Brunnen für seine Schmieden. Stahl besitzt das Licht nicht.",
-		"Die Kompanien behalten die Münze und beugen das Knie nicht.",
-		"Über den Bannern gehört der Äther noch immer niemandem.",
-	],
 }
 
 
@@ -114,17 +78,14 @@ static func run() -> Dictionary:
 			var got := Locale.line(code, key)
 			if got != str(want[key]):
 				failures.append("%s %s is %s" % [code, key, got])
-		var floors: Array = FLOORS[code]
-		if floors.size() != 6:
-			failures.append("%s does not have six floor lines" % code)
-		for index in floors.size():
-			var spoken := Locale.floor_line(code, index + 1)
-			if spoken != str(floors[index]):
-				failures.append("%s floor %d is %s" % [code, index + 1, spoken])
-		if Locale.floor_line(code, 7) != str(floors[0]):
-			failures.append("%s floor 7 does not repeat floor 1" % code)
+		for moment in ETHER_LINES:
+			var spoken := Locale.line(code, moment)
+			if not spoken.contains("Ether"):
+				failures.append("%s %s does not keep the word Ether" % [code, moment])
+			if spoken.contains("éter") or spoken.contains("éther") or spoken.contains("Äther"):
+				failures.append("%s %s translates Ether" % [code, moment])
 	if Locale.line("es-AR", "fell") != "Te caiste":
 		failures.append("Argentine Spanish does not use voseo")
-	if Locale.line("es-AR", "death") != "Te caiste. La guerra sigue contratando, y el pozo sigue sin impuesto.":
-		failures.append("Argentine Spanish death line does not use voseo")
+	if Locale.line("es-AR", "leave") != "Dejaste la Torre Ether":
+		failures.append("Argentine Spanish leave line does not use voseo")
 	return {"pass": failures.is_empty(), "failures": failures}

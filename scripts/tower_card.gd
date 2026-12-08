@@ -1,15 +1,18 @@
 class_name TowerCard
 extends Control
-## Full-screen tower card. Dark veil, gold title, a nation-colored bar.
-## Any key or click dismisses it. Waiting about 1.6 s does the same.
+## Full-screen tower card. The Ether Tower painting, a light shade, a gold
+## title, and a nation-colored bar. Any key or click dismisses it. Waiting
+## about 4 s does the same.
 
 
 signal finished
 
-const HOLD := 1.6
+const HOLD := 4.0
 const GOLD := Color(1.0, 0.85, 0.4)
+const PAINTING := preload("res://assets/ui/ether_tower.jpg")
 
 var _open := false
+var _ticking := false
 var _left := 0.0
 var _title: Label
 var _body: VBoxContainer
@@ -20,11 +23,17 @@ func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
-	var veil := ColorRect.new()
-	veil.color = Color(0.04, 0.04, 0.06, 0.92)
-	veil.set_anchors_preset(Control.PRESET_FULL_RECT)
-	veil.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(veil)
+	var art := TextureRect.new()
+	art.texture = PAINTING
+	art.set_anchors_preset(Control.PRESET_FULL_RECT)
+	art.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
+	art.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(art)
+	var shade := ColorRect.new()
+	shade.color = Color(0.0, 0.0, 0.0, 0.4)
+	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(shade)
 	_bar = ColorRect.new()
 	_bar.color = Game.nation_color(Game.my_faction)
 	_bar.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -42,6 +51,8 @@ func _ready() -> void:
 	center.add_child(column)
 	_title = Label.new()
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_title.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_title.custom_minimum_size = Vector2(900, 0)
 	_title.add_theme_font_size_override("font_size", 42)
 	_title.add_theme_color_override("font_color", GOLD)
 	_title.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -55,33 +66,30 @@ func _ready() -> void:
 
 func open_enter() -> void:
 	var lines: PackedStringArray = [
-		Locale.line(Game.lang, "enter"),
 		"%s 1" % Locale.line(Game.lang, "floor"),
 		"%s 1" % Locale.line(Game.lang, "level"),
 		_class_line(TowerData.trio(1)),
 	]
-	_show(Locale.line(Game.lang, "title"), lines)
+	_show(Locale.line(Game.lang, "enter"), lines)
 
 
 func open_clear(floor_n: int, leveled: bool, level_n: int) -> void:
 	var lines: PackedStringArray = [
-		Locale.floor_line(Game.lang, floor_n),
 		"%s %d" % [Locale.line(Game.lang, "floor"), floor_n],
 		_class_line(TowerData.trio(floor_n)),
 	]
 	if leveled:
 		lines.append("%s %d" % [Locale.line(Game.lang, "level"), level_n])
 		lines.append(Locale.line(Game.lang, "bonus"))
-	_show(Locale.line(Game.lang, "title"), lines)
+	_show(Locale.line(Game.lang, "stair"), lines)
 
 
 func open_death(floor_n: int, level_n: int) -> void:
 	var lines: PackedStringArray = [
-		Locale.line(Game.lang, "death"),
 		"%s %d" % [Locale.line(Game.lang, "floor"), floor_n],
 		"%s %d" % [Locale.line(Game.lang, "level"), level_n],
 	]
-	_show(Locale.line(Game.lang, "fell"), lines)
+	_show(Locale.line(Game.lang, "leave"), lines)
 
 
 func _show(title: String, lines: PackedStringArray) -> void:
@@ -104,6 +112,7 @@ func _show(title: String, lines: PackedStringArray) -> void:
 			first = false
 		_body.add_child(label)
 	_open = true
+	_ticking = false
 	_left = HOLD
 	visible = true
 	_fit()
@@ -121,7 +130,12 @@ func _process(delta: float) -> void:
 	if not _open:
 		return
 	_fit()
-	_left -= delta
+	# The first frames after the splash can be a long hitch. A raw delta
+	# would spend the whole hold before the painting is on screen.
+	if not _ticking:
+		_ticking = true
+		return
+	_left -= minf(delta, 0.05)
 	if _left <= 0.0:
 		_close()
 

@@ -28,9 +28,10 @@ run_legacy() {
   "$GODOT" --headless -- --client --autotest --expect-players=2 > build/test-client-b.log 2>&1 &
   CLIENT_B_PID=$!
 
-  # The own-mesh classes preload multi-megabyte glbs, so a cold runner
-  # needs longer than the old minute before both clients print.
-  for _ in $(seq 1 120); do
+  # The own-mesh classes preload multi-megabyte glbs. On a slow runner the
+  # second client is still loading those meshes after the first has already
+  # printed, so the wait has to cover the slower of the two.
+  for _ in $(seq 1 240); do
     if grep -q "selftest: ok" build/test-client-a.log 2>/dev/null \
        && grep -q "selftest: ok" build/test-client-b.log 2>/dev/null; then
       break
