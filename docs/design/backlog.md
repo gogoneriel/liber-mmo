@@ -369,8 +369,22 @@ merge.
   and `test_mob_ai.gd`); `players_seen=2` legacy check unchanged; all
   scenarios including `sprint`, `mob` and the six `aim` classes green.
 
+## Torre Infinita dungeon — owner override (cursor)
+
+Owner decision, 2026-12-08: the tower-dungeon pack enters scope by operator
+override while the wallet feed lists no `building` item for it. The contract
+is [`tower-dungeon.md`](tower-dungeon.md). Cursor builds it as pull requests
+merged after CI: eight biped creature meshes (six regular, two elite bosses)
+through the `classes.md` pipeline, the set-piece stone arena, and the swap
+of the tower trios from class clones to creatures. `MobAI` behavior,
+`TowerData` math, the `run-test.sh` rows, the war field and the six class
+meshes stay untouched.
+
 ## Changelog
 
+- 2026-12-08 — owner override: Torre Infinita dungeon pack (contract
+  `tower-dungeon.md`); creatures replace class clones in the tower, an
+  arena of set pieces, no rule or harness changes.
 - 2026-12-08 — owner close-cast: the attack slot with an enemy locked turns Auto on, and a ready skill walks to its own range, hits that lock once, and stops.
 - 2026-12-08 — owner chase: a double left click or the Auto toggle walks to the locked enemy and attacks, and the body keeps turning toward that enemy. Movement keys still win while held.
 - 2026-12-08 — owner hard lock: left click or Tab sticks a target, right click and slide use the skill bar, Auto repeats Golpe in range. The crosshair aim addendum no longer drives the keyboard player.
