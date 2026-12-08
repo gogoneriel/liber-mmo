@@ -516,3 +516,27 @@ const _BASIC_ARROW := {
 ## copy per shot, like every kit slot.
 static func basic_arrow() -> Dictionary:
 	return _BASIC_ARROW.duplicate(true)
+
+
+## A mage's Golpe is a school bolt at every distance up to the arrow range.
+## Same 25 and the same 0.8 s cadence, typed magic, no MP. AimRules owns
+## the window; the key picks the school tint.
+const _BASIC_BOLT_WHITE := {
+	"key": "golpe_bolt_white", "name": "Golpe", "mp": 0, "cooldown": ATTACK_COOLDOWN,
+	"target": "enemy", "range": BASIC_ARROW_RANGE, "delivery": "projectile",
+	"projectile": "bolt",
+	"damage": Vector2i(ATTACK_DAMAGE, ATTACK_DAMAGE), "damage_type": "magic",
+}
+const _BASIC_BOLT_BLACK := {
+	"key": "golpe_bolt_black", "name": "Golpe", "mp": 0, "cooldown": ATTACK_COOLDOWN,
+	"target": "enemy", "range": BASIC_ARROW_RANGE, "delivery": "projectile",
+	"projectile": "bolt",
+	"damage": Vector2i(ATTACK_DAMAGE, ATTACK_DAMAGE), "damage_type": "magic",
+}
+
+
+## The school bolt a mage's Golpe becomes. A fresh copy per shot.
+static func basic_bolt(class_code: String) -> Dictionary:
+	if normalize_class(class_code) == "black_mage":
+		return _BASIC_BOLT_BLACK.duplicate(true)
+	return _BASIC_BOLT_WHITE.duplicate(true)

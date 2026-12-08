@@ -38,12 +38,16 @@ static func in_skill_range(dist: float, skill_range: float) -> bool:
 	return dist > 0.001 and dist <= skill_range
 
 
-## The basic attack of a class against a marked enemy at `dist`: "arrow"
-## for an archer between the Golpe reach and the longest shot, "melee"
-## otherwise (the frontal Golpe arc, which only connects inside its own
-## reach). Every other class stays melee at every distance.
+## The basic attack of a class against a marked enemy at `dist`: "bolt"
+## for a mage at every distance up to the longest shot (point blank
+## included), "arrow" for an archer between the Golpe reach and that
+## same shot, "melee" otherwise (the frontal Golpe arc, which only
+## connects inside its own reach).
 static func basic_attack_mode(class_code: String, dist: float) -> String:
-	if SkillData.normalize_class(class_code) == "archer" \
+	var code := SkillData.normalize_class(class_code)
+	if (code == "white_mage" or code == "black_mage") and dist <= SkillData.BASIC_ARROW_RANGE:
+		return "bolt"
+	if code == "archer" \
 			and dist > SkillData.ATTACK_RANGE \
 			and dist <= SkillData.BASIC_ARROW_RANGE:
 		return "arrow"

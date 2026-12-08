@@ -72,11 +72,17 @@ static func run() -> Dictionary:
 		failures.append("an archer inside melee reach did not keep the arc")
 	if AimRules.basic_attack_mode("archer", 2.0) != "melee" or AimRules.basic_attack_mode("archer", 0.0) != "melee":
 		failures.append("an archer in someone's face did not keep the arc")
-	for class_code in ["paladin", "warrior", "assassin", "white_mage", "black_mage"]:
+	for class_code in ["paladin", "warrior", "assassin"]:
 		if AimRules.basic_attack_mode(class_code, 12.0) != "melee":
 			failures.append("%s got a basic attack arrow at 12 m" % class_code)
 	if AimRules.basic_attack_mode("nonsense", 12.0) != "melee":
 		failures.append("an unknown class got a basic attack arrow")
+	for mage in ["white_mage", "black_mage"]:
+		for dist in [20.0, 12.0, 2.5, 0.0]:
+			if AimRules.basic_attack_mode(mage, dist) != "bolt":
+				failures.append("%s at %.1f m did not get the bolt" % [mage, dist])
+		if AimRules.basic_attack_mode(mage, 20.1) != "melee":
+			failures.append("%s past 20 m still got the bolt" % mage)
 
 	# The basic arrow content: the Golpe's own numbers on an arrow.
 	var arrow := SkillData.basic_arrow()
@@ -93,5 +99,21 @@ static func run() -> Dictionary:
 	second["damage"] = Vector2i(0, 0)
 	if not (arrow.get("damage") == Vector2i(SkillData.ATTACK_DAMAGE, SkillData.ATTACK_DAMAGE)):
 		failures.append("basic_arrow() hands out copies, not fresh dictionaries")
+
+	for pair in [["white_mage", "golpe_bolt_white"], ["black_mage", "golpe_bolt_black"]]:
+		var bolt := SkillData.basic_bolt(str(pair[0]))
+		if str(bolt.get("key")) != str(pair[1]) or str(bolt.get("damage_type")) != "magic" \
+				or str(bolt.get("projectile")) != "bolt" or str(bolt.get("delivery")) != "projectile":
+			failures.append("%s bolt payload is wrong" % str(pair[0]))
+		if not (bolt.get("damage") == Vector2i(SkillData.ATTACK_DAMAGE, SkillData.ATTACK_DAMAGE)):
+			failures.append("%s bolt damage is not the Golpe damage" % str(pair[0]))
+		if not is_equal_approx(float(bolt.get("range", 0.0)), SkillData.BASIC_ARROW_RANGE):
+			failures.append("%s bolt range is not BASIC_ARROW_RANGE" % str(pair[0]))
+		if int(bolt.get("mp", -1)) != 0 or not is_equal_approx(float(bolt.get("cooldown", 0.0)), SkillData.ATTACK_COOLDOWN):
+			failures.append("%s bolt drifted from the Golpe's no-MP 0.8 s cadence" % str(pair[0]))
+		var other := SkillData.basic_bolt(str(pair[0]))
+		other["damage"] = Vector2i(0, 0)
+		if not (bolt.get("damage") == Vector2i(SkillData.ATTACK_DAMAGE, SkillData.ATTACK_DAMAGE)):
+			failures.append("basic_bolt() hands out copies, not fresh dictionaries")
 
 	return {"pass": failures.is_empty(), "failures": failures}
