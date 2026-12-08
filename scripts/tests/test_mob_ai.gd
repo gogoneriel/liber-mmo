@@ -79,4 +79,19 @@ static func run() -> Dictionary:
 	if str(ai2["mode"]) != "chase" or int(ai2["target_id"]) != 7 or (cmd_aggro["intent"] as Vector2).x <= 0.0:
 		failures.append("ranged hit outside SIGHT_RANGE did not aggro the mob")
 
+	# 8. A mage hold stops at the shot distance. Inside it, the mob casts
+	# instead of walking into the Golpe arc. Past it, the mob still closes.
+	var mage := MobAI.new_state(post)
+	MobAI.on_damaged(mage, 9)
+	var in_shot := [{"id": 9, "pos": post + Vector3(8.0, 0.0, 0.0), "alive": true, "stealthed": false, "same_faction": false}]
+	var cmd_hold := MobAI.step(mage, post, post, 1.0, 0.0, true, in_shot, rng, AimRules.CHASE_ARROW_STOP)
+	if (cmd_hold["intent"] as Vector2).length() > 0.01 or str(mage["mode"]) != "windup":
+		failures.append("a mage inside the shot stop still walked toward melee")
+	var far_shot := [{"id": 9, "pos": post + Vector3(18.0, 0.0, 0.0), "alive": true, "stealthed": false, "same_faction": false}]
+	var closing := MobAI.new_state(post)
+	MobAI.on_damaged(closing, 9)
+	var cmd_close := MobAI.step(closing, post, post, 1.0, 0.0, true, far_shot, rng, AimRules.CHASE_ARROW_STOP)
+	if str(closing["mode"]) != "chase" or (cmd_close["intent"] as Vector2).x <= 0.0:
+		failures.append("a mage past the shot stop did not close to cast range")
+
 	return {"pass": failures.is_empty(), "failures": failures}

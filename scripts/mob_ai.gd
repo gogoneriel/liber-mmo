@@ -49,6 +49,7 @@ static func step(
 		can_act: bool,
 		players: Array,
 		rng: RandomNumberGenerator,
+		hold_dist: float = -1.0,
 ) -> Dictionary:
 	var cmd := {
 		"intent": Vector2.ZERO,
@@ -112,7 +113,7 @@ static func step(
 			return cmd
 		ai["target_id"] = int(target["id"])
 		ai["provoked_by"] = 0
-		return _chase_target(ai, pos, target["pos"], now, next_swing_at, cmd)
+		return _chase_target(ai, pos, target["pos"], now, next_swing_at, cmd, hold_dist)
 
 	# Default: "wander".
 	var provoked := _find_player(players, int(ai.get("provoked_by", 0)))
@@ -120,14 +121,14 @@ static func step(
 		ai["mode"] = "chase"
 		ai["target_id"] = int(provoked["id"])
 		ai["provoked_by"] = 0
-		return _chase_target(ai, pos, provoked["pos"], now, next_swing_at, cmd)
+		return _chase_target(ai, pos, provoked["pos"], now, next_swing_at, cmd, hold_dist)
 	ai["provoked_by"] = 0
 
 	var spotted := _nearest_in_sight(pos, players)
 	if not spotted.is_empty():
 		ai["mode"] = "chase"
 		ai["target_id"] = int(spotted["id"])
-		return _chase_target(ai, pos, spotted["pos"], now, next_swing_at, cmd)
+		return _chase_target(ai, pos, spotted["pos"], now, next_swing_at, cmd, hold_dist)
 
 	if now < float(ai.get("wander_pause_until", 0.0)):
 		return cmd
@@ -143,11 +144,14 @@ static func step(
 	return cmd
 
 
-static func _chase_target(ai: Dictionary, pos: Vector3, target_pos: Vector3, now: float, next_swing_at: float, cmd: Dictionary) -> Dictionary:
+static func _chase_target(ai: Dictionary, pos: Vector3, target_pos: Vector3, now: float, next_swing_at: float, cmd: Dictionary, hold_dist: float = -1.0) -> Dictionary:
 	var flat := Vector2(target_pos.x - pos.x, target_pos.z - pos.z)
 	var dist := flat.length()
 	var yaw := atan2(flat.x, flat.y) if dist > 0.001 else 0.0
-	if dist <= SkillData.ATTACK_RANGE:
+	# Melee classes close to the Golpe arc. A mage holds at the shot stop
+	# and casts from there, so it never walks into the pocket.
+	var reach := SkillData.ATTACK_RANGE if hold_dist < 0.0 else hold_dist
+	if dist <= reach:
 		cmd["face_yaw"] = yaw
 		if now >= next_swing_at:
 			ai["mode"] = "windup"

@@ -1,7 +1,7 @@
 class_name AttackVariants
 extends RefCounted
 ## Cosmetic Golpe cycle. Weapon classes step through three strike clips.
-## Mages step through three bolt silhouettes on the one strike clip.
+## Mages step through three staff casts: thrust, raised orb, overhead lance.
 ## Damage, range and cooldown do not change with the index.
 
 const CYCLING := ["paladin", "warrior", "assassin", "archer", "white_mage", "black_mage"]
