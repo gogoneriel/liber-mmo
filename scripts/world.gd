@@ -62,7 +62,7 @@ func _ready() -> void:
 		# first register can land before "world" exists. Register again.
 		var peer := multiplayer.multiplayer_peer
 		if peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
-			Game.register.rpc_id(1, Game.my_name, Game.my_faction, Game.my_class, Game.my_evolutions)
+			Game.register.rpc_id(1, Game.my_name, Game.my_faction, Game.my_class, Game.my_evolutions, Game.wallet_payload())
 		_maybe_start_scenario()
 	elif Game.is_server and multiplayer.is_server():
 		# A register can arrive before this world exists. Spawn anyone
@@ -134,6 +134,7 @@ func _open_tower_visit() -> void:
 	pawn.name = "preview"
 	pawn.position = TowerData.PLAYER_SPAWN
 	players_root.add_child(pawn)
+	_spawn_shopkeeper()
 	_spawn_tower_floor()
 	if _tower_card != null:
 		_tower_card.arm()
@@ -149,6 +150,24 @@ func _spawn_preview() -> void:
 	_spawn_mob_instances()
 	var hud := preload("res://scenes/hud.tscn").instantiate()
 	add_child(hud)
+
+
+## The Alquimista stands beside the entrance, facing the visitor, with no staff.
+func _spawn_shopkeeper() -> void:
+	var post := Vector3(13.5, 1.5, 2.5)
+	var body := PLAYER_SCENE.instantiate()
+	body.name = "1900000001"
+	body.custom_info = {
+		"name": "Alquimista",
+		"faction": "npc",
+		"class": "black_mage",
+		"no_weapon": true,
+	}
+	body.position = post
+	var toward := Vector2(TowerData.PLAYER_SPAWN.x - post.x, TowerData.PLAYER_SPAWN.z - post.z)
+	if toward.length() > 0.001:
+		body.rotation.y = atan2(toward.x, toward.y)
+	players_root.add_child(body)
 
 
 ## The current floor: three class enemies on the war posts, and a boss behind them.
@@ -186,6 +205,8 @@ func _return_tower_player() -> void:
 		return
 	for child in players_root.get_children():
 		if child.is_mob:
+			continue
+		if child.has_method("_is_bystander") and child._is_bystander():
 			continue
 		if child.has_method("stand_at_tower_entrance"):
 			child.stand_at_tower_entrance()
@@ -272,7 +293,10 @@ func _watch_tower_floor() -> void:
 ## Pay the clear, then the card, then the next floor.
 func _open_tower_clear() -> void:
 	var started := _floor_start_level
+	var cleared := Game.tower_floor
+	var bonus := GoldRules.clear_gold(cleared)
 	Game.add_tower_exp(TowerData.CLEAR_EXP)
+	Game.grant_drop(TowerData.PLAYER_SPAWN + Vector3(0.0, 0.0, 0.0), bonus, 1)
 	Game.tower_floor += 1
 	AudioDirector.play_ui("floor_reward")
 	var leveled := Game.tower_level > started
@@ -286,7 +310,7 @@ func _open_tower_clear() -> void:
 	_spawn_after_card = true
 	_card_mode = "clear"
 	if _tower_card != null:
-		_tower_card.open_clear(Game.tower_floor, leveled, Game.tower_level)
+		_tower_card.open_clear(Game.tower_floor, leveled, Game.tower_level, bonus)
 		_tower_card.arm()
 	else:
 		_spawn_tower_floor()

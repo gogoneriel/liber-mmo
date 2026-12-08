@@ -86,6 +86,8 @@ var info: Dictionary = {}
 ## Set before add_child for server-spawned NPCs: wins over the roster.
 var custom_info: Dictionary = {}
 var is_mob := false
+## Peer id of the last pawn whose hit actually landed. Gold pays this id.
+var last_hitter_id := 0
 var spawn_override := Vector3.ZERO
 var has_spawn_override := false
 var intent := Vector2.ZERO
@@ -277,8 +279,10 @@ func _ready() -> void:
 	# Dummies never qualify: in preview Game.preview is true for every pawn,
 	# and each pawn that passes here builds a camera and fights for
 	# cam.current — the last dummy to spawn used to steal the view.
-	var local_view := (Game.preview and not is_mob) \
+	var local_view := (Game.preview and not is_mob and not _is_bystander()) \
 			or (not Game.preview and not multiplayer.is_server() and owner_id == multiplayer.get_unique_id())
+	if _is_bystander():
+		add_to_group("shopkeeper")
 	if Game.tower and not is_mob:
 		# The camp is due west of the tower entrance. Look at it.
 		_cam_yaw = PI / 2.0
@@ -326,7 +330,7 @@ func _refresh_info() -> void:
 		class_code = new_class
 		_apply_gear()
 		if class_tag != null:
-			class_tag.text = SkillData.display_name(class_code)
+			class_tag.text = "" if _is_bystander() else SkillData.display_name(class_code)
 	_apply_visual_state()
 
 
@@ -374,8 +378,9 @@ func _build_body() -> void:
 	add_child(knight)
 	# A body made empty-handed gets its sword or shield hung on the hand
 	# bone here, before _apply_gear caches the materials: the weapon then
-	# fades and flashes with the body.
-	ClassGear.attach(knight, mesh_code)
+	# fades and flashes with the body. The shopkeeper stands without one.
+	if not bool(info.get("no_weapon", false)):
+		ClassGear.attach(knight, mesh_code)
 	_apply_gear()
 	if DisplayServer.get_name() != "headless" and not Game.autotest:
 		var trail := WeaponTrail.new()
@@ -537,7 +542,7 @@ func _build_tags() -> void:
 	add_child(name_tag)
 
 	class_tag = Label3D.new()
-	class_tag.text = SkillData.display_name(class_code)
+	class_tag.text = "" if _is_bystander() else SkillData.display_name(class_code)
 	class_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	class_tag.modulate = Color(1, 1, 1, 0.75)
 	class_tag.font_size = 40
@@ -576,6 +581,8 @@ func _build_overhead_bar() -> void:
 	hp_bar_fill.mesh = hp_bar_fill_mesh
 	hp_bar_fill.material_override = _flat(Color(0.85, 0.15, 0.15))
 	hp_bar_root.add_child(hp_bar_fill)
+	if _is_bystander():
+		hp_bar_root.visible = false
 	_update_overhead_bar()
 
 
@@ -691,6 +698,14 @@ func _local_step(capped: float) -> void:
 	var now := Game.clock()
 	if alive:
 		velocity.y -= JumpRules.GRAVITY * capped
+		if _is_bystander():
+			_apply_motion(Vector2.ZERO, 1.0)
+			if is_on_floor():
+				air_jumps_used = 0
+			_server_status_step(capped, now)
+			_apply_visual_state()
+			_update_overhead_bar()
+			return
 		if not is_mob and queued_jump:
 			queued_jump = false
 			var jump_grounded := is_on_floor()
@@ -821,7 +836,7 @@ func _update_anim() -> void:
 		anim.speed_scale = _action_anim_speed
 		return
 	anim.speed_scale = 1.0
-	var moving := global_position.distance_to(last_anim_pos) > 0.02
+	var moving := false if _is_bystander() else global_position.distance_to(last_anim_pos) > 0.02
 	last_anim_pos = global_position
 	var sprinting := moving and _sprinting_now()
 	var clip := _anim_idle
@@ -1103,7 +1118,7 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 			"id": other.owner_id,
 			"pos": other.position,
 			"faction": str(other.info.get("faction", "aethor")),
-			"alive": other.alive,
+			"alive": other.alive and not other._is_bystander(),
 			"invuln": now < float(other.state.get("invuln_until", -1.0)),
 		})
 	var hit_ids: Array = CombatRules.resolve(owner_id, position, rotation.y, str(info.get("faction", "aethor")), targets)
@@ -1257,7 +1272,7 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 	if key == "provoke":
 		for node in get_tree().get_nodes_in_group("players"):
 			var other := node as CharacterBody3D
-			if other == self or not other.alive:
+			if other == self or not other.alive or other._is_bystander():
 				continue
 			if str(other.info.get("faction", "")) == str(info.get("faction", "")):
 				continue
@@ -1571,7 +1586,7 @@ func _tag_enemies(skill: Dictionary, status_key: String, duration: float, now: f
 	var radius := float(skill.get("radius", 0.0))
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive:
+		if other == self or not other.alive or other._is_bystander():
 			continue
 		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
 			continue
@@ -1658,7 +1673,7 @@ func _step_back(distance: float) -> void:
 func _hit_enemies_near(origin: Vector3, skill: Dictionary, radius: float, now: float) -> void:
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive:
+		if other == self or not other.alive or other._is_bystander():
 			continue
 		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
 			continue
@@ -1671,6 +1686,8 @@ func _hit_enemies_near(origin: Vector3, skill: Dictionary, radius: float, now: f
 ## (parry, evasion, invulnerability) lands nothing. An echo in reach dies
 ## instead of the owner.
 func _direct_hit(skill: Dictionary, target_pawn: CharacterBody3D, now: float) -> void:
+	if target_pawn._is_bystander():
+		return
 	var reach := float(skill.get("range", 0.0))
 	if reach <= 0.0:
 		reach = float(skill.get("radius", SkillData.ATTACK_RANGE))
@@ -1785,7 +1802,7 @@ func _pull_enemy(target_pawn: CharacterBody3D, stop_distance: float) -> void:
 func _hit_enemies_in_radius(skill: Dictionary, radius: float, now: float) -> void:
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive:
+		if other == self or not other.alive or other._is_bystander():
 			continue
 		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
 			continue
@@ -1805,7 +1822,7 @@ func _blade_storm_pulse(pulse: Dictionary, now: float) -> void:
 		origin = Vector2(float(pulse["origin_x"]), float(pulse["origin_z"]))
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive:
+		if other == self or not other.alive or other._is_bystander():
 			continue
 		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
 			continue
@@ -1914,7 +1931,7 @@ func projectile_ground_blast(skill: Dictionary, impact_pos: Vector3, now: float)
 
 ## Server: a flying projectile reached this pawn. Resolve its payload.
 func projectile_hit(skill: Dictionary, caster_id: int, caster_name: String, caster_faction: String, impact_pos: Vector3, now: float) -> void:
-	if str(info.get("faction", "aethor")) == caster_faction:
+	if _is_bystander() or str(info.get("faction", "aethor")) == caster_faction:
 		return
 	if _echo_in_reach(self, impact_pos, 1.6):
 		return
@@ -2016,7 +2033,7 @@ func _splash_from(skill: Dictionary, caster_id: int, caster_name: String, impact
 		caster_faction = str(caster.info.get("faction", ""))
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive:
+		if other == self or not other.alive or other._is_bystander():
 			continue
 		if str(other.info.get("faction", "")) == caster_faction:
 			continue
@@ -2041,7 +2058,7 @@ func _splash_stun(skill: Dictionary, impact_pos: Vector3, now: float, caster_fac
 	var radius := float(skill["splash"])
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive:
+		if other == self or not other.alive or other._is_bystander():
 			continue
 		if str(other.info.get("faction", "")) == caster_faction:
 			continue
@@ -2083,7 +2100,7 @@ func _check_trap(now: float) -> void:
 	var radius := float(entry.get("radius", 0.0))
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive:
+		if other == self or not other.alive or other._is_bystander():
 			continue
 		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
 			continue
@@ -2102,7 +2119,7 @@ func _detonate_trap(entry: Dictionary, now: float) -> void:
 	var amount := tower_outgoing(int(entry.get("damage", 0)))
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive:
+		if other == self or not other.alive or other._is_bystander():
 			continue
 		if str(other.info.get("faction", "")) == str(info.get("faction", "")):
 			continue
@@ -2188,7 +2205,7 @@ func _mob_ai_step(now: float, phase_running: bool) -> void:
 			"pos": other.position,
 			"alive": other.alive,
 			"stealthed": StatusEffects.has(other.state["statuses"], "stealth", now),
-			"same_faction": str(other.info.get("faction", "")) == my_faction,
+			"same_faction": other._is_bystander() or str(other.info.get("faction", "")) == my_faction,
 		})
 	var next_swing := float((state["next_cast"] as Dictionary).get(0, 0.0))
 	var can_act := StatusEffects.can_act(state["statuses"], now)
@@ -2267,7 +2284,7 @@ func _server_revive(invuln_until: float) -> void:
 
 
 func _server_status_step(capped: float, now: float) -> void:
-	if not alive:
+	if not alive or _is_bystander():
 		return
 	state["mp"] = minf(float(state["max_mp"]), float(state["mp"]) + ClassData.MP_REGEN * capped)
 	var statuses: Dictionary = state["statuses"]
@@ -2275,6 +2292,8 @@ func _server_status_step(capped: float, now: float) -> void:
 	for dot_event in events["dot"]:
 		var dot: Dictionary = dot_event
 		var dot_by := int(dot.get("by", -1))
+		if is_mob and dot_by > 0:
+			last_hitter_id = dot_by
 		var dot_amount := int(round(float(dot["dps"])))
 		var dot_attacker := _pawn_by_id(dot_by)
 		if dot_attacker != null:
@@ -2308,6 +2327,10 @@ func _server_status_step(capped: float, now: float) -> void:
 
 ## Server: register the death and its chat line, then sync.
 func _server_die(killer_name: String) -> void:
+	if _is_bystander():
+		state["alive"] = true
+		state["hp"] = int(state.get("max_hp", 1))
+		return
 	state["alive"] = false
 	state["hp"] = 0
 	died_at = Game.sim_clock
@@ -2320,6 +2343,9 @@ func _server_die(killer_name: String) -> void:
 	collision_shape.set_deferred("disabled", true)
 	_play_death_anim()
 	Game.report_kill(killer_name, str(info.get("name", "?")))
+	if is_mob:
+		Game.grant_drop(global_position, GoldRules.kill_gold(bool(info.get("boss", false))), last_hitter_id)
+		last_hitter_id = 0
 	if Game.tower and is_mob:
 		Game.add_tower_exp(TowerData.kill_exp(bool(info.get("boss", false))))
 	elif Game.tower:
@@ -2334,6 +2360,12 @@ func _server_die(killer_name: String) -> void:
 
 ## Server (or preview): post-damage bookkeeping on the target.
 func after_damage(attacker_name: String, result: Dictionary, attacker_id: int = -1, attacker_pos: Vector3 = Vector3.ZERO, damage_type: String = "physical", bleed: bool = true) -> void:
+	if _is_bystander():
+		state["hp"] = int(state.get("max_hp", state.get("hp", 1)))
+		state["alive"] = true
+		return
+	if is_mob and attacker_id > 0 and int(result.get("dealt", 0)) > 0:
+		last_hitter_id = attacker_id
 	if is_mob and attacker_id > 0:
 		MobAI.on_damaged(_mob_ai, attacker_id)
 	if Game.preview and int(result.get("dealt", 0)) > 0:
@@ -2459,7 +2491,7 @@ func absi(value: int) -> int:
 
 ## Level growth for the solo tower pawn. Enemies skip this; their HP is the floor's.
 func apply_tower_growth() -> void:
-	if not Game.tower or is_mob:
+	if not Game.tower or is_mob or _is_bystander():
 		return
 	var new_hp := TowerData.scaled_stat(ClassData.max_hp(class_code), Game.tower_level)
 	var new_mp := TowerData.scaled_stat(ClassData.max_mp(class_code), Game.tower_level)
@@ -2573,17 +2605,26 @@ func _unhandled_input(event: InputEvent) -> void:
 					_aim_indicator.hide_all()
 				get_viewport().set_input_as_handled()
 			else:
-				var slot := _key_to_slot(key)
-				if slot >= 1:
-					var skill := _skill(slot)
-					if bool(skill.get("active", false)):
-						held_slot = slot
-						if _aim_indicator != null:
-							_aim_indicator.show_skill(skill)
+				var potion_index := _potion_shortcut(key)
+				if potion_index >= 0 and not str(Game.potion_slots[potion_index]).is_empty():
+					request_potion(potion_index)
+					get_viewport().set_input_as_handled()
+				else:
+					var slot := _key_to_slot(key)
+					if slot >= 1:
+						var skill := _skill(slot)
+						if bool(skill.get("active", false)):
+							held_slot = slot
+							if _aim_indicator != null:
+								_aim_indicator.show_skill(skill)
 		else:
-			var released_slot := _key_to_slot(key)
-			if released_slot >= 1 and released_slot == held_slot:
-				engage_skill(released_slot)
+			var released_potion := _potion_shortcut(key)
+			if released_potion >= 0 and not str(Game.potion_slots[released_potion]).is_empty():
+				pass
+			else:
+				var released_slot := _key_to_slot(key)
+				if released_slot >= 1 and released_slot == held_slot:
+					engage_skill(released_slot)
 
 
 ## Left click locks the body under the cursor. Empty ground clears the lock.
@@ -3003,6 +3044,37 @@ func request_cast(slot: int) -> void:
 		server_cast.rpc_id(1, slot, aim_id, aim_yaw, point.x, point.y, has_point)
 
 
+## Keys 8, 9, 0, then 7. Key 7 stays the ultimate until a potion is put there.
+func _potion_shortcut(key: int) -> int:
+	var keys := [KEY_8, KEY_9, KEY_0, KEY_7]
+	for i in keys.size():
+		if key == keys[i]:
+			return i
+	return -1
+
+
+func request_potion(index: int) -> void:
+	if arm == null or not alive or Game.tower_hold:
+		return
+	if Game.preview:
+		var reason := Game.drink_local(self, index)
+		if reason != "":
+			_potion_hint(reason, str(Game.potion_slots[index]) if index >= 0 and index < Game.potion_slots.size() else "")
+		return
+	server_potion.rpc_id(1, index)
+
+
+func _potion_hint(reason: String, sku: String) -> void:
+	var key := "drink_empty"
+	if reason == "cooldown":
+		key = "drink_cooldown"
+	elif reason == "full":
+		key = "drink_full_hp" if str(PotionRules.sku(sku).get("kind", "hp")) == "hp" else "drink_full_mp"
+	var hud := get_tree().get_first_node_in_group("hud")
+	if hud != null and hud.has_method("hint"):
+		hud.hint(Locale.line(Game.lang, key))
+
+
 func _key_to_slot(key: int) -> int:
 	# Keys 2 through 7 are kit slots 1 through 6. Paladin's special is key 7.
 	for slot in range(1, 7):
@@ -3098,7 +3170,13 @@ func _valid_lock() -> CharacterBody3D:
 	return locked
 
 
+func _is_bystander() -> bool:
+	return str(info.get("faction", "")) == "npc"
+
+
 func _is_enemy(other: CharacterBody3D) -> bool:
+	if _is_bystander() or other._is_bystander():
+		return false
 	return str(other.info.get("faction", "")) != str(info.get("faction", ""))
 
 
@@ -3114,7 +3192,7 @@ func _enemy_in_range(skill: Dictionary) -> bool:
 
 
 func _try_lock(body: CharacterBody3D) -> void:
-	if body == null or body == self or not body.alive:
+	if body == null or body == self or not body.alive or body._is_bystander():
 		return
 	if _is_enemy(body) and body.stealthed():
 		return
@@ -3126,7 +3204,7 @@ func _cycle_lock(allies: bool) -> void:
 	var ranked: Array = []
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == null or other == self or not other.alive:
+		if other == null or other == self or not other.alive or other._is_bystander():
 			continue
 		var enemy := _is_enemy(other)
 		if allies == enemy:
@@ -3217,7 +3295,7 @@ func _pawn_on_ray(screen: Vector2) -> CharacterBody3D:
 	var best_t := TARGET_RANGE + CAM_DIST_MAX
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == null or other == self or not other.alive:
+		if other == null or other == self or not other.alive or other._is_bystander():
 			continue
 		var enemy := _is_enemy(other)
 		if enemy and other.stealthed():
@@ -3235,7 +3313,7 @@ func _pawn_on_ray(screen: Vector2) -> CharacterBody3D:
 	var best_angle := AIM_CONE
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == null or other == self or not other.alive:
+		if other == null or other == self or not other.alive or other._is_bystander():
 			continue
 		var enemy := _is_enemy(other)
 		if enemy and other.stealthed():
@@ -3404,6 +3482,33 @@ func server_attack(aim_target: int = 0, from_auto: bool = false) -> void:
 		queued_swing = true
 		queued_swing_target = aim_target
 		queued_from_auto = from_auto
+
+
+## Owning client -> server: drink the potion on shortcut `index`.
+@rpc("any_peer", "call_remote", "reliable")
+func server_potion(index: int) -> void:
+	if not (multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id):
+		return
+	var sku := ""
+	if index >= 0 and index < Game.potion_slots.size():
+		sku = str(Game.potion_slots[index])
+	var wallet: Dictionary = Game._server_wallet(owner_id)
+	var slots: Array = wallet.get("slots", [])
+	if index >= 0 and index < slots.size():
+		sku = str(slots[index])
+	var reason := Game.drink_authoritative(owner_id, self, index)
+	if reason != "":
+		potion_refused.rpc_id(owner_id, reason, sku)
+
+
+@rpc("authority", "call_remote", "reliable")
+func potion_refused(reason: String, sku: String) -> void:
+	_potion_hint(reason, sku)
+
+
+@rpc("authority", "call_remote", "reliable")
+func potion_drank() -> void:
+	AudioDirector.play_pawn("potion_drink", self)
 
 
 ## Owning client -> server: one jump edge on SPACE.

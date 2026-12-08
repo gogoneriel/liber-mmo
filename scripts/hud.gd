@@ -78,6 +78,10 @@ var slot_cooldowns: Array = []
 var slot_skills: Array = []
 var slot_panels: Array = []
 var slot_cost_labels: Array = []
+var slot_name_labels: Array = []
+var slot_potion_marks: Array = []
+var gold_label: Label
+var _gold_view := 0.0
 var tooltip: PanelContainer
 var local_pawn: CharacterBody3D
 var self_block: Control
@@ -112,6 +116,10 @@ func _ready() -> void:
 	_build_menu_icons()
 	_build_exp_bar()
 	_build_banner()
+	if Game.tower:
+		var shop := preload("res://scripts/shop_ui.gd").new()
+		shop.name = "Shop"
+		add_child(shop)
 	ScreenFx.attach()
 	resized.connect(_layout_all)
 	call_deferred("_layout_all")
@@ -124,6 +132,7 @@ func _process(_delta: float) -> void:
 	_refresh_target_frame()
 	_refresh_clock_and_scores()
 	_refresh_tower_exp()
+	_refresh_gold(_delta)
 	_refresh_skill_bar()
 	minimap.queue_redraw()
 
@@ -202,6 +211,8 @@ func _build_portrait() -> void:
 	box.add_child(mp_bar)
 	mp_text = _label("MP  —", 10, Color(0.6, 0.7, 1.0))
 	box.add_child(mp_text)
+	gold_label = _label("%s  0" % Locale.line(Game.lang, "gold_name"), 13, GOLD)
+	box.add_child(gold_label)
 	portrait_panel.add_child(box)
 	self_block.add_child(portrait_panel)
 	add_child(self_block)
@@ -226,6 +237,20 @@ func _refresh_portrait() -> void:
 	mp_bar.max_value = max_mp
 	mp_bar.value = mp
 	mp_text.text = "MP  %d / %d" % [int(mp), int(max_mp)]
+
+
+func _refresh_gold(delta: float) -> void:
+	if gold_label == null:
+		return
+	var target := float(Game.gold)
+	if _gold_view > target + 0.01:
+		_gold_view = target
+	elif _gold_view < target:
+		var step := maxf(delta * 18.0, (target - _gold_view) * delta * 4.0)
+		_gold_view = minf(target, _gold_view + step)
+	gold_label.text = "%s  %d" % [Locale.line(Game.lang, "gold_name"), int(round(_gold_view))]
+	var hot := target > _gold_view + 0.5
+	gold_label.add_theme_color_override("font_color", Color(1.0, 0.97, 0.72) if hot else GOLD)
 
 
 ## Timed buff/debuff badges beside the portrait (battle-feel addendum).
@@ -646,6 +671,7 @@ func _build_skill_bar() -> void:
 		name_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		name_label.visible = active
 		slot.add_child(name_label)
+		slot_name_labels.append(name_label)
 
 		var cost_text := "%d MP" % int(skill.get("mp", 0)) if active else ""
 		var cost_label := _label(cost_text, 8, COST_OK)
@@ -715,6 +741,13 @@ func _build_skill_bar() -> void:
 			auto_button.toggled.connect(_on_auto_toggled)
 			slot.add_child(auto_button)
 
+		var mark := PotionMark.new()
+		mark.position = Vector2(22.0, 6.0)
+		mark.size = Vector2(26.0, 22.0)
+		mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mark.visible = false
+		slot.add_child(mark)
+		slot_potion_marks.append(mark)
 		bar.add_child(slot)
 		slot.gui_input.connect(_on_slot_input.bind(i))
 		slot.mouse_entered.connect(_show_tooltip.bind(i))
@@ -745,6 +778,10 @@ func _build_tooltip() -> void:
 
 
 func _show_tooltip(index: int) -> void:
+	var potion_id := _potion_on_slot(index)
+	if not potion_id.is_empty():
+		_show_potion_tooltip(index, potion_id)
+		return
 	var skill: Dictionary = slot_skills[index]
 	if not bool(skill.get("active", false)):
 		_hide_tooltip()
@@ -926,6 +963,11 @@ func _on_slot_slide(index: int) -> void:
 
 
 func _cast_from_bar(slot_index: int) -> void:
+	var shortcut := _shortcut_for_slot(slot_index)
+	if shortcut >= 0 and not _potion_on_slot(slot_index).is_empty():
+		if local_pawn != null and is_instance_valid(local_pawn):
+			local_pawn.request_potion(shortcut)
+		return
 	if local_pawn != null and is_instance_valid(local_pawn):
 		local_pawn.cast_slot(slot_index)
 
@@ -963,6 +1005,11 @@ func _refresh_skill_bar() -> void:
 		remain_label.visible = false
 		remain_label.text = ""
 		cost_label.add_theme_color_override("font_color", COST_OK)
+		var potion_id := _potion_on_slot(i)
+		if not potion_id.is_empty():
+			_paint_potion_slot(i, potion_id, style, overlay, remain_label, cost_label, now)
+			continue
+		_restore_skill_caption(i, skill, active)
 		if not active:
 			# The inactive 7-0 stay as faint outlines.
 			style.border_color = SLOT_EMPTY_BORDER
@@ -994,6 +1041,107 @@ func _refresh_skill_bar() -> void:
 			style.set_border_width_all(3)
 	if auto_button != null and local_pawn != null and is_instance_valid(local_pawn):
 		auto_button.set_pressed_no_signal(local_pawn.auto_attack)
+
+
+## Keys 8, 9 and 0 are the empty slots. Key 7 is the ultimate until a potion sits on it.
+func _shortcut_for_slot(index: int) -> int:
+	match index:
+		7:
+			return 0
+		8:
+			return 1
+		9:
+			return 2
+		6:
+			return 3
+	return -1
+
+
+func _potion_on_slot(index: int) -> String:
+	var shortcut := _shortcut_for_slot(index)
+	if shortcut < 0 or shortcut >= Game.potion_slots.size():
+		return ""
+	var id := str(Game.potion_slots[shortcut])
+	return id if PotionRules.known(id) else ""
+
+
+func _restore_skill_caption(index: int, skill: Dictionary, active: bool) -> void:
+	if index >= slot_name_labels.size():
+		return
+	var name_label: Label = slot_name_labels[index]
+	name_label.text = str(skill.get("name", ""))
+	name_label.offset_top = 20.0
+	name_label.offset_bottom = 48.0
+	name_label.visible = active
+	var cost_label: Label = slot_cost_labels[index]
+	cost_label.text = "%d MP" % int(skill.get("mp", 0)) if active else ""
+	cost_label.visible = active
+	if index < slot_potion_marks.size():
+		(slot_potion_marks[index] as PotionMark).visible = false
+	_set_skill_icon(index, true)
+
+
+func _paint_potion_slot(index: int, potion_id: String, style: StyleBoxFlat, overlay: ColorRect, remain_label: Label, cost_label: Label, now: float) -> void:
+	var row := PotionRules.sku(potion_id)
+	var hp := str(row.get("kind", "hp")) == "hp"
+	var tint := Color(0.55, 0.14, 0.16, 0.96) if hp else Color(0.12, 0.28, 0.62, 0.96)
+	style.bg_color = tint
+	style.border_color = READY_BORDER
+	style.set_border_width_all(2)
+	var name_label: Label = slot_name_labels[index]
+	name_label.text = Locale.line(Game.lang, str(row.get("name_key", "")))
+	name_label.offset_top = 36.0
+	name_label.offset_bottom = 52.0
+	name_label.visible = true
+	var count := int(Game.potions.get(potion_id, 0))
+	cost_label.text = "x%d" % count
+	cost_label.visible = true
+	cost_label.add_theme_color_override("font_color", GOLD if count > 0 else NO_MP)
+	if index < slot_potion_marks.size():
+		var mark := slot_potion_marks[index] as PotionMark
+		mark.kind = str(row.get("kind", "hp"))
+		mark.tier = 1 if int(row.get("pct", 5)) <= 5 else (2 if int(row.get("pct", 5)) <= 20 else 3)
+		mark.visible = true
+		mark.queue_redraw()
+	_set_skill_icon(index, false)
+	var remaining := maxf(0.0, Game.potion_ready_at - now)
+	if remaining > 0.0:
+		style.bg_color = tint.darkened(0.45)
+		var fraction := clampf(remaining / PotionRules.COOLDOWN, 0.0, 1.0)
+		overlay.visible = true
+		overlay.size = Vector2(SLOT_SIZE, SLOT_SIZE * fraction)
+		overlay.position = Vector2(0, SLOT_SIZE * (1.0 - fraction))
+		remain_label.visible = true
+		remain_label.text = "%.1f" % remaining
+
+
+func _set_skill_icon(index: int, shown: bool) -> void:
+	if index >= slot_panels.size():
+		return
+	var slot: Control = slot_panels[index]
+	for child in slot.get_children():
+		if child is SkillIcon:
+			(child as CanvasItem).visible = shown
+
+
+func _show_potion_tooltip(index: int, potion_id: String) -> void:
+	for child in tooltip.get_children():
+		child.queue_free()
+	var row := PotionRules.sku(potion_id)
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 2)
+	box.add_child(_label(Locale.line(Game.lang, str(row.get("name_key", ""))), 15, GOLD))
+	var fmt := Locale.line(Game.lang, "effect_hp" if str(row.get("kind", "")) == "hp" else "effect_mp")
+	box.add_child(_label(fmt % int(row.get("pct", 0)), 11, Color(0.88, 0.9, 0.96)))
+	box.add_child(_label("%s  %d" % [Locale.line(Game.lang, "shop_owned"), int(Game.potions.get(potion_id, 0))], 11, GOLD))
+	box.add_child(_label("recarga %.0f s" % PotionRules.COOLDOWN, 11, Color(0.88, 0.9, 0.96)))
+	tooltip.add_child(box)
+	tooltip.visible = true
+	tooltip.reset_size()
+	var height: float = tooltip.get_combined_minimum_size().y
+	var rect: Rect2 = (slot_panels[index] as Control).get_global_rect()
+	var local := rect.position - global_position
+	tooltip.position = Vector2(clampf(local.x - 72, 8, size.x - 216), local.y - height - 10)
 
 
 func _slot_active(index: int) -> bool:
@@ -1299,6 +1447,31 @@ class Minimap:
 			if not pawn.alive:
 				color = Color(color, 0.4)
 			draw_circle(dot, 3.5, color)
+
+
+## A flask and one pip per potion tier, drawn over the shortcut slot.
+class PotionMark:
+	extends Control
+
+	var kind := "hp"
+	var tier := 1
+
+	func _draw() -> void:
+		var col := Color(1.0, 0.45, 0.42) if kind == "hp" else Color(0.55, 0.82, 1.0)
+		var c := Vector2(size.x * 0.32, size.y * 0.55)
+		var body := PackedVector2Array([
+			c + Vector2(-4.0, -6.0),
+			c + Vector2(-2.0, -8.0),
+			c + Vector2(2.0, -8.0),
+			c + Vector2(4.0, -6.0),
+			c + Vector2(5.5, 4.0),
+			c + Vector2(0.0, 8.0),
+			c + Vector2(-5.5, 4.0),
+		])
+		draw_colored_polygon(body, col)
+		draw_line(c + Vector2(-2.2, -8.0), c + Vector2(2.2, -8.0), Color(1, 1, 1, 0.9), 1.6)
+		for i in tier:
+			draw_circle(Vector2(size.x * 0.72, 4.0 + float(i) * 5.5), 1.7, col)
 
 
 ## Crisp procedural vector icon for each active skill slot: reads the SkillData

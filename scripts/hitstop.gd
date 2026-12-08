@@ -18,7 +18,7 @@ static func trigger(seconds: float) -> void:
 	var tree := Engine.get_main_loop() as SceneTree
 	if tree == null:
 		return
-	var mp: MultiplayerAPI = tree.multiplayer
+	var mp: MultiplayerAPI = tree.root.multiplayer
 	if Game.is_server and mp != null and mp.has_multiplayer_peer() and mp.is_server():
 		return
 	_active = true

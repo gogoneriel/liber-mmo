@@ -27,6 +27,10 @@ const CUES := {
 	"ui_confirm": "res://assets/audio/ui_confirm.ogg",
 	"ui_fail": "res://assets/audio/ui_fail.ogg",
 	"floor_reward": "res://assets/audio/floor_reward.ogg",
+	"coin_pickup": "res://assets/audio/coin_pickup.wav",
+	"potion_drink": "res://assets/audio/potion_drink.wav",
+	"shop_buy": "res://assets/audio/shop_buy.wav",
+	"shop_open": "res://assets/audio/shop_open.wav",
 }
 
 const LOOP_CUES := ["menu", "field", "relic", "ambience"]

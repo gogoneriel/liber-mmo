@@ -75,11 +75,13 @@ func open_enter() -> void:
 	_show(Locale.line(Game.lang, "enter"), lines)
 
 
-func open_clear(floor_n: int, leveled: bool, level_n: int) -> void:
+func open_clear(floor_n: int, leveled: bool, level_n: int, gold_gain: int = 0) -> void:
 	var lines: PackedStringArray = [
 		"%s %d" % [Locale.line(Game.lang, "floor"), floor_n],
 		_class_line(TowerData.trio(floor_n)),
 	]
+	if gold_gain > 0:
+		lines.append("+%d %s" % [gold_gain, Locale.line(Game.lang, "gold_name")])
 	if leveled:
 		lines.append("%s %d" % [Locale.line(Game.lang, "level"), level_n])
 		lines.append(Locale.line(Game.lang, "bonus"))
