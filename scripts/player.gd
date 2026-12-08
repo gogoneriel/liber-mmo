@@ -277,7 +277,7 @@ func _ready() -> void:
 	var local_view := (Game.preview and not is_mob) \
 			or (not Game.preview and not multiplayer.is_server() and owner_id == multiplayer.get_unique_id())
 	if Game.tower and not is_mob:
-		# The camp is due west of the tower spawn. Look at it.
+		# The camp is due west of the tower entrance. Look at it.
 		_cam_yaw = PI / 2.0
 	if local_view:
 		arm = SpringArm3D.new()
@@ -2315,6 +2315,13 @@ func apply_tower_growth() -> void:
 	state["mp"] = minf(float(new_mp), float(state["mp"]) * float(new_mp) / float(old_mp))
 	state["max_hp"] = new_hp
 	state["max_mp"] = new_mp
+
+
+## Each floor starts at the entrance, west-facing, not where the last fight ended.
+func stand_at_tower_entrance() -> void:
+	position = TowerData.PLAYER_SPAWN
+	velocity = Vector3.ZERO
+	_cam_yaw = PI / 2.0
 
 
 ## The tower's +5% per level on this pawn's own hits. Mobs and the war return the base.

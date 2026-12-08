@@ -26,6 +26,7 @@ const CUES := {
 	"ui_click": "res://assets/audio/ui_click.ogg",
 	"ui_confirm": "res://assets/audio/ui_confirm.ogg",
 	"ui_fail": "res://assets/audio/ui_fail.ogg",
+	"floor_reward": "res://assets/audio/floor_reward.ogg",
 }
 
 const LOOP_CUES := ["menu", "field", "relic", "ambience"]

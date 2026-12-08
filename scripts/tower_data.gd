@@ -14,7 +14,9 @@ const BOSS_STRIKE_MULT := 2
 const BOSS_VISUAL := 1.5
 const ENEMY_NAME := "Enemy"
 const BOSS_NAME := "Boss"
-const PLAYER_SPAWN := Vector3(-18.0, 1.5, 0.0)
+## East of the Relíquia Central, on the line that looks west at the camp.
+## Far enough that sight plus wander cannot start a fight at the entrance.
+const PLAYER_SPAWN := Vector3(11.0, 1.5, 0.0)
 const BOSS_POST := Vector3(-42.0, 1.5, 0.0)
 
 ## Index (floor - 1) % 6. The boss is the first class of the trio.
