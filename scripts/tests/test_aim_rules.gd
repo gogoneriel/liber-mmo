@@ -84,6 +84,17 @@ static func run() -> Dictionary:
 		if AimRules.basic_attack_mode(mage, 20.1) != "melee":
 			failures.append("%s past 20 m still got the bolt" % mage)
 
+	# Auto walks only until the shot can fly. Archer and both mages share
+	# the 20 m outer edge and the 16 m stop. A paladin still closes to the
+	# melee pocket. x is the outer edge, y is the stop.
+	for ranged in ["archer", "white_mage", "black_mage"]:
+		var ranged_window := AimRules.chase_window(ranged)
+		if not is_equal_approx(ranged_window.x, 20.0) or not is_equal_approx(ranged_window.y, 16.0):
+			failures.append("%s chase window is not outer 20 inner 16" % ranged)
+	var melee_window := AimRules.chase_window("paladin")
+	if not is_equal_approx(melee_window.x, 2.5) or not is_equal_approx(melee_window.y, 1.9):
+		failures.append("paladin chase window is not outer 2.5 inner 1.9")
+
 	# The basic arrow content: the Golpe's own numbers on an arrow.
 	var arrow := SkillData.basic_arrow()
 	if str(arrow.get("key")) != "golpe_arrow" or str(arrow.get("delivery")) != "projectile" \
