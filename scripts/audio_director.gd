@@ -1,0 +1,255 @@
+extends Node
+## Local playback for the relic war. Streams are imported resources. Nothing
+## here touches the disk, the shell, or the network. Headless and autotest
+## runs never start a player. Cue names live in AudioCues.
+
+var _streams := {}
+var _music_on: AudioStreamPlayer
+var _music_off: AudioStreamPlayer
+var _ambience: AudioStreamPlayer
+var _ui: AudioStreamPlayer
+var _sfx: Array[AudioStreamPlayer] = []
+var _sfx_i := 0
+var _world: Array[AudioStreamPlayer3D] = []
+var _world_i := 0
+var _bed := ""
+var _menu_open := false
+var _holder_was := ""
+var _match_announced := false
+var _dipped := false
+var _built := false
+
+
+static func golpe_cue(class_code: String) -> String:
+	return AudioCues.golpe_cue(class_code)
+
+
+static func cast_cue(class_code: String, skill_key: String) -> String:
+	return AudioCues.cast_cue(class_code, skill_key)
+
+
+func audible() -> bool:
+	if DisplayServer.get_name() == "headless":
+		return false
+	if Game.autotest:
+		return false
+	return true
+
+
+func open_menu() -> void:
+	_menu_open = true
+
+
+func play_ui(cue: String) -> void:
+	_play(cue, true, Vector3.ZERO, true)
+
+
+func play_pawn(cue: String, pawn: Node3D) -> void:
+	if pawn == null:
+		return
+	var local := pawn.get("arm") != null
+	_play(cue, local, pawn.global_position, false)
+
+
+func play_at(cue: String, at: Vector3) -> void:
+	_play(cue, false, at, false)
+
+
+func dip() -> void:
+	_dipped = true
+
+
+func restore() -> void:
+	_dipped = false
+
+
+func _ready() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	_ensure_buses()
+	_build_players()
+	_built = true
+
+
+func _process(_delta: float) -> void:
+	if not audible() or not _built:
+		return
+	_apply_music_bus()
+	if _in_world():
+		_menu_open = false
+		_tick_field()
+		return
+	_match_announced = false
+	_holder_was = ""
+	_dipped = false
+	if _ambience != null and _ambience.playing:
+		_ambience.stop()
+	if _menu_open:
+		_set_bed("menu")
+
+
+func _tick_field() -> void:
+	if _ambience != null and not _ambience.playing:
+		var wind := _stream("ambience")
+		if wind != null:
+			_ambience.stream = wind
+			_ambience.play()
+			print("audio: cue=ambience")
+	var holder := _holder()
+	if holder != "" and _holder_was == "":
+		play_at("relic_take", Vector3(0.0, 1.2, 0.0))
+	_holder_was = holder
+	_set_bed("relic" if holder != "" else "field")
+	var phase := _phase()
+	if phase == "encerrada":
+		if not _match_announced:
+			_match_announced = true
+			play_ui("match_end")
+	else:
+		_match_announced = false
+
+
+func _play(cue: String, local: bool, at: Vector3, ui: bool) -> void:
+	if cue == "" or not audible() or not _built:
+		return
+	var stream := _stream(cue)
+	if stream == null:
+		return
+	var label := cue.get_file().get_basename() if cue.begins_with("res://") else cue
+	print("audio: cue=%s" % label)
+	if ui:
+		_ui.stream = stream
+		_ui.play()
+		return
+	if local:
+		var voice := _sfx[_sfx_i]
+		_sfx_i = (_sfx_i + 1) % _sfx.size()
+		voice.stream = stream
+		voice.play()
+		return
+	var voice := _world[_world_i]
+	_world_i = (_world_i + 1) % _world.size()
+	voice.global_position = at
+	voice.stream = stream
+	voice.play()
+
+
+func _set_bed(cue: String) -> void:
+	if _music_on == null:
+		return
+	if cue == _bed and _music_on.playing:
+		return
+	var stream := _stream(cue)
+	if stream == null:
+		return
+	_bed = cue
+	var nxt := _music_off
+	var prev := _music_on
+	nxt.stream = stream
+	nxt.volume_db = -26.0
+	nxt.play()
+	_music_on = nxt
+	_music_off = prev
+	var tween := create_tween()
+	tween.tween_property(nxt, "volume_db", -4.0, 0.7)
+	if prev.playing:
+		tween.parallel().tween_property(prev, "volume_db", -36.0, 0.7)
+		tween.chain().tween_callback(prev.stop)
+	print("audio: cue=%s" % cue)
+
+
+func _apply_music_bus() -> void:
+	var idx := AudioServer.get_bus_index("Music")
+	if idx < 0:
+		return
+	var db := -2.0
+	if _in_world() and _holder() != "":
+		db = -10.0
+	if _dipped:
+		db -= 12.0
+	AudioServer.set_bus_volume_db(idx, db)
+
+
+func _stream(cue: String) -> AudioStream:
+	if _streams.has(cue):
+		var cached: AudioStream = _streams[cue]
+		return cached
+	var path := AudioCues.path_for(cue)
+	if path == "" or not ResourceLoader.exists(path):
+		return null
+	var loaded: AudioStream = load(path)
+	if loaded == null:
+		return null
+	if loaded is AudioStreamOggVorbis and AudioCues.loops(cue):
+		(loaded as AudioStreamOggVorbis).loop = true
+	elif loaded is AudioStreamMP3 and AudioCues.loops(cue):
+		(loaded as AudioStreamMP3).loop = true
+	elif loaded is AudioStreamWAV and AudioCues.loops(cue):
+		(loaded as AudioStreamWAV).loop_mode = AudioStreamWAV.LOOP_FORWARD
+	_streams[cue] = loaded
+	return loaded
+
+
+func _in_world() -> bool:
+	var scene := get_tree().current_scene
+	if scene == null:
+		return false
+	return scene.scene_file_path.ends_with("world.tscn")
+
+
+func _authority_view() -> bool:
+	return Game.preview or Game.tower or Game.is_server
+
+
+func _holder() -> String:
+	if _authority_view():
+		return Game.holder
+	return Game.c_holder
+
+
+func _phase() -> String:
+	if _authority_view():
+		return Game.match_phase
+	return Game.c_phase
+
+
+func _ensure_buses() -> void:
+	_ensure_bus("Music", -2.0)
+	_ensure_bus("SFX", -2.0)
+	_ensure_bus("UI", -6.0)
+
+
+func _ensure_bus(bus_name: String, volume_db: float) -> void:
+	if AudioServer.get_bus_index(bus_name) >= 0:
+		return
+	AudioServer.add_bus()
+	var idx := AudioServer.bus_count - 1
+	AudioServer.set_bus_name(idx, bus_name)
+	AudioServer.set_bus_send(idx, "Master")
+	AudioServer.set_bus_volume_db(idx, volume_db)
+
+
+func _build_players() -> void:
+	_music_on = _flat("Music")
+	_music_off = _flat("Music")
+	_ambience = _flat("SFX")
+	_ambience.volume_db = -14.0
+	for _i in 6:
+		_sfx.append(_flat("SFX"))
+	_ui = _flat("UI")
+	_ui.max_polyphony = 4
+	for _i in 8:
+		var voice := AudioStreamPlayer3D.new()
+		voice.bus = "SFX"
+		voice.unit_size = 6.0
+		voice.max_distance = 36.0
+		voice.max_polyphony = 2
+		add_child(voice)
+		_world.append(voice)
+
+
+func _flat(bus: String) -> AudioStreamPlayer:
+	var player := AudioStreamPlayer.new()
+	player.bus = bus
+	add_child(player)
+	return player
