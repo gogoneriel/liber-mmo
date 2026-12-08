@@ -1,9 +1,10 @@
 extends Control
 ## The milestone-2/3 HUD: live portrait HP/MP from the local pawn, the war
 ## scoreboard with the synced round clock, the relic objective bar, minimap,
-## chat, the ten-slot skill bar (Golpe plus the class kit), the end banner
-## and the EXP bar. Everything is built in code so the scene stays trivial.
-## Panels pin to the window edges. Four blocks can be dragged for this visit.
+## chat, the ten-slot skill bar (Golpe plus the class kit, with Auto on
+## Golpe), the end banner and the EXP bar. Everything is built in code so
+## the scene stays trivial. Panels pin to the window edges. Four blocks can
+## be dragged for this visit. A locked pawn keeps the target plate.
 
 const PANEL := Color(0.07, 0.07, 0.09, 0.82)
 const PANEL_LINE := Color(0.9, 0.9, 0.95, 0.25)
@@ -58,6 +59,10 @@ var target_hp_text: Label
 var target_mp_bar: ProgressBar
 var target_mp_text: Label
 var target_status_label: Label
+var target_stripe: ColorRect
+var target_clear: Button
+var auto_button: Button
+var _slide_slot := -1
 var banner_panel: PanelContainer
 var banner_title: Label
 var banner_reason: Label
@@ -75,7 +80,6 @@ var slot_panels: Array = []
 var slot_cost_labels: Array = []
 var tooltip: PanelContainer
 var local_pawn: CharacterBody3D
-var crosshair: Control
 var self_block: Control
 var portrait_panel: PanelContainer
 var target_block: Control
@@ -102,7 +106,6 @@ func _ready() -> void:
 	_build_status_row()
 	_build_target_frame()
 	_build_scoreboard()
-	_build_crosshair()
 	_build_minimap()
 	_build_chat()
 	_build_skill_bar()
@@ -113,30 +116,8 @@ func _ready() -> void:
 	call_deferred("_layout_all")
 
 
-## A small plus above the character. The orbit camera looks at the body, so
-## a reticle at screen center would sit on the player. It ignores the mouse.
-func _build_crosshair() -> void:
-	crosshair = Control.new()
-	crosshair.name = "Crosshair"
-	crosshair.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	var horizontal := ColorRect.new()
-	horizontal.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	horizontal.color = Color(1, 1, 1, 0.9)
-	horizontal.position = Vector2(0, 7)
-	horizontal.size = Vector2(16, 2)
-	var vertical := ColorRect.new()
-	vertical.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	vertical.color = Color(1, 1, 1, 0.9)
-	vertical.position = Vector2(7, 0)
-	vertical.size = Vector2(2, 16)
-	crosshair.add_child(horizontal)
-	crosshair.add_child(vertical)
-	add_child(crosshair)
-
-
 func _process(_delta: float) -> void:
 	_track_local_pawn()
-	_place_crosshair()
 	_refresh_portrait()
 	_refresh_status_row()
 	_refresh_target_frame()
@@ -144,15 +125,6 @@ func _process(_delta: float) -> void:
 	_refresh_tower_exp()
 	_refresh_skill_bar()
 	minimap.queue_redraw()
-
-
-func _place_crosshair() -> void:
-	if crosshair == null or local_pawn == null or not is_instance_valid(local_pawn):
-		return
-	if not local_pawn.has_method("aim_screen_point"):
-		return
-	var aim: Vector2 = local_pawn.call("aim_screen_point")
-	crosshair.position = aim - Vector2(8, 8)
 
 
 func _track_local_pawn() -> void:
@@ -297,32 +269,62 @@ func _refresh_status_row() -> void:
 		status_row.add_child(pill)
 
 
-## Target frame under the portrait: name, class, HP, MP and statuses of the
-## pawn currently under the crosshair.
+## Target plate for the locked pawn: nation stripe, name, class, HP, MP,
+## statuses, and a control that drops the lock.
 func _build_target_frame() -> void:
 	target_block = Control.new()
 	target_block.name = "TargetFrame"
 	target_block.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	target_panel = _panel()
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 8)
+	target_stripe = ColorRect.new()
+	target_stripe.custom_minimum_size = Vector2(6, 0)
+	target_stripe.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	target_stripe.color = GOLD
+	row.add_child(target_stripe)
 	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	box.add_theme_constant_override("separation", 3)
+	var head := HBoxContainer.new()
+	head.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	target_name_label = _label("", 14, GOLD)
-	box.add_child(target_name_label)
-	target_hp_bar = _bar(Color(0.85, 0.2, 0.2), 240)
+	target_name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	head.add_child(target_name_label)
+	target_clear = Button.new()
+	target_clear.text = "×"
+	target_clear.focus_mode = Control.FOCUS_NONE
+	target_clear.custom_minimum_size = Vector2(22, 22)
+	target_clear.pressed.connect(_clear_target)
+	head.add_child(target_clear)
+	var grip_pad := Control.new()
+	grip_pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	grip_pad.custom_minimum_size = Vector2(22, 1)
+	head.add_child(grip_pad)
+	box.add_child(head)
+	target_hp_bar = _bar(Color(0.85, 0.2, 0.2), 220)
 	box.add_child(target_hp_bar)
 	target_hp_text = _label("", 10, Color(0.85, 0.6, 0.6))
 	box.add_child(target_hp_text)
-	target_mp_bar = _bar(Color(0.3, 0.55, 1.0), 240)
+	target_mp_bar = _bar(Color(0.3, 0.55, 1.0), 220)
 	box.add_child(target_mp_bar)
 	target_mp_text = _label("", 10, Color(0.6, 0.7, 1.0))
 	box.add_child(target_mp_text)
 	target_status_label = _label("", 10, Color(0.9, 0.9, 0.95))
 	box.add_child(target_status_label)
-	target_panel.add_child(box)
+	row.add_child(box)
+	target_panel.add_child(row)
 	target_block.add_child(target_panel)
 	target_block.visible = false
 	add_child(target_block)
 	_bind_block(target_block, _place_target, Vector2(2, 2))
+
+
+func _clear_target() -> void:
+	if local_pawn != null and is_instance_valid(local_pawn):
+		local_pawn.clear_lock()
 
 
 func _refresh_target_frame() -> void:
@@ -347,6 +349,7 @@ func _refresh_target_frame() -> void:
 		target_block.visible = false
 		return
 	target_block.visible = true
+	target_stripe.color = Game.nation_color(faction)
 	target_name_label.text = "%s  ·  %s" % [str(target.info.get("name", "?")), SkillData.display_name(target.class_code)]
 	target_name_label.add_theme_color_override("font_color", Game.nation_color(faction))
 	var max_hp := maxf(1.0, float(target.state.get("max_hp", 100)))
@@ -681,10 +684,40 @@ func _build_skill_bar() -> void:
 		remain_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		remain_label.visible = false
 		slot.add_child(remain_label)
+		if i == 0:
+			auto_button = Button.new()
+			auto_button.name = "Auto"
+			auto_button.text = "Auto"
+			auto_button.toggle_mode = true
+			auto_button.focus_mode = Control.FOCUS_NONE
+			auto_button.position = Vector2(SLOT_SIZE - 40.0, 2.0)
+			auto_button.size = Vector2(38.0, 16.0)
+			auto_button.add_theme_font_size_override("font_size", 9)
+			var auto_idle := StyleBoxFlat.new()
+			auto_idle.bg_color = Color(0.12, 0.11, 0.09, 0.92)
+			auto_idle.set_corner_radius_all(3)
+			auto_idle.set_border_width_all(1)
+			auto_idle.border_color = Color(0.62, 0.54, 0.34, 0.95)
+			var auto_on := StyleBoxFlat.new()
+			auto_on.bg_color = Color(1.0, 0.82, 0.28, 1.0)
+			auto_on.set_corner_radius_all(3)
+			auto_on.set_border_width_all(1)
+			auto_on.border_color = Color(1.0, 0.96, 0.75, 1.0)
+			auto_button.add_theme_stylebox_override("normal", auto_idle)
+			auto_button.add_theme_stylebox_override("hover", auto_idle)
+			auto_button.add_theme_stylebox_override("pressed", auto_on)
+			auto_button.add_theme_stylebox_override("hover_pressed", auto_on)
+			auto_button.add_theme_color_override("font_color", Color(0.93, 0.88, 0.74))
+			auto_button.add_theme_color_override("font_hover_color", Color(1.0, 0.96, 0.86))
+			auto_button.add_theme_color_override("font_pressed_color", Color(0.16, 0.1, 0.02))
+			auto_button.add_theme_color_override("font_hover_pressed_color", Color(0.16, 0.1, 0.02))
+			auto_button.toggled.connect(_on_auto_toggled)
+			slot.add_child(auto_button)
 
 		bar.add_child(slot)
 		slot.gui_input.connect(_on_slot_input.bind(i))
 		slot.mouse_entered.connect(_show_tooltip.bind(i))
+		slot.mouse_entered.connect(_on_slot_slide.bind(i))
 		slot.mouse_exited.connect(func() -> void: _hide_tooltip())
 		slot_overlays.append(overlay)
 		slot_labels.append(remain_label)
@@ -864,13 +897,41 @@ func _fmt_secs(seconds: float) -> String:
 	return "%.1f" % seconds
 
 
-## Clicking a slot is exactly pressing its key: same target, same acceptance.
+## Left click and right click both cast the slot. Holding right and sliding
+## across the bar casts each slot once as the cursor enters it.
 func _on_slot_input(event: InputEvent, slot_index: int) -> void:
-	if event is InputEventMouseButton:
-		var button := event as InputEventMouseButton
-		if button.pressed and button.button_index == MOUSE_BUTTON_LEFT:
-			if local_pawn != null and is_instance_valid(local_pawn):
-				local_pawn.request_cast(slot_index)
+	if not (event is InputEventMouseButton):
+		return
+	var button := event as InputEventMouseButton
+	if slot_index == 0 and auto_button != null and auto_button.get_rect().has_point(button.position):
+		return
+	if button.button_index == MOUSE_BUTTON_LEFT and button.pressed:
+		_cast_from_bar(slot_index)
+		get_viewport().set_input_as_handled()
+	elif button.button_index == MOUSE_BUTTON_RIGHT:
+		if button.pressed:
+			_slide_slot = slot_index
+			_cast_from_bar(slot_index)
+		else:
+			_slide_slot = -1
+		get_viewport().set_input_as_handled()
+
+
+func _on_slot_slide(index: int) -> void:
+	if not Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT) or index == _slide_slot:
+		return
+	_slide_slot = index
+	_cast_from_bar(index)
+
+
+func _cast_from_bar(slot_index: int) -> void:
+	if local_pawn != null and is_instance_valid(local_pawn):
+		local_pawn.cast_slot(slot_index)
+
+
+func _on_auto_toggled(on: bool) -> void:
+	if local_pawn != null and is_instance_valid(local_pawn):
+		local_pawn.auto_attack = on
 
 
 ## A dim advisory line in the chat log (e.g. the no-target hint).
@@ -927,6 +988,11 @@ func _refresh_skill_bar() -> void:
 			# The key is being held for aiming: light the slot up.
 			style.bg_color = SLOT_TINTS[i].lightened(0.18)
 			style.border_color = HELD_BORDER
+		if i == 0 and local_pawn != null and is_instance_valid(local_pawn) and local_pawn.auto_attack and remaining <= 0.0:
+			style.border_color = HELD_BORDER
+			style.set_border_width_all(3)
+	if auto_button != null and local_pawn != null and is_instance_valid(local_pawn):
+		auto_button.set_pressed_no_signal(local_pawn.auto_attack)
 
 
 func _slot_active(index: int) -> bool:

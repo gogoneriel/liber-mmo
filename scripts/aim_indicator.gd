@@ -87,7 +87,7 @@ func update_frame() -> void:
 	if kind == "lane":
 		var lane_yaw: float = pawn._camera_aim_yaw()
 		var blast_dist := float(_shape.get("range", 0.0))
-		var aimed: CharacterBody3D = pawn._pawn_under_crosshair()
+		var aimed: CharacterBody3D = pawn._focus_pawn(true)
 		if aimed != null and aimed != pawn \
 				and str(aimed.info.get("faction", "")) != str(pawn.info.get("faction", "")):
 			var flat := Vector2(aimed.position.x - pawn.position.x, aimed.position.z - pawn.position.z)
@@ -126,10 +126,15 @@ func update_frame() -> void:
 ## 2 = ally-or-self skill (green).
 func _valid_now() -> int:
 	if _shape.has("place"):
-		return 1 if _point_in_place_range(pawn._ground_under_cursor()) else 0
+		if _point_in_place_range(pawn._ground_under_cursor()):
+			return 1
+		var placed: CharacterBody3D = pawn._focus_pawn(true)
+		if placed != null and AimRules.in_skill_range(pawn._flat_to(placed), float(_shape.get("place_range", 0.0))):
+			return 1
+		return 0
 	var kind := str(_shape.get("kind", ""))
 	if kind == "ring" and not bool(_shape.get("ally", false)):
-		var aimed: CharacterBody3D = pawn._pawn_under_crosshair()
+		var aimed: CharacterBody3D = pawn._focus_pawn(true)
 		if aimed != null and aimed != pawn \
 				and str(aimed.info.get("faction", "")) != str(pawn.info.get("faction", "")) \
 				and AimRules.in_skill_range(_flat_dist(aimed), float(_shape.get("radius", 0.0))):
@@ -147,6 +152,12 @@ func _flat_dist(other: CharacterBody3D) -> float:
 ## The effect circle follows the ground under the cursor. A leap draws it
 ## where the caster will land, `place_stop` metres short of that point.
 func _follow_place_mark() -> void:
+	var foe: CharacterBody3D = pawn._focus_pawn(true)
+	if foe != null and AimRules.in_skill_range(pawn._flat_to(foe), float(_shape.get("place_range", 0.0))):
+		_blast_mark.visible = true
+		var landed := _place_landing(foe.position)
+		_blast_mark.global_position = Vector3(landed.x, GROUND_Y + 0.01, landed.z)
+		return
 	var hit: Vector3 = pawn._ground_under_cursor()
 	if not hit.is_finite():
 		_blast_mark.visible = false
@@ -174,14 +185,14 @@ func _point_in_place_range(hit: Vector3) -> bool:
 	return AimRules.in_skill_range(flat.length(), float(_shape.get("place_range", 0.0)))
 
 
-## The small green circle lands on the ally the crosshair picked, or on the
-## caster when the skill falls back to self.
+## The small green circle lands on the locked ally, or on the caster
+## when the skill falls back to self.
 func _update_ally_mark() -> void:
 	if not bool(_shape.get("ally", false)):
 		_ally_mark.visible = false
 		return
 	var target: CharacterBody3D = pawn
-	var aimed: CharacterBody3D = pawn._pawn_under_crosshair()
+	var aimed: CharacterBody3D = pawn._focus_pawn(false)
 	if aimed != null and aimed != pawn \
 			and str(aimed.info.get("faction", "")) == str(pawn.info.get("faction", "")) \
 			and _flat_dist(aimed) <= float(_shape.get("radius", 0.0)):
@@ -353,6 +364,13 @@ static func _lane_surface(mesh: ArrayMesh, range: float, width: float, base: Col
 static func _circle_mesh(radius: float, color: Color) -> ArrayMesh:
 	var built := ArrayMesh.new()
 	_circle_surface(built, radius, color, Vector3.ZERO)
+	return built
+
+
+## A flat ring on the ground under a locked or hovered pawn.
+static func ring_mesh(radius: float, color: Color) -> ArrayMesh:
+	var built := ArrayMesh.new()
+	_ring_surface(built, radius, color)
 	return built
 
 
