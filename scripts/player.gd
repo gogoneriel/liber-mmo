@@ -892,9 +892,12 @@ func _play_cast_anim(slot: int) -> void:
 ## The Golpe's cosmetic arc, one plane per variant. The archer gets a bow
 ## string snap instead of a blade arc.
 func _play_swing_fx(variant: int) -> void:
+	var tint := FxLibrary.color_for_class(class_code)
+	if class_code == "white_mage" or class_code == "black_mage":
+		FxLibrary.staff_flash(get_tree(), global_position, rotation.y, tint)
+		return
 	if not AttackVariants.cycles(class_code):
 		return
-	var tint := FxLibrary.color_for_class(class_code)
 	if class_code == "archer":
 		FxLibrary.bow_flash(get_tree(), global_position, rotation.y, tint)
 		return
@@ -1062,6 +1065,17 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 	if not Game.preview:
 		accepted_swings += 1
 	var variant := AttackVariants.variant_for_swing(class_code, swings_before)
+	# A mage's Golpe is a school bolt at every distance, including point
+	# blank. An old ground-cast point must not steal the aim: with a marked
+	# enemy inside the shot the bolt tracks them, otherwise it flies on the
+	# facing and can miss.
+	if class_code == "white_mage" or class_code == "black_mage":
+		_cast_has_point = false
+		queued_cast_yaw = rotation.y
+		_spawn_projectile(SkillData.basic_bolt(class_code), now, swing_target)
+		_present_swing(variant, [], {}, [], [], [])
+		_clear_stealth_exit()
+		return
 	# The arc stays frontal. Turn toward the enemy under the crosshair when
 	# that enemy is already inside Golpe reach, so the swing meets them.
 	var faced := _pawn_by_id(swing_target)
@@ -1139,7 +1153,8 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 
 func _present_swing(variant: int, hit_ids: Array, hps: Dictionary, bleeds: Array, crits: Array, killeds: Array) -> void:
 	if Game.preview:
-		AimIndicator.spawn_swing_flash(get_tree(), position, rotation.y)
+		if class_code != "white_mage" and class_code != "black_mage":
+			AimIndicator.spawn_swing_flash(get_tree(), position, rotation.y)
 		_play_attack_anim(variant)
 		_play_swing_fx(variant)
 		_spill_blood(hit_ids, bleeds, crits, killeds)
@@ -2903,8 +2918,8 @@ func _tick_auto_attack() -> void:
 		return
 	var dist := _flat_to(locked)
 	var melee := AimRules.in_skill_range(dist, SkillData.ATTACK_RANGE)
-	var arrow := AimRules.basic_attack_mode(class_code, dist) == "arrow"
-	if not melee and not arrow:
+	var ranged := AimRules.basic_attack_mode(class_code, dist) != "melee"
+	if not melee and not ranged:
 		return
 	_auto_next = now + SkillData.ATTACK_COOLDOWN
 	if Game.preview:
@@ -3459,8 +3474,10 @@ func sync_cast_anim(caster_id: int, slot: int) -> void:
 ## Server -> everyone: one accepted Golpe, the ids hit and their HP after.
 @rpc("authority", "call_remote", "reliable")
 func sync_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_pos: Vector3 = Vector3.ZERO, swing_yaw: float = 0.0, variant: int = 0, bleeds: Array = [], crits: Array = [], killeds: Array = []) -> void:
-	AimIndicator.spawn_swing_flash(get_tree(), swing_pos, swing_yaw)
 	var atk := _pawn_by_id(attacker_id)
+	var mage: bool = atk != null and (atk.class_code == "white_mage" or atk.class_code == "black_mage")
+	if not mage:
+		AimIndicator.spawn_swing_flash(get_tree(), swing_pos, swing_yaw)
 	if atk != null:
 		atk._play_attack_anim(variant)
 		atk._play_swing_fx(variant)

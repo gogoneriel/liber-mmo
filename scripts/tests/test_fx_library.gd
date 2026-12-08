@@ -33,4 +33,10 @@ static func run() -> Dictionary:
 	list.append(6)
 	if list.size() > 3:
 		failures.append("budget keeps %d entries" % list.size())
+	if FxLibrary.family_for("golpe_bolt_white") != "bolt" \
+			or FxLibrary.color_for_key("golpe_bolt_white") != FxLibrary.color_for_class("white_mage"):
+		failures.append("golpe_bolt_white is not a white mage bolt")
+	if FxLibrary.family_for("golpe_bolt_black") != "bolt" \
+			or FxLibrary.color_for_key("golpe_bolt_black") != FxLibrary.color_for_class("black_mage"):
+		failures.append("golpe_bolt_black is not a black mage bolt")
 	return {"pass": failures.is_empty(), "failures": failures}

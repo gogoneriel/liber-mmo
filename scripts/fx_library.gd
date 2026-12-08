@@ -54,6 +54,8 @@ const SKILLS := {
 	"dark_bolt": {"family": "bolt", "school": "black_mage"},
 	"black_rain": {"family": "glyph", "school": "black_mage"},
 	"meteor": {"family": "impact", "school": "black_mage", "ultimate": true},
+	"golpe_bolt_white": {"family": "bolt", "school": "white_mage"},
+	"golpe_bolt_black": {"family": "bolt", "school": "black_mage"},
 }
 
 const AURA_STATUSES := {
@@ -236,6 +238,20 @@ static func bow_flash(tree: SceneTree, at: Vector3, yaw: float, tint: Color) -> 
 	_admit(world, node, 0.22)
 	var tween := world.create_tween()
 	tween.tween_property(node, ^"material_override:albedo_color:a", 0.0, 0.2)
+
+
+## A small charge flash at the staff tip when a mage's Golpe leaves the hand.
+static func staff_flash(tree: SceneTree, at: Vector3, yaw: float, tint: Color) -> void:
+	if not _live(tree):
+		return
+	var world := _world(tree)
+	if world == null:
+		return
+	var forward := Vector3(sin(yaw), 0.0, cos(yaw))
+	var tip := at + Vector3(0.0, 1.2, 0.0) + forward * 0.25
+	_burst(world, tip, tint, 0.9)
+	_flash_light(world, tip, tint, 2.2, 5.0, 0.18)
+	punch(tree, 0.05)
 
 
 ## A long-lived glow light (a projectile), inside the light budget. It is
