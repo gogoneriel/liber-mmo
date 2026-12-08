@@ -79,8 +79,14 @@ static func run() -> Dictionary:
 		failures.append("the boss mesh scale is not 1.5")
 	if TowerData.BOSS_POST != Vector3(-42.0, 1.5, 0.0):
 		failures.append("the boss post moved")
-	if TowerData.PLAYER_SPAWN != Vector3(-18.0, 1.5, 0.0):
+	if TowerData.PLAYER_SPAWN != Vector3(11.0, 1.5, 0.0):
 		failures.append("the tower spawn moved")
+	var camp_reach := MobData.SIGHT_RANGE + MobData.WANDER_RADIUS
+	if TowerData.PLAYER_SPAWN.distance_to(TowerData.BOSS_POST) <= camp_reach:
+		failures.append("the tower spawn is inside the boss reach")
+	for post in MobData.POSTS:
+		if TowerData.PLAYER_SPAWN.distance_to(post) <= camp_reach:
+			failures.append("the tower spawn is inside a camp post")
 	if TowerData.ENEMY_NAME != "Enemy" or TowerData.BOSS_NAME != "Boss":
 		failures.append("tower names are not Enemy and Boss")
 

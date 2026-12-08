@@ -185,7 +185,7 @@ func _build_menu() -> void:
 	var serve := Button.new()
 	serve.text = "Criar servidor (janela)"
 	serve.custom_minimum_size = Vector2(0, 40)
-	serve.pressed.connect(func() -> void: _start_server())
+	serve.pressed.connect(_on_serve_pressed)
 	box.add_child(serve)
 
 	var preview := Button.new()
@@ -216,6 +216,7 @@ func _build_menu() -> void:
 	box.add_child(status_label)
 
 	panel.add_child(box)
+	AudioDirector.open_menu()
 
 
 func _build_languages(box: VBoxContainer) -> void:
@@ -234,6 +235,7 @@ func _build_languages(box: VBoxContainer) -> void:
 
 
 func _select_lang(code: String) -> void:
+	AudioDirector.play_ui("ui_click")
 	Game.lang = Locale.normalize(code)
 	for key in lang_buttons:
 		var button: Button = lang_buttons[key]
@@ -260,8 +262,14 @@ func _remember_player() -> void:
 
 
 func _on_preview_pressed() -> void:
+	AudioDirector.play_ui("ui_confirm")
 	_remember_player()
 	_start_preview()
+
+
+func _on_serve_pressed() -> void:
+	AudioDirector.play_ui("ui_confirm")
+	_start_server()
 
 
 func _start_preview() -> void:
@@ -276,6 +284,7 @@ func _start_preview() -> void:
 
 
 func _on_tower_pressed() -> void:
+	AudioDirector.play_ui("ui_confirm")
 	_remember_player()
 	_start_tower()
 
@@ -295,6 +304,7 @@ func _start_tower() -> void:
 
 
 func _on_join_pressed() -> void:
+	AudioDirector.play_ui("ui_confirm")
 	_remember_player()
 	Game.preview = false
 	var address := address_edit.text.strip_edges()
@@ -339,11 +349,14 @@ func _stop_join(message: String) -> void:
 
 
 func _set_status(message: String) -> void:
+	if message == "Servidor não encontrado":
+		AudioDirector.play_ui("ui_fail")
 	if status_label:
 		status_label.text = message
 
 
 func _select_faction(faction: String) -> void:
+	AudioDirector.play_ui("ui_click")
 	selected_faction = faction
 	var parent := faction_button.get_parent()
 	for child in parent.get_children():
@@ -352,6 +365,7 @@ func _select_faction(faction: String) -> void:
 
 
 func _select_class(class_code: String) -> void:
+	AudioDirector.play_ui("ui_click")
 	selected_class = class_code
 	var parent := class_button.get_parent()
 	for child in parent.get_children():

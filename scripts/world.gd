@@ -26,6 +26,9 @@ var _crystal_material: StandardMaterial3D
 var _ring_material: StandardMaterial3D
 var _gold := Color(1.0, 0.8, 0.25)
 var _tower_clearing := false
+## Seconds the camp stays up after the last enemy falls, before the stair card.
+const FLOOR_BEAT := 2.0
+var _floor_beat := -1.0
 var _tower_card: TowerCard
 var _floor_start_level := 1
 var _card_mode := ""
@@ -69,7 +72,13 @@ func _ready() -> void:
 
 func _physics_process(delta: float) -> void:
 	if Game.preview and Game.tower and not Game.tower_hold:
-		_watch_tower_floor()
+		if _floor_beat >= 0.0:
+			_floor_beat += delta
+			if _floor_beat >= FLOOR_BEAT:
+				_floor_beat = -1.0
+				_open_tower_clear()
+		else:
+			_watch_tower_floor()
 	# The local client reads its own input and sends the intent to the server
 	# at 20 Hz, like the design premises say.
 	if multiplayer.multiplayer_peer == null or multiplayer.is_server():
@@ -142,7 +151,9 @@ func _spawn_preview() -> void:
 
 
 ## The current floor: three class enemies on the war posts, and a boss behind them.
+## The visitor stands at the entrance again, so the new bodies are not on them.
 func _spawn_tower_floor() -> void:
+	_return_tower_player()
 	var floor_n := Game.tower_floor
 	var classes: Array = TowerData.trio(floor_n)
 	for index in classes.size():
@@ -166,6 +177,19 @@ func _add_tower_body(class_code: String, post: Vector3, boss: bool, floor_n: int
 	body.has_spawn_override = true
 	body.position = post
 	players_root.add_child(body)
+
+
+## Back to the entrance, looking west at the camp, with the last fight's velocity gone.
+func _return_tower_player() -> void:
+	if players_root == null:
+		return
+	for child in players_root.get_children():
+		if child.is_mob:
+			continue
+		if child.has_method("stand_at_tower_entrance"):
+			child.stand_at_tower_entrance()
+		else:
+			child.position = TowerData.PLAYER_SPAWN
 
 
 ## A level-up rescales the solo pawn. The floor's enemies keep the HP they spawned with.
@@ -214,6 +238,8 @@ func _on_tower_card_finished() -> void:
 
 ## Death covers the camp, then the menu. The floor and level are the ones reached.
 func show_tower_death() -> void:
+	_floor_beat = -1.0
+	_tower_clearing = false
 	if _card_mode == "death":
 		return
 	if _tower_card == null:
@@ -225,7 +251,7 @@ func show_tower_death() -> void:
 	_tower_card.arm()
 
 
-## All four bodies down: pay the clear, then the card, then the next floor.
+## All four bodies down: let the last death read, then the card.
 func _watch_tower_floor() -> void:
 	if _tower_clearing or not Game.tower or _card_mode != "":
 		return
@@ -239,9 +265,15 @@ func _watch_tower_floor() -> void:
 	if not found:
 		return
 	_tower_clearing = true
+	_floor_beat = 0.0
+
+
+## Pay the clear, then the card, then the next floor.
+func _open_tower_clear() -> void:
 	var started := _floor_start_level
 	Game.add_tower_exp(TowerData.CLEAR_EXP)
 	Game.tower_floor += 1
+	AudioDirector.play_ui("floor_reward")
 	var leveled := Game.tower_level > started
 	var doomed: Array = []
 	for child in players_root.get_children():

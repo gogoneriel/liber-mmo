@@ -133,6 +133,12 @@ var air_jumps_used := 0
 ## to the clients.
 var _jump_landing_due := false
 var accepted_swings := 0
+## Seconds until the next stone step. The walk and run clips share one cue.
+## The first anim frame only arms the timer, so a spawn far from the origin
+## does not count as a step.
+var _foot_wait := 0.0
+var _foot_armed := false
+var _frame_delta := 0.0
 
 ## Sticky hard lock (owner id). 0 is nobody. The owning view sets it with a
 ## left click or Tab, and it stays until a new lock, a clear, death or stealth.
@@ -271,7 +277,7 @@ func _ready() -> void:
 	var local_view := (Game.preview and not is_mob) \
 			or (not Game.preview and not multiplayer.is_server() and owner_id == multiplayer.get_unique_id())
 	if Game.tower and not is_mob:
-		# The camp is due west of the tower spawn. Look at it.
+		# The camp is due west of the tower entrance. Look at it.
 		_cam_yaw = PI / 2.0
 	if local_view:
 		arm = SpringArm3D.new()
@@ -632,6 +638,7 @@ func _physics_process(delta: float) -> void:
 	_apply_camera_rig()
 	_face_overhead_bar()
 	_update_overhead_bar()
+	_frame_delta = capped
 	_update_anim()
 	_tick_visuals(delta)
 	if _target_marker != null:
@@ -804,6 +811,12 @@ func _update_anim() -> void:
 			clip = _anim_walk
 			if sprinting:
 				anim.speed_scale = 1.45
+	if _foot_wait > 0.0:
+		_foot_wait = maxf(0.0, _foot_wait - _frame_delta)
+	if moving and _foot_armed and _action_anim_left <= 0.0 and _foot_wait <= 0.0:
+		_foot_wait = 0.26 if sprinting else 0.42
+		AudioDirector.play_pawn("footstep", self)
+	_foot_armed = true
 	if not clip.is_empty() and anim.current_animation != clip:
 		anim.play(clip, CLIP_BLEND)
 
@@ -836,6 +849,7 @@ func _play_action_anim(clip: String, duration: float, speed: float = 1.0) -> voi
 func _play_cast_anim(slot: int) -> void:
 	var skill := _skill(slot)
 	var key := str(skill.get("key", ""))
+	AudioDirector.play_pawn(AudioDirector.cast_cue(class_code, key), self)
 	if anim != null and not key.is_empty() and anim.has_animation(key):
 		var length := _clip_length(key)
 		_play_action_anim(key, maxf(length, 0.2), 1.0)
@@ -844,6 +858,7 @@ func _play_cast_anim(slot: int) -> void:
 
 
 func _play_attack_anim() -> void:
+	AudioDirector.play_pawn(AudioDirector.golpe_cue(class_code), self)
 	if not _anim_strike.is_empty():
 		var length := _clip_length(_anim_strike)
 		var span := 1.1
@@ -854,6 +869,9 @@ func _play_attack_anim() -> void:
 
 
 func _play_death_anim() -> void:
+	AudioDirector.play_pawn("death", self)
+	if arm != null:
+		AudioDirector.dip()
 	if _anim_death.is_empty():
 		return
 	var length := _clip_length(_anim_death)
@@ -2111,6 +2129,9 @@ func _server_revive(invuln_until: float) -> void:
 	(state["next_cast"] as Dictionary).clear()
 	state["invuln_until"] = invuln_until
 	died_at = -1.0
+	AudioDirector.play_pawn("respawn", self)
+	if arm != null:
+		AudioDirector.restore()
 	if is_mob:
 		_mob_ai = MobAI.new_state(_respawn_position())
 		_update_telegraph(false, 0.0)
@@ -2238,6 +2259,7 @@ func _on_hit_event(ev: Dictionary) -> void:
 	var dealt := int(ev.get("dealt", 0))
 	if not bool(ev.get("direct", false)) or dealt <= 0:
 		return
+	AudioDirector.play_pawn("hit", self)
 	var clip := _anim_hit if not _anim_hit.is_empty() else "Hit_A"
 	var length := _clip_length(clip)
 	var span := 0.55
@@ -2293,6 +2315,13 @@ func apply_tower_growth() -> void:
 	state["mp"] = minf(float(new_mp), float(state["mp"]) * float(new_mp) / float(old_mp))
 	state["max_hp"] = new_hp
 	state["max_mp"] = new_mp
+
+
+## Each floor starts at the entrance, west-facing, not where the last fight ended.
+func stand_at_tower_entrance() -> void:
+	position = TowerData.PLAYER_SPAWN
+	velocity = Vector3.ZERO
+	_cam_yaw = PI / 2.0
 
 
 ## The tower's +5% per level on this pawn's own hits. Mobs and the war return the base.
@@ -3261,6 +3290,10 @@ func sync_vitals(hp: float, mp: float, is_alive: bool, invuln_until: float, max_
 	state["alive"] = is_alive
 	if was_alive and not is_alive:
 		_play_death_anim()
+	elif not was_alive and is_alive:
+		AudioDirector.play_pawn("respawn", self)
+		if arm != null:
+			AudioDirector.restore()
 	state["max_hp"] = max_hp
 	state["max_mp"] = max_mp
 	state["invuln_until"] = invuln_until
