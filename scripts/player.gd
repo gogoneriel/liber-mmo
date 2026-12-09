@@ -54,6 +54,7 @@ const MESH_BODIES := {
 	"tripo_seal_warden": {"scene": "res://assets/tower/mobs/seal_warden/SealWarden.glb", "clips": "res://assets/tower/mobs/seal_warden/SealWarden_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 	"tripo_lumen_monk": {"scene": "res://assets/tower/mobs/lumen_monk/LumenMonk.glb", "clips": "res://assets/tower/mobs/lumen_monk/LumenMonk_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 	"tripo_floor_warden": {"scene": "res://assets/tower/mobs/floor_warden/FloorWarden.glb", "clips": "res://assets/tower/mobs/floor_warden/FloorWarden_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_tower_eye": {"scene": "res://assets/tower/mobs/tower_eye/TowerEye.glb", "clips": "res://assets/tower/mobs/tower_eye/TowerEye_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 }
 const PLINTH_RADIUS := 3.0
 const TARGET_RANGE := 30.0
