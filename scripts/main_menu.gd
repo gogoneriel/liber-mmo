@@ -255,6 +255,8 @@ func _build_menu() -> void:
 	_build_rank_panel(layout, style)
 	if not Game.tower_rank_changed.is_connected(_refresh_rank):
 		Game.tower_rank_changed.connect(_refresh_rank)
+	if not Game.join_accepted.is_connected(_on_join_accepted):
+		Game.join_accepted.connect(_on_join_accepted)
 	if not Game.join_rejected.is_connected(_on_join_rejected):
 		Game.join_rejected.connect(_on_join_rejected)
 	AudioDirector.open_menu()
@@ -413,9 +415,16 @@ func _begin_menu_join(tower_mode: bool) -> void:
 		return
 	join_waiting = true
 	_set_status("Conectando…")
-	multiplayer.connected_to_server.connect(_on_menu_connected, CONNECT_ONE_SHOT)
-	multiplayer.connection_failed.connect(_on_menu_failed, CONNECT_ONE_SHOT)
+	if not multiplayer.connection_failed.is_connected(_on_menu_failed):
+		multiplayer.connection_failed.connect(_on_menu_failed, CONNECT_ONE_SHOT)
 	get_tree().create_timer(5.0).timeout.connect(_on_menu_timeout)
+
+
+func _on_join_accepted() -> void:
+	if not join_waiting:
+		return
+	join_waiting = false
+	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
 
 
 func _on_join_rejected(reason: String) -> void:
@@ -426,7 +435,7 @@ func _on_join_rejected(reason: String) -> void:
 
 func _start_preview() -> void:
 	join_waiting = false
-	multiplayer.multiplayer_peer = null
+	Game.close_peer()
 	Game.tower = false
 	Game.preview = true
 	Game.is_server = false
@@ -443,7 +452,7 @@ func _on_tower_pressed() -> void:
 
 func _start_tower() -> void:
 	join_waiting = false
-	multiplayer.multiplayer_peer = null
+	Game.close_peer()
 	Game.begin_tower()
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--tower-level="):
@@ -458,15 +467,10 @@ func _start_tower() -> void:
 func _exit_tree() -> void:
 	if Game.tower_rank_changed.is_connected(_refresh_rank):
 		Game.tower_rank_changed.disconnect(_refresh_rank)
+	if Game.join_accepted.is_connected(_on_join_accepted):
+		Game.join_accepted.disconnect(_on_join_accepted)
 	if Game.join_rejected.is_connected(_on_join_rejected):
 		Game.join_rejected.disconnect(_on_join_rejected)
-
-
-func _on_menu_connected() -> void:
-	if not join_waiting:
-		return
-	join_waiting = false
-	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
 
 
 func _on_menu_failed() -> void:
@@ -476,16 +480,12 @@ func _on_menu_failed() -> void:
 func _on_menu_timeout() -> void:
 	if not join_waiting:
 		return
-	var peer := multiplayer.multiplayer_peer
-	if peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
-		_on_menu_connected()
-		return
 	_stop_join("Servidor não encontrado")
 
 
 func _stop_join(message: String) -> void:
 	join_waiting = false
-	multiplayer.multiplayer_peer = null
+	Game.close_peer()
 	_set_status(message)
 
 

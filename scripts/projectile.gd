@@ -2,14 +2,14 @@ extends Node3D
 ## A flying arrow or bolt (milestone 3). The server owns the flight: it
 ## steps the projectile on the simulation clock, blocks it on the arena
 ## walls and the relic plinth, and resolves the first enemy capsule it
-## touches. Clients only render the dart and interpolate the synced
-## position. Every field is set before the node enters the tree, so the
-## MultiplayerSpawner replicates the spawn state.
+## touches. Clients render smooth straight-line flight corrected by server
+## syncs and never decide hits or damage.
 
 const PLINTH_RADIUS := 3.0
 const WALL_LIMIT := 49.0
 const SYNC_INTERVAL := 1.0 / 20.0
 
+var proj_id := 0
 var caster_id := -1
 var caster_name := ""
 var caster_faction := ""
@@ -100,13 +100,22 @@ func _ready() -> void:
 		FxLibrary.attach_light(self, tint, 1.6 if shape == 1 else 1.2, 7.0 if shape == 1 else 6.0)
 
 
+func _process(delta: float) -> void:
+	if Game.preview or (Game.is_server and multiplayer.is_server()):
+		return
+	var dt := minf(delta, 0.1)
+	position += dir * speed * dt
+	if _remote_has:
+		var blend := 1.0 - exp(-18.0 * dt)
+		position = position.lerp(_remote_target, blend)
+		_remote_target += dir * speed * dt
+
+
 func _physics_process(delta: float) -> void:
 	if Game.preview:
 		# Preview parity: nothing drives the server frame, so the projectile
 		# flies itself with the same step function.
 		_server_flight(minf(delta, 0.1), Game.clock())
-	elif _remote_has and not (Game.is_server and multiplayer.is_server()):
-		position = position.lerp(_remote_target, minf(1.0, delta * 14.0))
 
 
 ## One flight step. Walls, the plinth and the max range despawn the shot;
@@ -126,7 +135,7 @@ func _server_flight(capped: float, now: float) -> void:
 		if bool(skill.get("placed", false)) and skill.has("blast_radius"):
 			var at := position if blocked else next_pos
 			_explode_placed(at, now)
-		queue_free()
+		_despawn_self()
 		return
 	# The segment from the last position to the next one tests, so a fast
 	# arrow cannot skip a body between two frames: the capsule (0.4) plus
@@ -134,6 +143,8 @@ func _server_flight(capped: float, now: float) -> void:
 	var from_xz := Vector2(position.x, position.z)
 	var next_xz := Vector2(next_pos.x, next_pos.z)
 	for node in get_tree().get_nodes_in_group("players"):
+		if not is_instance_valid(node) or node.is_queued_for_deletion():
+			continue
 		var pawn := node as CharacterBody3D
 		if pawn.owner_id == caster_id or not pawn.alive or pawn._is_bystander():
 			continue
@@ -141,7 +152,7 @@ func _server_flight(capped: float, now: float) -> void:
 			continue
 		if AimRules.segment_hits_pawn(from_xz, next_xz, Vector2(pawn.position.x, pawn.position.z)):
 			pawn.projectile_hit(skill, caster_id, caster_name, caster_faction, next_pos, now)
-			queue_free()
+			_despawn_self()
 			return
 	position = next_pos
 	if Game.preview:
@@ -149,18 +160,25 @@ func _server_flight(capped: float, now: float) -> void:
 	_sync_accum += capped
 	if _sync_accum >= SYNC_INTERVAL:
 		_sync_accum = 0.0
-		sync_pos.rpc(position)
+		Game.broadcast_projectile_pos(proj_id, position)
+
+
+func _despawn_self() -> void:
+	if not Game.preview and Game.is_server and multiplayer.is_server() and proj_id > 0:
+		Game.broadcast_despawn_projectile(proj_id)
+	queue_free()
 
 
 func _explode_placed(at: Vector3, now: float) -> void:
 	for node in get_tree().get_nodes_in_group("players"):
+		if not is_instance_valid(node) or node.is_queued_for_deletion():
+			continue
 		var pawn := node as CharacterBody3D
 		if pawn.owner_id == caster_id:
 			pawn.projectile_ground_blast(skill, at, now)
 			return
 
 
-@rpc("authority", "call_remote", "unreliable_ordered")
-func sync_pos(pos: Vector3) -> void:
+func apply_sync_pos(pos: Vector3) -> void:
 	_remote_target = pos
 	_remote_has = true

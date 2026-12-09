@@ -39,6 +39,7 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_fx_library.gd",
 	"res://scripts/tests/test_gold_rules.gd",
 	"res://scripts/tests/test_potion_rules.gd",
+	"res://scripts/tests/test_net_interp.gd",
 ]
 
 
