@@ -268,15 +268,13 @@ static func clear_area_mark(tree: SceneTree, tag: String) -> void:
 	var old := world.get_node_or_null(NodePath(tag))
 	if old != null:
 		old.queue_free()
+	var old_fx := world.get_node_or_null(NodePath("fx_%s" % tag))
+	if old_fx != null:
+		old_fx.queue_free()
 
 
-static func _indicator_material() -> StandardMaterial3D:
-	var material := StandardMaterial3D.new()
-	material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	material.cull_mode = BaseMaterial3D.CULL_DISABLED
-	material.vertex_color_use_as_albedo = true
-	return material
+static func _indicator_material() -> ShaderMaterial:
+	return FxShaders.aim_reticle_material(Color.WHITE, 2.0, 5.2)
 
 
 static func _append_surface(mesh: ArrayMesh, primitive: int, points: Array, color: Color, close_loop := false) -> void:
@@ -380,7 +378,7 @@ static func ring_mesh(radius: float, color: Color) -> ArrayMesh:
 ## swing (preview directly, clients through sync_swing).
 class ArcFlash:
 	extends MeshInstance3D
-	var _material: StandardMaterial3D
+	var _material: ShaderMaterial
 	var _life := 0.0
 
 	func _init(pos: Vector3, yaw: float, radius: float, half_angle: float) -> void:
@@ -401,7 +399,7 @@ class ArcFlash:
 		if left <= 0.0:
 			queue_free()
 			return
-		_material.albedo_color = Color(1.0, 1.0, 1.0, left)
+		_material.set_shader_parameter("alpha_scale", left)
 
 
 ## The red sector a training dummy shows while its wind-up runs, so a
@@ -444,7 +442,7 @@ class BlastPending:
 		var pulse := 1.0 + 0.08 * sin(_life * 12.0)
 		scale = Vector3(pulse, 1.0, pulse)
 		var fade := 1.0 - 0.35 * (_life / _delay)
-		(material_override as StandardMaterial3D).albedo_color = Color(1.0, 1.0, 1.0, fade)
+		(material_override as ShaderMaterial).set_shader_parameter("alpha_scale", fade)
 
 
 ## The gold circle an area skill leaves where it resolved. It stays for the
@@ -457,7 +455,9 @@ class AreaMark:
 	func _init(pos: Vector3, radius: float, seconds: float) -> void:
 		position = Vector3(pos.x, AimIndicator.GROUND_Y, pos.z)
 		_seconds = maxf(0.2, seconds)
-		material_override = AimIndicator._indicator_material()
+		var mat := AimIndicator._indicator_material()
+		mat.set_shader_parameter("alpha_scale", 0.55)
+		material_override = mat
 		var built := ArrayMesh.new()
 		AimIndicator._circle_surface(built, radius, AimIndicator.GOLD, Vector3.ZERO)
 		self.mesh = built
