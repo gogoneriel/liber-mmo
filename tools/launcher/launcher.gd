@@ -15,6 +15,7 @@ var _local_build := ""
 var _remote: Dictionary = {}
 var _downloading := false
 var _phase := ""
+var _redirects := 0
 
 
 func _ready() -> void:
@@ -82,11 +83,11 @@ func _process(_delta: float) -> void:
 	_status.text = "Baixando… %d MB" % int(got / 1048576)
 
 
-func _on_request_completed(result: int, response_code: int, _headers: PackedStringArray, body: PackedByteArray) -> void:
+func _on_request_completed(result: int, response_code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
 	if _phase == "version":
 		_on_version(result, response_code, body)
 	elif _phase == "download":
-		_on_download(result, response_code)
+		_on_download(result, response_code, headers)
 
 
 func _on_version(result: int, response_code: int, body: PackedByteArray) -> void:
@@ -123,6 +124,7 @@ func _on_yes() -> void:
 	_status.text = "Baixando…"
 	_downloading = true
 	_phase = "download"
+	_redirects = 0
 	_http.timeout = 0.0
 	_http.download_file = _zip_path()
 	var err := _http.request(url)
@@ -131,9 +133,20 @@ func _on_yes() -> void:
 		_fail_download()
 
 
-func _on_download(result: int, response_code: int) -> void:
+func _on_download(result: int, response_code: int, headers: PackedStringArray) -> void:
+	var next_url := _redirect_target(response_code, headers)
+	if result == HTTPRequest.RESULT_SUCCESS and not next_url.is_empty() and _redirects < 5:
+		_redirects += 1
+		_delete_zip()
+		_downloading = true
+		_http.download_file = _zip_path()
+		var err := _http.request(next_url)
+		if err != OK:
+			_fail_download()
+		return
 	_downloading = false
 	_http.download_file = ""
+	_redirects = 0
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
 		_fail_download()
 		return
@@ -210,6 +223,15 @@ func _start_installed_game() -> void:
 	get_tree().quit()
 
 
+func _redirect_target(response_code: int, headers: PackedStringArray) -> String:
+	if response_code < 300 or response_code >= 400:
+		return ""
+	for header in headers:
+		if header.to_lower().begins_with("location:"):
+			return header.substr(header.find(":") + 1).strip_edges()
+	return ""
+
+
 func _action_for(local_build: String, published: String, request_ok: bool) -> String:
 	if not request_ok or published.is_empty() or published == local_build:
 		return "start"
@@ -277,6 +299,11 @@ func _self_test() -> bool:
 	if _action_for("1", "2", false) != "start":
 		return false
 	if _action_for("1", "", true) != "start":
+		return false
+	var location := PackedStringArray(["Location: https://github.com/gogoneriel/liber-mmo/releases/download/desktop-1/liber-mmo_windows.zip"])
+	if _redirect_target(307, location) != "https://github.com/gogoneriel/liber-mmo/releases/download/desktop-1/liber-mmo_windows.zip":
+		return false
+	if not _redirect_target(200, location).is_empty():
 		return false
 	if _extract_allowed("../evil.txt") or _extract_allowed("game/../../evil.txt"):
 		return false
