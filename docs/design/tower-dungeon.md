@@ -120,11 +120,16 @@ Pieces under `assets/tower/environment/`:
 `tower_env_key.jpg` is key art only: reference and card material, never
 modeled.
 
-The field's ground, wall and plinth colliders keep their sizes. A plain
-stone dais the size of the plinth collider carries the altar. The stairs'
-foot meets the boss post and their arch passes through a doorway in the
-west wall. `World.TOWER_PIECE_TURN` turns each modeled front onto +Z, and
-slabs fit by their walking surface, under the raised rim.
+The field's ground, wall and plinth colliders keep their sizes. A stone
+dais the size of the plinth collider carries the altar, and both the ground
+and dais use the tiled flagstone PBR maps (`tower_ground_albedo.jpg`,
+`tower_ground_normal.png`, `tower_ground_roughness.jpg`) with world
+triplanar mapping. Above and through the cloister arches, a 360°
+equirectangular panorama (`tower_sky_panorama.jpg`) renders the rising
+gothic galleries and teal/gold Ether mist of the infinite tower shaft. The
+stairs' foot meets the boss post and their arch passes through a doorway in
+the west wall. `World.TOWER_PIECE_TURN` turns each modeled front onto +Z,
+and slabs fit by their walking surface, under the raised rim.
 
 ## Gates
 
