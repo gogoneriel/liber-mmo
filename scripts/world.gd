@@ -13,6 +13,14 @@ const SPAWNS := {
 	"uni": Vector3(38.0, 1.5, 0.0),
 }
 const INTENT_INTERVAL := 1.0 / 20.0
+const TOWER_PIECES := "res://assets/tower/environment/"
+## Braziers flank the fight line; each one carries a warm light.
+const TOWER_BRAZIERS := [
+	Vector3(-42.0, 0.0, -7.0), Vector3(-42.0, 0.0, 7.0),
+	Vector3(-24.0, 0.0, -16.0), Vector3(-24.0, 0.0, 16.0),
+	Vector3(-4.0, 0.0, -16.0), Vector3(-4.0, 0.0, 16.0),
+	Vector3(10.0, 0.0, -6.0), Vector3(10.0, 0.0, 6.0),
+]
 
 var players_root: Node3D
 var projectiles_root: Node3D
@@ -425,6 +433,9 @@ func connection_lost() -> void:
 
 
 func _build_environment() -> void:
+	if Game.tower:
+		_build_tower_hall()
+		return
 	# Sky and sun.
 	var environment := Environment.new()
 	var sky_mat := ProceduralSkyMaterial.new()
@@ -554,6 +565,159 @@ func _update_relig_visuals() -> void:
 	else:
 		_ring_material.albedo_color = Color(_gold, 0.18)
 	_crystal_material.albedo_color = Game.nation_color(holder_now) if holder_now != "" else _gold
+
+
+## Torre Infinita hall (docs/design/tower-dungeon.md): the field's ground,
+## walls and plinth keep their colliders and sizes; the stone pieces only
+## dress them and carry no collision. Dark sky, fog, moonlight, braziers.
+func _build_tower_hall() -> void:
+	var environment := Environment.new()
+	environment.background_mode = Environment.BG_COLOR
+	environment.background_color = Color(0.02, 0.025, 0.04)
+	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
+	environment.ambient_light_color = Color(0.36, 0.4, 0.52)
+	environment.ambient_light_energy = 0.55
+	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
+	environment.glow_enabled = true
+	environment.glow_intensity = 0.9
+	environment.glow_bloom = 0.18
+	environment.glow_hdr_threshold = 1.1
+	environment.fog_enabled = true
+	environment.fog_light_color = Color(0.05, 0.06, 0.09)
+	environment.fog_density = 0.018
+	var world_env := WorldEnvironment.new()
+	world_env.environment = environment
+	add_child(world_env)
+
+	var moon := DirectionalLight3D.new()
+	moon.rotation_degrees = Vector3(-62.0, 35.0, 0.0)
+	moon.light_color = Color(0.62, 0.7, 0.95)
+	moon.light_energy = 0.45
+	moon.shadow_enabled = true
+	add_child(moon)
+
+	var stone := StandardMaterial3D.new()
+	stone.albedo_color = Color(0.17, 0.16, 0.15)
+	stone.roughness = 0.95
+	var ground := CSGBox3D.new()
+	ground.size = Vector3(100.0, 1.0, 100.0)
+	ground.position = Vector3(0.0, -0.5, 0.0)
+	ground.use_collision = true
+	ground.material = stone
+	add_child(ground)
+	for spec in [
+		[Vector3(0.0, 2.0, -50.0), Vector3(100.0, 4.0, 2.0)],
+		[Vector3(0.0, 2.0, 50.0), Vector3(100.0, 4.0, 2.0)],
+		[Vector3(-50.0, 2.0, 0.0), Vector3(2.0, 4.0, 100.0)],
+		[Vector3(50.0, 2.0, 0.0), Vector3(2.0, 4.0, 100.0)],
+	]:
+		_add_tower_collider(BoxShape3D.new(), spec[0], spec[1])
+	var plinth_shape := CylinderShape3D.new()
+	plinth_shape.radius = 3.0
+	plinth_shape.height = 1.2
+	_add_tower_collider(plinth_shape, Vector3(0.0, 0.6, 0.0), Vector3.ZERO)
+
+	for piece in _tower_layout():
+		_place_tower_piece(str(piece[0]), piece[1], float(piece[2]), float(piece[3]), str(piece[4]))
+	for at in TOWER_BRAZIERS:
+		var flame := OmniLight3D.new()
+		flame.position = at + Vector3(0.0, 2.2, 0.0)
+		flame.light_color = Color(1.0, 0.68, 0.3)
+		flame.omni_range = 13.0
+		flame.light_energy = 2.2
+		add_child(flame)
+	var altar_glow := OmniLight3D.new()
+	altar_glow.position = Vector3(0.0, 3.0, 0.0)
+	altar_glow.light_color = Color(0.4, 0.9, 0.85)
+	altar_glow.omni_range = 10.0
+	altar_glow.light_energy = 1.4
+	add_child(altar_glow)
+
+
+## [piece, position, yaw, size, fit]. A piece faces +Z at yaw 0. The hall
+## dresses the fight line from the stairs behind the boss post (x -47) to
+## the entrance (x 13); fog hides the rest of the 100 m field.
+func _tower_layout() -> Array:
+	var layout: Array = [
+		["tower_env_stairs", Vector3(-46.0, 0.0, 0.0), 90.0, 14.0, "width"],
+		["tower_env_altar", Vector3(0.0, 0.0, 0.0), 90.0, 6.8, "width"],
+		["tower_env_floor", Vector3(-35.0, 0.0, 0.0), 0.0, 26.0, "slab"],
+		["tower_env_floor", Vector3(0.0, 0.004, 0.0), 22.5, 16.0, "slab"],
+		["tower_env_floor", Vector3(13.0, 0.008, 0.0), 0.0, 9.0, "slab"],
+		["tower_env_statue", Vector3(-44.0, 0.0, -27.0), 45.0, 4.0, "height"],
+		["tower_env_statue", Vector3(-44.0, 0.0, 27.0), 135.0, 4.0, "height"],
+		["tower_env_statue", Vector3(22.0, 0.0, -26.0), -45.0, 3.6, "height"],
+		["tower_env_statue", Vector3(22.0, 0.0, 26.0), -135.0, 3.6, "height"],
+	]
+	for z in range(-45, 46, 10):
+		layout.append(["tower_env_wall", Vector3(-48.6, 0.0, float(z)), 90.0, 10.4, "width"])
+		layout.append(["tower_env_wall", Vector3(48.6, 0.0, float(z)), -90.0, 10.4, "width"])
+	for x in range(-45, 46, 10):
+		layout.append(["tower_env_wall", Vector3(float(x), 0.0, -48.6), 0.0, 10.4, "width"])
+		layout.append(["tower_env_wall", Vector3(float(x), 0.0, 48.6), 180.0, 10.4, "width"])
+	for x in [-44.0, -32.0, -20.0, -8.0, 4.0, 16.0]:
+		layout.append(["tower_env_pillar", Vector3(x, 0.0, -20.0), 0.0, 7.5, "height"])
+		layout.append(["tower_env_pillar", Vector3(x, 0.0, 20.0), 180.0, 7.5, "height"])
+	for at in TOWER_BRAZIERS:
+		layout.append(["tower_env_brazier", at, 0.0, 1.7, "height"])
+	return layout
+
+
+func _add_tower_collider(shape: Shape3D, at: Vector3, size: Vector3) -> void:
+	if shape is BoxShape3D:
+		(shape as BoxShape3D).size = size
+	var body := StaticBody3D.new()
+	body.position = at
+	var collision := CollisionShape3D.new()
+	collision.shape = shape
+	body.add_child(collision)
+	add_child(body)
+
+
+## One stone piece, scaled from its own bounds. fit "height" or "width"
+## sets that size in meters; "slab" fits the width and sinks the piece so its
+## top sits just above the ground, under the feet.
+func _place_tower_piece(code: String, at: Vector3, yaw_deg: float, size: float, fit: String) -> void:
+	var path := TOWER_PIECES + code + ".glb"
+	if not ResourceLoader.exists(path):
+		return
+	var scene: PackedScene = load(path)
+	var piece := scene.instantiate() as Node3D
+	var box := _piece_bounds(piece, Transform3D.IDENTITY)
+	if box.size.y <= 0.0:
+		piece.free()
+		return
+	var span := box.size.y if fit == "height" else maxf(box.size.x, box.size.z)
+	var grow := size / span
+	var holder := Node3D.new()
+	holder.position = at
+	holder.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
+	piece.scale = Vector3.ONE * grow
+	var center := box.get_center() * grow
+	var floor_y := box.position.y * grow
+	if fit == "slab":
+		floor_y = box.end.y * grow - 0.03
+	piece.position = Vector3(-center.x, -floor_y, -center.z)
+	holder.add_child(piece)
+	add_child(holder)
+
+
+func _piece_bounds(node: Node, parent: Transform3D) -> AABB:
+	var here := parent
+	if node is Node3D:
+		here = parent * (node as Node3D).transform
+	var box := AABB()
+	var started := false
+	if node is MeshInstance3D and (node as MeshInstance3D).mesh != null:
+		box = here * (node as MeshInstance3D).mesh.get_aabb()
+		started = true
+	for child in node.get_children():
+		var inner := _piece_bounds(child, here)
+		if inner.size == Vector3.ZERO:
+			continue
+		box = inner if not started else box.merge(inner)
+		started = true
+	return box
 
 
 ## One cloth per nation, hanging on the inside face of a wall.
