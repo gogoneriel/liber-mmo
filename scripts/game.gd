@@ -634,18 +634,18 @@ func sync_pawn_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_po
 		atk.apply_sync_swing(hit_ids, hps, swing_pos, swing_yaw, variant, bleeds, crits, killeds)
 
 
-func broadcast_pawn_cast_anim(caster_id: int, slot: int) -> void:
+func broadcast_pawn_cast_anim(caster_id: int, slot: int, fx_ctx: Dictionary = {}) -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
 	for peer_id in live_peers():
-		sync_pawn_cast_anim.rpc_id(peer_id, caster_id, slot)
+		sync_pawn_cast_anim.rpc_id(peer_id, caster_id, slot, fx_ctx)
 
 
 @rpc("authority", "call_remote", "reliable")
-func sync_pawn_cast_anim(caster_id: int, slot: int) -> void:
+func sync_pawn_cast_anim(caster_id: int, slot: int, fx_ctx: Dictionary = {}) -> void:
 	var caster := _pawn_node(caster_id)
 	if caster != null:
-		caster._play_cast_anim(slot)
+		caster._play_cast_anim(slot, fx_ctx)
 
 
 func broadcast_pawn_jump(pawn_id: int, grounded: bool) -> void:
@@ -1730,21 +1730,44 @@ func sync_blast_pending(pos: Vector3, radius: float, delay: float) -> void:
 
 ## The ground circle an area skill leaves at its resolution point. A tag
 ## replaces the previous mark of that name (the armed trap).
-func announce_area(pos: Vector3, radius: float, seconds: float, tag := "", skill_key := "") -> void:
+func announce_area(pos: Vector3, radius: float, seconds: float, tag := "", skill_key := "", fx_ctx: Dictionary = {}) -> void:
 	if radius <= 0.0 or seconds <= 0.0:
 		return
 	if preview:
-		AimIndicator.spawn_area_mark(get_tree(), pos, radius, seconds, tag)
-		FxLibrary.spawn_zone(get_tree(), skill_key, pos, radius)
+		_apply_area_fx(pos, radius, seconds, tag, skill_key, fx_ctx)
 	elif multiplayer.is_server():
 		for peer_id in live_peers():
-			sync_area_mark.rpc_id(peer_id, pos, radius, seconds, tag, skill_key)
+			sync_area_mark.rpc_id(peer_id, pos, radius, seconds, tag, skill_key, fx_ctx)
 
 
 @rpc("authority", "call_remote", "reliable")
-func sync_area_mark(pos: Vector3, radius: float, seconds: float, tag: String, skill_key: String = "") -> void:
+func sync_area_mark(pos: Vector3, radius: float, seconds: float, tag: String, skill_key: String = "", fx_ctx: Dictionary = {}) -> void:
+	_apply_area_fx(pos, radius, seconds, tag, skill_key, fx_ctx)
+
+
+func _apply_area_fx(pos: Vector3, radius: float, seconds: float, tag: String, skill_key: String, fx_ctx: Dictionary) -> void:
 	AimIndicator.spawn_area_mark(get_tree(), pos, radius, seconds, tag)
-	FxLibrary.spawn_zone(get_tree(), skill_key, pos, radius)
+	var ctx := fx_ctx.duplicate()
+	ctx["duration"] = seconds
+	ctx["tag"] = tag
+	var cf := str(ctx.get("caster_faction", ""))
+	if not cf.is_empty():
+		ctx["hostile"] = not are_allies(cf, my_faction)
+	FxLibrary.spawn_zone(get_tree(), skill_key, pos, radius, ctx)
+
+
+## Visual-only impact announcement (explosive trap detonation, placed ground blasts).
+func announce_impact(pos: Vector3, skill_key: String, fx_ctx: Dictionary = {}) -> void:
+	if preview:
+		FxLibrary.spawn_impact(get_tree(), skill_key, pos, fx_ctx)
+	elif multiplayer.is_server():
+		for peer_id in live_peers():
+			sync_impact_fx.rpc_id(peer_id, pos, skill_key, fx_ctx)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_impact_fx(pos: Vector3, skill_key: String, fx_ctx: Dictionary = {}) -> void:
+	FxLibrary.spawn_impact(get_tree(), skill_key, pos, fx_ctx)
 
 
 func clear_area(tag: String) -> void:

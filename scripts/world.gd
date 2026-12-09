@@ -779,12 +779,20 @@ func _build_environment() -> void:
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	environment.ambient_light_energy = 1.0
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	# Glow tuned for big emissive FX: effects (energy 3+) bloom while the
-	# sand, sky and HUD stay readable.
+	# Multi-level HDR glow tuned so emissive skill shaders (energy 3-6) pop
+	# cinematically while sand, sky, pawns, and HUD stay crisp and readable.
 	environment.glow_enabled = true
-	environment.glow_intensity = 0.9
-	environment.glow_bloom = 0.18
-	environment.glow_hdr_threshold = 1.1
+	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	environment.glow_intensity = 0.85
+	environment.glow_strength = 1.05
+	environment.glow_bloom = 0.22
+	environment.glow_hdr_threshold = 1.05
+	environment.glow_hdr_scale = 2.0
+	environment.set_glow_level(1, 0.35)
+	environment.set_glow_level(2, 0.75)
+	environment.set_glow_level(3, 1.0)
+	environment.set_glow_level(4, 0.55)
+	environment.set_glow_level(5, 0.25)
 	var world_env := WorldEnvironment.new()
 	world_env.environment = environment
 	add_child(world_env)
@@ -925,9 +933,17 @@ func _build_tower_hall() -> void:
 	environment.ambient_light_energy = 0.55
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	environment.glow_enabled = true
-	environment.glow_intensity = 0.9
-	environment.glow_bloom = 0.18
-	environment.glow_hdr_threshold = 1.1
+	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
+	environment.glow_intensity = 0.88
+	environment.glow_strength = 1.05
+	environment.glow_bloom = 0.24
+	environment.glow_hdr_threshold = 1.05
+	environment.glow_hdr_scale = 2.0
+	environment.set_glow_level(1, 0.35)
+	environment.set_glow_level(2, 0.78)
+	environment.set_glow_level(3, 1.0)
+	environment.set_glow_level(4, 0.55)
+	environment.set_glow_level(5, 0.28)
 	environment.fog_enabled = true
 	environment.fog_light_color = Color(0.05, 0.07, 0.1)
 	environment.fog_density = 0.014

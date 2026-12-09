@@ -1029,12 +1029,20 @@ func _play_action_anim(clip: String, duration: float, speed: float = 1.0) -> voi
 ## clip for its own length. Paladin and Warrior skills use that name. The
 ## Golpe stays the strike, and a class whose body has no such clip stays
 ## on the strike.
-func _play_cast_anim(slot: int) -> void:
+func _play_cast_anim(slot: int, fx_ctx: Dictionary = {}) -> void:
 	var skill := _skill(slot)
 	var key := str(skill.get("key", ""))
 	var pitch := 0.82 if FxLibrary.is_ultimate(key) else 1.0
 	AudioDirector.play_pawn(AudioDirector.cast_cue(class_code, key), self, pitch)
-	FxLibrary.spawn_cast(get_tree(), key, global_position, rotation.y)
+	var ctx := fx_ctx.duplicate()
+	if not ctx.has("evolution"):
+		ctx["evolution"] = str(skill.get("evolution", ""))
+	if not ctx.has("radius") and skill.has("radius"):
+		ctx["radius"] = float(skill.get("radius", 0.0))
+	var cf := str(ctx.get("caster_faction", info.get("faction", "")))
+	if not cf.is_empty():
+		ctx["hostile"] = not Game.are_allies(cf, Game.my_faction)
+	FxLibrary.spawn_cast(get_tree(), key, global_position, rotation.y, ctx)
 	if FxLibrary.is_ultimate(key):
 		# Heavier audio layer plus the cinematic beat for the viewer.
 		AudioDirector.play_pawn(AudioDirector.cast_cue(class_code, key), self, 0.55, 3.0)
@@ -1410,6 +1418,20 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 			return
 	elif kind == "ally":
 		queued_cast_target = _resolve_ally_id(target_id, float(skill.get("range", 0.0)))
+	var fx_ctx := {
+		"origin": position,
+		"evolution": str(skill.get("evolution", "")),
+		"radius": float(skill.get("radius", 0.0)),
+		"caster_faction": str(info.get("faction", "")),
+	}
+	if has_point:
+		fx_ctx["target_pos"] = Vector3(point.x, position.y, point.y)
+		fx_ctx["has_target"] = true
+	else:
+		var fx_target := _pawn_by_id(queued_cast_target if kind == "ally" else target_id)
+		if fx_target != null and fx_target != self:
+			fx_ctx["target_pos"] = fx_target.position
+			fx_ctx["has_target"] = true
 	SkillEngine.commit(state, skill, slot, now)
 	_cast_has_point = has_point
 	_cast_point = point
@@ -1423,9 +1445,9 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 	# plays the clip of its own name. The Golpe stays the strike, and
 	# every other class stays on the strike.
 	if Game.preview:
-		_play_cast_anim(slot)
+		_play_cast_anim(slot, fx_ctx)
 	else:
-		Game.broadcast_pawn_cast_anim(owner_id, slot)
+		Game.broadcast_pawn_cast_anim(owner_id, slot, fx_ctx)
 
 
 ## The field-driven kit resolution. Every branch reads the skill dictionary
@@ -1818,6 +1840,7 @@ func _place_pool(skill: Dictionary, now: float) -> void:
 		"slow": float(skill.get("pulse_slow", 0.0)),
 		"slow_time": float(skill.get("pulse_slow_time", 0.0)),
 	}
+	_mark_area(Vector3(origin_x, position.y, origin_z), float(skill["radius"]), float(skill["pulse_time"]), "pool_%d" % owner_id, str(skill.get("key", "")))
 
 
 func _step_back(distance: float) -> void:
@@ -2100,6 +2123,11 @@ func _spawn_projectile(skill: Dictionary, now: float, aim_target: int) -> void:
 func projectile_ground_blast(skill: Dictionary, impact_pos: Vector3, now: float) -> void:
 	var statuses: Dictionary = state["statuses"] if state.has("statuses") else {}
 	_splash_from(skill, owner_id, str(info.get("name", "?")), impact_pos, now, statuses)
+	Game.announce_impact(impact_pos, str(skill.get("key", "")), {
+		"evolution": str(skill.get("evolution", "")),
+		"radius": float(skill.get("blast_radius", 3.0)),
+		"caster_faction": str(info.get("faction", "")),
+	})
 
 
 ## Server: a flying projectile reached this pawn. Resolve its payload.
@@ -2160,7 +2188,14 @@ func projectile_hit(skill: Dictionary, caster_id: int, caster_name: String, cast
 			})
 			Game.announce_blast(impact_pos, float(skill["blast_radius"]), float(skill["blast_delay"]))
 	_pay_on_hit(caster_id, self, result, now)
-	FxLibrary.spawn_impact(get_tree(), key, impact_pos)
+	var hit_ctx := {
+		"evolution": str(skill.get("evolution", "")),
+		"caster_faction": caster_faction,
+	}
+	if Game.preview:
+		FxLibrary.spawn_impact(get_tree(), key, impact_pos, hit_ctx)
+	else:
+		Game.announce_impact(impact_pos, key, hit_ctx)
 	after_damage(caster_name, result, caster_id, impact_pos, str(skill.get("damage_type", "physical")))
 
 
@@ -2290,6 +2325,12 @@ func _detonate_trap(entry: Dictionary, now: float) -> void:
 	var pos := Vector3(float(entry.get("x", position.x)), position.y, float(entry.get("z", position.z)))
 	var radius := float(entry.get("radius", 0.0))
 	var amount := tower_outgoing(int(entry.get("damage", 0)))
+	var evo := "poison" if float(entry.get("dot", 0.0)) > 0.0 else ("slow" if float(entry.get("slow", 0.0)) > 0.0 else "")
+	Game.announce_impact(pos, "explosive_trap", {
+		"radius": radius,
+		"evolution": evo,
+		"caster_faction": str(info.get("faction", "")),
+	})
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
 		if other == self or not other.alive or other._is_bystander():
@@ -3322,7 +3363,14 @@ func _area_mark_time(skill: Dictionary) -> float:
 
 
 func _mark_area(at: Vector3, radius: float, seconds: float, tag := "", skill_key := "") -> void:
-	Game.announce_area(at, radius, seconds, tag, skill_key)
+	var evo := ""
+	if not skill_key.is_empty():
+		var picks := SkillData.parse_evolutions(str(info.get("evolutions", "")))
+		evo = str(picks.get(skill_key, ""))
+	Game.announce_area(at, radius, seconds, tag, skill_key, {
+		"evolution": evo,
+		"caster_faction": str(info.get("faction", "")),
+	})
 
 
 ## Where the cursor meets the ground. Infinite when the ray misses the plane.
@@ -3850,16 +3898,19 @@ func _refresh_zone_ring() -> void:
 	if _zone_ring == null:
 		_zone_ring = MeshInstance3D.new()
 		_zone_ring.top_level = true
-		_zone_ring.material_override = AimIndicator._indicator_material()
 		add_child(_zone_ring)
 	if _zone_kind != kind or not is_equal_approx(_zone_ring_radius, radius):
-		var mesh := ArrayMesh.new()
-		AimIndicator._circle_surface(mesh, radius, tint)
-		_zone_ring.mesh = mesh
+		_zone_ring.mesh = FxBuilders.ground_quad(maxf(1.4, radius * 2.0))
+		var key_map := "black_rain" if kind == "ground_pool" else kind
+		var hostile := not Game.are_allies(str(info.get("faction", "")), Game.my_faction)
+		var pal := FxLibrary.palette_for(key_map, "", hostile)
+		_zone_ring.material_override = FxShaders.rune_ring_material(
+			pal["core"], pal["mid"], pal["hostile_rim"], 3.0, 0.78, hostile, 1.15
+		)
 		_zone_ring_radius = radius
 		_zone_kind = kind
 	_zone_ring.visible = true
-	_zone_ring.global_position = Vector3(at.x, AimIndicator.GROUND_Y, at.z)
+	_zone_ring.global_position = Vector3(at.x, AimIndicator.GROUND_Y + 0.02, at.z)
 
 
 func _refresh_echoes() -> void:
@@ -3875,11 +3926,22 @@ func _refresh_echoes() -> void:
 		copy.rotation.y = float(body.get("yaw", 0.0))
 		add_child(copy)
 		ClassGear.attach(copy, mesh_code)
+		var clone_mat := FxShaders.spectral_clone_material(
+			Color(0.95, 0.74, 1.0),
+			Color(0.44, 0.12, 0.72),
+			Color(0.06, 0.02, 0.14),
+			2.8,
+			0.78
+		)
 		for mesh in copy.find_children("*", "MeshInstance3D", true, false):
-			var mat := StandardMaterial3D.new()
-			mat.albedo_color = Color(0.55, 0.35, 0.9, 0.55)
-			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-			(mesh as MeshInstance3D).material_override = mat
+			(mesh as MeshInstance3D).material_override = clone_mat
+		if DisplayServer.get_name() != "headless" and not Game.autotest:
+			var wisp := FxBuilders.make_loop_particles(
+				Color(0.68, 0.26, 0.96), 10, 0.75, 0.45, Vector3.UP, 0.4, 1.1,
+				Vector3(0.0, 0.4, 0.0), 0.05, 0.1, false, true, 3.2
+			)
+			wisp.position = Vector3(0.0, 0.8, 0.0)
+			copy.add_child(wisp)
 		_echo_visuals.append(copy)
 	for i in _echo_visuals.size():
 		var node := _echo_visuals[i] as Node3D
