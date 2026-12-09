@@ -28,16 +28,25 @@ const REASON_TEXT := {
 
 signal players_changed
 signal chat_received(sender_name: String, faction: String, text: String, to_nation: bool)
+signal tower_state_changed
+signal tower_rank_changed
+signal join_rejected(reason: String)
 
 var is_server := false
 var autotest := false
 ## Solo battlefield view from the menu. No peer, so the window always has a camera.
 var preview := false
-## Torre Infinita: the same solo field, with floors instead of the war dummies.
+## Torre Infinita: solo (preview=true) or dedicated co-op server/client (up to 6).
 var tower := false
 var tower_floor := 1
 var tower_level := 1
 var tower_exp := 0
+var tower_perfect_party := false
+## Highest-floor leaderboard kept in memory across visits and synced over ENet.
+var tower_records := {}
+var tower_join_error := ""
+var _tower_sync_accum := 0.0
+var _tower_sync_dirty := false
 ## Session Ouro. Kept across the menu, a tower death, and a war join.
 ## The server copy for a match lives in _wallets; this is the local mirror.
 signal wallet_changed
@@ -101,24 +110,52 @@ var c_holder := ""
 var c_banner_left := 0.0
 
 
-func start_server() -> Error:
+func start_server(tower_mode: bool = false) -> Error:
 	preview = false
-	tower = false
+	tower = tower_mode
 	is_server = true
+	_tower_closing = false
+	players.clear()
+	npcs.clear()
+	_wallets.clear()
+	if tower_mode:
+		tower_floor = 1
+		tower_level = 1
+		tower_exp = 0
+		tower_hold = false
+		tower_perfect_party = false
+		_tower_sync_dirty = true
+		match_phase = "em_jogo"
 	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_server(PORT, MAX_PLAYERS)
+	# Leave a couple of handshake slots above MAX_PLAYERS in Tower mode so a
+	# 7th player receives an explicit "tower_full" message instead of a timeout.
+	var cap := (TowerData.MAX_PLAYERS + 2) if tower_mode else MAX_PLAYERS
+	var err := peer.create_server(PORT, cap)
 	if err != OK:
 		return err
 	multiplayer.multiplayer_peer = peer
-	multiplayer.peer_connected.connect(_on_peer_connected)
-	multiplayer.peer_disconnected.connect(_on_peer_disconnected)
-	print("[game] server listening on port %d" % PORT)
+	if not multiplayer.peer_connected.is_connected(_on_peer_connected):
+		multiplayer.peer_connected.connect(_on_peer_connected)
+	if not multiplayer.peer_disconnected.is_connected(_on_peer_disconnected):
+		multiplayer.peer_disconnected.connect(_on_peer_disconnected)
+	print("[game] server listening on port %d%s" % [PORT, " (tower)" if tower_mode else ""])
 	return OK
 
 
-func start_client(address: String) -> Error:
+func start_tower_server() -> Error:
+	return start_server(true)
+
+
+func start_client(address: String, tower_mode: bool = false) -> Error:
 	preview = false
-	tower = false
+	tower = tower_mode
+	is_server = false
+	_tower_closing = false
+	tower_join_error = ""
+	tower_hold = false
+	tower_perfect_party = false
+	players.clear()
+	npcs.clear()
 	server_address = address
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_client(address, PORT)
@@ -131,8 +168,12 @@ func start_client(address: String) -> Error:
 		multiplayer.connection_failed.connect(_on_connection_failed)
 	if not multiplayer.server_disconnected.is_connected(_on_server_disconnected):
 		multiplayer.server_disconnected.connect(_on_server_disconnected)
-	print("[game] connecting to %s:%d" % [address, PORT])
+	print("[game] connecting to %s:%d%s" % [address, PORT, " (tower)" if tower_mode else ""])
 	return OK
+
+
+func start_tower_client(address: String) -> Error:
+	return start_client(address, true)
 
 
 func _on_peer_connected(_id: int) -> void:
@@ -143,16 +184,21 @@ func _on_peer_connected(_id: int) -> void:
 func _on_peer_disconnected(id: int) -> void:
 	if not multiplayer.is_server():
 		return
-	if players.has(id):
+	var had := players.has(id)
+	if had:
 		players.erase(id)
 	_wallets.erase(id)
 	_sync_players()
 	_match_dirty = true
 	get_tree().call_group("world", "despawn_player", id)
+	if tower and had:
+		recompute_perfect_party()
+		_tower_sync_dirty = true
+		get_tree().call_group("world", "on_tower_player_left", id)
 
 
 func _on_connected_to_server() -> void:
-	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload())
+	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower)
 
 
 func _on_connection_failed() -> void:
@@ -164,15 +210,38 @@ func _on_connection_failed() -> void:
 func _on_server_disconnected() -> void:
 	print("[game] server disconnected")
 	players.clear()
+	npcs.clear()
+	tower_perfect_party = false
 	players_changed.emit()
 	get_tree().call_group("world", "connection_lost")
 
 
+@rpc("authority", "call_remote", "reliable")
+func reject_join(reason: String) -> void:
+	print("[game] join rejected: %s" % reason)
+	tower_join_error = reason
+	tower = false
+	tower_hold = false
+	tower_perfect_party = false
+	multiplayer.multiplayer_peer = null
+	players.clear()
+	npcs.clear()
+	join_rejected.emit(reason)
+	get_tree().call_group("world", "connection_lost")
+
+
 @rpc("any_peer", "call_remote", "reliable")
-func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}) -> void:
+func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}, expect_tower: bool = false) -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
+	if expect_tower != tower:
+		reject_join.rpc_id(sender, "tower_wrong_mode" if expect_tower else "war_wrong_mode")
+		return
+	if tower and players.size() >= TowerData.MAX_PLAYERS and not players.has(sender):
+		reject_join.rpc_id(sender, "tower_full")
+		return
+	var is_new := not players.has(sender)
 	var clean_name := p_name.strip_edges().substr(0, 16)
 	if clean_name.is_empty():
 		clean_name = "Player%d" % sender
@@ -186,16 +255,23 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 	}
 	_adopt_wallet(sender, p_wallet)
 	_sync_players()
-	# The dummy identities precede the spawner packet on the same ordered
-	# channel, so a fresh client builds the right gear and tag on arrival.
+	# The dummy/creature identities precede the spawner packet on the same
+	# ordered channel, so a fresh client builds the right gear and tag on arrival.
 	for npc_id in npcs:
 		var npc: Dictionary = npcs[npc_id]
-		sync_npc.rpc_id(sender, int(npc_id), str(npc["name"]), str(npc["faction"]), str(npc["class"]))
+		sync_npc.rpc_id(sender, int(npc_id), str(npc["name"]), str(npc["faction"]), str(npc["class"]), npc.get("extra", {}))
 	# The spawner's copies of the dummies still started on the fallback
 	# class, so their state mirrors are stale until the first change: push
 	# each dummy's authoritative vitals, flags and position to this peer.
 	get_tree().call_group("world", "push_npc_state", sender)
 	get_tree().call_group("world", "spawn_player", sender)
+	if tower:
+		recompute_perfect_party()
+		record_tower_floor(clean_name, tower_floor, class_code, players.size(), tower_perfect_party)
+		push_tower_state(sender)
+		sync_tower_rank.rpc_id(sender, TowerRank.sorted_entries(tower_records))
+		if is_new:
+			get_tree().call_group("world", "on_tower_player_joined", sender)
 
 
 ## Server only: push the roster to every client.
@@ -246,20 +322,52 @@ func system_chat(text: String) -> void:
 
 
 ## Server only: register an NPC identity and tell every connected client.
-func register_npc(id: int, p_name: String, p_faction: String, p_class: String) -> void:
+func register_npc(id: int, p_name: String, p_faction: String, p_class: String, extra: Dictionary = {}) -> void:
 	if not multiplayer.is_server():
 		return
-	npcs[id] = {"name": p_name, "faction": p_faction, "class": p_class}
+	var entry := {"name": p_name, "faction": p_faction, "class": p_class, "extra": extra.duplicate(true)}
+	for key in extra:
+		entry[key] = extra[key]
+	npcs[id] = entry
 	for peer in players:
-		sync_npc.rpc_id(int(peer), id, p_name, p_faction, p_class)
+		sync_npc.rpc_id(int(peer), id, p_name, p_faction, p_class, extra)
+
+
+func unregister_npc(id: int) -> void:
+	if not multiplayer.is_server():
+		return
+	if npcs.has(id):
+		npcs.erase(id)
+	for peer in players:
+		sync_remove_npc.rpc_id(int(peer), id)
 
 
 @rpc("authority", "call_remote", "reliable")
-func sync_npc(id: int, p_name: String, p_faction: String, p_class: String) -> void:
-	npcs[id] = {"name": p_name, "faction": p_faction, "class": p_class}
+func sync_npc(id: int, p_name: String, p_faction: String, p_class: String, extra: Dictionary = {}) -> void:
+	var entry := {"name": p_name, "faction": p_faction, "class": p_class, "extra": extra.duplicate(true)}
+	for key in extra:
+		entry[key] = extra[key]
+	npcs[id] = entry
 	# The spawner state can land before this identity does, so the NPC pawns
 	# built with the default info need one refresh to wear their real faces.
 	get_tree().call_group("players", "_refresh_info")
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_remove_npc(id: int) -> void:
+	npcs.erase(id)
+
+
+## Combat side for a faction. Inside Torre Infinita, all player nations share
+## one co-op side so heals/buffs work across nations with no friendly fire.
+func combat_faction(faction: String) -> String:
+	if tower and FACTIONS.has(faction):
+		return "tower_party"
+	return faction
+
+
+func are_allies(faction_a: String, faction_b: String) -> bool:
+	return combat_faction(faction_a) == combat_faction(faction_b)
 
 
 func nation_name(code: String) -> String:
@@ -291,6 +399,29 @@ func _physics_process(delta: float) -> void:
 ## statuses (M3), relic, points, time, banner.
 func _server_frame(capped: float) -> void:
 	sim_clock += capped
+	if tower:
+		var tower_pawns := get_tree().get_nodes_in_group("players")
+		var active := not tower_hold
+		if active:
+			for pawn in tower_pawns:
+				pawn._server_move_step(capped, sim_clock, "em_jogo")
+		for pawn in tower_pawns:
+			pawn._server_swing_step(sim_clock, active)
+		for pawn in tower_pawns:
+			pawn._server_cast_step(sim_clock, active)
+		for pawn in tower_pawns:
+			pawn._mob_ai_step(sim_clock, active)
+		if active:
+			for pawn in tower_pawns:
+				pawn._server_status_step(capped, sim_clock)
+		_resolve_projectiles(capped)
+		_resolve_blasts()
+		_tower_sync_accum += capped
+		if _tower_sync_dirty or _tower_sync_accum >= 1.0:
+			_tower_sync_accum = 0.0
+			_tower_sync_dirty = false
+			push_tower_state()
+		return
 	if match_phase == "aguardando" and _both_poles_present():
 		match_phase = "em_jogo"
 		print("match: start seconds=%d score_cap=%d" % [int(match_seconds), MatchRules.SCORE_TO_WIN])
@@ -507,35 +638,86 @@ func sync_wallet(p_gold: int, p_potions: Dictionary, p_slots: Array, cooldown_le
 	wallet_changed.emit()
 
 
-## Preview and the tower spend here. A war spend goes through the server.
+## Preview spends locally; multiplayer Tower routes through the server.
 func buy_potion(sku: String, count: int) -> String:
-	if not preview:
-		return "closed"
 	if not PotionRules.known(sku) or not (count in GoldRules.BUNDLE_COUNTS):
 		return "sku"
 	var price := GoldRules.bundle_price(int(PotionRules.sku(sku)["price"]), count)
-	if gold < price:
-		return "gold"
-	gold -= price
-	potions[sku] = mini(POTION_CAP, int(potions.get(sku, 0)) + count)
-	var slot := PotionRules.auto_slot(potion_slots, sku)
-	if slot >= 0 and str(potion_slots[slot]).is_empty():
-		potion_slots[slot] = sku
-	wallet_changed.emit()
-	return ""
+	if preview:
+		if gold < price:
+			return "gold"
+		gold -= price
+		potions[sku] = mini(POTION_CAP, int(potions.get(sku, 0)) + count)
+		var slot := PotionRules.auto_slot(potion_slots, sku)
+		if slot >= 0 and str(potion_slots[slot]).is_empty():
+			potion_slots[slot] = sku
+		wallet_changed.emit()
+		return ""
+	if tower and not is_server and multiplayer.multiplayer_peer != null:
+		if gold < price:
+			return "gold"
+		server_buy_potion.rpc_id(1, sku, count)
+		return ""
+	return "closed"
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_buy_potion(sku: String, count: int) -> void:
+	if not (is_server and multiplayer.is_server() and tower):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	if not PotionRules.known(sku) or not (count in GoldRules.BUNDLE_COUNTS):
+		return
+	var wallet := _server_wallet(sender)
+	var price := GoldRules.bundle_price(int(PotionRules.sku(sku)["price"]), count)
+	if int(wallet["gold"]) < price:
+		_push_wallet(sender)
+		return
+	wallet["gold"] = int(wallet["gold"]) - price
+	var pots: Dictionary = wallet["potions"]
+	pots[sku] = mini(POTION_CAP, int(pots.get(sku, 0)) + count)
+	var slots: Array = wallet["slots"]
+	var slot := PotionRules.auto_slot(slots, sku)
+	if slot >= 0 and str(slots[slot]).is_empty():
+		slots[slot] = sku
+	_push_wallet(sender)
 
 
 ## Put a sku on a shortcut, or clear it. The same sku leaves its old key.
 func assign_potion(index: int, sku: String) -> void:
-	if not preview or index < 0 or index >= PotionRules.SHORTCUTS:
+	if index < 0 or index >= PotionRules.SHORTCUTS:
 		return
 	if not sku.is_empty() and not PotionRules.known(sku):
 		return
-	for i in potion_slots.size():
-		if str(potion_slots[i]) == sku and not sku.is_empty():
-			potion_slots[i] = ""
-	potion_slots[index] = sku
-	wallet_changed.emit()
+	if preview:
+		for i in potion_slots.size():
+			if str(potion_slots[i]) == sku and not sku.is_empty():
+				potion_slots[i] = ""
+		potion_slots[index] = sku
+		wallet_changed.emit()
+		return
+	if tower and not is_server and multiplayer.multiplayer_peer != null:
+		server_assign_potion.rpc_id(1, index, sku)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_assign_potion(index: int, sku: String) -> void:
+	if not (is_server and multiplayer.is_server() and tower):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender) or index < 0 or index >= PotionRules.SHORTCUTS:
+		return
+	if not sku.is_empty() and not PotionRules.known(sku):
+		return
+	var wallet := _server_wallet(sender)
+	var slots: Array = wallet["slots"]
+	for i in slots.size():
+		if str(slots[i]) == sku and not sku.is_empty():
+			slots[i] = ""
+	slots[index] = sku
+	_push_wallet(sender)
 
 
 func drink_local(pawn: Node, index: int) -> String:
@@ -645,8 +827,30 @@ func _pawn_with_camera() -> Node3D:
 	return null
 
 
+## Floor-clear gold: solo pays local pawn, multiplayer Tower pays every player inside.
+func grant_tower_clear_gold(at: Vector3, amount: int) -> void:
+	if amount <= 0:
+		return
+	if preview:
+		grant_drop(at, amount, 1)
+		return
+	if is_server and multiplayer.is_server():
+		for id in players:
+			var wallet := _server_wallet(int(id))
+			wallet["gold"] = mini(GOLD_CAP, int(wallet["gold"]) + amount)
+			_push_wallet(int(id))
+		sync_tower_clear_gold.rpc(at, amount)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_tower_clear_gold(at: Vector3, amount: int) -> void:
+	var home := _pawn_with_camera()
+	CoinFx.burst(get_tree(), at, amount, home)
+	AudioDirector.play_at("coin_pickup", at)
+
+
 ## Kill credit: the chat line for a death, by name.
-## A fresh tower visit: floor 1, level 1, empty EXP.
+## A fresh solo tower visit: floor 1, level 1, empty EXP.
 func begin_tower() -> void:
 	tower = true
 	preview = true
@@ -656,25 +860,129 @@ func begin_tower() -> void:
 	tower_floor = 1
 	tower_level = 1
 	tower_exp = 0
+	tower_perfect_party = false
+	record_party_floor()
 
 
-## Death ends the visit. The menu is the only record, and it starts over.
+## Death ends the visit. The highest floor stays on the session leaderboard.
 func end_tower() -> void:
 	if _tower_closing:
 		return
 	_tower_closing = true
+	if preview and tower:
+		record_party_floor()
+	if not preview and not is_server and multiplayer.multiplayer_peer != null:
+		multiplayer.multiplayer_peer = null
+		players.clear()
+		npcs.clear()
 	tower = false
 	preview = false
 	tower_hold = false
 	tower_floor = 1
 	tower_level = 1
 	tower_exp = 0
+	tower_perfect_party = false
 	var tree := get_tree()
 	if tree != null:
 		tree.call_deferred("change_scene_to_file", "res://scenes/main.tscn")
 
 
-## Bank EXP. A level-up rescales the solo pawn and leaves the remainder.
+## Recompute the 6-class Perfect Party (+20% HP & MP) flag.
+func recompute_perfect_party() -> bool:
+	var classes: Array = []
+	if preview:
+		classes.append(my_class)
+	else:
+		for id in players:
+			classes.append(str(players[id].get("class", "paladin")))
+	var next := tower and TowerData.is_perfect_party(classes)
+	if next == tower_perfect_party:
+		return false
+	tower_perfect_party = next
+	_tower_sync_dirty = true
+	tower_state_changed.emit()
+	var world := get_tree().get_first_node_in_group("world")
+	if world != null and world.has_method("refresh_tower_player"):
+		world.call_deferred("refresh_tower_player")
+	if next:
+		record_party_floor()
+	if is_server and multiplayer.is_server():
+		push_tower_state()
+	return true
+
+
+## Record one player's reached floor and broadcast when on a server.
+func record_tower_floor(p_name: String, floor_n: int, class_code: String, party_size: int = 1, perfect: bool = false) -> void:
+	if not TowerRank.record(tower_records, p_name, floor_n, class_code, party_size, perfect):
+		return
+	tower_rank_changed.emit()
+	if is_server and multiplayer.is_server():
+		sync_tower_rank.rpc(TowerRank.sorted_entries(tower_records))
+
+
+## Record every active party member's reached floor.
+func record_party_floor() -> void:
+	if not tower:
+		return
+	if preview:
+		record_tower_floor(my_name, tower_floor, my_class, 1, false)
+		return
+	if not (is_server and multiplayer.is_server()) or players.is_empty():
+		return
+	var changed := false
+	var count := players.size()
+	for id in players:
+		var entry: Dictionary = players[id]
+		if TowerRank.record(tower_records, str(entry.get("name", "")), tower_floor, str(entry.get("class", "paladin")), count, tower_perfect_party):
+			changed = true
+	if changed:
+		tower_rank_changed.emit()
+		sync_tower_rank.rpc(TowerRank.sorted_entries(tower_records))
+
+
+func push_tower_state(peer_id: int = 0) -> void:
+	if not (is_server and multiplayer.is_server() and tower):
+		return
+	if peer_id > 0:
+		sync_tower_state.rpc_id(peer_id, tower_floor, tower_level, tower_exp, tower_hold, tower_perfect_party, sim_clock)
+	else:
+		sync_tower_state.rpc(tower_floor, tower_level, tower_exp, tower_hold, tower_perfect_party, sim_clock)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_tower_state(p_floor: int, p_level: int, p_exp: int, p_hold: bool, p_perfect: bool, p_clock: float) -> void:
+	tower = true
+	tower_floor = maxi(1, p_floor)
+	tower_level = maxi(1, p_level)
+	tower_exp = maxi(0, p_exp)
+	tower_hold = p_hold
+	tower_perfect_party = p_perfect
+	c_sim_clock = p_clock
+	c_phase = "em_jogo"
+	tower_state_changed.emit()
+
+
+func broadcast_tower_card(mode: String, floor_n: int, leveled: bool, level_n: int, gold_gain: int, perfect: bool, hold_seconds: float, peer_id: int = 0) -> void:
+	if not (is_server and multiplayer.is_server() and tower):
+		return
+	if peer_id > 0:
+		sync_tower_card.rpc_id(peer_id, mode, floor_n, leveled, level_n, gold_gain, perfect, hold_seconds)
+	else:
+		sync_tower_card.rpc(mode, floor_n, leveled, level_n, gold_gain, perfect, hold_seconds)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_tower_card(mode: String, floor_n: int, leveled: bool, level_n: int, gold_gain: int, perfect: bool, hold_seconds: float) -> void:
+	get_tree().call_group("world", "apply_remote_tower_card", mode, floor_n, leveled, level_n, gold_gain, perfect, hold_seconds)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_tower_rank(entries: Array) -> void:
+	if TowerRank.merge(tower_records, entries):
+		tower_rank_changed.emit()
+
+
+## Bank EXP. A level-up rescales every Tower pawn and leaves the remainder.
 func add_tower_exp(amount: int) -> void:
 	if not tower or amount <= 0:
 		return
@@ -682,11 +990,16 @@ func add_tower_exp(amount: int) -> void:
 	var granted := TowerData.grant(tower_level, tower_exp, amount)
 	tower_level = int(granted["level"])
 	tower_exp = int(granted["exp"])
+	_tower_sync_dirty = true
 	if tower_level == before:
+		if is_server and multiplayer.is_server():
+			push_tower_state()
 		return
 	var world := get_tree().get_first_node_in_group("world")
 	if world != null and world.has_method("refresh_tower_player"):
 		world.refresh_tower_player()
+	if is_server and multiplayer.is_server():
+		push_tower_state()
 
 
 func report_kill(killer_name: String, victim_name: String) -> void:
@@ -726,7 +1039,7 @@ func _detonate_blast(blast: Dictionary) -> void:
 	for pawn in get_tree().get_nodes_in_group("players"):
 		if pawn.owner_id == caster_id or not pawn.alive or pawn._is_bystander():
 			continue
-		if str(pawn.info.get("faction", "aethor")) == caster_faction:
+		if are_allies(str(pawn.info.get("faction", "aethor")), caster_faction):
 			continue
 		if Vector2(pawn.position.x - center.x, pawn.position.z - center.z).length() > float(blast["radius"]):
 			continue

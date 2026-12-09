@@ -6,19 +6,19 @@ extends RefCounted
 static func run() -> Dictionary:
 	var failures: Array[String] = []
 
-	if GoldRules.ENEMY_GOLD != 3 or GoldRules.BOSS_GOLD != 9:
-		failures.append("a kill does not pay 3 for an enemy and 9 for a boss")
-	if GoldRules.kill_gold(false) != 3 or GoldRules.kill_gold(true) != 9:
+	if GoldRules.ENEMY_GOLD != 1 or GoldRules.BOSS_GOLD != 3:
+		failures.append("a kill does not pay 1 for an enemy and 3 for a boss")
+	if GoldRules.kill_gold(false) != 1 or GoldRules.kill_gold(true) != 3:
 		failures.append("kill_gold does not follow the boss flag")
 
-	if GoldRules.clear_gold(1) != 8 or GoldRules.clear_gold(2) != 10 or GoldRules.clear_gold(5) != 16:
-		failures.append("the clear bonus is not 6 plus 2 per floor")
-	if GoldRules.clear_gold(0) != 8:
+	if GoldRules.clear_gold(1) != 3 or GoldRules.clear_gold(2) != 4 or GoldRules.clear_gold(5) != 7:
+		failures.append("the clear bonus is not 2 plus 1 per floor")
+	if GoldRules.clear_gold(0) != 3:
 		failures.append("a floor below 1 does not pay the floor 1 clear")
 
 	var floor1 := GoldRules.kill_gold(false) * 3 + GoldRules.kill_gold(true) + GoldRules.clear_gold(1)
-	if floor1 != 26:
-		failures.append("floor 1 does not net 26 gold")
+	if floor1 != 9:
+		failures.append("floor 1 does not net 9 gold")
 
 	if GoldRules.winner(7) != 7 or GoldRules.winner(0) != 0 or GoldRules.winner(-1) != 0:
 		failures.append("gold does not go only to a real last hitter")
