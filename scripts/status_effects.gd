@@ -38,19 +38,27 @@ static func has(statuses: Dictionary, key: String, now: float) -> bool:
 
 ## Apply a status for `duration` seconds from `now`. Re-application refreshes
 ## the remaining duration to the new full window and keeps the strongest
-## float magnitude; dot/hot/regen restart their tick cycle.
+## float magnitude; dot/hot/regen restart their tick cycle. Real-player
+## statuses always override clone statuses, and clone statuses never weaken an
+## active real-player status.
 static func apply(statuses: Dictionary, key: String, now: float, duration: float, data: Dictionary = {}) -> void:
 	var entry: Dictionary = {"until": now + duration, "at": now}
 	for field in data:
 		entry[field] = data[field]
+	var incoming_clone := bool(entry.get("from_clone", false))
 	var old: Variant = statuses.get(key)
 	if old is Dictionary:
 		var old_entry: Dictionary = old
-		entry["until"] = maxf(float(entry["until"]), float(old_entry.get("until", -1.0)))
-		for field in data:
-			var old_value: Variant = old_entry.get(field)
-			if typeof(old_value) == TYPE_FLOAT and typeof(entry[field]) == TYPE_FLOAT:
-				entry[field] = maxf(float(old_value), float(entry[field]))
+		var old_active := float(old_entry.get("until", -1.0)) > now
+		var old_clone := bool(old_entry.get("from_clone", false))
+		if old_active and not old_clone and incoming_clone:
+			return
+		if not (old_active and old_clone and not incoming_clone):
+			entry["until"] = maxf(float(entry["until"]), float(old_entry.get("until", -1.0)))
+			for field in data:
+				var old_value: Variant = old_entry.get(field)
+				if typeof(old_value) == TYPE_FLOAT and typeof(entry[field]) == TYPE_FLOAT:
+					entry[field] = maxf(float(old_value), float(entry[field]))
 	if entry.has("interval"):
 		entry["next_tick"] = float(entry["at"]) + float(entry["interval"])
 	statuses[key] = entry

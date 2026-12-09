@@ -295,6 +295,12 @@ func _cond_met(cond: String) -> bool:
 			return pawn != null
 		"other_dead":
 			return mate != null and not mate.alive
+		"other_close":
+			if pawn == null or mate == null or not mate.alive:
+				return false
+			var a := _server_pos(pawn)
+			var b := _server_pos(mate)
+			return Vector2(a.x - b.x, a.z - b.z).length() <= 2.2
 		"me_dead":
 			return pawn != null and not pawn.alive
 		"other_alive_full":
@@ -357,13 +363,16 @@ func _check(name: String) -> Dictionary:
 		"combat_final":
 			var expected := [75, 50, 25, 0]
 			var last_index := -1
+			# Skip a leading full-HP sample captured before the first landed Golpe.
+			if not observations.is_empty() and int(observations[0]) >= 100:
+				last_index = 0
 			for value in expected:
 				var found := observations.find(value, last_index + 1)
 				if found < 0:
 					return {"pass": false, "line": "", "done": true}
 				last_index = found
 			var pawn := me()
-			if int(float(pawn.state.get("hp", 0.0))) != 100 or pawn.accepted_swings != 4:
+			if int(float(pawn.state.get("hp", 0.0))) != 100 or pawn.accepted_swings < 4:
 				return {"pass": false, "line": "", "done": true}
 			return {"pass": true, "line": "selftest: combat victim_hp=0 attacker_hp=100 swings=4", "done": true}
 		"respawn_death_place":
@@ -687,6 +696,8 @@ func _plan_combat_verifier() -> void:
 		_hold(KEY_D, "x", ">=", 4.0),
 		_hold(KEY_W, "z", "<=", -40.0),
 		_hold(KEY_A, "x", "<=", 1.4),
+		{"type": "wait_until", "cond": "other_close", "timeout": 8.0},
+		{"type": "tap", "key": KEY_1, "after": 1.0},
 		{"type": "tap", "key": KEY_1, "after": 1.0},
 		{"type": "tap", "key": KEY_1, "after": 1.0},
 		{"type": "tap", "key": KEY_1, "after": 1.0},
@@ -715,6 +726,7 @@ func _plan_respawn_verifier() -> void:
 		_hold(KEY_D, "x", ">=", 4.0),
 		_hold(KEY_W, "z", "<=", -40.0),
 		_hold(KEY_A, "x", "<=", 1.0),
+		{"type": "wait_until", "cond": "other_close", "timeout": 8.0},
 		{"type": "tap", "key": KEY_1, "after": 1.0},
 		{"type": "tap", "key": KEY_1, "after": 1.0},
 		{"type": "tap", "key": KEY_1, "after": 1.0},

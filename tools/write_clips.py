@@ -128,7 +128,7 @@ def drop_animations(gltf, bin_chunk, keep_names=None):
     def remap(node):
         if isinstance(node, dict):
             for key, value in list(node.items()):
-                if key in ("indices", "inverseBindMatrices") and isinstance(value, int):
+                if key in ("indices", "inverseBindMatrices", "input", "output") and isinstance(value, int):
                     node[key] = acc_map[value]
                 elif key == "attributes" and isinstance(value, dict):
                     node[key] = {name: acc_map[i] for name, i in value.items()}

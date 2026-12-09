@@ -298,11 +298,18 @@ func _refresh_status_row() -> void:
 		return
 	var now := Game.clock()
 	var active: Dictionary = local_pawn.active_statuses(now)
+	var echo_count := 0
+	var echo_max_rem := 0.0
 	for key in active:
+		var k := str(key)
 		var remaining := maxf(0.0, float(active[key]) - now)
 		if remaining <= 0.0:
 			continue
-		var meta := StatusEffects.badge(str(key))
+		if k.begins_with("echo"):
+			echo_count += 1
+			echo_max_rem = maxf(echo_max_rem, remaining)
+			continue
+		var meta := StatusEffects.badge(k)
 		var pill := PanelContainer.new()
 		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var style := StyleBoxFlat.new()
@@ -318,6 +325,24 @@ func _refresh_status_row() -> void:
 		pill.add_theme_stylebox_override("panel", style)
 		var text := "%s %.0fs" % [str(meta["code"]), ceil(remaining)] if remaining >= 10.0 else "%s %.1fs" % [str(meta["code"]), remaining]
 		pill.add_child(_label(text, 10, col))
+		status_row.add_child(pill)
+	if echo_count > 0:
+		var meta := StatusEffects.badge("echo0")
+		var pill := PanelContainer.new()
+		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var style := StyleBoxFlat.new()
+		var col: Color = meta["color"]
+		style.bg_color = Color(col.r * 0.22, col.g * 0.22, col.b * 0.22, 0.9)
+		style.border_color = col
+		style.set_border_width_all(1)
+		style.set_corner_radius_all(4)
+		style.content_margin_left = 4
+		style.content_margin_right = 4
+		style.content_margin_top = 1
+		style.content_margin_bottom = 1
+		pill.add_theme_stylebox_override("panel", style)
+		var time_str := "%.0fs" % ceil(echo_max_rem) if echo_max_rem >= 10.0 else "%.1fs" % echo_max_rem
+		pill.add_child(_label("CLN ×%d %s" % [echo_count, time_str], 10, col))
 		status_row.add_child(pill)
 
 
@@ -418,11 +443,12 @@ func _refresh_target_frame() -> void:
 	var active: Dictionary = target.active_statuses(now)
 	var tags: Array = []
 	for key in active:
-		if str(key) == "stealth" and not same_faction:
+		var k := str(key)
+		if (k == "stealth" or k.begins_with("echo")) and not same_faction:
 			continue
 		var rem := maxf(0.0, float(active[key]) - now)
 		if rem > 0.0:
-			var meta := StatusEffects.badge(str(key))
+			var meta := StatusEffects.badge(k)
 			tags.append("%s %.1fs" % [str(meta["code"]), rem])
 	target_status_label.text = "  ".join(tags)
 	target_status_label.visible = not tags.is_empty()

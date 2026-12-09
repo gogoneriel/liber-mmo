@@ -35,7 +35,10 @@ func setup(pawn: CharacterBody3D) -> void:
 func _process(_delta: float) -> void:
 	if _pawn == null or not is_instance_valid(_pawn):
 		return
-	var acting := float(_pawn.get("_action_anim_left")) > 0.0
+	var action_kind := str(_pawn.get("_action_kind"))
+	var travel: Variant = _pawn.get("_travel")
+	var traveling := travel is Dictionary and bool((travel as Dictionary).get("active", false))
+	var acting := (float(_pawn.get("_action_anim_left")) > 0.0 and (action_kind == "attack" or action_kind == "skill")) or traveling
 	if not acting:
 		_tracks.clear()
 		_immediate.clear_surfaces()
@@ -50,7 +53,9 @@ func _process(_delta: float) -> void:
 			pts.push_front(tip)
 			if pts.size() > POINTS:
 				pts.pop_back()
-	_draw_all(tips.size())
+	var variant := int(_pawn.get("_swing_variant"))
+	var width_mult := BattleMotion.combo_trail_width(variant, action_kind == "skill", traveling)
+	_draw_all(tips.size(), width_mult)
 
 
 func _tips_global() -> Array[Vector3]:
@@ -83,7 +88,7 @@ func _tips_global() -> Array[Vector3]:
 	return out
 
 
-func _draw_all(track_count: int) -> void:
+func _draw_all(track_count: int, width_mult: float = 1.0) -> void:
 	_immediate.clear_surfaces()
 	for t_idx in track_count:
 		var pts: Array = _tracks[t_idx]
@@ -103,7 +108,7 @@ func _draw_all(track_count: int) -> void:
 						side = Vector3.RIGHT
 					else:
 						side = side.normalized()
-			var half := side * WIDTH * fade
+			var half := side * WIDTH * width_mult * fade
 			_immediate.surface_set_color(Color(1.0, 1.0, 1.0, fade))
 			_immediate.surface_set_uv(Vector2(t, 0.0))
 			_immediate.surface_add_vertex((pts[i] as Vector3) + half)

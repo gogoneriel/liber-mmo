@@ -404,61 +404,63 @@ static func _cast_sanctum(world: Node, at: Vector3, core: Color, mid: Color, rim
 	var root := Node3D.new()
 	root.position = at
 	world.add_child(root)
-	# Consecration pillar + triple ascending ward rings.
-	_spawn_pillar(root, Vector3.ZERO, core, mid, rim, 0.85, 8.5, 0.65)
+	# Consecration pillar + triple ascending open-center ward rings.
+	_spawn_pillar(root, Vector3.ZERO, core, mid, rim, 0.95, 8.0, 0.6)
 	for i in 3:
 		var ward := MeshInstance3D.new()
-		ward.mesh = FxBuilders.ground_quad(2.4 + float(i) * 0.7)
+		ward.mesh = FxBuilders.ground_quad(2.5 + float(i) * 0.75)
 		ward.position = Vector3(0.0, 0.25 + float(i) * 0.65, 0.0)
-		var rmat := FxShaders.rune_ring_material(core, accent, rim, 4.0, 0.9, false, 1.8 if i % 2 == 0 else -2.2)
+		var rmat := FxShaders.rune_ring_material(core, accent, rim, 2.3, 0.72, false, 1.8 if i % 2 == 0 else -2.2)
+		rmat.set_shader_parameter("fill_strength", 0.03)
+		rmat.set_shader_parameter("center_cutout", 0.54)
 		ward.material_override = rmat
 		root.add_child(ward)
 		var tw := world.create_tween()
 		tw.tween_property(ward, "rotation:y", PI * (1.2 if i % 2 == 0 else -1.2), 0.85)
 		tw.parallel().tween_property(rmat, "shader_parameter/alpha", 0.0, 0.9)
 	FxLibrary.admit(world, root, 1.0, FxLibrary.PRIO_SKILL)
-	FxLibrary.flash_light(world, at + Vector3(0.0, 1.6, 0.0), core, 5.2, 13.0, 0.55, FxLibrary.PRIO_SKILL)
+	FxLibrary.flash_light(world, at + Vector3(0.0, 1.6, 0.0), core, 2.8, 11.0, 0.5, FxLibrary.PRIO_SKILL)
 
 
 static func _cast_blade_storm(world: Node, at: Vector3, radius: float, core: Color, mid: Color, rim: Color, accent: Color, hostile: bool) -> void:
 	var root := Node3D.new()
 	root.position = at
 	world.add_child(root)
-	# Sacred sky pillar + dramatic consecration ground rune.
-	_spawn_pillar(root, Vector3.ZERO, core, mid, rim, 1.35, 14.0, 0.95)
-	_spawn_ground_rune(world, at, maxf(3.2, radius), core, mid, FxPalettes.HOSTILE_RIM if hostile else rim, hostile, 1.8, FxLibrary.PRIO_ULTIMATE)
-	_spawn_shockwave(world, at, core, mid, rim, maxf(4.8, radius * 1.5), 0.55, FxLibrary.PRIO_ULTIMATE)
-	# Ring of 6 orbiting ethereal golden greatswords slicing outward!
+	# Crisp open-center consecration ground rune + shockwave (no blinding sky
+	# pillar over the character) so Paladin stays heroically readable.
+	_spawn_ground_rune(world, at, maxf(3.4, radius), core, mid, FxPalettes.HOSTILE_RIM if hostile else rim, hostile, 1.5, FxLibrary.PRIO_ULTIMATE)
+	_spawn_shockwave(world, at, core, mid, rim, maxf(4.6, radius * 1.45), 0.48, FxLibrary.PRIO_ULTIMATE)
+	# Ring of 6 orbiting ethereal golden greatswords slicing around the outer perimeter.
 	var spinner := Node3D.new()
 	spinner.position = Vector3(0.0, 1.15, 0.0)
 	root.add_child(spinner)
-	var blade_r := maxf(2.2, radius * 0.78)
+	var blade_r := maxf(2.4, radius * 0.82)
 	for i in 6:
 		var a := TAU * float(i) / 6.0
 		var blade := MeshInstance3D.new()
 		blade.mesh = FxBuilders.blade_shard_mesh(1.85, 0.28)
 		blade.position = Vector3(sin(a) * blade_r, sin(float(i)) * 0.25, cos(a) * blade_r)
 		blade.rotation = Vector3(PI * 0.42, a + PI * 0.5, 0.18)
-		blade.material_override = FxShaders.beam_material(core, accent, rim, 4.8, 0.95, 5.0, 3.0)
+		blade.material_override = FxShaders.beam_material(core, accent, rim, 1.9, 0.82, 5.0, 3.0)
 		spinner.add_child(blade)
-	# Double golden crescent slash arcs sweeping the perimeter.
+	# Double golden outer crescent slash arcs keeping the inner radius open.
 	for j in 2:
 		var arc := MeshInstance3D.new()
-		arc.mesh = FxBuilders.crescent_mesh(blade_r * 0.45, blade_r * 1.15, 3.8, 30)
-		arc.position = Vector3(0.0, 0.9 + float(j) * 0.5, 0.0)
+		arc.mesh = FxBuilders.crescent_mesh(blade_r * 0.72, blade_r * 1.14, 3.6, 30)
+		arc.position = Vector3(0.0, 0.92 + float(j) * 0.45, 0.0)
 		arc.rotation.y = float(j) * PI
-		var smat := FxShaders.slash_material(core, mid, rim, 5.2, 0.0, 0.95)
+		var smat := FxShaders.slash_material(core, mid, rim, 1.85, 0.0, 0.52)
 		arc.material_override = smat
 		root.add_child(arc)
 		var atw := world.create_tween()
 		atw.tween_property(arc, "rotation:y", arc.rotation.y + TAU * 1.25, 0.95)
 		atw.parallel().tween_property(smat, "shader_parameter/alpha", 0.0, 1.05)
-	_spawn_sparks(root, accent, 52, 3.5, 9.5, 0.7, -3.5, true, 5.0)
+	_spawn_sparks(root, accent, 36, 3.5, 8.8, 0.65, -3.5, true, 2.4)
 	var stw := world.create_tween()
 	stw.tween_property(spinner, "rotation:y", TAU * 2.5, 1.2)
-	stw.parallel().tween_property(spinner, "scale", Vector3.ONE * 1.2, 1.2)
+	stw.parallel().tween_property(spinner, "scale", Vector3.ONE * 1.15, 1.2)
 	FxLibrary.admit(world, root, 1.35, FxLibrary.PRIO_ULTIMATE)
-	FxLibrary.flash_light(world, at + Vector3(0.0, 2.0, 0.0), core, 7.0, 18.0, 0.7, FxLibrary.PRIO_ULTIMATE)
+	FxLibrary.flash_light(world, at + Vector3(0.0, 2.0, 0.0), mid, 1.8, 12.0, 0.48, FxLibrary.PRIO_ULTIMATE)
 
 
 ## ===========================================================================
@@ -525,7 +527,7 @@ static func _cast_crushing_leap(world: Node, from_pos: Vector3, to_pos: Vector3,
 	_spawn_debris_burst(root, to_pos + Vector3(0.0, 0.25, 0.0), accent, 10, radius * 0.85)
 	_spawn_sparks(root, mid, 46, 4.0, 10.5, 0.6, -9.0, true, 5.0, to_pos + Vector3(0.0, 0.5, 0.0))
 	FxLibrary.admit(world, root, 0.95, FxLibrary.PRIO_SKILL)
-	FxLibrary.flash_light(world, to_pos + Vector3(0.0, 1.4, 0.0), accent, 5.8, 14.0, 0.45, FxLibrary.PRIO_SKILL)
+	FxLibrary.flash_light(world, to_pos + Vector3(0.0, 1.4, 0.0), accent, 3.2, 12.0, 0.4, FxLibrary.PRIO_SKILL)
 
 
 static func _cast_second_wind(world: Node, at: Vector3, core: Color, mid: Color, rim: Color, accent: Color) -> void:
@@ -575,10 +577,10 @@ static func _cast_crescent_cut(world: Node, at: Vector3, yaw: float, core: Color
 	_spawn_pillar(root, Vector3.ZERO, core, mid, rim, 1.25, 14.5, 0.85)
 	_spawn_shockwave(world, at, core, accent, rim, 5.8, 0.55, FxLibrary.PRIO_ULTIMATE)
 	var slash := MeshInstance3D.new()
-	slash.mesh = FxBuilders.crescent_mesh(0.9, 3.8, 2.8, 32)
+	slash.mesh = FxBuilders.crescent_mesh(1.15, 3.8, 2.8, 32)
 	slash.position = Vector3(0.0, 1.35, 0.0)
 	slash.rotation = Vector3(0.18, yaw, 0.32)
-	var smat := FxShaders.slash_material(core, mid, rim, 5.8, 0.0, 1.0)
+	var smat := FxShaders.slash_material(core, mid, rim, 3.2, 0.0, 0.88)
 	slash.material_override = smat
 	root.add_child(slash)
 	var tw := world.create_tween()
@@ -586,9 +588,9 @@ static func _cast_crescent_cut(world: Node, at: Vector3, yaw: float, core: Color
 	tw.tween_property(slash, "scale", Vector3.ONE * 1.45, 0.38)
 	tw.parallel().tween_property(smat, "shader_parameter/progress", 1.15, 0.45)
 	tw.parallel().tween_property(smat, "shader_parameter/alpha", 0.0, 0.52)
-	_spawn_sparks(root, accent, 48, 3.8, 10.5, 0.62, -4.5, true, 5.2, Vector3(0.0, 1.2, 0.0))
+	_spawn_sparks(root, accent, 42, 3.8, 10.5, 0.62, -4.5, true, 3.2, Vector3(0.0, 1.2, 0.0))
 	FxLibrary.admit(world, root, 1.0, FxLibrary.PRIO_ULTIMATE)
-	FxLibrary.flash_light(world, at + Vector3(0.0, 1.8, 0.0), mid, 6.8, 17.0, 0.6, FxLibrary.PRIO_ULTIMATE)
+	FxLibrary.flash_light(world, at + Vector3(0.0, 1.8, 0.0), mid, 3.4, 14.0, 0.5, FxLibrary.PRIO_ULTIMATE)
 
 
 ## ===========================================================================
@@ -672,21 +674,21 @@ static func _cast_blinding_powder(world: Node, dust_at: Vector3, landed_at: Vect
 	flash.mesh = sph
 	flash.position = dust_at + Vector3(0.0, 1.1, 0.0)
 	flash.scale = Vector3.ONE * 0.25
-	flash.material_override = FxBuilders.hdr_mat(core, 0.96, 6.0)
+	flash.material_override = FxBuilders.hdr_mat(core, 0.72, 2.8)
 	root.add_child(flash)
 	var tw := world.create_tween()
 	tw.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.tween_property(flash, "scale", Vector3.ONE * 1.65, 0.2)
-	tw.parallel().tween_property(flash, ^"material_override:albedo_color:a", 0.0, 0.34)
+	tw.tween_property(flash, "scale", Vector3.ONE * 1.45, 0.2)
+	tw.parallel().tween_property(flash, ^"material_override:albedo_color:a", 0.0, 0.32)
 	# Crisp wind streak along backstep if caster stepped back.
 	if dust_at.distance_to(landed_at) > 0.6:
-		var bmat := FxShaders.beam_material(core, mid, rim, 3.2, 0.75, 10.0, 3.0)
-		var back := FxBuilders.make_tether(dust_at + Vector3(0.0, 0.9, 0.0), landed_at + Vector3(0.0, 0.9, 0.0), 0.2, bmat)
+		var bmat := FxShaders.beam_material(core, mid, rim, 2.4, 0.68, 10.0, 3.0)
+		var back := FxBuilders.make_tether(dust_at + Vector3(0.0, 0.9, 0.0), landed_at + Vector3(0.0, 0.9, 0.0), 0.18, bmat)
 		root.add_child(back)
 		var btw := world.create_tween()
 		btw.tween_property(bmat, "shader_parameter/alpha", 0.0, 0.35)
 	FxLibrary.admit(world, root, 0.6, FxLibrary.PRIO_SKILL)
-	FxLibrary.flash_light(world, dust_at + Vector3(0.0, 1.3, 0.0), core, 6.2, 14.0, 0.35, FxLibrary.PRIO_SKILL)
+	FxLibrary.flash_light(world, dust_at + Vector3(0.0, 1.3, 0.0), core, 2.2, 9.0, 0.3, FxLibrary.PRIO_SKILL)
 
 
 static func _zone_blinding_powder(world: Node, at: Vector3, radius: float, core: Color, mid: Color, rim: Color, hostile: bool) -> void:
@@ -694,9 +696,9 @@ static func _zone_blinding_powder(world: Node, at: Vector3, radius: float, core:
 	root.position = at
 	world.add_child(root)
 	var cloud := MeshInstance3D.new()
-	cloud.mesh = FxBuilders.ground_quad(radius * 2.1)
-	cloud.position = Vector3(0.0, 0.35, 0.0)
-	var cmat := FxShaders.dissolve_material(core, mid, rim, 2.2, 0.78, false, 0.22, 2.2)
+	cloud.mesh = FxBuilders.ground_quad(radius * 2.0)
+	cloud.position = Vector3(0.0, 0.32, 0.0)
+	var cmat := FxShaders.dissolve_material(core, mid, rim, 1.5, 0.52, false, 0.26, 2.2)
 	cloud.material_override = cmat
 	root.add_child(cloud)
 	var tw := world.create_tween()
@@ -783,7 +785,7 @@ static func _cast_shadow_clones(world: Node, at: Vector3, core: Color, mid: Colo
 		ptw.parallel().tween_property(smat, "shader_parameter/alpha", 0.0, 0.55)
 	_spawn_sparks(root, accent, 48, 3.2, 8.8, 0.65, 0.8, true, 4.8, Vector3(0.0, 0.9, 0.0))
 	FxLibrary.admit(world, root, 1.05, FxLibrary.PRIO_ULTIMATE)
-	FxLibrary.flash_light(world, at + Vector3(0.0, 1.6, 0.0), mid, 6.2, 16.0, 0.6, FxLibrary.PRIO_ULTIMATE)
+	FxLibrary.flash_light(world, at + Vector3(0.0, 1.6, 0.0), mid, 3.2, 13.0, 0.5, FxLibrary.PRIO_ULTIMATE)
 
 
 ## ===========================================================================
@@ -999,7 +1001,7 @@ static func _impact_explosive_trap(world: Node, at: Vector3, radius: float, core
 	_spawn_debris_burst(root, Vector3(0.0, 0.3, 0.0), mid, 8, radius * 0.8)
 	_spawn_sparks(root, accent if evo != "" else mid, 46, 4.0, 10.5, 0.6, -8.5, true, 5.2, Vector3(0.0, 0.5, 0.0))
 	FxLibrary.admit(world, root, 0.9, FxLibrary.PRIO_SKILL)
-	FxLibrary.flash_light(world, at + Vector3(0.0, 1.4, 0.0), mid, 6.2, 15.0, 0.48, FxLibrary.PRIO_SKILL)
+	FxLibrary.flash_light(world, at + Vector3(0.0, 1.4, 0.0), mid, 3.4, 13.0, 0.42, FxLibrary.PRIO_SKILL)
 
 
 static func _cast_predator(world: Node, at: Vector3, core: Color, mid: Color, rim: Color, accent: Color) -> void:
@@ -1025,7 +1027,7 @@ static func _cast_predator(world: Node, at: Vector3, core: Color, mid: Color, ri
 	tw.parallel().tween_property(dmat, "shader_parameter/alpha", 0.0, 0.95)
 	_spawn_sparks(root, accent, 38, 2.2, 7.0, 0.65, 1.5, true, 4.8, Vector3(0.0, 1.3, 0.0))
 	FxLibrary.admit(world, root, 1.1, FxLibrary.PRIO_ULTIMATE)
-	FxLibrary.flash_light(world, at + Vector3(0.0, 1.6, 0.0), accent, 5.8, 15.0, 0.55, FxLibrary.PRIO_ULTIMATE)
+	FxLibrary.flash_light(world, at + Vector3(0.0, 1.6, 0.0), accent, 3.2, 13.0, 0.48, FxLibrary.PRIO_ULTIMATE)
 
 
 ## ===========================================================================
@@ -1069,7 +1071,7 @@ static func _zone_white_rain(tree: SceneTree, world: Node, at: Vector3, radius: 
 	_spawn_shockwave(world, at, core, mid, FxPalettes.HOSTILE_RIM if hostile else accent, radius * 1.25, 0.52, FxLibrary.PRIO_ZONE)
 	_spawn_sparks(root, core, 42, 3.0, 8.5, 0.6, -2.0, true, 5.0, Vector3(0.0, 0.5, 0.0))
 	FxLibrary.admit(world, root, 1.35, FxLibrary.PRIO_ZONE)
-	FxLibrary.flash_light(world, at + Vector3(0.0, 2.0, 0.0), core, 5.8, 14.0, 0.5, FxLibrary.PRIO_ZONE)
+	FxLibrary.flash_light(world, at + Vector3(0.0, 2.0, 0.0), core, 3.2, 12.0, 0.45, FxLibrary.PRIO_ZONE)
 
 
 static func _cast_cure(world: Node, caster_pos: Vector3, ally_pos: Vector3, core: Color, mid: Color, rim: Color, accent: Color, is_area: bool) -> void:
@@ -1193,7 +1195,7 @@ static func _cast_sanctuary(world: Node, at: Vector3, radius: float, core: Color
 	dome.mesh = sph
 	dome.position = Vector3(0.0, 0.4, 0.0)
 	dome.scale = Vector3(0.25, 0.15, 0.25)
-	var dmat := FxShaders.energy_dome_material(core, mid, accent, 3.2, 0.62, 10.0)
+	var dmat := FxShaders.energy_dome_material(core, mid, accent, 2.2, 0.48, 10.0)
 	dome.material_override = dmat
 	root.add_child(dome)
 	var dtw := world.create_tween()
@@ -1202,11 +1204,11 @@ static func _cast_sanctuary(world: Node, at: Vector3, radius: float, core: Color
 	dtw.tween_interval(3.2)
 	dtw.tween_property(dmat, "shader_parameter/alpha", 0.0, 0.85)
 	# Continuous rising HP/MP light motes inside the sanctuary dome.
-	var motes := FxBuilders.make_loop_particles(mid, 38, 1.6, r * 0.85, Vector3.UP, 0.8, 2.2, Vector3(0.0, 0.8, 0.0), 0.07, 0.15, false, true, 4.2)
+	var motes := FxBuilders.make_loop_particles(mid, 34, 1.6, r * 0.85, Vector3.UP, 0.8, 2.2, Vector3(0.0, 0.8, 0.0), 0.07, 0.14, false, true, 2.6)
 	motes.position = Vector3(0.0, 0.25, 0.0)
 	root.add_child(motes)
 	FxLibrary.admit(world, root, 4.7, FxLibrary.PRIO_ULTIMATE)
-	FxLibrary.flash_light(world, at + Vector3(0.0, 2.6, 0.0), core, 7.0, 20.0, 0.85, FxLibrary.PRIO_ULTIMATE)
+	FxLibrary.flash_light(world, at + Vector3(0.0, 2.6, 0.0), mid, 3.4, 16.0, 0.65, FxLibrary.PRIO_ULTIMATE)
 
 
 ## ===========================================================================
@@ -1396,7 +1398,7 @@ static func _cast_meteor_summon(world: Node, at: Vector3, core: Color, mid: Colo
 	_spawn_shockwave(world, at, core, mid, rim, 4.6, 0.5, FxLibrary.PRIO_ULTIMATE)
 	_spawn_sparks(root, accent, 40, 2.8, 8.2, 0.65, 2.2, true, 5.2, Vector3(0.0, 1.1, 0.0))
 	FxLibrary.admit(world, root, 1.0, FxLibrary.PRIO_ULTIMATE)
-	FxLibrary.flash_light(world, at + Vector3(0.0, 2.0, 0.0), mid, 6.4, 17.0, 0.65, FxLibrary.PRIO_ULTIMATE)
+	FxLibrary.flash_light(world, at + Vector3(0.0, 2.0, 0.0), mid, 3.4, 14.0, 0.55, FxLibrary.PRIO_ULTIMATE)
 
 
 static func _zone_meteor(tree: SceneTree, world: Node, at: Vector3, radius: float, core: Color, mid: Color, rim: Color, accent: Color, hostile: bool) -> void:
@@ -1470,7 +1472,7 @@ static func _impact_meteor_crater(world: Node, at: Vector3, radius: float, core:
 	blast.mesh = sph
 	blast.position = Vector3(0.0, 0.5, 0.0)
 	blast.scale = Vector3.ONE * 0.15
-	var bmat := FxShaders.energy_dome_material(core, accent, rim, 5.8, 0.95, 7.0)
+	var bmat := FxShaders.energy_dome_material(core, accent, rim, 3.0, 0.76, 7.0)
 	blast.material_override = bmat
 	root.add_child(blast)
 	var btw := world.create_tween()
@@ -1479,9 +1481,9 @@ static func _impact_meteor_crater(world: Node, at: Vector3, radius: float, core:
 	btw.parallel().tween_property(bmat, "shader_parameter/alpha", 0.0, 0.65)
 	_spawn_shockwave(world, at, core, accent, rim, radius * 1.65, 0.62, FxLibrary.PRIO_ULTIMATE)
 	_spawn_debris_burst(root, Vector3(0.0, 0.4, 0.0), mid, 12, radius * 0.95)
-	_spawn_sparks(root, accent, 64, 5.0, 13.5, 0.85, -10.0, true, 5.6, Vector3(0.0, 0.6, 0.0))
+	_spawn_sparks(root, accent, 56, 5.0, 13.5, 0.85, -10.0, true, 3.4, Vector3(0.0, 0.6, 0.0))
 	FxLibrary.admit(world, root, 3.0, FxLibrary.PRIO_ULTIMATE)
-	FxLibrary.flash_light(world, at + Vector3(0.0, 2.2, 0.0), accent, 8.0, 22.0, 0.72, FxLibrary.PRIO_ULTIMATE)
+	FxLibrary.flash_light(world, at + Vector3(0.0, 2.2, 0.0), accent, 4.2, 18.0, 0.6, FxLibrary.PRIO_ULTIMATE)
 
 
 ## ===========================================================================
@@ -1492,17 +1494,17 @@ static func _muzzle_burst(world: Node, at: Vector3, core: Color, mid: Color, sca
 	var root := Node3D.new()
 	root.position = at
 	world.add_child(root)
-	_spawn_sparks(root, mid, int(16 * scale_f), 1.8, 4.8 * scale_f, 0.32, -2.0, true, 4.0)
+	_spawn_sparks(root, mid, int(16 * scale_f), 1.8, 4.8 * scale_f, 0.32, -2.0, true, 2.8)
 	FxLibrary.admit(world, root, 0.42, prio)
-	FxLibrary.flash_light(world, at, core, 2.8 * scale_f, 7.5, 0.24, prio)
+	FxLibrary.flash_light(world, at, core, 2.2 * scale_f, 7.0, 0.22, prio)
 
 
 static func _spawn_pillar(parent: Node, at: Vector3, core: Color, mid: Color, rim: Color, radius: float, height: float, life: float) -> void:
 	var pillar := MeshInstance3D.new()
-	pillar.mesh = FxBuilders.open_cylinder(radius * 0.55, radius, height, 20)
+	pillar.mesh = FxBuilders.open_cylinder(radius * 0.72, radius, height, 20)
 	pillar.position = Vector3(at.x, height * 0.5, at.z)
-	pillar.scale = Vector3(0.25, 0.08, 0.25)
-	var bmat := FxShaders.beam_material(core, mid, rim, 5.0, 0.92, 5.5, 3.0)
+	pillar.scale = Vector3(0.45, 0.08, 0.45)
+	var bmat := FxShaders.beam_material(core, mid, rim, 2.5, 0.62, 5.5, 3.0)
 	pillar.material_override = bmat
 	parent.add_child(pillar)
 	var tw := parent.create_tween()
@@ -1515,9 +1517,10 @@ static func _spawn_shockwave(world: Node, at: Vector3, core: Color, mid: Color, 
 	var ring := MeshInstance3D.new()
 	ring.mesh = FxBuilders.ground_quad(2.0)
 	ring.position = Vector3(at.x, 0.09, at.z)
-	ring.scale = Vector3.ONE * 0.25
-	var rmat := FxShaders.rune_ring_material(core, mid, rim, 4.6, 0.96, false, 3.2)
-	rmat.set_shader_parameter("fill_strength", 0.06)
+	ring.scale = Vector3.ONE * 0.35
+	var rmat := FxShaders.rune_ring_material(core, mid, rim, 2.8, 0.82, false, 3.2)
+	rmat.set_shader_parameter("fill_strength", 0.03)
+	rmat.set_shader_parameter("center_cutout", 0.52)
 	ring.material_override = rmat
 	world.add_child(ring)
 	FxLibrary.admit(world, ring, life + 0.05, prio)
@@ -1531,7 +1534,9 @@ static func _spawn_ground_rune(world: Node, at: Vector3, radius: float, core: Co
 	var ring := MeshInstance3D.new()
 	ring.mesh = FxBuilders.ground_quad(maxf(1.4, radius * 2.0))
 	ring.position = Vector3(at.x, 0.07, at.z)
-	var rmat := FxShaders.rune_ring_material(core, mid, rim, 3.4, 0.88, hostile, 1.05)
+	var rmat := FxShaders.rune_ring_material(core, mid, rim, 2.2, 0.72, hostile, 1.05)
+	rmat.set_shader_parameter("fill_strength", 0.035)
+	rmat.set_shader_parameter("center_cutout", 0.52)
 	ring.material_override = rmat
 	world.add_child(ring)
 	FxLibrary.admit(world, ring, life + 0.05, prio)

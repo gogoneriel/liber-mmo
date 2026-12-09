@@ -153,24 +153,64 @@ const RECIPES := {
 			},
 		},
 		"strike_variants": {
-			"strike_b": {
-				"span": 1.1,
+			"strike": {
+				"span": 0.96,
 				"home": "stance",
-				"lean_deg": -12.0,
+				"body": [
+					[0.20, -32.0, -0.048, -0.025, 8.0, -22.0, 9.0],
+					[0.36, 32.0, -0.066, 0.095, -16.0, 26.0, -11.0],
+					[0.54, 36.0, -0.058, 0.098, -18.0, 28.0, -12.0],
+				],
+				"step_keys": [
+					[0.20, -0.02, 0.02, 0.0, -0.02, 0.02],
+					[0.36, 0.14, 0.03, 0.0, -0.05, 0.02],
+					[0.54, 0.14, 0.03, 0.0, -0.05, 0.02],
+				],
 				"sword": [
-					[0.28, 0.04, 0.98, 0.06, 80.0, 4.0],
-					[0.50, 0.28, 0.58, 0.08, -8.0, 4.0],
-					[0.72, 0.30, 0.40, 0.08, -64.0, 2.0],
+					[0.20, -0.02, 0.86, 0.34, 40.0, 78.0],
+					[0.31, 0.30, 0.72, 0.06, 6.0, 6.0],
+					[0.44, 0.12, 0.52, -0.26, -24.0, -70.0],
+					[0.58, 0.10, 0.52, -0.24, -22.0, -64.0],
+				],
+			},
+			"strike_b": {
+				"span": 0.96,
+				"home": "stance",
+				"body": [
+					[0.20, 28.0, -0.068, 0.030, -12.0, 22.0, -10.0],
+					[0.38, -32.0, -0.036, 0.088, 10.0, -26.0, 12.0],
+					[0.56, -36.0, -0.032, 0.085, 12.0, -28.0, 12.0],
+				],
+				"step_keys": [
+					[0.20, 0.07, 0.01, 0.0, 0.01, 0.02],
+					[0.38, 0.12, 0.02, 0.0, 0.08, 0.03],
+					[0.56, 0.12, 0.02, 0.0, 0.08, 0.03],
+				],
+				"sword": [
+					[0.20, 0.10, 0.50, -0.26, -34.0, -66.0],
+					[0.32, 0.30, 0.70, 0.02, 10.0, 4.0],
+					[0.46, 0.06, 0.90, 0.36, 48.0, 74.0],
+					[0.60, 0.05, 0.88, 0.34, 44.0, 70.0],
 				],
 			},
 			"strike_c": {
-				"span": 1.1,
+				"span": 1.06,
 				"home": "stance",
-				"yaw_deg": 28.0,
+				"body": [
+					[0.24, -14.0, 0.012, -0.030, 18.0, -12.0, 6.0],
+					[0.42, 20.0, -0.078, 0.115, -26.0, 18.0, -6.0],
+					[0.62, 22.0, -0.074, 0.112, -24.0, 18.0, -6.0],
+				],
+				"step_keys": [
+					[0.24, 0.02, 0.01, 0.04, -0.03, 0.01],
+					[0.42, 0.16, 0.03, 0.0, -0.06, 0.02],
+					[0.62, 0.16, 0.03, 0.0, -0.06, 0.02],
+				],
 				"sword": [
-					[0.24, 0.08, 0.78, 0.34, 10.0, 72.0],
-					[0.48, 0.26, 0.72, 0.0, 4.0, 0.0],
-					[0.72, 0.10, 0.68, -0.30, 2.0, -72.0],
+					[0.24, -0.02, 1.02, 0.10, 84.0, 10.0],
+					[0.35, 0.32, 0.76, 0.06, 16.0, 4.0],
+					[0.46, 0.24, 0.44, -0.08, -50.0, -20.0],
+					[0.64, 0.22, 0.44, -0.08, -48.0, -18.0],
 				],
 			},
 		},
@@ -291,24 +331,79 @@ const RECIPES := {
 			},
 		},
 		"strike_variants": {
-			"strike_b": {
-				"span": 1.1,
+			"strike": {
+				"span": 0.92,
 				"home": "stance",
-				"lean_deg": -8.0,
+				"body": [
+					[0.18, -26.0, -0.045, -0.020, 6.0, -18.0, 8.0],
+					[0.34, 28.0, -0.060, 0.085, -14.0, 22.0, -10.0],
+					[0.52, 32.0, -0.052, 0.090, -16.0, 24.0, -11.0],
+				],
+				"guard_keys": [
+					[0.18, 0.06, 0.04, -0.10],
+					[0.34, -0.04, 0.02, 0.14],
+					[0.52, -0.05, 0.01, 0.12],
+				],
+				"step_keys": [
+					[0.18, -0.02, 0.02, 0.0, 0.0, 0.02],
+					[0.34, 0.13, 0.03, 0.0, -0.05, 0.02],
+					[0.52, 0.14, 0.03, 0.0, -0.05, 0.02],
+				],
 				"sword": [
-					[0.26, 0.02, 0.96, 0.08, 76.0, 8.0],
-					[0.48, 0.22, 0.62, 0.10, -6.0, 6.0],
-					[0.70, 0.24, 0.42, 0.10, -58.0, 4.0],
+					[0.18, -0.02, 0.84, 0.34, 38.0, 76.0],
+					[0.29, 0.28, 0.72, 0.06, 8.0, 8.0],
+					[0.42, 0.14, 0.54, -0.26, -24.0, -68.0],
+					[0.56, 0.10, 0.54, -0.24, -22.0, -62.0],
+				],
+			},
+			"strike_b": {
+				"span": 0.94,
+				"home": "stance",
+				"body": [
+					[0.18, 26.0, -0.055, 0.030, -10.0, 20.0, -8.0],
+					[0.35, -30.0, -0.040, 0.080, 6.0, -24.0, 11.0],
+					[0.54, -34.0, -0.036, 0.082, 8.0, -26.0, 12.0],
+				],
+				"guard_keys": [
+					[0.18, 0.15, 0.04, -0.06],
+					[0.35, 0.12, 0.07, -0.08],
+					[0.54, 0.08, 0.05, -0.04],
+				],
+				"step_keys": [
+					[0.18, 0.08, 0.01, 0.0, 0.02, 0.02],
+					[0.35, 0.12, 0.02, 0.0, 0.09, 0.03],
+					[0.54, 0.11, 0.02, 0.0, 0.08, 0.03],
+				],
+				"sword": [
+					[0.18, 0.12, 0.52, -0.24, -32.0, -64.0],
+					[0.30, 0.30, 0.68, 0.02, 6.0, 6.0],
+					[0.44, 0.08, 0.86, 0.36, 44.0, 74.0],
+					[0.58, 0.06, 0.84, 0.34, 40.0, 70.0],
 				],
 			},
 			"strike_c": {
-				"span": 1.1,
+				"span": 1.04,
 				"home": "stance",
-				"yaw_deg": 22.0,
+				"body": [
+					[0.22, -14.0, 0.012, -0.030, 16.0, -14.0, 6.0],
+					[0.40, 18.0, -0.075, 0.110, -24.0, 16.0, -6.0],
+					[0.60, 20.0, -0.072, 0.110, -22.0, 16.0, -6.0],
+				],
+				"guard_keys": [
+					[0.22, -0.06, 0.04, 0.15],
+					[0.40, 0.12, -0.04, -0.10],
+					[0.60, 0.10, -0.03, -0.08],
+				],
+				"step_keys": [
+					[0.22, 0.02, 0.01, 0.05, -0.03, 0.01],
+					[0.40, 0.16, 0.03, 0.0, -0.06, 0.02],
+					[0.60, 0.16, 0.03, 0.0, -0.06, 0.02],
+				],
 				"sword": [
-					[0.22, 0.06, 0.74, 0.32, 8.0, 64.0],
-					[0.46, 0.20, 0.70, 0.02, 2.0, 4.0],
-					[0.70, 0.08, 0.66, -0.26, 0.0, -64.0],
+					[0.22, -0.02, 1.02, 0.14, 82.0, 12.0],
+					[0.33, 0.30, 0.78, 0.06, 18.0, 4.0],
+					[0.44, 0.24, 0.44, -0.10, -52.0, -24.0],
+					[0.60, 0.22, 0.44, -0.10, -50.0, -22.0],
 				],
 			},
 		},
@@ -362,34 +457,173 @@ const RECIPES := {
 		"jump_off_lift": Vector3(0.03, 0.07, -0.05),
 		"jump_off_elevation_deg": -30.0,
 		"jump_off_heading_deg": 140.0,
-		"strike_variants": {
-			"strike_b": {
-				"span": 0.7,
+		"skill_clips": {
+			"shadow_blink": {
+				"span": 0.65,
+				"home": "stance",
+				"off_home": "stance",
+				"lean_deg": -16.0,
+				"yaw_deg": 24.0,
+				"step": 0.14,
 				"sword": [
-					[0.12, 0.22, 0.78, 0.16, -20.0, 40.0],
-					[0.32, 0.34, 0.82, 0.04, 6.0, 8.0],
-					[0.48, 0.16, 0.62, 0.18, -40.0, 30.0],
+					[0.18, 0.24, 0.76, 0.14, -12.0, 32.0],
+					[0.38, 0.32, 0.72, -0.08, 4.0, -24.0],
 				],
 				"off": [
-					[0.0, 0.08, 0.58, -0.16, -50.0, 150.0],
-					[0.28, 0.26, 0.80, -0.06, 8.0, 20.0],
-					[0.48, 0.10, 0.58, -0.18, -46.0, 150.0],
-					[0.7, 0.08, 0.58, -0.16, -50.0, 150.0],
+					[0.18, 0.22, 0.74, -0.14, -14.0, 36.0],
+					[0.38, 0.30, 0.70, 0.06, 6.0, -18.0],
+				],
+			},
+			"vanish": {
+				"span": 0.70,
+				"home": "stance",
+				"off_home": "stance",
+				"lean_deg": -12.0,
+				"sword": [
+					[0.20, 0.18, 0.78, -0.02, 16.0, -35.0],
+					[0.44, 0.02, 0.54, 0.26, -54.0, 145.0],
+				],
+				"off": [
+					[0.20, 0.18, 0.76, 0.02, 18.0, -35.0],
+					[0.44, 0.02, 0.54, -0.26, -54.0, 145.0],
+				],
+			},
+			"blinding_powder": {
+				"span": 0.70,
+				"home": "stance",
+				"off_home": "stance",
+				"yaw_deg": -18.0,
+				"step": 0.08,
+				"sword": [
+					[0.18, 0.10, 0.76, 0.06, 10.0, -10.0],
+					[0.38, 0.30, 0.80, 0.20, 8.0, 48.0],
+				],
+				"off": [
+					[0.22, 0.16, 0.72, -0.10, -20.0, 80.0],
+					[0.44, 0.10, 0.64, -0.18, -42.0, 130.0],
+				],
+			},
+			"killer_instinct": {
+				"span": 0.75,
+				"home": "stance",
+				"off_home": "stance",
+				"lean_deg": 6.0,
+				"sword": [
+					[0.26, 0.18, 0.86, 0.02, 28.0, -28.0],
+					[0.48, 0.14, 0.72, 0.26, -24.0, 96.0],
+				],
+				"off": [
+					[0.26, 0.18, 0.84, -0.02, 28.0, -28.0],
+					[0.48, 0.14, 0.72, -0.26, -24.0, 96.0],
+				],
+			},
+			"adrenaline": {
+				"span": 0.75,
+				"home": "stance",
+				"off_home": "stance",
+				"lean_deg": 10.0,
+				"stamp": 0.12,
+				"sword": [
+					[0.24, 0.04, 0.68, 0.26, -34.0, 118.0],
+					[0.48, 0.06, 0.64, 0.28, -42.0, 132.0],
+				],
+				"off": [
+					[0.24, 0.04, 0.68, -0.26, -34.0, 118.0],
+					[0.48, 0.06, 0.64, -0.28, -42.0, 132.0],
+				],
+			},
+			"shadow_clones": {
+				"span": 0.85,
+				"home": "stance",
+				"off_home": "stance",
+				"lean_deg": 6.0,
+				"yaw_deg": 28.0,
+				"sword": [
+					[0.24, 0.20, 0.88, 0.04, 34.0, -22.0],
+					[0.50, 0.12, 0.78, 0.30, -8.0, 88.0],
+				],
+				"off": [
+					[0.24, 0.20, 0.86, -0.04, 34.0, -22.0],
+					[0.50, 0.12, 0.78, -0.30, -8.0, 88.0],
+				],
+			},
+		},
+		"strike_variants": {
+			"strike": {
+				"span": 0.84,
+				"home": "stance",
+				"off_home": "stance",
+				"body": [
+					[0.14, -22.0, -0.055, 0.020, -10.0, -16.0, 6.0],
+					[0.28, 24.0, -0.065, 0.090, -14.0, 20.0, -8.0],
+					[0.46, -26.0, -0.060, 0.095, -16.0, -22.0, 9.0],
+				],
+				"step_keys": [
+					[0.14, 0.04, 0.02, 0.0, -0.03, 0.02],
+					[0.28, 0.13, 0.03, 0.0, -0.04, 0.02],
+					[0.46, 0.14, 0.03, 0.0, 0.04, 0.03],
+				],
+				"sword": [
+					[0.14, 0.04, 0.68, 0.26, -12.0, 56.0],
+					[0.28, 0.34, 0.76, 0.02, 6.0, 6.0],
+					[0.46, 0.08, 0.60, 0.24, -36.0, 44.0],
+				],
+				"off": [
+					[0.14, 0.06, 0.62, -0.22, -40.0, 120.0],
+					[0.32, 0.08, 0.70, -0.30, -8.0, 80.0],
+					[0.46, 0.32, 0.78, 0.04, 12.0, -10.0],
+					[0.60, 0.14, 0.62, -0.18, -36.0, 110.0],
+				],
+			},
+			"strike_b": {
+				"span": 0.86,
+				"home": "stance",
+				"off_home": "stance",
+				"body": [
+					[0.16, -8.0, -0.050, -0.015, 6.0, -6.0, 0.0],
+					[0.34, 12.0, -0.072, 0.105, -20.0, 10.0, 0.0],
+					[0.52, 10.0, -0.066, 0.100, -18.0, 8.0, 0.0],
+				],
+				"step_keys": [
+					[0.16, 0.01, 0.02, 0.0, -0.02, 0.02],
+					[0.34, 0.15, 0.03, 0.0, -0.05, 0.02],
+					[0.52, 0.14, 0.03, 0.0, -0.04, 0.02],
+				],
+				"sword": [
+					[0.16, 0.06, 0.80, 0.32, 18.0, 74.0],
+					[0.34, 0.30, 0.74, -0.12, -10.0, -36.0],
+					[0.52, 0.18, 0.62, -0.14, -26.0, -30.0],
+				],
+				"off": [
+					[0.16, 0.06, 0.80, -0.32, 18.0, 74.0],
+					[0.34, 0.30, 0.74, 0.12, -10.0, -36.0],
+					[0.52, 0.18, 0.62, 0.14, -26.0, -30.0],
 				],
 			},
 			"strike_c": {
-				"span": 0.85,
-				"yaw_deg": 18.0,
+				"span": 0.92,
+				"home": "stance",
+				"off_home": "stance",
+				"body": [
+					[0.18, -36.0, -0.062, -0.020, 4.0, -24.0, 10.0],
+					[0.38, 42.0, -0.074, 0.115, -20.0, 28.0, -12.0],
+					[0.58, 46.0, -0.068, 0.112, -18.0, 30.0, -12.0],
+				],
+				"step_keys": [
+					[0.18, -0.02, 0.02, 0.03, -0.03, 0.02],
+					[0.38, 0.16, 0.04, 0.0, -0.06, 0.03],
+					[0.58, 0.16, 0.04, 0.0, -0.06, 0.03],
+				],
 				"sword": [
-					[0.16, 0.10, 0.70, 0.28, -10.0, 70.0],
-					[0.40, 0.30, 0.74, 0.02, 4.0, 0.0],
-					[0.62, 0.12, 0.64, -0.10, -16.0, -30.0],
+					[0.18, -0.02, 0.86, 0.34, 34.0, 82.0],
+					[0.32, 0.34, 0.78, 0.04, 6.0, 6.0],
+					[0.46, 0.10, 0.56, -0.26, -24.0, -68.0],
+					[0.60, 0.08, 0.56, -0.24, -22.0, -62.0],
 				],
 				"off": [
-					[0.0, 0.08, 0.58, -0.16, -50.0, 150.0],
-					[0.36, 0.18, 0.72, -0.22, -8.0, 110.0],
-					[0.62, 0.10, 0.58, -0.16, -48.0, 150.0],
-					[0.85, 0.08, 0.58, -0.16, -50.0, 150.0],
+					[0.18, 0.16, 0.74, -0.14, 16.0, 18.0],
+					[0.38, 0.24, 0.68, -0.32, -18.0, 96.0],
+					[0.58, 0.14, 0.60, -0.28, -32.0, 118.0],
 				],
 			},
 		},
@@ -433,26 +667,164 @@ const RECIPES := {
 		"jump_sword_elevation_deg": -10.0,
 		"jump_sword_heading_deg": 30.0,
 		"jump_off_wrist": Vector3(0.04, 0.62, 0.24),
+		"skill_clips": {
+			"pinning_shot": {
+				"span": 0.75,
+				"home": "stance",
+				"step": 0.08,
+				"sword": [
+					[0.18, 0.32, 0.80, -0.10, 4.0, 4.0],
+					[0.48, 0.32, 0.80, -0.10, 4.0, 4.0],
+				],
+				"off_hand": [
+					[0.18, 0.28, 0.80, -0.04],
+					[0.42, 0.08, 0.84, 0.10],
+					[0.56, 0.18, 0.82, 0.14],
+				],
+			},
+			"arrow_rain": {
+				"span": 0.85,
+				"home": "stance",
+				"lean_deg": 10.0,
+				"sword": [
+					[0.22, 0.26, 0.96, -0.10, 48.0, 4.0],
+					[0.56, 0.26, 0.96, -0.10, 52.0, 4.0],
+				],
+				"off_hand": [
+					[0.22, 0.24, 0.92, -0.02],
+					[0.48, 0.08, 0.78, 0.12],
+					[0.64, 0.18, 0.86, 0.16],
+				],
+			},
+			"backstep_volley": {
+				"span": 0.70,
+				"home": "stance",
+				"lean_deg": 12.0,
+				"yaw_deg": -14.0,
+				"sword": [
+					[0.16, 0.28, 0.74, -0.12, -6.0, 12.0],
+					[0.44, 0.28, 0.76, -0.08, 4.0, -8.0],
+				],
+				"off_hand": [
+					[0.16, 0.22, 0.74, -0.02],
+					[0.36, 0.08, 0.78, 0.12],
+					[0.50, 0.18, 0.76, 0.16],
+				],
+			},
+			"fade": {
+				"span": 0.70,
+				"home": "stance",
+				"lean_deg": -10.0,
+				"yaw_deg": -20.0,
+				"sword": [
+					[0.24, 0.08, 0.60, -0.22, -40.0, 40.0],
+					[0.46, 0.06, 0.58, -0.22, -44.0, 44.0],
+				],
+				"off_hand": [
+					[0.22, 0.18, 0.82, 0.04],
+					[0.46, 0.08, 0.72, 0.24],
+				],
+			},
+			"explosive_trap": {
+				"span": 0.75,
+				"home": "stance",
+				"lean_deg": -20.0,
+				"step": 0.10,
+				"sword": [
+					[0.26, 0.04, 0.62, -0.22, -42.0, 32.0],
+					[0.50, 0.04, 0.62, -0.22, -42.0, 32.0],
+				],
+				"off_hand": [
+					[0.28, 0.24, 0.38, 0.12],
+					[0.50, 0.24, 0.36, 0.10],
+				],
+			},
+			"predator": {
+				"span": 0.80,
+				"home": "stance",
+				"lean_deg": 6.0,
+				"sword": [
+					[0.26, 0.30, 0.84, -0.12, 12.0, 8.0],
+					[0.54, 0.30, 0.84, -0.12, 12.0, 8.0],
+				],
+				"off_hand": [
+					[0.24, 0.14, 0.90, 0.12],
+					[0.52, 0.08, 0.84, 0.10],
+				],
+			},
+		},
 		"strike_variants": {
+			"strike": {
+				"span": 0.88,
+				"home": "stance",
+				"body": [
+					[0.16, 22.0, -0.042, 0.025, 4.0, 14.0, -4.0],
+					[0.40, 26.0, -0.048, 0.030, 6.0, 18.0, -5.0],
+					[0.56, 14.0, -0.036, 0.055, -6.0, 8.0, 2.0],
+				],
+				"step_keys": [
+					[0.16, 0.08, 0.02, 0.0, -0.04, 0.02],
+					[0.40, 0.10, 0.03, 0.0, -0.05, 0.02],
+					[0.56, 0.10, 0.03, 0.0, -0.04, 0.02],
+				],
+				"sword": [
+					[0.16, 0.30, 0.80, -0.10, 2.0, 4.0],
+					[0.40, 0.34, 0.82, -0.10, 4.0, 2.0],
+					[0.56, 0.30, 0.86, -0.14, 12.0, 14.0],
+				],
+				"off_hand": [
+					[0.16, 0.28, 0.80, -0.04],
+					[0.40, 0.06, 0.84, 0.10],
+					[0.56, -0.02, 0.86, 0.24],
+				],
+			},
 			"strike_b": {
-				"kind": "shot",
-				"shot_wrist": Vector3(0.34, 0.92, -0.06),
-				"shot_elevation_deg": 18.0,
-				"shot_heading_deg": -6.0,
-				"shot_raise": 0.1,
-				"shot_draw": 0.28,
-				"shot_release": 0.4,
-				"draw_to": Vector3(0.12, 0.9, 0.04),
+				"span": 0.90,
+				"home": "stance",
+				"body": [
+					[0.18, 28.0, -0.068, 0.060, -10.0, 18.0, -8.0],
+					[0.42, 32.0, -0.072, 0.068, -8.0, 22.0, -8.0],
+					[0.58, 18.0, -0.054, 0.082, -12.0, 10.0, 2.0],
+				],
+				"step_keys": [
+					[0.18, 0.12, 0.03, 0.0, -0.06, 0.03],
+					[0.42, 0.14, 0.03, 0.0, -0.06, 0.03],
+					[0.58, 0.14, 0.03, 0.0, -0.05, 0.03],
+				],
+				"sword": [
+					[0.18, 0.32, 0.72, -0.12, 12.0, 6.0],
+					[0.42, 0.34, 0.74, -0.10, 14.0, 4.0],
+					[0.58, 0.30, 0.78, -0.16, 22.0, 16.0],
+				],
+				"off_hand": [
+					[0.18, 0.28, 0.72, -0.04],
+					[0.42, 0.05, 0.76, 0.12],
+					[0.58, -0.04, 0.80, 0.26],
+				],
 			},
 			"strike_c": {
-				"kind": "shot",
-				"shot_wrist": Vector3(0.22, 0.62, -0.16),
-				"shot_elevation_deg": -8.0,
-				"shot_heading_deg": 16.0,
-				"shot_raise": 0.08,
-				"shot_draw": 0.22,
-				"shot_release": 0.34,
-				"draw_to": Vector3(0.06, 0.7, 0.1),
+				"span": 0.96,
+				"home": "stance",
+				"body": [
+					[0.20, 32.0, -0.052, -0.020, 10.0, 24.0, -6.0],
+					[0.46, 36.0, -0.058, -0.015, 12.0, 26.0, -8.0],
+					[0.64, 12.0, -0.044, 0.085, -10.0, 4.0, 4.0],
+				],
+				"step_keys": [
+					[0.20, 0.10, 0.03, 0.0, -0.06, 0.03],
+					[0.46, 0.12, 0.03, 0.0, -0.07, 0.03],
+					[0.64, 0.15, 0.03, 0.0, -0.04, 0.02],
+				],
+				"sword": [
+					[0.20, 0.34, 0.86, -0.08, 8.0, 2.0],
+					[0.46, 0.36, 0.88, -0.08, 10.0, 0.0],
+					[0.64, 0.28, 0.94, -0.18, 26.0, 22.0],
+				],
+				"off_hand": [
+					[0.20, 0.30, 0.86, -0.02],
+					[0.46, 0.04, 0.88, 0.12],
+					[0.64, -0.06, 0.92, 0.28],
+				],
 			},
 		},
 	},
@@ -489,24 +861,161 @@ const RECIPES := {
 		"jump_sword_elevation_deg": 20.0,
 		"jump_sword_heading_deg": 55.0,
 		"jump_off_wrist": Vector3(0.04, 0.62, 0.24),
-		# strike stays the forward thrust (the dart). These two are the
-		# raised orb and the overhead lance. Both mages share the poses.
+		"skill_clips": {
+			"white_rain": {
+				"span": 0.85,
+				"home": "stance",
+				"lean_deg": 8.0,
+				"sword": [
+					[0.26, 0.16, 0.96, 0.18, 78.0, 18.0],
+					[0.56, 0.18, 0.98, 0.18, 80.0, 16.0],
+				],
+				"off_hand": [
+					[0.26, 0.18, 0.94, -0.18],
+					[0.56, 0.20, 0.96, -0.20],
+				],
+			},
+			"cure": {
+				"span": 0.75,
+				"home": "stance",
+				"lean_deg": -6.0,
+				"sword": [
+					[0.26, 0.20, 0.78, 0.22, 54.0, 24.0],
+					[0.50, 0.22, 0.80, 0.22, 56.0, 22.0],
+				],
+				"off_hand": [
+					[0.26, 0.28, 0.80, -0.10],
+					[0.50, 0.30, 0.82, -0.08],
+				],
+			},
+			"bastion": {
+				"span": 0.75,
+				"home": "stance",
+				"stamp": 0.10,
+				"sword": [
+					[0.26, 0.14, 0.64, 0.24, 84.0, 12.0],
+					[0.50, 0.14, 0.64, 0.24, 84.0, 12.0],
+				],
+				"off_hand": [
+					[0.26, 0.30, 0.82, -0.06],
+					[0.50, 0.30, 0.82, -0.06],
+				],
+			},
+			"zeal": {
+				"span": 0.80,
+				"home": "stance",
+				"lean_deg": 10.0,
+				"sword": [
+					[0.28, 0.14, 0.94, 0.18, 82.0, 14.0],
+					[0.54, 0.14, 0.94, 0.18, 82.0, 14.0],
+				],
+				"off_hand": [
+					[0.28, 0.14, 0.92, -0.22],
+					[0.54, 0.14, 0.92, -0.22],
+				],
+			},
+			"cleanse": {
+				"span": 0.70,
+				"home": "stance",
+				"yaw_deg": -16.0,
+				"sword": [
+					[0.20, 0.22, 0.78, 0.08, 48.0, -8.0],
+					[0.46, 0.18, 0.82, 0.26, 62.0, 36.0],
+				],
+				"off_hand": [
+					[0.20, 0.22, 0.78, -0.04],
+					[0.46, 0.20, 0.84, -0.26],
+				],
+			},
+			"sanctuary": {
+				"span": 0.90,
+				"home": "stance",
+				"lean_deg": 8.0,
+				"stamp": 0.14,
+				"sword": [
+					[0.24, 0.22, 0.56, 0.16, 86.0, 12.0],
+					[0.52, 0.16, 0.96, 0.18, 84.0, 16.0],
+				],
+				"off_hand": [
+					[0.24, 0.18, 0.72, -0.14],
+					[0.54, 0.18, 0.94, -0.26],
+				],
+			},
+		},
+		# Three escalating radiant staff casts: stepping thrust, sweeping sunburst arc, overhead lance.
 		"strike_variants": {
+			"strike": {
+				"span": 0.88,
+				"home": "stance",
+				"body": [
+					[0.18, -20.0, -0.036, -0.015, 6.0, -14.0, 4.0],
+					[0.38, 20.0, -0.048, 0.075, -12.0, 16.0, -5.0],
+					[0.56, 22.0, -0.044, 0.075, -10.0, 16.0, -5.0],
+				],
+				"step_keys": [
+					[0.18, 0.0, 0.01, 0.0, -0.02, 0.02],
+					[0.38, 0.12, 0.02, 0.0, -0.04, 0.02],
+					[0.56, 0.12, 0.02, 0.0, -0.04, 0.02],
+				],
+				"sword": [
+					[0.18, 0.04, 0.62, 0.24, 54.0, 44.0],
+					[0.38, 0.32, 0.76, 0.14, 12.0, 12.0],
+					[0.56, 0.30, 0.74, 0.14, 14.0, 14.0],
+				],
+				"off_hand": [
+					[0.18, 0.14, 0.72, -0.10],
+					[0.38, 0.24, 0.82, -0.26],
+					[0.56, 0.20, 0.80, -0.24],
+				],
+			},
 			"strike_b": {
-				"kind": "jab",
-				"jab_wrist": Vector3(0.06, 1.28, 0.34),
-				"jab_elevation_deg": 74.0,
-				"jab_heading_deg": 18.0,
-				"jab_thrust": 0.5,
-				"jab_hold": 0.72,
+				"span": 0.92,
+				"home": "stance",
+				"body": [
+					[0.18, -28.0, -0.044, -0.020, 6.0, -20.0, 8.0],
+					[0.40, 32.0, -0.040, 0.075, -8.0, 24.0, -8.0],
+					[0.58, 34.0, -0.036, 0.072, -6.0, 24.0, -8.0],
+				],
+				"step_keys": [
+					[0.18, -0.01, 0.02, 0.0, -0.02, 0.02],
+					[0.40, 0.12, 0.03, 0.0, -0.05, 0.02],
+					[0.58, 0.12, 0.03, 0.0, -0.05, 0.02],
+				],
+				"sword": [
+					[0.18, 0.06, 0.56, 0.30, 28.0, 68.0],
+					[0.32, 0.28, 0.78, 0.10, 42.0, 14.0],
+					[0.46, 0.18, 0.94, -0.10, 66.0, -28.0],
+					[0.60, 0.16, 0.90, -0.08, 62.0, -24.0],
+				],
+				"off_hand": [
+					[0.18, 0.18, 0.70, -0.12],
+					[0.40, 0.16, 0.96, -0.26],
+					[0.58, 0.14, 0.92, -0.24],
+				],
 			},
 			"strike_c": {
-				"kind": "jab",
-				"jab_wrist": Vector3(0.5, 1.12, 0.06),
-				"jab_elevation_deg": 32.0,
-				"jab_heading_deg": 6.0,
-				"jab_thrust": 0.58,
-				"jab_hold": 0.74,
+				"span": 0.98,
+				"home": "stance",
+				"body": [
+					[0.22, -14.0, 0.010, -0.025, 14.0, -10.0, 4.0],
+					[0.42, 16.0, -0.058, 0.095, -18.0, 14.0, -4.0],
+					[0.62, 16.0, -0.054, 0.092, -16.0, 14.0, -4.0],
+				],
+				"step_keys": [
+					[0.22, 0.01, 0.01, 0.03, -0.03, 0.01],
+					[0.42, 0.14, 0.02, 0.0, -0.05, 0.02],
+					[0.62, 0.14, 0.02, 0.0, -0.05, 0.02],
+				],
+				"sword": [
+					[0.22, 0.06, 0.98, 0.18, 78.0, 16.0],
+					[0.42, 0.36, 0.76, 0.10, 14.0, 6.0],
+					[0.62, 0.34, 0.74, 0.10, 16.0, 8.0],
+				],
+				"off_hand": [
+					[0.22, 0.14, 0.96, -0.18],
+					[0.42, 0.24, 0.80, -0.30],
+					[0.62, 0.20, 0.78, -0.26],
+				],
 			},
 		},
 	},
@@ -539,22 +1048,163 @@ const RECIPES := {
 		"jump_sword_elevation_deg": 18.0,
 		"jump_sword_heading_deg": 55.0,
 		"jump_off_wrist": Vector3(0.04, 0.62, 0.24),
+		"skill_clips": {
+			"mana_shield": {
+				"span": 0.75,
+				"home": "stance",
+				"sword": [
+					[0.24, 0.16, 0.74, 0.12, 76.0, 12.0],
+					[0.50, 0.16, 0.74, 0.16, 78.0, 16.0],
+				],
+				"off_hand": [
+					[0.24, 0.26, 0.80, -0.04],
+					[0.50, 0.20, 0.78, -0.22],
+				],
+			},
+			"shrink": {
+				"span": 0.75,
+				"home": "stance",
+				"lean_deg": -10.0,
+				"sword": [
+					[0.22, 0.12, 0.68, 0.22, 34.0, 28.0],
+					[0.44, 0.28, 0.72, 0.16, 8.0, 12.0],
+				],
+				"off_hand": [
+					[0.22, 0.12, 0.74, -0.14],
+					[0.44, 0.32, 0.78, -0.08],
+				],
+			},
+			"slumber_mist": {
+				"span": 0.80,
+				"home": "stance",
+				"yaw_deg": 24.0,
+				"sword": [
+					[0.22, 0.20, 0.76, 0.28, 44.0, 44.0],
+					[0.52, 0.24, 0.76, 0.04, 38.0, -14.0],
+				],
+				"off_hand": [
+					[0.24, 0.24, 0.78, -0.06],
+					[0.52, 0.22, 0.80, -0.26],
+				],
+			},
+			"dark_bolt": {
+				"span": 0.70,
+				"home": "stance",
+				"lean_deg": -12.0,
+				"step": 0.08,
+				"sword": [
+					[0.16, 0.08, 0.66, 0.24, 38.0, 32.0],
+					[0.36, 0.32, 0.76, 0.16, 6.0, 10.0],
+					[0.50, 0.30, 0.74, 0.16, 8.0, 12.0],
+				],
+				"off_hand": [
+					[0.16, 0.16, 0.74, -0.14],
+					[0.38, 0.04, 0.68, -0.24],
+				],
+			},
+			"black_rain": {
+				"span": 0.85,
+				"home": "stance",
+				"lean_deg": 8.0,
+				"sword": [
+					[0.24, 0.18, 0.96, 0.20, 74.0, 18.0],
+					[0.52, 0.24, 0.66, 0.18, 12.0, 16.0],
+				],
+				"off_hand": [
+					[0.24, 0.20, 0.96, -0.20],
+					[0.52, 0.24, 0.68, -0.18],
+				],
+			},
+			"meteor": {
+				"span": 0.95,
+				"home": "stance",
+				"lean_deg": 12.0,
+				"stamp": 0.14,
+				"sword": [
+					[0.28, 0.16, 1.00, 0.16, 84.0, 12.0],
+					[0.46, 0.16, 1.00, 0.16, 84.0, 12.0],
+					[0.68, 0.30, 0.56, 0.14, -18.0, 10.0],
+				],
+				"off_hand": [
+					[0.28, 0.18, 0.98, -0.18],
+					[0.46, 0.18, 0.98, -0.18],
+					[0.68, 0.28, 0.58, -0.14],
+				],
+			},
+		},
 		"strike_variants": {
+			"strike": {
+				"span": 0.88,
+				"home": "stance",
+				"body": [
+					[0.16, -26.0, -0.042, -0.020, 6.0, -18.0, 6.0],
+					[0.36, 24.0, -0.056, 0.085, -14.0, 20.0, -8.0],
+					[0.54, 26.0, -0.052, 0.082, -12.0, 20.0, -8.0],
+				],
+				"step_keys": [
+					[0.16, -0.01, 0.02, 0.0, -0.02, 0.02],
+					[0.36, 0.13, 0.02, 0.0, -0.05, 0.02],
+					[0.54, 0.13, 0.02, 0.0, -0.05, 0.02],
+				],
+				"sword": [
+					[0.16, 0.02, 0.64, 0.28, 48.0, 56.0],
+					[0.36, 0.34, 0.74, 0.12, 8.0, 8.0],
+					[0.54, 0.32, 0.72, 0.12, 10.0, 10.0],
+				],
+				"off_hand": [
+					[0.16, 0.22, 0.74, -0.10],
+					[0.36, 0.04, 0.68, -0.28],
+					[0.54, 0.06, 0.68, -0.24],
+				],
+			},
 			"strike_b": {
-				"kind": "jab",
-				"jab_wrist": Vector3(0.06, 1.28, 0.34),
-				"jab_elevation_deg": 74.0,
-				"jab_heading_deg": 18.0,
-				"jab_thrust": 0.5,
-				"jab_hold": 0.72,
+				"span": 0.92,
+				"home": "stance",
+				"body": [
+					[0.18, -30.0, -0.048, -0.020, 4.0, -22.0, 9.0],
+					[0.40, 34.0, -0.046, 0.080, -10.0, 26.0, -10.0],
+					[0.58, 36.0, -0.042, 0.078, -8.0, 26.0, -10.0],
+				],
+				"step_keys": [
+					[0.18, -0.02, 0.02, 0.0, -0.02, 0.02],
+					[0.40, 0.13, 0.03, 0.0, -0.05, 0.02],
+					[0.58, 0.13, 0.03, 0.0, -0.05, 0.02],
+				],
+				"sword": [
+					[0.18, 0.04, 0.60, 0.32, 26.0, 72.0],
+					[0.32, 0.30, 0.76, 0.08, 34.0, 10.0],
+					[0.46, 0.16, 0.88, -0.16, 56.0, -34.0],
+					[0.60, 0.14, 0.84, -0.14, 52.0, -30.0],
+				],
+				"off_hand": [
+					[0.18, 0.20, 0.76, -0.10],
+					[0.40, 0.28, 0.86, -0.22],
+					[0.58, 0.22, 0.82, -0.24],
+				],
 			},
 			"strike_c": {
-				"kind": "jab",
-				"jab_wrist": Vector3(0.5, 1.12, 0.06),
-				"jab_elevation_deg": 32.0,
-				"jab_heading_deg": 6.0,
-				"jab_thrust": 0.58,
-				"jab_hold": 0.74,
+				"span": 0.98,
+				"home": "stance",
+				"body": [
+					[0.22, -16.0, 0.010, -0.030, 15.0, -12.0, 5.0],
+					[0.42, 18.0, -0.068, 0.105, -20.0, 16.0, -6.0],
+					[0.62, 18.0, -0.064, 0.102, -18.0, 16.0, -6.0],
+				],
+				"step_keys": [
+					[0.22, 0.01, 0.01, 0.03, -0.03, 0.01],
+					[0.42, 0.15, 0.03, 0.0, -0.06, 0.02],
+					[0.62, 0.15, 0.03, 0.0, -0.06, 0.02],
+				],
+				"sword": [
+					[0.22, 0.06, 1.00, 0.18, 78.0, 18.0],
+					[0.42, 0.36, 0.70, 0.08, 6.0, 4.0],
+					[0.62, 0.34, 0.68, 0.08, 8.0, 6.0],
+				],
+				"off_hand": [
+					[0.22, 0.16, 0.96, -0.16],
+					[0.42, 0.28, 0.72, -0.26],
+					[0.62, 0.24, 0.70, -0.24],
+				],
 			},
 		},
 	},
@@ -603,7 +1253,7 @@ func _run() -> void:
 		return
 	_class = str(args[0])
 	_recipe = (RECIPES[_class] as Dictionary).duplicate(true)
-	_relax_sources = only == "strikes"
+	_relax_sources = only == "strikes" or only == "skills" or _skill_clip_names().has(only)
 	if not _load(str(args[1])):
 		quit(1)
 		return
@@ -611,6 +1261,8 @@ func _run() -> void:
 	if only == "hook":
 		clips["hook"] = _make_hook()
 	elif only == "skills" or _skill_clip_names().has(only):
+		_stance(0.0, 0.0)
+		_idle_pose = _grab()
 		var wanted: Array = _skill_clip_names() if only == "skills" else [only]
 		for skill_name in wanted:
 			clips[str(skill_name)] = _make_skill(str(skill_name))
@@ -1291,39 +1943,127 @@ func _make_skill(skill_name: String) -> Dictionary:
 			sword.append(row)
 		sword.append([length, home_wrist.x, home_wrist.y, home_wrist.z, home_elev, home_head])
 		print("polish_clips: %s home wrist=(%.3f, %.3f, %.3f) elev=%.1f head=%.1f" % [skill_name, home_wrist.x, home_wrist.y, home_wrist.z, home_elev, home_head])
+	var off_keys: Array = []
+	if spec.has("off") and not _off_sword_side.is_empty():
+		off_keys = spec["off"]
+		if str(spec.get("off_home", "")) == "stance":
+			_stance(0.0, 0.0)
+			var ow := _gp(_b(_off_sword_side + "Hand"))
+			var oaxis := _weapon_frame(_off_sword_side).basis.y.normalized()
+			var oelev := rad_to_deg(asin(clampf(oaxis.y, -1.0, 1.0)))
+			var oout := RIGHT if _off_sword_side == "Right" else -RIGHT
+			var oflat := Vector3(oaxis.x, 0.0, oaxis.z)
+			var ohead := 0.0
+			if oflat.length() > 0.05:
+				oflat = oflat.normalized()
+				ohead = rad_to_deg(atan2(oflat.dot(oout), oflat.dot(FWD)))
+			var okeyed: Array = off_keys.duplicate()
+			off_keys = [[0.0, ow.x, ow.y, ow.z, oelev, ohead]]
+			for row in okeyed:
+				off_keys.append(row)
+			off_keys.append([length, ow.x, ow.y, ow.z, oelev, ohead])
+	var off_hand_keys: Array = []
+	if spec.has("off_hand"):
+		_stance(0.0, 0.0)
+		var ohw := _gp(_b(_off_side + "Hand"))
+		off_hand_keys = [[0.0, ohw.x, ohw.y, ohw.z, 0.0, 0.0]]
+		for row in (spec["off_hand"] as Array):
+			off_hand_keys.append([float(row[0]), float(row[1]), float(row[2]), float(row[3]), 0.0, 0.0])
+		off_hand_keys.append([length, ohw.x, ohw.y, ohw.z, 0.0, 0.0])
 	var guard_peak: Vector3 = spec.get("guard_peak", Vector3.ZERO)
+	var body_keys: Array = spec.get("body", [])
+	var guard_keys: Array = spec.get("guard_keys", [])
+	var step_keys: Array = spec.get("step_keys", [])
 	var lean := float(spec.get("lean_deg", 0.0))
 	var yaw := float(spec.get("yaw_deg", 0.0))
 	var step := float(spec.get("step", 0.0))
 	var stamp := float(spec.get("stamp", 0.0))
 	var two_handed := bool(_recipe.get("two_handed", false))
 	var out_side := RIGHT if _sword_side == "Right" else -RIGHT
+	var off_out := RIGHT if _off_side == "Right" else -RIGHT
 	var frames := []
 	for i in count + 1:
 		var t := length * float(i) / float(count)
 		var pulse := sin(clampf(t / length, 0.0, 1.0) * PI)
 		_stance(0.0, 0.0)
-		if absf(lean) > 0.01:
-			_turn(_b("Spine"), RIGHT, deg_to_rad(lean * pulse))
-			_turn(_b("Spine1"), RIGHT, deg_to_rad(lean * 0.35 * pulse))
-		if absf(yaw) > 0.01:
-			_turn(_b("Spine"), UP, deg_to_rad(yaw * pulse))
-			_turn(_b("Spine1"), UP, deg_to_rad(yaw * 0.2 * pulse))
+		var hip_yaw_deg := 0.0
+		if not body_keys.is_empty():
+			var bv := _sample_vec_keys(body_keys, t, length, 6)
+			hip_yaw_deg = bv[0]
+			var hip_drop := bv[1]
+			var hip_fwd := bv[2]
+			var sp_pitch := bv[3]
+			var sp_yaw := bv[4]
+			var sp_roll := bv[5]
+			var hip_pos := _skel.get_bone_pose_position(_hips)
+			hip_pos += FWD * hip_fwd + UP * hip_drop + out_side * (hip_yaw_deg * -0.00035)
+			_skel.set_bone_pose_position(_hips, hip_pos)
+			if absf(hip_yaw_deg) > 0.01:
+				_turn(_hips, UP, deg_to_rad(hip_yaw_deg))
+			if absf(sp_pitch) > 0.01:
+				_turn(_b("Spine"), RIGHT, deg_to_rad(sp_pitch * 0.48))
+				_turn(_b("Spine1"), RIGHT, deg_to_rad(sp_pitch * 0.32))
+				_turn(_b("Spine2"), RIGHT, deg_to_rad(sp_pitch * 0.20))
+			if absf(sp_yaw) > 0.01:
+				_turn(_b("Spine"), UP, deg_to_rad(sp_yaw * 0.45))
+				_turn(_b("Spine1"), UP, deg_to_rad(sp_yaw * 0.33))
+				_turn(_b("Spine2"), UP, deg_to_rad(sp_yaw * 0.22))
+			if absf(sp_roll) > 0.01:
+				_turn(_b("Spine"), FWD, deg_to_rad(sp_roll * 0.45))
+				_turn(_b("Spine1"), FWD, deg_to_rad(sp_roll * 0.35))
+				_turn(_b("Spine2"), FWD, deg_to_rad(sp_roll * 0.20))
+			# Keep the fighter's eyes locked forward on the opponent through the torque.
+			var total_yaw := hip_yaw_deg + sp_yaw
+			if absf(total_yaw) > 0.01:
+				_turn(_b("Neck"), UP, deg_to_rad(-total_yaw * 0.32))
+				_turn(_b("Head"), UP, deg_to_rad(-total_yaw * 0.52))
+			if absf(sp_pitch) > 0.01:
+				_turn(_b("Neck"), RIGHT, deg_to_rad(-sp_pitch * 0.28))
+				_turn(_b("Head"), RIGHT, deg_to_rad(-sp_pitch * 0.40))
+			# Re-plant feet after hip shift so knees bend & step dynamically.
+			if not step_keys.is_empty():
+				var sv := _sample_vec_keys(step_keys, t, length, 5)
+				var lead_off := FWD * (0.028 + sv[0]) - out_side * (0.004 - sv[1]) + UP * maxf(0.0, sv[2])
+				var trail_off := FWD * (-0.022 + sv[3]) + out_side * (0.008 + sv[4])
+				_plant(_off_side, lead_off, 4.0 * out_side.z + hip_yaw_deg * 0.35)
+				_plant(_sword_side, trail_off, -16.0 * out_side.z + hip_yaw_deg * 0.28)
+			else:
+				_plant(_off_side, FWD * 0.028 - out_side * 0.004, 4.0 * out_side.z + hip_yaw_deg * 0.25)
+				_plant(_sword_side, FWD * -0.022 + out_side * 0.008, -16.0 * out_side.z + hip_yaw_deg * 0.25)
+		else:
+			if absf(lean) > 0.01:
+				_turn(_b("Spine"), RIGHT, deg_to_rad(lean * pulse))
+				_turn(_b("Spine1"), RIGHT, deg_to_rad(lean * 0.35 * pulse))
+			if absf(yaw) > 0.01:
+				_turn(_b("Spine"), UP, deg_to_rad(yaw * pulse))
+				_turn(_b("Spine1"), UP, deg_to_rad(yaw * 0.2 * pulse))
 		var point := _path(sword, t)
 		_place(_sword_side, point["wrist"], _direction(point["elev"], point["head"]), _wide_pole(_sword_side))
-		if spec.has("off") and not _off_sword_side.is_empty():
-			var off_point := _path(spec["off"], t)
+		if not off_keys.is_empty():
+			var off_point := _path(off_keys, t)
 			_place(_off_sword_side, off_point["wrist"], _hand_direction(_off_sword_side, off_point["elev"], off_point["head"]), _wide_pole(_off_sword_side))
+		elif not off_hand_keys.is_empty():
+			var oh_point := _path(off_hand_keys, t)
+			_ik(_b(_off_side + "Arm"), _b(_off_side + "ForeArm"), _b(_off_side + "Hand"), oh_point["wrist"], off_out + UP * 0.45 - FWD * 0.25)
 		if two_handed:
 			_second_hand(1.0)
-		_guard(1.0, guard_peak * pulse)
-		if step > 0.001:
-			_plant(_sword_side, FWD * (-0.022 + step * pulse) + out_side * 0.008, -16.0 * out_side.z)
-		if stamp > 0.001:
-			_plant(_off_side, FWD * 0.028 - out_side * 0.004 + UP * (stamp * pulse), 4.0 * out_side.z)
-		if absf(yaw) > 0.01:
-			_plant(_sword_side, FWD * -0.022 + out_side * 0.008, (-16.0 + yaw * pulse) * out_side.z)
-			_plant(_off_side, FWD * 0.028 - out_side * 0.004, (4.0 + yaw * pulse) * out_side.z)
+		if not guard_keys.is_empty():
+			var gv := _sample_vec_keys(guard_keys, t, length, 3)
+			_guard(1.0, Vector3(gv[0], gv[1], gv[2]))
+		else:
+			_guard(1.0, guard_peak * pulse)
+		if body_keys.is_empty():
+			if step > 0.001:
+				_plant(_sword_side, FWD * (-0.022 + step * pulse) + out_side * 0.008, -16.0 * out_side.z)
+			if stamp > 0.001:
+				_plant(_off_side, FWD * 0.028 - out_side * 0.004 + UP * (stamp * pulse), 4.0 * out_side.z)
+			if absf(yaw) > 0.01:
+				_plant(_sword_side, FWD * -0.022 + out_side * 0.008, (-16.0 + yaw * pulse) * out_side.z)
+				_plant(_off_side, FWD * 0.028 - out_side * 0.004, (4.0 + yaw * pulse) * out_side.z)
+		else:
+			_keep_sword_above_ground()
+			if not _off_sword.is_empty():
+				_keep_weapon_above_ground(_off_sword_side)
 		frames.append(_grab())
 		if i == 0 or i == count / 2 or i == count:
 			var tip := _sword_tip()
@@ -1331,6 +2071,42 @@ func _make_skill(skill_name: String) -> Dictionary:
 			var other_hand := _gp(_b(other_side + "Hand"))
 			print("polish_clips: %s t=%.2f tip=(%.3f, %.3f, %.3f) off=(%.3f, %.3f, %.3f) hips=(%.3f, %.3f)" % [skill_name, t, tip.x, tip.y, tip.z, other_hand.x, other_hand.y, other_hand.z, _skel.get_bone_pose_position(_hips).x, _skel.get_bone_pose_position(_hips).z])
 	return {"length": length, "loop": false, "frames": frames}
+
+
+## Sample a multi-channel keyframed array `[[t, v0, v1, ...], ...]` with
+## smoothstep easing, automatically anchored to zeros at t = 0 and t = span.
+func _sample_vec_keys(raw_keys: Array, t: float, span: float, width: int) -> Array[float]:
+	var keys: Array = []
+	var zeros: Array = [0.0]
+	for _k in width:
+		zeros.append(0.0)
+	if raw_keys.is_empty() or float((raw_keys[0] as Array)[0]) > 0.001:
+		keys.append(zeros)
+	for row in raw_keys:
+		keys.append(row)
+	if raw_keys.is_empty() or float((raw_keys[raw_keys.size() - 1] as Array)[0]) < span - 0.001:
+		var end_zeros := zeros.duplicate()
+		end_zeros[0] = span
+		keys.append(end_zeros)
+	var out: Array[float] = []
+	for _k in width:
+		out.append(0.0)
+	if t <= float((keys[0] as Array)[0]):
+		var first: Array = keys[0]
+		for k in width:
+			out[k] = float(first[k + 1]) if k + 1 < first.size() else 0.0
+		return out
+	for idx in range(1, keys.size()):
+		var a: Array = keys[idx - 1]
+		var b: Array = keys[idx]
+		if t <= float(b[0]) or idx == keys.size() - 1:
+			var w := _smooth((t - float(a[0])) / maxf(float(b[0]) - float(a[0]), 0.0001))
+			for k in width:
+				var va := float(a[k + 1]) if k + 1 < a.size() else 0.0
+				var vb := float(b[k + 1]) if k + 1 < b.size() else 0.0
+				out[k] = lerpf(va, vb, w)
+			return out
+	return out
 
 
 ## ------------------------------------------------------------ walk and run --

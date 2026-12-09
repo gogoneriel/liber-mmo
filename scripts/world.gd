@@ -138,9 +138,11 @@ func _physics_process(delta: float) -> void:
 		_last_intent_face = face_id
 		Game.send_move(dir, sprint, face_id)
 	if Game.autotest:
-		# The locked line is players_seen: dummies (faction mob) and shopkeeper never count.
+		# The locked line is players_seen: dummies (faction mob), clones and shopkeeper never count.
 		var seen := 0
 		for child in players_root.get_children():
+			if child.get("is_clone"):
+				continue
 			var fac := str(child.info.get("faction", ""))
 			if fac != "mob" and fac != "npc":
 				seen += 1
@@ -283,7 +285,7 @@ func _return_tower_player() -> void:
 		return
 	var slot := 0
 	for child in players_root.get_children():
-		if child.is_queued_for_deletion() or child.is_mob:
+		if child.is_queued_for_deletion() or child.is_mob or child.is_clone:
 			continue
 		if child.has_method("_is_bystander") and child._is_bystander():
 			continue
@@ -301,7 +303,7 @@ func refresh_tower_player() -> void:
 	if players_root == null:
 		return
 	for child in players_root.get_children():
-		if child.is_queued_for_deletion() or child.is_mob:
+		if child.is_queued_for_deletion() or child.is_mob or child.is_clone:
 			continue
 		if child.has_method("apply_tower_growth"):
 			child.apply_tower_growth()
@@ -402,7 +404,7 @@ func on_tower_player_died(exclude_id: int = 0) -> void:
 		return
 	var living := 0
 	for child in players_root.get_children():
-		if child.is_queued_for_deletion() or child.is_mob:
+		if child.is_queued_for_deletion() or child.is_mob or child.is_clone:
 			continue
 		if exclude_id > 0 and int(child.owner_id) == exclude_id:
 			continue
@@ -429,7 +431,7 @@ func _reset_multiplayer_tower(respawn_if_present: bool = true) -> void:
 	_server_card_left = 0.0
 	var old_mobs: Array = []
 	for child in players_root.get_children():
-		if child.is_mob:
+		if child.is_mob or child.is_clone:
 			old_mobs.append(child)
 	for child in old_mobs:
 		var mid := int(child.owner_id)
@@ -531,7 +533,7 @@ func _open_tower_clear() -> void:
 	var leveled := Game.tower_level > started
 	var doomed: Array = []
 	for child in players_root.get_children():
-		if child.is_mob:
+		if child.is_mob or child.is_clone:
 			doomed.append(child)
 	if Game.is_server and multiplayer.is_server():
 		for child in doomed:
@@ -661,6 +663,10 @@ func spawn_remote_pawn(spec: Dictionary) -> void:
 	var pawn := PLAYER_SCENE.instantiate()
 	pawn.name = str(id)
 	pawn.is_mob = bool(spec.get("is_mob", false))
+	pawn.is_clone = bool(spec.get("is_clone", false))
+	pawn.clone_owner_id = int(spec.get("clone_owner_id", 0))
+	pawn.clone_ratio = float(spec.get("clone_ratio", CloneRules.DEFAULT_RATIO))
+	pawn.clone_until = float(spec.get("clone_until", 0.0))
 	var spec_info: Variant = spec.get("info", {})
 	if spec_info is Dictionary and not (spec_info as Dictionary).is_empty():
 		pawn.custom_info = (spec_info as Dictionary).duplicate(true)
@@ -668,6 +674,48 @@ func spawn_remote_pawn(spec: Dictionary) -> void:
 	pawn.rotation.y = float(spec.get("yaw", 0.0))
 	players_root.add_child(pawn)
 	pawn.apply_spawn_spec(spec)
+
+
+## Server (or preview): materialize a targetable Assassin Shadow Clone pawn.
+func spawn_shadow_clone(owner_pawn: CharacterBody3D, pos: Vector3, yaw: float, until: float, ratio: float, slot_index: int) -> CharacterBody3D:
+	if players_root == null or owner_pawn == null:
+		return null
+	var cid := Game.next_clone_id()
+	var clone := PLAYER_SCENE.instantiate() as CharacterBody3D
+	clone.name = str(cid)
+	clone.is_clone = true
+	clone.clone_owner_id = owner_pawn.owner_id
+	clone.clone_ratio = clampf(ratio, 0.05, 1.0)
+	clone.clone_until = until
+	clone.clone_slot_index = slot_index
+	var cinfo: Dictionary = owner_pawn.info.duplicate(true)
+	cinfo["is_clone"] = true
+	cinfo["clone_owner"] = owner_pawn.owner_id
+	cinfo["clone_ratio"] = clone.clone_ratio
+	clone.custom_info = cinfo
+	clone.position = pos
+	clone.rotation.y = yaw
+	players_root.add_child(clone, true)
+	var owner_max_hp := int(owner_pawn.state.get("max_hp", ClassData.max_hp(owner_pawn.class_code)))
+	var clone_hp := maxi(1, int(round(float(owner_max_hp) * clone.clone_ratio)))
+	clone.state["max_hp"] = clone_hp
+	clone.state["hp"] = clone_hp
+	if Game.is_server and multiplayer.is_server():
+		Game.broadcast_spawn_pawn(clone.build_spawn_spec())
+	return clone
+
+
+## Server (or preview): remove an expired or slain Shadow Clone cleanly.
+func despawn_shadow_clone(clone_pawn: CharacterBody3D) -> void:
+	if clone_pawn == null or not is_instance_valid(clone_pawn) or clone_pawn.is_queued_for_deletion():
+		return
+	var cid := int(clone_pawn.owner_id)
+	clone_pawn.remove_from_group("players")
+	if clone_pawn.get_parent() != null:
+		clone_pawn.get_parent().remove_child(clone_pawn)
+	clone_pawn.queue_free()
+	if Game.is_server and multiplayer.is_server():
+		Game.broadcast_despawn_pawn(cid)
 
 
 ## Client: remove a pawn cleanly once.
@@ -779,20 +827,20 @@ func _build_environment() -> void:
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
 	environment.ambient_light_energy = 1.0
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
-	# Multi-level HDR glow tuned so emissive skill shaders (energy 3-6) pop
-	# cinematically while sand, sky, pawns, and HUD stay crisp and readable.
+	# Multi-level HDR glow tuned so emissive skill shaders glow crisply
+	# without washing out character silhouettes under blinding whiteout.
 	environment.glow_enabled = true
 	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
-	environment.glow_intensity = 0.85
-	environment.glow_strength = 1.05
-	environment.glow_bloom = 0.22
-	environment.glow_hdr_threshold = 1.05
-	environment.glow_hdr_scale = 2.0
+	environment.glow_intensity = 0.56
+	environment.glow_strength = 0.86
+	environment.glow_bloom = 0.09
+	environment.glow_hdr_threshold = 1.25
+	environment.glow_hdr_scale = 1.65
 	environment.set_glow_level(1, 0.35)
-	environment.set_glow_level(2, 0.75)
-	environment.set_glow_level(3, 1.0)
-	environment.set_glow_level(4, 0.55)
-	environment.set_glow_level(5, 0.25)
+	environment.set_glow_level(2, 0.65)
+	environment.set_glow_level(3, 0.60)
+	environment.set_glow_level(4, 0.25)
+	environment.set_glow_level(5, 0.08)
 	var world_env := WorldEnvironment.new()
 	world_env.environment = environment
 	add_child(world_env)
@@ -934,16 +982,16 @@ func _build_tower_hall() -> void:
 	environment.tonemap_mode = Environment.TONE_MAPPER_FILMIC
 	environment.glow_enabled = true
 	environment.glow_blend_mode = Environment.GLOW_BLEND_MODE_SCREEN
-	environment.glow_intensity = 0.88
-	environment.glow_strength = 1.05
-	environment.glow_bloom = 0.24
-	environment.glow_hdr_threshold = 1.05
-	environment.glow_hdr_scale = 2.0
+	environment.glow_intensity = 0.58
+	environment.glow_strength = 0.88
+	environment.glow_bloom = 0.10
+	environment.glow_hdr_threshold = 1.25
+	environment.glow_hdr_scale = 1.65
 	environment.set_glow_level(1, 0.35)
-	environment.set_glow_level(2, 0.78)
-	environment.set_glow_level(3, 1.0)
-	environment.set_glow_level(4, 0.55)
-	environment.set_glow_level(5, 0.28)
+	environment.set_glow_level(2, 0.65)
+	environment.set_glow_level(3, 0.62)
+	environment.set_glow_level(4, 0.26)
+	environment.set_glow_level(5, 0.08)
 	environment.fog_enabled = true
 	environment.fog_light_color = Color(0.05, 0.07, 0.1)
 	environment.fog_density = 0.014

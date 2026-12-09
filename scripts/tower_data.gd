@@ -21,6 +21,14 @@ const SOLO_STRIKE_MULT := 1.5
 const BOSS_HP_MULT := 2
 const BOSS_STRIKE_MULT := 2
 const BOSS_VISUAL := 1.5
+## Tower combat cadence & tactical AI tuning (leaves war MobData untouched).
+const STRIKE_COOLDOWN := 2.6
+const BOSS_STRIKE_COOLDOWN := 2.1
+const SKILL_INTERVAL := 5.2
+const BOSS_SKILL_INTERVAL := 3.8
+const TOWER_CHASE_SPEED := 0.88
+const KITE_MIN_DIST := 6.0
+const RANGED_HOLD_DIST := 13.5
 const ENEMY_NAME := "Enemy"
 const BOSS_NAME := "Boss"
 ## East of the Relíquia Central, on the line that looks west at the camp.
