@@ -84,7 +84,7 @@ static func run() -> Dictionary:
 				failures.append("%s %s does not keep the word Ether" % [code, moment])
 			if spoken.contains("éter") or spoken.contains("éther") or spoken.contains("Äther"):
 				failures.append("%s %s translates Ether" % [code, moment])
-		for mp_key in ["tower_host", "tower_join", "tower_full", "tower_wrong_mode", "war_wrong_mode",
+		for mp_key in ["tower_host", "tower_join", "tower_full", "update_required", "tower_wrong_mode", "war_wrong_mode",
 				"perfect_party", "perfect_party_bonus", "party_title", "downed", "rank_title", "rank_empty", "rank_floor_short"]:
 			if Locale.line(code, mp_key).is_empty():
 				failures.append("%s is missing %s" % [code, mp_key])
