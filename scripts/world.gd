@@ -56,9 +56,6 @@ var _crystal_material: StandardMaterial3D
 var _ring_material: StandardMaterial3D
 var _gold := Color(1.0, 0.8, 0.25)
 var _tower_clearing := false
-## Seconds the camp stays up after the last enemy falls, before the stair card.
-const FLOOR_BEAT := 2.0
-var _floor_beat := -1.0
 var _tower_card: TowerCard
 var _floor_start_level := 1
 var _card_mode := ""
@@ -66,6 +63,18 @@ var _spawn_after_card := false
 var _server_card_mode := ""
 var _server_card_left := 0.0
 var _leaving := false
+var _tower_env: Environment
+var _tower_moon: DirectionalLight3D
+var _tower_floor_root: Node3D
+var _tower_rendered_floor := 0
+var _tower_obstacles: Array = []
+var _stairs_portal_root: Node3D
+var _stairs_beam: MeshInstance3D
+var _stairs_ring: MeshInstance3D
+var _stairs_light: OmniLight3D
+var _stairs_spin := 0.0
+var _pending_clear_gold := 0
+var _pending_clear_leveled := false
 
 
 func _ready() -> void:
@@ -74,6 +83,8 @@ func _ready() -> void:
 		for arg in OS.get_cmdline_user_args():
 			if arg.begins_with("--expect-players="):
 				autotest_expected = int(arg.substr(17))
+	if Game.tower and not Game.tower_state_changed.is_connected(_on_tower_state_changed):
+		Game.tower_state_changed.connect(_on_tower_state_changed)
 	# The painting has to be the first frame. Building the camp inside this
 	# function kept the menu frozen, then the card's timer was already spent.
 	if Game.preview and Game.tower:
@@ -108,17 +119,80 @@ func _ready() -> void:
 		_spawn_connected_players()
 
 
+func _exit_tree() -> void:
+	if Game.tower_state_changed.is_connected(_on_tower_state_changed):
+		Game.tower_state_changed.disconnect(_on_tower_state_changed)
+
+
+func _on_tower_state_changed() -> void:
+	if not Game.tower:
+		return
+	if _tower_floor_root != null and _tower_rendered_floor != Game.tower_floor:
+		_rebuild_tower_floor_arena(Game.tower_floor)
+	_sync_stairs_portal_visual()
+
+
+func get_tower_obstacles() -> Array:
+	return _tower_obstacles
+
+
+func is_near_stairs() -> bool:
+	if not Game.tower or not Game.tower_stairs_open or Game.tower_hold:
+		return false
+	var me := _local_tower_pawn()
+	if me == null or not me.alive:
+		return false
+	var d := Vector2(me.position.x - TowerFloors.STAIRS_POS.x, me.position.z - TowerFloors.STAIRS_POS.z).length()
+	return d <= TowerFloors.STAIRS_REACH + 1.5
+
+
+func _local_tower_pawn() -> Node:
+	for node in get_tree().get_nodes_in_group("players"):
+		if node.get("arm") != null:
+			return node
+	return null
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not Game.tower or not Game.tower_stairs_open or Game.tower_hold or Game.ui_modal_open:
+		return
+	if not (event is InputEventKey):
+		return
+	var key := event as InputEventKey
+	if key.pressed and not key.echo and key.keycode == KEY_E and is_near_stairs():
+		get_viewport().set_input_as_handled()
+		request_ascend_stairs()
+
+
+func request_ascend_stairs() -> void:
+	if not Game.tower or not Game.tower_stairs_open or Game.tower_hold:
+		return
+	if Game.preview:
+		_begin_tower_ascent()
+	elif Game.is_client_connected():
+		Game.request_tower_ascend()
+
+
 func _physics_process(delta: float) -> void:
+	if Game.tower and _stairs_portal_root != null:
+		_step_stairs_portal_fx(delta)
 	if Game.preview and Game.tower and not Game.tower_hold:
-		if _floor_beat >= 0.0:
-			_floor_beat += delta
-			if _floor_beat >= FLOOR_BEAT:
-				_floor_beat = -1.0
-				_open_tower_clear()
+		if Game.tower_stairs_open:
+			var me := _local_tower_pawn()
+			if me != null and me.alive:
+				var d := Vector2(me.position.x - TowerFloors.STAIRS_POS.x, me.position.z - TowerFloors.STAIRS_POS.z).length()
+				if d <= TowerFloors.STAIRS_REACH * 0.72:
+					_begin_tower_ascent()
 		else:
 			_watch_tower_floor()
 	elif Game.is_server and multiplayer.is_server() and Game.tower:
 		_server_tower_step(delta)
+	elif Game.tower and not Game.is_server and Game.tower_stairs_open and not Game.tower_hold:
+		var me_c := _local_tower_pawn()
+		if me_c != null and me_c.alive:
+			var dc := Vector2(me_c.position.x - TowerFloors.STAIRS_POS.x, me_c.position.z - TowerFloors.STAIRS_POS.z).length()
+			if dc <= TowerFloors.STAIRS_REACH * 0.72:
+				Game.request_tower_ascend()
 	# The local client reads its own input and sends the intent to the server
 	# at 20 Hz (plus immediately on input change, capped) via Game.
 	if not Game.is_client_connected():
@@ -227,16 +301,39 @@ func _spawn_shopkeeper() -> void:
 		players_root.add_child(body)
 
 
-## The current floor: three creatures on the war posts, and an elite boss behind them.
+## The current floor: hand-crafted creatures and bosses from TowerFloors.spec().
 ## Visitors stand at the entrance again, so the new bodies are not on them.
 func _spawn_tower_floor() -> void:
+	_clear_tower_mobs()
 	_return_tower_player()
 	var floor_n := Game.tower_floor
+	if _tower_floor_root != null and _tower_rendered_floor != floor_n:
+		_rebuild_tower_floor_arena(floor_n)
 	var party_n := 1 if Game.preview else maxi(1, Game.players.size())
-	var classes: Array = TowerData.trio(floor_n)
-	for index in classes.size():
-		_add_tower_body(str(classes[index]), MobData.POSTS[index], false, floor_n, index, party_n)
-	_add_tower_body(TowerData.boss_class(floor_n), TowerData.BOSS_POST, true, floor_n, 3, party_n)
+	var floor_spec := TowerFloors.spec(floor_n)
+	var enemies: Array = floor_spec["enemies"]
+	for index in enemies.size():
+		var e: Dictionary = enemies[index]
+		_add_tower_body(str(e["class"]), e["pos"], bool(e["boss"]), floor_n, index, party_n)
+
+
+func _clear_tower_mobs() -> void:
+	if players_root == null:
+		return
+	var doomed: Array = []
+	for child in players_root.get_children():
+		if child.is_mob or child.is_clone:
+			doomed.append(child)
+	for child in doomed:
+		var mid := int(child.owner_id)
+		if Game.is_server and multiplayer.is_server():
+			Game.unregister_npc(mid)
+			_remove_pawn_now(child, mid)
+		else:
+			child.remove_from_group("players")
+			if child.get_parent() == players_root:
+				players_root.remove_child(child)
+			child.free()
 
 
 func _add_tower_body(class_code: String, post: Vector3, boss: bool, floor_n: int, index: int, party_n: int = 1) -> void:
@@ -345,6 +442,7 @@ func _server_tower_step(delta: float) -> void:
 				_reset_multiplayer_tower(false)
 			elif finished_mode == "clear":
 				_floor_start_level = Game.tower_level
+				_rebuild_tower_floor_arena(Game.tower_floor)
 				_spawn_tower_floor()
 				Game.tower_hold = false
 				Game.push_tower_state()
@@ -354,13 +452,22 @@ func _server_tower_step(delta: float) -> void:
 		return
 	if Game.players.is_empty():
 		return
-	if _floor_beat >= 0.0:
-		_floor_beat += delta
-		if _floor_beat >= FLOOR_BEAT:
-			_floor_beat = -1.0
-			_open_tower_clear()
-	else:
+	if not Game.tower_stairs_open:
 		_watch_tower_floor()
+
+
+func server_try_ascend_tower(peer_id: int) -> void:
+	if not (Game.is_server and multiplayer.is_server() and Game.tower):
+		return
+	if not Game.tower_stairs_open or Game.tower_hold or _server_card_mode != "":
+		return
+	var pawn := players_root.get_node_or_null(str(peer_id))
+	if pawn == null or not pawn.alive:
+		return
+	var d := Vector2(pawn.position.x - TowerFloors.STAIRS_POS.x, pawn.position.z - TowerFloors.STAIRS_POS.z).length()
+	if d > TowerFloors.STAIRS_REACH + 2.5:
+		return
+	_begin_tower_ascent()
 
 
 func on_tower_player_joined(peer_id: int) -> void:
@@ -415,8 +522,8 @@ func on_tower_player_died(exclude_id: int = 0) -> void:
 	if living > 0:
 		return
 	Game.record_party_floor()
-	_floor_beat = -1.0
 	_tower_clearing = false
+	Game.tower_stairs_open = false
 	Game.tower_hold = true
 	_server_card_mode = "death"
 	_server_card_left = TowerCard.HOLD
@@ -425,23 +532,18 @@ func on_tower_player_died(exclude_id: int = 0) -> void:
 
 
 func _reset_multiplayer_tower(respawn_if_present: bool = true) -> void:
-	_floor_beat = -1.0
 	_tower_clearing = false
 	_server_card_mode = ""
 	_server_card_left = 0.0
-	var old_mobs: Array = []
-	for child in players_root.get_children():
-		if child.is_mob or child.is_clone:
-			old_mobs.append(child)
-	for child in old_mobs:
-		var mid := int(child.owner_id)
-		Game.unregister_npc(mid)
-		_remove_pawn_now(child, mid)
+	_clear_tower_mobs()
 	Game.tower_floor = 1
 	Game.tower_level = 1
 	Game.tower_exp = 0
 	Game.tower_hold = false
+	Game.tower_stairs_open = false
 	_floor_start_level = 1
+	if _tower_floor_root != null:
+		_rebuild_tower_floor_arena(1)
 	if respawn_if_present and not Game.players.is_empty():
 		_spawn_tower_floor()
 		Game.record_party_floor()
@@ -479,6 +581,7 @@ func _on_tower_card_finished() -> void:
 	if Game.preview:
 		if _spawn_after_card:
 			_spawn_after_card = false
+			_rebuild_tower_floor_arena(Game.tower_floor)
 			_spawn_tower_floor()
 			_floor_start_level = Game.tower_level
 		Game.tower_hold = false
@@ -486,8 +589,8 @@ func _on_tower_card_finished() -> void:
 
 ## Death covers the camp, then the menu. The floor and level are the ones reached.
 func show_tower_death() -> void:
-	_floor_beat = -1.0
 	_tower_clearing = false
+	Game.tower_stairs_open = false
 	if _card_mode == "death":
 		return
 	Game.record_party_floor()
@@ -500,9 +603,9 @@ func show_tower_death() -> void:
 	_tower_card.arm()
 
 
-## All four bodies down: let the last death read, then the card.
+## All floor enemies defeated: pay clear reward immediately and unlock the Stairs Portal.
 func _watch_tower_floor() -> void:
-	if _tower_clearing or not Game.tower:
+	if _tower_clearing or not Game.tower or Game.tower_stairs_open:
 		return
 	if Game.preview and _card_mode != "":
 		return
@@ -517,54 +620,65 @@ func _watch_tower_floor() -> void:
 			return
 	if not found:
 		return
+	_unlock_tower_stairs()
+
+
+func _unlock_tower_stairs() -> void:
 	_tower_clearing = true
-	_floor_beat = 0.0
-
-
-## Pay the clear, then the card, then the next floor.
-func _open_tower_clear() -> void:
 	var started := _floor_start_level
 	var cleared := Game.tower_floor
 	var bonus := GoldRules.clear_gold(cleared)
 	Game.add_tower_exp(TowerData.CLEAR_EXP)
 	Game.grant_tower_clear_gold(TowerData.PLAYER_SPAWN, bonus)
+	_pending_clear_gold = bonus
+	_pending_clear_leveled = Game.tower_level > started
+	Game.tower_stairs_open = true
+	_sync_stairs_portal_visual()
+	var msg := Locale.line(Game.lang, "stairs_clear_chat") % cleared
+	if Game.preview:
+		AudioDirector.play_ui("floor_reward")
+		Game.chat_received.emit("", "", msg, false)
+	elif Game.is_server and multiplayer.is_server():
+		Game.system_chat(msg)
+		Game.push_tower_state()
+	Game.tower_state_changed.emit()
+	_tower_clearing = false
+
+
+## Ascend through the unlocked Stairs Portal to the next floor.
+func _begin_tower_ascent() -> void:
+	if not Game.tower_stairs_open:
+		return
+	Game.tower_stairs_open = false
+	_sync_stairs_portal_visual()
 	Game.tower_floor += 1
 	Game.record_party_floor()
-	var leveled := Game.tower_level > started
-	var doomed: Array = []
-	for child in players_root.get_children():
-		if child.is_mob or child.is_clone:
-			doomed.append(child)
+	var bonus := _pending_clear_gold
+	var leveled := _pending_clear_leveled
+	_pending_clear_gold = 0
+	_pending_clear_leveled = false
+	_clear_tower_mobs()
 	if Game.is_server and multiplayer.is_server():
-		for child in doomed:
-			var mid := int(child.owner_id)
-			Game.unregister_npc(mid)
-			_remove_pawn_now(child, mid)
 		_return_tower_player()
 		Game.tower_hold = true
 		_server_card_mode = "clear"
 		_server_card_left = TowerCard.HOLD
 		Game.push_tower_state()
 		Game.broadcast_tower_card("clear", Game.tower_floor, leveled, Game.tower_level, bonus, Game.tower_perfect_party, TowerCard.HOLD)
-		_tower_clearing = false
 		return
 	AudioDirector.play_ui("floor_reward")
-	for child in doomed:
-		child.remove_from_group("players")
-		players_root.remove_child(child)
-		child.free()
 	_spawn_after_card = true
 	_card_mode = "clear"
 	if _tower_card != null:
 		_tower_card.open_clear(Game.tower_floor, leveled, Game.tower_level, bonus, Game.tower_perfect_party)
 		_tower_card.arm()
 	else:
+		_rebuild_tower_floor_arena(Game.tower_floor)
 		_spawn_tower_floor()
 		_floor_start_level = Game.tower_level
 		_spawn_after_card = false
 		_card_mode = ""
 		Game.tower_hold = false
-	_tower_clearing = false
 
 
 ## Build the three dummies as plain pawns with a fixed identity and post.
@@ -959,10 +1073,10 @@ func _update_relig_visuals() -> void:
 	_crystal_material.albedo_color = Game.nation_color(holder_now) if holder_now != "" else _gold
 
 
-## Torre Infinita hall (docs/design/tower-dungeon.md): the field's ground,
-## walls and plinth keep their colliders and sizes; the stone pieces only
-## dress them and carry no collision. Infinite tower shaft sky, fog,
-## moonlight, braziers and flagstone ground.
+## Torre Infinita hall (docs/design/tower-dungeon.md + 20-floor blueprints):
+## outer perimeter walls, ground, sky, and sconce lights stay permanent while
+## `_tower_floor_root` dynamically rebuilds interior props, real cover
+## colliders, tier lighting/fog, and the interactive Stairs Portal on each floor.
 func _build_tower_hall() -> void:
 	var environment := Environment.new()
 	if ResourceLoader.exists(TOWER_SKY):
@@ -996,6 +1110,7 @@ func _build_tower_hall() -> void:
 	environment.fog_light_color = Color(0.05, 0.07, 0.1)
 	environment.fog_density = 0.014
 	environment.fog_sky_affect = 0.12
+	_tower_env = environment
 	var world_env := WorldEnvironment.new()
 	world_env.environment = environment
 	add_child(world_env)
@@ -1005,6 +1120,7 @@ func _build_tower_hall() -> void:
 	moon.light_color = Color(0.62, 0.7, 0.95)
 	moon.light_energy = 0.45
 	moon.shadow_enabled = true
+	_tower_moon = moon
 	add_child(moon)
 
 	var stone := StandardMaterial3D.new()
@@ -1041,75 +1157,164 @@ func _build_tower_hall() -> void:
 		[Vector3(50.0, 2.0, 0.0), Vector3(2.0, 4.0, 100.0)],
 	]:
 		_add_tower_collider(BoxShape3D.new(), spec[0], spec[1])
-	var plinth_shape := CylinderShape3D.new()
-	plinth_shape.radius = 3.0
-	plinth_shape.height = 1.2
-	_add_tower_collider(plinth_shape, Vector3(0.0, 0.6, 0.0), Vector3.ZERO)
-	var dais := CSGCylinder3D.new()
-	dais.radius = 3.0
-	dais.height = 1.2
-	dais.sides = 8
-	dais.position = Vector3(0.0, 0.6, 0.0)
-	dais.material = stone
-	add_child(dais)
 
-	for piece in _tower_layout():
-		_place_tower_piece(str(piece[0]), piece[1], float(piece[2]), float(piece[3]), str(piece[4]))
-	for at in TOWER_BRAZIERS:
-		var flame := OmniLight3D.new()
-		flame.position = at + Vector3(0.0, 2.2, 0.0)
-		flame.light_color = Color(1.0, 0.68, 0.3)
-		flame.omni_range = 13.0
-		flame.light_energy = 2.2
-		add_child(flame)
+	# Permanent perimeter cloister walls (west wall leaves doorway for exit stairs).
+	for z in [-45.0, -35.0, -25.0, -15.0, -8.5, 8.5, 15.0, 25.0, 35.0, 45.0]:
+		_place_tower_piece("tower_env_wall", Vector3(-48.6, 0.0, z), 90.0, 10.4, "width")
+	for z in range(-45, 46, 10):
+		_place_tower_piece("tower_env_wall", Vector3(48.6, 0.0, float(z)), -90.0, 10.4, "width")
+	for x in range(-45, 46, 10):
+		_place_tower_piece("tower_env_wall", Vector3(float(x), 0.0, -48.6), 0.0, 10.4, "width")
+		_place_tower_piece("tower_env_wall", Vector3(float(x), 0.0, 48.6), 180.0, 10.4, "width")
 	for at in TOWER_WALL_LIGHTS:
 		var sconce := OmniLight3D.new()
 		sconce.position = at
 		sconce.light_color = Color(1.0, 0.74, 0.42)
 		sconce.omni_range = 24.0
-		sconce.light_energy = 1.65
+		sconce.light_energy = 1.45
 		add_child(sconce)
-	var altar_glow := OmniLight3D.new()
-	altar_glow.position = Vector3(0.0, 3.0, 0.0)
-	altar_glow.light_color = Color(0.4, 0.9, 0.85)
-	altar_glow.omni_range = 10.0
-	altar_glow.light_energy = 1.4
-	add_child(altar_glow)
+
+	_tower_floor_root = Node3D.new()
+	_tower_floor_root.name = "TowerFloorArena"
+	add_child(_tower_floor_root)
+	_build_stairs_portal()
+	_rebuild_tower_floor_arena(Game.tower_floor)
 
 
-## [piece, position, yaw, size, fit]. A piece faces +Z at yaw 0. The hall
-## dresses the fight line from the stairs whose foot meets the boss post
-## (x -42) to the entrance (x 13); fog hides the rest of the 100 m field.
-## The stairs pass through a doorway in the west wall; the altar rides the
-## plinth dais.
-func _tower_layout() -> Array:
-	var layout: Array = [
-		["tower_env_stairs", Vector3(-49.5, 0.0, 0.0), 90.0, 10.0, "width"],
-		["tower_env_altar", Vector3(0.0, 1.2, 0.0), 90.0, 2.0, "height"],
-		["tower_env_floor", Vector3(-35.0, 0.0, 0.0), 0.0, 26.0, "slab"],
-		["tower_env_floor", Vector3(0.0, 0.004, 0.0), 22.5, 16.0, "slab"],
-		["tower_env_floor", Vector3(13.0, 0.008, 0.0), 0.0, 9.0, "slab"],
-		["tower_env_statue", Vector3(-44.0, 0.0, -27.0), 45.0, 4.0, "height"],
-		["tower_env_statue", Vector3(-44.0, 0.0, 27.0), 135.0, 4.0, "height"],
-		["tower_env_statue", Vector3(22.0, 0.0, -26.0), -45.0, 3.6, "height"],
-		["tower_env_statue", Vector3(22.0, 0.0, 26.0), -135.0, 3.6, "height"],
-	]
-	for z in [-45.0, -35.0, -25.0, -15.0, -8.5, 8.5, 15.0, 25.0, 35.0, 45.0]:
-		layout.append(["tower_env_wall", Vector3(-48.6, 0.0, z), 90.0, 10.4, "width"])
-	for z in range(-45, 46, 10):
-		layout.append(["tower_env_wall", Vector3(48.6, 0.0, float(z)), -90.0, 10.4, "width"])
-	for x in range(-45, 46, 10):
-		layout.append(["tower_env_wall", Vector3(float(x), 0.0, -48.6), 0.0, 10.4, "width"])
-		layout.append(["tower_env_wall", Vector3(float(x), 0.0, 48.6), 180.0, 10.4, "width"])
-	for x in [-44.0, -32.0, -20.0, -8.0, 4.0, 16.0]:
-		layout.append(["tower_env_pillar", Vector3(x, 0.0, -20.0), 0.0, 7.5, "height"])
-		layout.append(["tower_env_pillar", Vector3(x, 0.0, 20.0), 180.0, 7.5, "height"])
-	for at in TOWER_BRAZIERS:
-		layout.append(["tower_env_brazier", at, 0.0, 1.7, "height"])
-	return layout
+func _rebuild_tower_floor_arena(floor_n: int) -> void:
+	if _tower_floor_root == null:
+		return
+	for child in _tower_floor_root.get_children():
+		_tower_floor_root.remove_child(child)
+		child.queue_free()
+	var floor_spec := TowerFloors.spec(floor_n)
+	_tower_rendered_floor = int(floor_spec["floor"])
+	_tower_obstacles = (floor_spec["obstacles"] as Array).duplicate(true)
+
+	# Apply per-tier/per-floor lighting and fog atmosphere.
+	var theme: Dictionary = floor_spec["theme"]
+	if _tower_env != null:
+		_tower_env.ambient_light_color = theme["ambient"]
+		_tower_env.ambient_light_energy = float(theme["ambient_energy"])
+		_tower_env.fog_light_color = theme["fog"]
+		_tower_env.fog_density = float(theme["fog_density"])
+		_tower_env.background_energy_multiplier = float(theme["sky_energy"])
+	if _tower_moon != null:
+		_tower_moon.light_color = theme["moon_color"]
+		_tower_moon.light_energy = float(theme["moon_energy"])
+
+	# Place interior cover colliders (active on server and preview/clients).
+	for obs in _tower_obstacles:
+		var d: Dictionary = obs
+		if str(d.get("shape", "cylinder")) == "box":
+			_add_tower_collider(BoxShape3D.new(), d["pos"], d["size"], _tower_floor_root)
+		else:
+			var cyl := CylinderShape3D.new()
+			cyl.radius = float(d.get("radius", 1.25))
+			cyl.height = float(d.get("height", 3.0))
+			_add_tower_collider(cyl, d["pos"], Vector3.ZERO, _tower_floor_root)
+
+	# Visual pieces and tier-colored lights (skipped on headless server).
+	if DisplayServer.get_name() != "headless":
+		for p in floor_spec["pieces"]:
+			var pd: Dictionary = p
+			_place_tower_piece(str(pd["code"]), pd["pos"], float(pd["yaw"]), float(pd["size"]), str(pd["fit"]), _tower_floor_root)
+		var b_color: Color = theme["brazier_color"]
+		for at in floor_spec["braziers"]:
+			var flame := OmniLight3D.new()
+			flame.position = (at as Vector3) + Vector3(0.0, 2.2, 0.0)
+			flame.light_color = b_color
+			flame.omni_range = 14.0
+			flame.light_energy = 2.1
+			_tower_floor_root.add_child(flame)
+		var a_color: Color = theme["altar_color"]
+		for at in floor_spec["altar_lights"]:
+			var glow := OmniLight3D.new()
+			glow.position = at as Vector3
+			glow.light_color = a_color
+			glow.omni_range = 11.0
+			glow.light_energy = 1.65
+			_tower_floor_root.add_child(glow)
+	_sync_stairs_portal_visual()
 
 
-func _add_tower_collider(shape: Shape3D, at: Vector3, size: Vector3) -> void:
+func _build_stairs_portal() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	_stairs_portal_root = Node3D.new()
+	_stairs_portal_root.name = "StairsPortal"
+	_stairs_portal_root.position = TowerFloors.STAIRS_POS
+	add_child(_stairs_portal_root)
+
+	var ring_mesh := TorusMesh.new()
+	ring_mesh.inner_radius = 2.55
+	ring_mesh.outer_radius = 2.95
+	ring_mesh.rings = 28
+	ring_mesh.ring_segments = 12
+	var ring_mat := StandardMaterial3D.new()
+	ring_mat.albedo_color = Color(0.95, 0.84, 0.36, 0.85)
+	ring_mat.emission_enabled = true
+	ring_mat.emission = Color(1.0, 0.82, 0.32)
+	ring_mat.emission_energy_multiplier = 3.2
+	ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_stairs_ring = MeshInstance3D.new()
+	_stairs_ring.mesh = ring_mesh
+	_stairs_ring.material_override = ring_mat
+	_stairs_ring.position = Vector3(0.0, 0.16, 0.0)
+	_stairs_portal_root.add_child(_stairs_ring)
+
+	var beam_mesh := CylinderMesh.new()
+	beam_mesh.top_radius = 1.9
+	beam_mesh.bottom_radius = 2.5
+	beam_mesh.height = 14.0
+	beam_mesh.radial_segments = 24
+	var beam_mat := StandardMaterial3D.new()
+	beam_mat.albedo_color = Color(0.45, 0.96, 0.86, 0.22)
+	beam_mat.emission_enabled = true
+	beam_mat.emission = Color(0.65, 0.95, 0.82)
+	beam_mat.emission_energy_multiplier = 2.8
+	beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	beam_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_stairs_beam = MeshInstance3D.new()
+	_stairs_beam.mesh = beam_mesh
+	_stairs_beam.material_override = beam_mat
+	_stairs_beam.position = Vector3(0.0, 7.0, 0.0)
+	_stairs_portal_root.add_child(_stairs_beam)
+
+	_stairs_light = OmniLight3D.new()
+	_stairs_light.position = Vector3(0.0, 3.2, 0.0)
+	_stairs_light.light_color = Color(0.75, 0.96, 0.85)
+	_stairs_light.omni_range = 18.0
+	_stairs_light.light_energy = 3.2
+	_stairs_portal_root.add_child(_stairs_light)
+	_sync_stairs_portal_visual()
+
+
+func _sync_stairs_portal_visual() -> void:
+	if _stairs_portal_root == null:
+		return
+	var open := Game.tower_stairs_open
+	if _stairs_beam != null:
+		_stairs_beam.visible = open
+	if _stairs_ring != null:
+		_stairs_ring.visible = open
+	if _stairs_light != null:
+		_stairs_light.light_energy = 3.4 if open else 0.35
+
+
+func _step_stairs_portal_fx(delta: float) -> void:
+	if not Game.tower_stairs_open or _stairs_ring == null:
+		return
+	_stairs_spin += delta
+	_stairs_ring.rotation.y = _stairs_spin * 1.15
+	var pulse := 1.0 + sin(_stairs_spin * 3.2) * 0.06
+	_stairs_ring.scale = Vector3(pulse, 1.0, pulse)
+	if _stairs_beam != null:
+		_stairs_beam.rotation.y = -_stairs_spin * 0.45
+
+
+func _add_tower_collider(shape: Shape3D, at: Vector3, size: Vector3, parent: Node = null) -> void:
 	if shape is BoxShape3D:
 		(shape as BoxShape3D).size = size
 	var body := StaticBody3D.new()
@@ -1117,13 +1322,14 @@ func _add_tower_collider(shape: Shape3D, at: Vector3, size: Vector3) -> void:
 	var collision := CollisionShape3D.new()
 	collision.shape = shape
 	body.add_child(collision)
-	add_child(body)
+	var host := parent if parent != null else self
+	host.add_child(body)
 
 
 ## One stone piece, scaled from its own bounds. fit "height" or "width"
 ## sets that size in meters; "slab" fits the width and sinks the piece so its
 ## walking surface, under the raised rim, sits just above the ground.
-func _place_tower_piece(code: String, at: Vector3, yaw_deg: float, size: float, fit: String) -> void:
+func _place_tower_piece(code: String, at: Vector3, yaw_deg: float, size: float, fit: String, parent: Node = null) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	var path := TOWER_PIECES + code + ".glb"
@@ -1147,7 +1353,8 @@ func _place_tower_piece(code: String, at: Vector3, yaw_deg: float, size: float, 
 		floor_y = (box.end.y - TOWER_SLAB_RIM * span) * grow - 0.03
 	piece.position = Vector3(-center.x, -floor_y, -center.z)
 	holder.add_child(piece)
-	add_child(holder)
+	var host := parent if parent != null else self
+	host.add_child(holder)
 
 
 func _piece_bounds(node: Node, parent: Transform3D) -> AABB:

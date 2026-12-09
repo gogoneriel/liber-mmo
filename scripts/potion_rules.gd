@@ -1,16 +1,21 @@
 class_name PotionRules
 extends RefCounted
-## The Alquimista's potion: a single 5% HP vial at unit price 4. Restores a
-## percent of the drinker's own max HP, shares one cooldown, and refuses a
-## drink that would do nothing. No scene tree, no wallet.
+## The Alquimista's potions: three HP tiers (5%, 20%, 30%) and three MP tiers
+## (5%, 20%, 30%). Restores a percent of the drinker's own max HP/MP, shares
+## one cooldown, and refuses a drink that would do nothing. No scene tree, no wallet.
 
 
 const COOLDOWN := 5.0
 const SHORTCUTS := 4
 const SKUS := {
-	"hp5": {"kind": "hp", "pct": 5, "price": 4, "name_key": "potion_hp5"},
+	"hp5": {"kind": "hp", "pct": 5, "price": 4, "tier": 1, "name_key": "potion_hp5"},
+	"hp20": {"kind": "hp", "pct": 20, "price": 12, "tier": 2, "name_key": "potion_hp20"},
+	"hp30": {"kind": "hp", "pct": 30, "price": 22, "tier": 3, "name_key": "potion_hp30"},
+	"mp5": {"kind": "mp", "pct": 5, "price": 4, "tier": 1, "name_key": "potion_mp5"},
+	"mp20": {"kind": "mp", "pct": 20, "price": 12, "tier": 2, "name_key": "potion_mp20"},
+	"mp30": {"kind": "mp", "pct": 30, "price": 22, "tier": 3, "name_key": "potion_mp30"},
 }
-const ORDER := ["hp5"]
+const ORDER := ["hp5", "hp20", "hp30", "mp5", "mp20", "mp30"]
 
 
 static func sku(id: String) -> Dictionary:
@@ -35,6 +40,8 @@ static func amount_for(state: Dictionary, id: String) -> int:
 ## Apply one drink. Returns the points actually gained, which is 0 when the
 ## bar is already full or the pawn is dead.
 static func restore(state: Dictionary, id: String) -> int:
+	if not bool(state.get("alive", true)):
+		return 0
 	var row := sku(id)
 	if row.is_empty():
 		return 0

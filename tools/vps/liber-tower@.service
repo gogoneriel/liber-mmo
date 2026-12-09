@@ -1,0 +1,22 @@
+[Unit]
+Description=LiberEther MMO Infinity Tower Room (UDP %i)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=liber
+Group=liber
+WorkingDirectory=/opt/liber-mmo
+EnvironmentFile=/etc/liber-mmo/auth.env
+ExecStart=/usr/local/bin/godot46 --headless --path /opt/liber-mmo -- --server --tower --require-auth --port=%i
+Restart=always
+RestartSec=2
+Nice=-10
+LimitNOFILE=65535
+MemoryMax=1G
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -5,9 +5,9 @@ extends RefCounted
 ## authoritative server transforms with a short jitter buffer so movement,
 ## facing, and jumps stay smooth on a normal home connection.
 
-const REMOTE_DELAY := 0.085
-const LOCAL_DELAY := 0.045
-const MAX_EXTRAP := 0.12
+const REMOTE_DELAY := 0.068
+const LOCAL_DELAY := 0.035
+const MAX_EXTRAP := 0.10
 const SNAP_DIST := 8.0
 const MAX_BUFFER := 16
 const FLOOR_Y := 0.9

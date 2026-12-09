@@ -32,6 +32,8 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_aim_shapes.gd",
 	"res://scripts/tests/test_mob_ai.gd",
 	"res://scripts/tests/test_tower_data.gd",
+	"res://scripts/tests/test_tower_floors.gd",
+	"res://scripts/tests/test_eth_relic_rules.gd",
 	"res://scripts/tests/test_tower_rank.gd",
 	"res://scripts/tests/test_locale.gd",
 	"res://scripts/tests/test_audio_cues.gd",
@@ -43,6 +45,7 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_battle_motion.gd",
 	"res://scripts/tests/test_clone_rules.gd",
 	"res://scripts/tests/test_ui_scale_rules.gd",
+	"res://scripts/tests/test_auth_ticket.gd",
 ]
 
 

@@ -10,11 +10,14 @@ extends Node
 ## "Node not found: World/Players/..." or receive an RPC after disconnect.
 
 const PORT := 7777
+const DEFAULT_SERVER_HOST := "play.liberether.com"
+const TOWER_PORT_START := 7778
+const TOWER_PORT_COUNT := 12
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
 const BUILD_ID := "2"
-## Batched server pawn-state sync cadence (25 Hz).
-const PAWN_SYNC_INTERVAL := 1.0 / 25.0
+## Batched server pawn-state sync cadence (30 Hz).
+const PAWN_SYNC_INTERVAL := 1.0 / 30.0
 ## Display names and colors live in docs/design/vision.md. These codes stay.
 const NATIONS := {
 	"aethor": {"name": "Arbone", "color": Color(0.25, 0.5, 1.0)},
@@ -40,6 +43,8 @@ signal tower_state_changed
 signal tower_rank_changed
 signal join_accepted
 signal join_rejected(reason: String)
+signal eth_refine_feedback(outcome: String, from_refine: int, to_refine: int)
+signal eth_shard_looted(amount: int)
 
 var is_server := false
 var autotest := false
@@ -51,12 +56,13 @@ var tower_floor := 1
 var tower_level := 1
 var tower_exp := 0
 var tower_perfect_party := false
+var tower_stairs_open := false
 ## Highest-floor leaderboard kept in memory across visits and synced over ENet.
 var tower_records := {}
 var tower_join_error := ""
 var _tower_sync_accum := 0.0
 var _tower_sync_dirty := false
-## Session Ouro. Kept across the menu, a tower death, and a war join.
+## Session Ouro & ETH Relic bag. Kept across menu, tower death, and war joins.
 ## The server copy for a match lives in _wallets; this is the local mirror.
 signal wallet_changed
 const GOLD_CAP := 99999
@@ -65,7 +71,12 @@ var gold := 0
 var potions := {}
 var potion_slots: Array = ["", "", "", ""]
 var potion_ready_at := 0.0
+var eth_shards := 0
+var eth_equipped: Dictionary = {}
+var eth_spares: Array = []
+var safeguards := 0
 var _wallets := {}
+var _eth_rng := RandomNumberGenerator.new()
 ## True while a tower card covers the fight. Pawns do not move or swing.
 var tower_hold := false
 ## Language of this visit. Not written to disk. Default is Brazilian Portuguese.
@@ -76,7 +87,20 @@ var my_faction := "aethor"
 var my_class := "paladin"
 ## Paladin evolution picks, "key=branch,key=branch". Empty is every base effect.
 var my_evolutions := ""
-var server_address := "127.0.0.1"
+var server_address := DEFAULT_SERVER_HOST
+var server_port := PORT
+## LiberWallet + LiberPass HMAC ticket injected by the Launcher via env var.
+var auth_ticket := ""
+var auth_wallet := ""
+var auth_display_name := ""
+var auth_pass_exp := 0
+var auth_ticket_exp := 0
+## Server-side auth enforcement (--require-auth or LIBER_MMO_AUTH_SECRET set).
+var require_auth := false
+var _auth_secret := ""
+var _peer_wallets := {}
+var _wallet_peers := {}
+var _account_wallets := {}
 ## peer id -> { "name": String, "faction": String, "class": String }
 var players := {}
 ## Server-known NPC identities (training dummies), same shape as a roster
@@ -134,6 +158,54 @@ var c_control := 0.0
 var c_contested := false
 var c_holder := ""
 var c_banner_left := 0.0
+
+
+func _ready() -> void:
+	_eth_rng.randomize()
+	_load_client_auth_from_env()
+
+
+func _load_client_auth_from_env() -> void:
+	var host_override := OS.get_environment("LIBER_MMO_SERVER_HOST").strip_edges()
+	if not host_override.is_empty():
+		server_address = host_override
+	var raw_ticket := OS.get_environment("LIBER_AUTH_TICKET").strip_edges()
+	if raw_ticket.is_empty():
+		return
+	auth_ticket = raw_ticket
+	# Clear from process environment once loaded into memory so child processes
+	# or diagnostics cannot read the ticket out of env.
+	OS.set_environment("LIBER_AUTH_TICKET", "")
+	var meta := AuthTicket.peek_payload(auth_ticket)
+	var w := str(meta.get("w", "")).strip_edges().to_lower()
+	if AuthTicket.is_valid_wallet(w):
+		auth_wallet = w
+		auth_display_name = AuthTicket.sanitize_name(str(meta.get("n", "")), w)
+		auth_pass_exp = int(meta.get("pe", 0))
+		auth_ticket_exp = int(meta.get("te", 0))
+		my_name = auth_display_name
+
+
+func has_client_auth() -> bool:
+	if auth_ticket.is_empty() or not AuthTicket.is_valid_wallet(auth_wallet):
+		return false
+	var now := int(Time.get_unix_time_from_system())
+	return auth_pass_exp > now and auth_ticket_exp > now
+
+
+func is_strict_online_build() -> bool:
+	return OS.has_feature("template") and not autotest
+
+
+func get_ping_ms() -> int:
+	if preview or is_server or not is_client_connected():
+		return -1
+	var peer := multiplayer.multiplayer_peer
+	if peer is ENetMultiplayerPeer:
+		var enet_peer := (peer as ENetMultiplayerPeer).get_peer(1)
+		if enet_peer != null:
+			return int(round(enet_peer.get_statistic(ENetPacketPeer.PEER_ROUND_TRIP_TIME)))
+	return -1
 
 
 func _notification(what: int) -> void:
@@ -219,15 +291,25 @@ func _pawn_node(pawn_id: int) -> CharacterBody3D:
 	return node as CharacterBody3D
 
 
-func start_server(tower_mode: bool = false) -> Error:
+func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool = false) -> Error:
 	close_peer()
 	preview = false
 	tower = tower_mode
 	is_server = true
 	_tower_closing = false
+	server_port = port
+	_auth_secret = OS.get_environment("LIBER_MMO_AUTH_SECRET").strip_edges()
+	require_auth = force_auth or not _auth_secret.is_empty()
+	if require_auth and _auth_secret.is_empty():
+		print("[game] auth required but LIBER_MMO_AUTH_SECRET is not set")
+		is_server = false
+		return ERR_UNAUTHORIZED
 	players.clear()
 	npcs.clear()
 	_wallets.clear()
+	_peer_wallets.clear()
+	_wallet_peers.clear()
+	_account_wallets.clear()
 	_next_proj_id = 1
 	_pawn_sync_accum = 0.0
 	if tower_mode:
@@ -235,6 +317,7 @@ func start_server(tower_mode: bool = false) -> Error:
 		tower_level = 1
 		tower_exp = 0
 		tower_hold = false
+		tower_stairs_open = false
 		tower_perfect_party = false
 		_tower_sync_dirty = true
 		match_phase = "em_jogo"
@@ -242,7 +325,7 @@ func start_server(tower_mode: bool = false) -> Error:
 	# Leave a couple of handshake slots above MAX_PLAYERS in Tower mode so a
 	# 7th player receives an explicit "tower_full" message instead of a timeout.
 	var cap := (TowerData.MAX_PLAYERS + 2) if tower_mode else MAX_PLAYERS
-	var err := peer.create_server(PORT, cap)
+	var err := peer.create_server(port, cap)
 	if err != OK:
 		return err
 	multiplayer.multiplayer_peer = peer
@@ -250,15 +333,15 @@ func start_server(tower_mode: bool = false) -> Error:
 		multiplayer.peer_connected.connect(_on_peer_connected)
 	if not multiplayer.peer_disconnected.is_connected(_on_peer_disconnected):
 		multiplayer.peer_disconnected.connect(_on_peer_disconnected)
-	print("[game] server listening on port %d%s" % [PORT, " (tower)" if tower_mode else ""])
+	print("[game] server listening on port %d%s%s" % [port, " (tower)" if tower_mode else "", " (auth)" if require_auth else ""])
 	return OK
 
 
-func start_tower_server() -> Error:
-	return start_server(true)
+func start_tower_server(port: int = PORT, force_auth: bool = false) -> Error:
+	return start_server(true, port, force_auth)
 
 
-func start_client(address: String, tower_mode: bool = false) -> Error:
+func start_client(address: String, tower_mode: bool = false, port: int = PORT) -> Error:
 	close_peer()
 	preview = false
 	tower = tower_mode
@@ -266,12 +349,14 @@ func start_client(address: String, tower_mode: bool = false) -> Error:
 	_tower_closing = false
 	tower_join_error = ""
 	tower_hold = false
+	tower_stairs_open = false
 	tower_perfect_party = false
 	players.clear()
 	npcs.clear()
 	server_address = address
+	server_port = port
 	var peer := ENetMultiplayerPeer.new()
-	var err := peer.create_client(address, PORT)
+	var err := peer.create_client(address, port)
 	if err != OK:
 		return err
 	multiplayer.multiplayer_peer = peer
@@ -281,12 +366,23 @@ func start_client(address: String, tower_mode: bool = false) -> Error:
 		multiplayer.connection_failed.connect(_on_connection_failed)
 	if not multiplayer.server_disconnected.is_connected(_on_server_disconnected):
 		multiplayer.server_disconnected.connect(_on_server_disconnected)
-	print("[game] connecting to %s:%d%s" % [address, PORT, " (tower)" if tower_mode else ""])
+	print("[game] connecting to %s:%d%s" % [address, port, " (tower)" if tower_mode else ""])
 	return OK
 
 
-func start_tower_client(address: String) -> Error:
-	return start_client(address, true)
+func start_tower_client(address: String, port: int = PORT) -> Error:
+	return start_client(address, true, port)
+
+
+func _release_peer_auth(peer_id: int) -> void:
+	if not _peer_wallets.has(peer_id):
+		return
+	var w := str(_peer_wallets[peer_id])
+	_peer_wallets.erase(peer_id)
+	if _wallets.has(peer_id) and not w.is_empty():
+		_account_wallets[w] = (_wallets[peer_id] as Dictionary).duplicate(true)
+	if int(_wallet_peers.get(w, 0)) == peer_id:
+		_wallet_peers.erase(w)
 
 
 func _on_peer_connected(id: int) -> void:
@@ -304,6 +400,7 @@ func _on_peer_disconnected(id: int) -> void:
 	_pending_kicks.erase(id)
 	_pending_ready_peers.erase(id)
 	ready_peers.erase(id)
+	_release_peer_auth(id)
 	var had := players.has(id)
 	if had:
 		players.erase(id)
@@ -328,7 +425,7 @@ func _on_connected_to_server() -> void:
 	var world_in_tree := _world_node() != null
 	if world_in_tree:
 		_world_ready_sent = true
-	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, world_in_tree)
+	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, world_in_tree, auth_ticket)
 
 
 ## Called from World._ready() on a connected client once the scene is mounted.
@@ -340,7 +437,7 @@ func notify_world_ready() -> void:
 	if not _registered_self:
 		_registered_self = true
 		_world_ready_sent = true
-		register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, true)
+		register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, true, auth_ticket)
 		return
 	_world_ready_sent = true
 	client_world_ready.rpc_id(1)
@@ -364,6 +461,7 @@ func _on_server_disconnected() -> void:
 
 func _reject_peer(sender: int, reason: String) -> void:
 	ready_peers.erase(sender)
+	_release_peer_auth(sender)
 	var had := players.has(sender)
 	players.erase(sender)
 	_wallets.erase(sender)
@@ -397,7 +495,7 @@ func reject_join(reason: String) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}, expect_tower: bool = false, p_build: String = "", world_ready: bool = false) -> void:
+func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}, expect_tower: bool = false, p_build: String = "", world_ready: bool = false, p_auth_ticket: String = "") -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -409,21 +507,43 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 	if expect_tower != tower:
 		_reject_peer(sender, "tower_wrong_mode" if expect_tower else "war_wrong_mode")
 		return
+	var auth_wallet_addr := ""
+	var enforced_name := p_name
+	if require_auth:
+		var auth_res := AuthTicket.verify(p_auth_ticket, _auth_secret, BUILD_ID)
+		if not bool(auth_res.get("ok", false)):
+			_reject_peer(sender, str(auth_res.get("error", "auth_invalid")))
+			return
+		auth_wallet_addr = str(auth_res.get("wallet", ""))
+		enforced_name = str(auth_res.get("name", ""))
+		var existing_peer := int(_wallet_peers.get(auth_wallet_addr, 0))
+		if existing_peer > 0 and existing_peer != sender and is_peer_connected(existing_peer):
+			_reject_peer(sender, "already_online")
+			return
 	if tower and players.size() >= TowerData.MAX_PLAYERS and not players.has(sender):
 		_reject_peer(sender, "tower_full")
 		return
-	var clean_name := p_name.strip_edges().substr(0, 16)
+	var clean_name := enforced_name.strip_edges().substr(0, 16)
 	if clean_name.is_empty():
 		clean_name = "Player%d" % sender
 	var faction := p_faction if FACTIONS.has(p_faction) else "aethor"
 	var class_code := SkillData.normalize_class(p_class)
+	if require_auth and not auth_wallet_addr.is_empty():
+		_peer_wallets[sender] = auth_wallet_addr
+		_wallet_peers[auth_wallet_addr] = sender
 	players[sender] = {
 		"name": clean_name,
 		"faction": faction,
 		"class": class_code,
 		"evolutions": SkillData.sanitize_evolutions(class_code, p_evolutions),
 	}
-	_adopt_wallet(sender, p_wallet)
+	if require_auth:
+		var saved: Dictionary = _account_wallets.get(auth_wallet_addr, {})
+		_wallets[sender] = _sanitize_wallet(saved)
+		if is_peer_live(sender):
+			_push_wallet(sender)
+	else:
+		_adopt_wallet(sender, p_wallet)
 	if is_peer_connected(sender):
 		join_accepted_rpc.rpc_id(sender)
 	if world_ready:
@@ -1233,7 +1353,7 @@ func _reset_round() -> void:
 	_relic_dirty = true
 
 
-## What this process carries into a war. Cooldown crosses the process
+## What this process carries into a war or tower. Cooldown crosses the process
 ## boundary as seconds left, because the two clocks are not the same.
 func wallet_payload() -> Dictionary:
 	return {
@@ -1241,6 +1361,10 @@ func wallet_payload() -> Dictionary:
 		"potions": potions.duplicate(true),
 		"slots": potion_slots.duplicate(),
 		"cooldown": maxf(0.0, potion_ready_at - clock()),
+		"eth_shards": eth_shards,
+		"eth_equipped": eth_equipped.duplicate(true),
+		"eth_spares": eth_spares.duplicate(true),
+		"safeguards": safeguards,
 	}
 
 
@@ -1259,11 +1383,22 @@ func _sanitize_wallet(raw: Dictionary) -> Dictionary:
 			var id := str((raw_slots as Array)[i])
 			if PotionRules.known(id):
 				slots[i] = id
+	var spares: Array = []
+	var raw_spares: Variant = raw.get("eth_spares", [])
+	if raw_spares is Array:
+		for item in (raw_spares as Array):
+			var clean := EthRelicRules.sanitize_relic(item)
+			if EthRelicRules.has_relic(clean) and spares.size() < EthRelicRules.MAX_SPARES:
+				spares.append(clean)
 	return {
 		"gold": clampi(int(raw.get("gold", 0)), 0, GOLD_CAP),
 		"potions": pots,
 		"slots": slots,
 		"ready_at": sim_clock + clampf(float(raw.get("cooldown", 0.0)), 0.0, PotionRules.COOLDOWN),
+		"eth_shards": clampi(int(raw.get("eth_shards", 0)), 0, EthRelicRules.SHARDS_CAP),
+		"eth_equipped": EthRelicRules.sanitize_relic(raw.get("eth_equipped", {})),
+		"eth_spares": spares,
+		"safeguards": clampi(int(raw.get("safeguards", 0)), 0, EthRelicRules.SAFEGUARD_CAP),
 	}
 
 
@@ -1284,11 +1419,17 @@ func _push_wallet(peer_id: int) -> void:
 		return
 	var w: Dictionary = _wallets[peer_id]
 	var left := maxf(0.0, float(w["ready_at"]) - sim_clock)
-	sync_wallet.rpc_id(peer_id, int(w["gold"]), (w["potions"] as Dictionary).duplicate(true), (w["slots"] as Array).duplicate(), left)
+	var eth_bag := {
+		"shards": int(w.get("eth_shards", 0)),
+		"equipped": (w.get("eth_equipped", {}) as Dictionary).duplicate(true),
+		"spares": (w.get("eth_spares", []) as Array).duplicate(true),
+		"safeguards": int(w.get("safeguards", 0)),
+	}
+	sync_wallet.rpc_id(peer_id, int(w["gold"]), (w["potions"] as Dictionary).duplicate(true), (w["slots"] as Array).duplicate(), left, eth_bag)
 
 
 @rpc("authority", "call_remote", "reliable")
-func sync_wallet(p_gold: int, p_potions: Dictionary, p_slots: Array, cooldown_left: float) -> void:
+func sync_wallet(p_gold: int, p_potions: Dictionary, p_slots: Array, cooldown_left: float, eth_bag: Dictionary = {}) -> void:
 	gold = clampi(p_gold, 0, GOLD_CAP)
 	potions = p_potions.duplicate(true)
 	potion_slots = PotionRules.empty_slots()
@@ -1296,7 +1437,391 @@ func sync_wallet(p_gold: int, p_potions: Dictionary, p_slots: Array, cooldown_le
 		var id := str(p_slots[i])
 		potion_slots[i] = id if PotionRules.known(id) else ""
 	potion_ready_at = clock() + maxf(0.0, cooldown_left)
+	if not eth_bag.is_empty():
+		eth_shards = clampi(int(eth_bag.get("shards", eth_shards)), 0, EthRelicRules.SHARDS_CAP)
+		eth_equipped = EthRelicRules.sanitize_relic(eth_bag.get("equipped", {}))
+		var clean_spares: Array = []
+		var raw_spares: Variant = eth_bag.get("spares", [])
+		if raw_spares is Array:
+			for item in (raw_spares as Array):
+				var clean := EthRelicRules.sanitize_relic(item)
+				if EthRelicRules.has_relic(clean) and clean_spares.size() < EthRelicRules.MAX_SPARES:
+					clean_spares.append(clean)
+		eth_spares = clean_spares
+		safeguards = clampi(int(eth_bag.get("safeguards", safeguards)), 0, EthRelicRules.SAFEGUARD_CAP)
 	wallet_changed.emit()
+
+
+## Current equipped ETH Relic for a player pawn (active across Tower, Field, and War).
+func pawn_eth_relic(pawn_id: int) -> Dictionary:
+	if preview:
+		return eth_equipped.duplicate(true) if pawn_id == 1 else {}
+	if is_server and multiplayer.is_server():
+		if _wallets.has(pawn_id):
+			return (_wallets[pawn_id].get("eth_equipped", {}) as Dictionary).duplicate(true)
+		return {}
+	if multiplayer.multiplayer_peer != null and pawn_id == multiplayer.get_unique_id():
+		return eth_equipped.duplicate(true)
+	return {}
+
+
+func broadcast_pawn_eth(pawn_id: int, relic: Dictionary) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	for peer_id in live_peers():
+		sync_pawn_eth.rpc_id(peer_id, pawn_id, relic.duplicate(true))
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_eth(pawn_id: int, relic: Dictionary) -> void:
+	var pawn := _pawn_node(pawn_id)
+	if pawn != null and pawn.has_method("apply_eth_relic"):
+		pawn.apply_eth_relic(EthRelicRules.sanitize_relic(relic), false)
+
+
+func _refresh_local_pawn_eth() -> void:
+	var pawn := _pawn_with_camera()
+	if pawn != null and pawn.has_method("apply_eth_relic"):
+		pawn.apply_eth_relic(eth_equipped, true)
+
+
+func _refresh_server_pawn_eth(peer_id: int, relic: Dictionary) -> void:
+	var pawn := _pawn_node(peer_id)
+	if pawn != null and pawn.has_method("apply_eth_relic"):
+		pawn.apply_eth_relic(relic, true)
+	broadcast_pawn_eth(peer_id, relic)
+
+
+## Ethereum Knowledge Quest: forge a +0 ETH Relic from 10 ETH Shards + 20 Gold.
+func forge_eth_relic() -> String:
+	if eth_shards < EthRelicRules.SHARDS_TO_FORGE:
+		return "shards"
+	if gold < EthRelicRules.FORGE_GOLD:
+		return "gold"
+	if EthRelicRules.has_relic(eth_equipped) and eth_spares.size() >= EthRelicRules.MAX_SPARES:
+		return "bag_full"
+	if preview:
+		eth_shards -= EthRelicRules.SHARDS_TO_FORGE
+		gold -= EthRelicRules.FORGE_GOLD
+		var forged := EthRelicRules.new_relic(0, "")
+		if not EthRelicRules.has_relic(eth_equipped):
+			eth_equipped = forged
+			_refresh_local_pawn_eth()
+		else:
+			eth_spares.append(forged)
+		wallet_changed.emit()
+		return ""
+	if tower and is_client_connected():
+		server_forge_eth.rpc_id(1)
+		return ""
+	return "closed"
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_forge_eth() -> void:
+	if not (is_server and multiplayer.is_server() and tower):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var w := _server_wallet(sender)
+	var eq: Dictionary = w.get("eth_equipped", {})
+	var sp: Array = w.get("eth_spares", [])
+	if int(w["eth_shards"]) < EthRelicRules.SHARDS_TO_FORGE or int(w["gold"]) < EthRelicRules.FORGE_GOLD:
+		_push_wallet(sender)
+		return
+	if EthRelicRules.has_relic(eq) and sp.size() >= EthRelicRules.MAX_SPARES:
+		_push_wallet(sender)
+		return
+	w["eth_shards"] = int(w["eth_shards"]) - EthRelicRules.SHARDS_TO_FORGE
+	w["gold"] = int(w["gold"]) - EthRelicRules.FORGE_GOLD
+	var forged := EthRelicRules.new_relic(0, "")
+	if not EthRelicRules.has_relic(eq):
+		w["eth_equipped"] = forged
+		_refresh_server_pawn_eth(sender, forged)
+	else:
+		sp.append(forged)
+	_push_wallet(sender)
+
+
+## Equip a spare ETH Relic by index, or pass -1 to unequip into spares.
+func equip_eth_relic(spare_index: int) -> String:
+	if preview:
+		if spare_index < 0:
+			if not EthRelicRules.has_relic(eth_equipped):
+				return "none"
+			if eth_spares.size() >= EthRelicRules.MAX_SPARES:
+				return "bag_full"
+			eth_spares.append(eth_equipped.duplicate(true))
+			eth_equipped = {}
+		else:
+			if spare_index >= eth_spares.size():
+				return "index"
+			var chosen: Dictionary = eth_spares[spare_index]
+			eth_spares.remove_at(spare_index)
+			if EthRelicRules.has_relic(eth_equipped):
+				eth_spares.append(eth_equipped.duplicate(true))
+			eth_equipped = chosen.duplicate(true)
+		_refresh_local_pawn_eth()
+		wallet_changed.emit()
+		return ""
+	if tower and is_client_connected():
+		server_equip_eth.rpc_id(1, spare_index)
+		return ""
+	return "closed"
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_equip_eth(spare_index: int) -> void:
+	if not (is_server and multiplayer.is_server() and tower):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var w := _server_wallet(sender)
+	var eq: Dictionary = w.get("eth_equipped", {})
+	var sp: Array = w.get("eth_spares", [])
+	if spare_index < 0:
+		if not EthRelicRules.has_relic(eq) or sp.size() >= EthRelicRules.MAX_SPARES:
+			_push_wallet(sender)
+			return
+		sp.append(eq.duplicate(true))
+		w["eth_equipped"] = {}
+	else:
+		if spare_index >= sp.size():
+			_push_wallet(sender)
+			return
+		var chosen: Dictionary = sp[spare_index]
+		sp.remove_at(spare_index)
+		if EthRelicRules.has_relic(eq):
+			sp.append(eq.duplicate(true))
+		w["eth_equipped"] = chosen.duplicate(true)
+	_refresh_server_pawn_eth(sender, w["eth_equipped"])
+	_push_wallet(sender)
+
+
+## Acquire one SLETH Safeguard Seal (in-session Ouro stand-in for future SLETH hook).
+func buy_safeguard() -> String:
+	if gold < EthRelicRules.SAFEGUARD_GOLD:
+		return "gold"
+	if safeguards >= EthRelicRules.SAFEGUARD_CAP:
+		return "cap"
+	if preview:
+		gold -= EthRelicRules.SAFEGUARD_GOLD
+		safeguards = mini(EthRelicRules.SAFEGUARD_CAP, safeguards + 1)
+		wallet_changed.emit()
+		return ""
+	if tower and is_client_connected():
+		server_buy_safeguard.rpc_id(1)
+		return ""
+	return "closed"
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_buy_safeguard() -> void:
+	if not (is_server and multiplayer.is_server() and tower):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var w := _server_wallet(sender)
+	if int(w["gold"]) < EthRelicRules.SAFEGUARD_GOLD or int(w["safeguards"]) >= EthRelicRules.SAFEGUARD_CAP:
+		_push_wallet(sender)
+		return
+	w["gold"] = int(w["gold"]) - EthRelicRules.SAFEGUARD_GOLD
+	w["safeguards"] = mini(EthRelicRules.SAFEGUARD_CAP, int(w["safeguards"]) + 1)
+	_push_wallet(sender)
+
+
+## Attempt to refine the currently equipped ETH Relic by +1 (up to +20).
+func refine_eth_relic(use_safeguard: bool = false) -> String:
+	if not EthRelicRules.has_relic(eth_equipped):
+		return "none"
+	var cur := EthRelicRules.refine_level(eth_equipped)
+	if cur >= EthRelicRules.MAX_REFINE:
+		return "max"
+	var g_cost := EthRelicRules.refine_gold_cost(cur)
+	var s_cost := EthRelicRules.refine_shard_cost(cur)
+	if gold < g_cost:
+		return "gold"
+	if eth_shards < s_cost:
+		return "shards"
+	var protect := use_safeguard and EthRelicRules.refine_band(cur) == "break" and safeguards > 0
+	if preview:
+		gold -= g_cost
+		eth_shards -= s_cost
+		var res := EthRelicRules.resolve_refine(eth_equipped, _eth_rng.randf(), protect)
+		if bool(res["safeguard_used"]):
+			safeguards = maxi(0, safeguards - 1)
+		eth_equipped = res["relic"]
+		_refresh_local_pawn_eth()
+		wallet_changed.emit()
+		var outcome := str(res["outcome"])
+		if bool(res["awakened"]):
+			outcome = "awakened"
+		eth_refine_feedback.emit(outcome, cur, EthRelicRules.refine_level(eth_equipped))
+		return ""
+	if tower and is_client_connected():
+		server_refine_eth.rpc_id(1, use_safeguard)
+		return ""
+	return "closed"
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_refine_eth(use_safeguard: bool = false) -> void:
+	if not (is_server and multiplayer.is_server() and tower):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var w := _server_wallet(sender)
+	var eq: Dictionary = w.get("eth_equipped", {})
+	if not EthRelicRules.has_relic(eq):
+		_push_wallet(sender)
+		return
+	var cur := EthRelicRules.refine_level(eq)
+	if cur >= EthRelicRules.MAX_REFINE:
+		_push_wallet(sender)
+		return
+	var g_cost := EthRelicRules.refine_gold_cost(cur)
+	var s_cost := EthRelicRules.refine_shard_cost(cur)
+	if int(w["gold"]) < g_cost or int(w["eth_shards"]) < s_cost:
+		_push_wallet(sender)
+		return
+	var protect := use_safeguard and EthRelicRules.refine_band(cur) == "break" and int(w["safeguards"]) > 0
+	w["gold"] = int(w["gold"]) - g_cost
+	w["eth_shards"] = int(w["eth_shards"]) - s_cost
+	var res := EthRelicRules.resolve_refine(eq, _eth_rng.randf(), protect)
+	if bool(res["safeguard_used"]):
+		w["safeguards"] = maxi(0, int(w["safeguards"]) - 1)
+	w["eth_equipped"] = res["relic"]
+	_refresh_server_pawn_eth(sender, w["eth_equipped"])
+	_push_wallet(sender)
+	var outcome := str(res["outcome"])
+	if bool(res["awakened"]):
+		outcome = "awakened"
+	if is_peer_live(sender):
+		sync_eth_refine_result.rpc_id(sender, outcome, cur, EthRelicRules.refine_level(w["eth_equipped"]))
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_eth_refine_result(outcome: String, from_refine: int, to_refine: int) -> void:
+	eth_refine_feedback.emit(outcome, from_refine, to_refine)
+
+
+## Choose or reroll the Element on an awakened (+7+) ETH Relic.
+func set_eth_element(element: String) -> String:
+	if not EthRelicRules.is_valid_element(element):
+		return "element"
+	if not EthRelicRules.can_awaken_element(eth_equipped):
+		return "locked"
+	var current_el := EthRelicRules.relic_element(eth_equipped)
+	if current_el == element:
+		return "same"
+	var is_reroll := not current_el.is_empty()
+	if is_reroll:
+		if gold < EthRelicRules.REROLL_GOLD:
+			return "gold"
+		if eth_shards < EthRelicRules.REROLL_SHARDS:
+			return "shards"
+	if preview:
+		if is_reroll:
+			gold -= EthRelicRules.REROLL_GOLD
+			eth_shards -= EthRelicRules.REROLL_SHARDS
+		eth_equipped["element"] = element
+		_refresh_local_pawn_eth()
+		wallet_changed.emit()
+		return ""
+	if tower and is_client_connected():
+		server_set_eth_element.rpc_id(1, element)
+		return ""
+	return "closed"
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_set_eth_element(element: String) -> void:
+	if not (is_server and multiplayer.is_server() and tower):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender) or not EthRelicRules.is_valid_element(element):
+		return
+	var w := _server_wallet(sender)
+	var eq: Dictionary = w.get("eth_equipped", {})
+	if not EthRelicRules.can_awaken_element(eq):
+		_push_wallet(sender)
+		return
+	var current_el := EthRelicRules.relic_element(eq)
+	if current_el == element:
+		_push_wallet(sender)
+		return
+	var is_reroll := not current_el.is_empty()
+	if is_reroll:
+		if int(w["gold"]) < EthRelicRules.REROLL_GOLD or int(w["eth_shards"]) < EthRelicRules.REROLL_SHARDS:
+			_push_wallet(sender)
+			return
+		w["gold"] = int(w["gold"]) - EthRelicRules.REROLL_GOLD
+		w["eth_shards"] = int(w["eth_shards"]) - EthRelicRules.REROLL_SHARDS
+	eq["element"] = element
+	w["eth_equipped"] = eq
+	_refresh_server_pawn_eth(sender, eq)
+	_push_wallet(sender)
+
+
+## Rare ETH Shard drop from a slain Infinity Tower mob.
+func grant_eth_shard(at: Vector3, amount: int, winner_id: int, killer_name: String = "") -> void:
+	var winner := GoldRules.winner(winner_id)
+	if amount <= 0 or winner == 0:
+		return
+	if preview:
+		if winner == 1:
+			eth_shards = mini(EthRelicRules.SHARDS_CAP, eth_shards + amount)
+			wallet_changed.emit()
+			eth_shard_looted.emit(amount)
+			var who := killer_name if not killer_name.is_empty() else my_name
+			chat_received.emit("", "", Locale.line(lang, "eth_drop_chat") % who, false)
+		_present_eth_shard_drop(at, amount, winner)
+		return
+	if is_server and multiplayer.is_server():
+		if players.has(winner):
+			var w := _server_wallet(winner)
+			w["eth_shards"] = mini(EthRelicRules.SHARDS_CAP, int(w["eth_shards"]) + amount)
+			_push_wallet(winner)
+			var who := str((players[winner] as Dictionary).get("name", killer_name))
+			system_chat(Locale.line(lang, "eth_drop_chat") % who)
+		for peer_id in live_peers():
+			sync_eth_shard_drop.rpc_id(peer_id, at, amount, winner)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_eth_shard_drop(at: Vector3, amount: int, winner_id: int) -> void:
+	if _drop_is_mine(winner_id):
+		eth_shard_looted.emit(amount)
+	_present_eth_shard_drop(at, amount, winner_id)
+
+
+func _present_eth_shard_drop(at: Vector3, amount: int, winner_id: int) -> void:
+	var home: Node3D = null
+	if _drop_is_mine(winner_id):
+		home = _pawn_with_camera()
+	LootFx.shard_beam(get_tree(), at, amount, home)
+	AudioDirector.play_at("floor_reward", at)
+
+
+func request_tower_ascend() -> void:
+	if tower and is_client_connected():
+		client_ascend_tower.rpc_id(1)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func client_ascend_tower() -> void:
+	if not (is_server and multiplayer.is_server() and tower):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var world := _world_node()
+	if world != null and world.has_method("server_try_ascend_tower"):
+		world.server_try_ascend_tower(sender)
 
 
 ## Preview spends locally; multiplayer Tower routes through the server.
@@ -1519,6 +2044,7 @@ func begin_tower() -> void:
 	is_server = false
 	_tower_closing = false
 	tower_hold = true
+	tower_stairs_open = false
 	tower_floor = 1
 	tower_level = 1
 	tower_exp = 0
@@ -1540,6 +2066,7 @@ func end_tower() -> void:
 	tower = false
 	preview = false
 	tower_hold = false
+	tower_stairs_open = false
 	tower_floor = 1
 	tower_level = 1
 	tower_exp = 0
@@ -1611,19 +2138,20 @@ func push_tower_state(peer_id: int = 0) -> void:
 		return
 	if peer_id > 0:
 		if is_peer_live(peer_id):
-			sync_tower_state.rpc_id(peer_id, tower_floor, tower_level, tower_exp, tower_hold, tower_perfect_party, sim_clock)
+			sync_tower_state.rpc_id(peer_id, tower_floor, tower_level, tower_exp, tower_hold, tower_perfect_party, sim_clock, tower_stairs_open)
 	else:
 		for pid in live_peers():
-			sync_tower_state.rpc_id(pid, tower_floor, tower_level, tower_exp, tower_hold, tower_perfect_party, sim_clock)
+			sync_tower_state.rpc_id(pid, tower_floor, tower_level, tower_exp, tower_hold, tower_perfect_party, sim_clock, tower_stairs_open)
 
 
 @rpc("authority", "call_remote", "reliable")
-func sync_tower_state(p_floor: int, p_level: int, p_exp: int, p_hold: bool, p_perfect: bool, p_clock: float) -> void:
+func sync_tower_state(p_floor: int, p_level: int, p_exp: int, p_hold: bool, p_perfect: bool, p_clock: float, p_stairs_open: bool = false) -> void:
 	tower = true
 	tower_floor = maxi(1, p_floor)
 	tower_level = maxi(1, p_level)
 	tower_exp = maxi(0, p_exp)
 	tower_hold = p_hold
+	tower_stairs_open = p_stairs_open
 	tower_perfect_party = p_perfect
 	c_sim_clock = p_clock
 	c_phase = "em_jogo"
@@ -1715,11 +2243,10 @@ func _detonate_blast(blast: Dictionary) -> void:
 		if Vector2(pawn.position.x - center.x, pawn.position.z - center.z).length() > float(blast["radius"]):
 			continue
 		var amount := SkillEngine.roll_int(pawn.rng, blast["bounds"])
-		if tower:
-			for node in _live_pawns():
-				if int(node.owner_id) == caster_id and node.has_method("tower_outgoing"):
-					amount = node.tower_outgoing(amount)
-					break
+		for node in _live_pawns():
+			if int(node.owner_id) == caster_id and node.has_method("tower_outgoing"):
+				amount = node.tower_outgoing(amount)
+				break
 		var result: Dictionary = SkillEngine.damage(pawn.rng, {}, caster_id, pawn.state, amount, "physical", sim_clock, true)
 		pawn.after_damage(caster_name, result, caster_id, center)
 

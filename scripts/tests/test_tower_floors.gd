@@ -1,0 +1,123 @@
+extends RefCounted
+## Verifies the 20 hand-crafted Infinity Tower floor blueprints: 4 atmospheric
+## tiers, distinct interior cover layouts, safe entrance/alquimista spacing,
+## valid mob rosters, milestone bosses, elemental weaknesses, and 21+ looping.
+
+
+static func run() -> Dictionary:
+	var failures: Array[String] = []
+
+	if TowerFloors.FLOOR_COUNT != 20:
+		failures.append("TowerFloors.FLOOR_COUNT is not 20")
+
+	var seen_layouts := {}
+	var seen_creatures := {}
+	var seen_weaknesses := {}
+	var safe_reach := 11.0
+
+	for floor_n in range(1, TowerFloors.FLOOR_COUNT + 1):
+		var spec := TowerFloors.spec(floor_n)
+		var tier := int(spec.get("tier", 0))
+		var expected_tier := ((floor_n - 1) / 5) + 1
+		if tier != expected_tier:
+			failures.append("floor %d tier %d != %d" % [floor_n, tier, expected_tier])
+
+		# Localization completeness for floor name, tier, and optional modifier
+		var name_key := str(spec.get("name_key", ""))
+		var tier_key := str(spec.get("tier_key", ""))
+		var mod_key := str(spec.get("modifier", ""))
+		for lang in Locale.CODES:
+			if Locale.line(lang, name_key).is_empty():
+				failures.append("floor %d missing name_key %s in %s" % [floor_n, name_key, lang])
+			if Locale.line(lang, tier_key).is_empty():
+				failures.append("floor %d missing tier_key %s in %s" % [floor_n, tier_key, lang])
+			if not mod_key.is_empty() and Locale.line(lang, "mod_" + mod_key).is_empty():
+				failures.append("floor %d missing mod_%s in %s" % [floor_n, mod_key, lang])
+
+		# Weakness rules: none on floors 1..5, valid element on floors 6..20
+		var weakness := str(spec.get("weakness", ""))
+		if floor_n <= 5 and not weakness.is_empty():
+			failures.append("floor %d should not have elemental weakness yet" % floor_n)
+		if floor_n >= 6:
+			if not (weakness in EthRelicRules.ELEMENTS):
+				failures.append("floor %d has invalid weakness '%s'" % [floor_n, weakness])
+			else:
+				seen_weaknesses[weakness] = true
+
+		# Interior cover obstacles & pieces
+		var obstacles: Array = spec.get("obstacles", [])
+		var pieces: Array = spec.get("pieces", [])
+		if obstacles.size() < 2:
+			failures.append("floor %d has fewer than 2 interior cover obstacles" % floor_n)
+		if pieces.size() < 6:
+			failures.append("floor %d has fewer than 6 floor pieces" % floor_n)
+		for p in pieces:
+			var code := str((p as Dictionary).get("code", ""))
+			if not TowerFloors.VALID_PIECES.has(code):
+				failures.append("floor %d uses unknown piece '%s'" % [floor_n, code])
+
+		var sig_parts: PackedStringArray = []
+		for ob in obstacles:
+			var d := ob as Dictionary
+			var pos: Vector3 = d.get("pos", Vector3.ZERO)
+			var shape := str(d.get("shape", ""))
+			if shape == "cylinder":
+				if float(d.get("radius", 0.0)) <= 0.0 or float(d.get("height", 0.0)) <= 0.0:
+					failures.append("floor %d cylinder obstacle has non-positive dimensions" % floor_n)
+			elif shape == "box":
+				var sz: Vector3 = d.get("size", Vector3.ZERO)
+				if sz.x <= 0.0 or sz.y <= 0.0 or sz.z <= 0.0:
+					failures.append("floor %d box obstacle has non-positive size" % floor_n)
+			else:
+				failures.append("floor %d obstacle has unknown shape '%s'" % [floor_n, shape])
+			if absf(pos.x) > 48.0 or absf(pos.z) > 48.0:
+				failures.append("floor %d obstacle outside arena at %s" % [floor_n, str(pos)])
+			if Vector2(pos.x - TowerData.PLAYER_SPAWN.x, pos.z - TowerData.PLAYER_SPAWN.z).length() < 4.5:
+				failures.append("floor %d obstacle blocks player spawn" % floor_n)
+			if Vector2(pos.x - TowerFloors.STAIRS_POS.x, pos.z - TowerFloors.STAIRS_POS.z).length() < 4.0:
+				failures.append("floor %d obstacle blocks stairs portal" % floor_n)
+			sig_parts.append("%d,%d" % [int(round(pos.x)), int(round(pos.z))])
+		seen_layouts[";".join(sig_parts)] = true
+
+		# Enemies: safe distance from player spawn, valid class & creature, boss checks
+		var enemies: Array = spec.get("enemies", [])
+		if enemies.size() < 3:
+			failures.append("floor %d has fewer than 3 enemies" % floor_n)
+		var boss_count := 0
+		for e in enemies:
+			var md := e as Dictionary
+			var cls := str(md.get("class", ""))
+			if not SkillData.CLASSES.has(cls):
+				failures.append("floor %d enemy has unknown class '%s'" % [floor_n, cls])
+			var creature := str(md.get("creature", ""))
+			if not TowerData.CREATURE_SCALE.has(creature):
+				failures.append("floor %d enemy has unknown creature '%s'" % [floor_n, creature])
+			else:
+				seen_creatures[creature] = true
+			var mpos: Vector3 = md.get("pos", Vector3.ZERO)
+			if Vector2(mpos.x - TowerData.PLAYER_SPAWN.x, mpos.z - TowerData.PLAYER_SPAWN.z).length() < safe_reach:
+				failures.append("floor %d enemy at %s is too close to player spawn" % [floor_n, str(mpos)])
+			if bool(md.get("boss", false)):
+				boss_count += 1
+		if floor_n in [5, 10, 15] and boss_count < 1:
+			failures.append("milestone floor %d has no boss" % floor_n)
+		if floor_n == 20 and boss_count < 2:
+			failures.append("floor 20 finale does not have Twin Sovereigns (2 bosses)")
+
+		var summary := TowerFloors.foe_summary_creatures(floor_n)
+		if summary.is_empty():
+			failures.append("floor %d has empty foe summary" % floor_n)
+
+	if seen_layouts.size() < 15:
+		failures.append("20 floors do not have distinct enough obstacle layouts (got %d)" % seen_layouts.size())
+	if seen_creatures.size() < 8:
+		failures.append("20 floors do not use all 8 tower creatures (got %d)" % seen_creatures.size())
+	if seen_weaknesses.size() < 4:
+		failures.append("floors 6..20 do not cover all 4 elemental weaknesses")
+
+	# Looping past floor 20 works cleanly
+	var loop_spec := TowerFloors.spec(21)
+	if int(loop_spec.get("floor", 0)) != 21 or (loop_spec.get("enemies", []) as Array).is_empty():
+		failures.append("floor 21 loop did not build a valid spec")
+
+	return {"pass": failures.is_empty(), "failures": failures}

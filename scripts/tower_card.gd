@@ -69,21 +69,18 @@ func _ready() -> void:
 
 
 func open_enter(perfect_party: bool = false, hold_seconds: float = HOLD, skippable: bool = true) -> void:
-	var lines: PackedStringArray = [
-		"%s 1" % Locale.line(Game.lang, "floor"),
-		"%s 1" % Locale.line(Game.lang, "level"),
-		_foe_line(1),
-	]
+	var floor_n := maxi(1, Game.tower_floor)
+	var lines: PackedStringArray = _floor_header_lines(floor_n)
+	lines.append("%s %d" % [Locale.line(Game.lang, "level"), maxi(1, Game.tower_level)])
+	lines.append(_foe_line(floor_n))
 	if perfect_party:
 		lines.append(Locale.line(Game.lang, "perfect_party_bonus"))
 	_show(Locale.line(Game.lang, "enter"), lines, hold_seconds, skippable)
 
 
 func open_clear(floor_n: int, leveled: bool, level_n: int, gold_gain: int = 0, perfect_party: bool = false, hold_seconds: float = HOLD, skippable: bool = true) -> void:
-	var lines: PackedStringArray = [
-		"%s %d" % [Locale.line(Game.lang, "floor"), floor_n],
-		_foe_line(floor_n),
-	]
+	var lines: PackedStringArray = _floor_header_lines(floor_n)
+	lines.append(_foe_line(floor_n))
 	if gold_gain > 0:
 		lines.append("+%d %s" % [gold_gain, Locale.line(Game.lang, "gold_name")])
 	if leveled:
@@ -192,10 +189,33 @@ func _close() -> void:
 	finished.emit()
 
 
-## The floor's three creatures, then its elite boss.
+func _floor_header_lines(floor_n: int) -> PackedStringArray:
+	var spec := TowerFloors.spec(floor_n)
+	var fname := Locale.line(Game.lang, str(spec["name_key"]))
+	var tier_name := Locale.line(Game.lang, str(spec["tier_key"]))
+	var lines: PackedStringArray = [
+		"%s %d/%d  ·  %s" % [Locale.line(Game.lang, "floor"), floor_n, TowerFloors.FLOOR_COUNT, fname],
+	]
+	var sub_parts: PackedStringArray = [tier_name]
+	var mod := str(spec.get("modifier", ""))
+	if not mod.is_empty():
+		var mod_txt := Locale.line(Game.lang, "mod_" + mod)
+		if not mod_txt.is_empty():
+			sub_parts.append(mod_txt)
+	var weak := str(spec.get("weakness", ""))
+	if not weak.is_empty():
+		var el_txt := Locale.line(Game.lang, "eth_elem_" + weak)
+		if not el_txt.is_empty():
+			sub_parts.append("%s: %s" % [Locale.line(Game.lang, "weakness_prefix"), el_txt])
+	lines.append("  ·  ".join(sub_parts))
+	return lines
+
+
+## Distinct creatures inhabiting this floor (regulars first, elite bosses last).
 func _foe_line(floor_n: int) -> String:
 	var names: PackedStringArray = []
-	for code in TowerData.trio(floor_n):
-		names.append(Locale.line(Game.lang, "mob_" + TowerData.creature(str(code), false)))
-	var boss := TowerData.creature(TowerData.boss_class(floor_n), true)
-	return "%s  ·  %s" % [", ".join(names), Locale.line(Game.lang, "mob_" + boss)]
+	for creature in TowerFloors.foe_summary_creatures(floor_n):
+		var lbl := Locale.line(Game.lang, "mob_" + creature)
+		if not lbl.is_empty():
+			names.append(lbl)
+	return "  ·  ".join(names)
