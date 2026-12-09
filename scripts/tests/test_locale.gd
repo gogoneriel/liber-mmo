@@ -85,9 +85,13 @@ static func run() -> Dictionary:
 			if spoken.contains("éter") or spoken.contains("éther") or spoken.contains("Äther"):
 				failures.append("%s %s translates Ether" % [code, moment])
 		for mp_key in ["tower_host", "tower_join", "tower_full", "update_required", "tower_wrong_mode", "war_wrong_mode",
-				"perfect_party", "perfect_party_bonus", "party_title", "downed", "rank_title", "rank_empty", "rank_floor_short"]:
+				"perfect_party", "perfect_party_bonus", "party_title", "downed", "rank_title", "rank_empty", "rank_floor_short",
+				"tab_hero", "tab_map", "tab_rank", "mode_war", "mode_field", "btn_join_war", "btn_view_field",
+				"skills_title", "stage_hint", "map_subtitle", "map_relic_name", "map_lore_rocket", "map_lore_arbone", "map_lore_uni", "map_lore_relic", "map_lore_tower"]:
 			if Locale.line(code, mp_key).is_empty():
 				failures.append("%s is missing %s" % [code, mp_key])
+		if Locale.short_name(code).is_empty():
+			failures.append("%s has no short button name" % code)
 	if Locale.line("es-AR", "fell") != "Te caiste":
 		failures.append("Argentine Spanish does not use voseo")
 	if Locale.line("es-AR", "leave") != "Dejaste la Torre Ether":
