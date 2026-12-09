@@ -188,7 +188,7 @@ func _build_menu() -> void:
 
 	box.add_child(_field_label("Endereço do servidor"))
 	address_edit = LineEdit.new()
-	address_edit.text = "127.0.0.1"
+	address_edit.text = "2.24.123.145"
 	address_edit.custom_minimum_size = Vector2(0, 34)
 	box.add_child(address_edit)
 
