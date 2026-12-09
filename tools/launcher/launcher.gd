@@ -1,21 +1,37 @@
 extends Control
-## Opens LiberEther, asks before replacing an older build, and starts the game
-## only after a yes (or when nothing newer is published). Decline quits.
-## This project is outside scripts/ and scenes/, so HTTP is allowed here.
+## Opens LiberEther, checks for updates, authenticates via 1-click LiberWallet
+## + LiberPass loopback OAuth-style flow, and launches the game with the signed
+## HMAC ticket passed strictly via environment variable (never CLI args).
+## This project is outside scripts/ and scenes/, so HTTP/OS calls are allowed.
 
 const VERSION_URL := "https://wallet.liberether.com/downloads/liberether/version.json"
 const DOWNLOAD_PREFIX := "https://wallet.liberether.com/downloads/liberether/"
+const AUTH_PAGE_URL := "https://wallet.liberether.com/game-auth"
+const TICKET_EXCHANGE_URL := "https://wallet.liberether.com/api/game/mmo-ticket"
+const LIBERPASS_URL := "https://wallet.liberether.com/liberpass"
+const LOOPBACK_MIN_PORT := 49152
+const LOOPBACK_MAX_PORT := 60999
 
 var _http: HTTPRequest
 var _status: Label
 var _bar: ProgressBar
 var _yes: Button
 var _no: Button
+var _login_btn: Button
+var _pass_btn: Button
 var _local_build := ""
 var _remote: Dictionary = {}
 var _downloading := false
 var _phase := ""
 var _redirects := 0
+
+var _loopback: TCPServer
+var _loopback_port := 0
+var _auth_state := ""
+var _waiting_callback := false
+var _auth_timeout := 0.0
+var _auth_ticket := ""
+var _auth_server_host := ""
 
 
 func _ready() -> void:
@@ -26,7 +42,7 @@ func _ready() -> void:
 		get_tree().quit(0 if ok else 1)
 		return
 	_local_build = _read_local_build()
-	_status.text = "Verificando…"
+	_status.text = "Verificando atualizações…"
 	_http = HTTPRequest.new()
 	_http.timeout = 12.0
 	_http.request_completed.connect(_on_request_completed)
@@ -34,7 +50,11 @@ func _ready() -> void:
 	_phase = "version"
 	var err := _http.request(VERSION_URL)
 	if err != OK:
-		_start_installed_game()
+		_enter_auth_gate()
+
+
+func _exit_tree() -> void:
+	_stop_loopback()
 
 
 func _build_ui() -> void:
@@ -48,6 +68,7 @@ func _build_ui() -> void:
 	box.offset_top = 28
 	box.offset_right = -24
 	box.offset_bottom = -24
+	box.add_theme_constant_override("separation", 12)
 	add_child(box)
 	_status = Label.new()
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -59,12 +80,23 @@ func _build_ui() -> void:
 	box.add_child(_bar)
 	var row := HBoxContainer.new()
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 10)
 	box.add_child(row)
 	_yes = Button.new()
 	_yes.text = "Baixar agora"
 	_yes.visible = false
 	_yes.pressed.connect(_on_yes)
 	row.add_child(_yes)
+	_login_btn = Button.new()
+	_login_btn.text = "Entrar com LiberWallet (LiberPass)"
+	_login_btn.visible = false
+	_login_btn.pressed.connect(_on_login_pressed)
+	row.add_child(_login_btn)
+	_pass_btn = Button.new()
+	_pass_btn.text = "Ativar LiberPass"
+	_pass_btn.visible = false
+	_pass_btn.pressed.connect(_on_activate_pass_pressed)
+	row.add_child(_pass_btn)
 	_no = Button.new()
 	_no.text = "Não"
 	_no.visible = false
@@ -72,15 +104,17 @@ func _build_ui() -> void:
 	row.add_child(_no)
 
 
-func _process(_delta: float) -> void:
-	if not _downloading:
+func _process(delta: float) -> void:
+	if _downloading:
+		var got := _http.get_downloaded_bytes()
+		var total := _http.get_body_size()
+		if total > 0:
+			_bar.max_value = float(total)
+			_bar.value = float(got)
+		_status.text = "Baixando… %d MB" % int(got / 1048576)
 		return
-	var got := _http.get_downloaded_bytes()
-	var total := _http.get_body_size()
-	if total > 0:
-		_bar.max_value = float(total)
-		_bar.value = float(got)
-	_status.text = "Baixando… %d MB" % int(got / 1048576)
+	if _waiting_callback:
+		_poll_loopback(delta)
 
 
 func _on_request_completed(result: int, response_code: int, headers: PackedStringArray, body: PackedByteArray) -> void:
@@ -88,27 +122,31 @@ func _on_request_completed(result: int, response_code: int, headers: PackedStrin
 		_on_version(result, response_code, body)
 	elif _phase == "download":
 		_on_download(result, response_code, headers)
+	elif _phase == "ticket":
+		_on_ticket_response(result, response_code, body)
 
 
 func _on_version(result: int, response_code: int, body: PackedByteArray) -> void:
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
-		_start_installed_game()
+		_enter_auth_gate()
 		return
 	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
 	if typeof(parsed) != TYPE_DICTIONARY:
-		_start_installed_game()
+		_enter_auth_gate()
 		return
 	_remote = parsed
 	var published := str(_remote.get("build", "")).strip_edges()
 	if _action_for(_local_build, published, true) == "start":
-		_start_installed_game()
+		_enter_auth_gate()
 		return
 	_status.text = "Há uma atualização. Baixar agora?"
 	_yes.visible = true
+	_no.text = "Não"
 	_no.visible = true
 
 
 func _on_no() -> void:
+	_stop_loopback()
 	get_tree().quit()
 
 
@@ -155,7 +193,9 @@ func _on_download(result: int, response_code: int, headers: PackedStringArray) -
 		_fail_download()
 		return
 	_delete_zip()
-	_start_installed_game()
+	_local_build = _read_local_build()
+	_bar.visible = false
+	_enter_auth_gate()
 
 
 func _fail_download() -> void:
@@ -165,6 +205,190 @@ func _fail_download() -> void:
 	_status.text = "Não foi possível baixar."
 	_no.text = "Fechar"
 	_no.visible = true
+
+
+## --- 1-click LiberWallet + LiberPass Loopback Auth --------------------------
+
+func _enter_auth_gate(message: String = "", show_pass_cta: bool = false) -> void:
+	_stop_loopback()
+	_yes.visible = false
+	_bar.visible = false
+	_status.text = message if not message.is_empty() else "Entre com sua LiberWallet (LiberPass ativo) para jogar."
+	_login_btn.disabled = false
+	_login_btn.visible = true
+	_pass_btn.visible = show_pass_cta
+	_no.text = "Fechar"
+	_no.visible = true
+
+
+func _on_activate_pass_pressed() -> void:
+	OS.shell_open(LIBERPASS_URL)
+
+
+func _on_login_pressed() -> void:
+	_stop_loopback()
+	_pass_btn.visible = false
+	var port := _start_loopback_server()
+	if port <= 0:
+		_enter_auth_gate("Não foi possível abrir porta local de login. Tente novamente.")
+		return
+	_auth_state = _random_state()
+	_waiting_callback = true
+	_auth_timeout = 180.0
+	_login_btn.disabled = true
+	_status.text = "Conclua o login de 1 clique na LiberWallet no navegador…"
+	var url := "%s?port=%d&state=%s" % [AUTH_PAGE_URL, port, _auth_state]
+	OS.shell_open(url)
+
+
+func _start_loopback_server() -> int:
+	_loopback = TCPServer.new()
+	var rng := RandomNumberGenerator.new()
+	rng.randomize()
+	for _attempt in range(25):
+		var candidate := rng.randi_range(LOOPBACK_MIN_PORT, LOOPBACK_MAX_PORT)
+		if _loopback.listen(candidate, "127.0.0.1") == OK:
+			_loopback_port = candidate
+			return candidate
+	_loopback = null
+	_loopback_port = 0
+	return 0
+
+
+func _stop_loopback() -> void:
+	_waiting_callback = false
+	_auth_timeout = 0.0
+	if _loopback != null:
+		_loopback.stop()
+		_loopback = null
+	_loopback_port = 0
+
+
+func _poll_loopback(delta: float) -> void:
+	_auth_timeout -= delta
+	if _auth_timeout <= 0.0:
+		_enter_auth_gate("Tempo de login esgotado. Clique para tentar novamente.")
+		return
+	if _loopback == null or not _loopback.is_connection_available():
+		return
+	var conn := _loopback.take_connection()
+	if conn == null:
+		return
+	# Read first line of the local HTTP GET callback (bounded small wait).
+	var req_text := ""
+	var deadline := Time.get_ticks_msec() + 1500
+	while Time.get_ticks_msec() < deadline:
+		conn.poll()
+		var avail := conn.get_available_bytes()
+		if avail > 0:
+			var chunk := conn.get_utf8_string(mini(avail, 4096))
+			req_text += chunk
+			if req_text.contains("\r\n") or req_text.length() >= 4096:
+				break
+		OS.delay_msec(10)
+	var first_line := req_text.split("\r\n")[0] if not req_text.is_empty() else ""
+	var parsed := _parse_callback_query(first_line)
+	var code := str(parsed.get("code", ""))
+	var state := str(parsed.get("state", ""))
+	if code.is_empty() or state != _auth_state:
+		_send_loopback_html(conn, 400, "Falha na validação de login. Feche esta aba e tente novamente no Launcher.")
+		conn.disconnect_from_host()
+		return
+	_send_loopback_html(conn, 200, "Login LiberWallet concluído! Pode fechar esta aba e voltar ao LiberEther.")
+	conn.disconnect_from_host()
+	_stop_loopback()
+	_exchange_code_for_ticket(code)
+
+
+func _send_loopback_html(conn: StreamPeerTCP, status_code: int, message: String) -> void:
+	var reason := "OK" if status_code == 200 else "Bad Request"
+	var html := "<!doctype html><html><head><meta charset='utf-8'><title>LiberEther</title></head>" \
+		+ "<body style='background:#0f1118;color:#f5e6c4;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;'>" \
+		+ "<div style='padding:24px 32px;border:1px solid #c9a24b;border-radius:12px;background:#171a24;max-width:420px;text-align:center;'>" \
+		+ "<h2>LiberEther MMO</h2><p>%s</p></div></body></html>" % message
+	var payload := html.to_utf8_buffer()
+	var resp := "HTTP/1.1 %d %s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % [
+		status_code, reason, payload.size()
+	]
+	conn.put_data(resp.to_utf8_buffer())
+	conn.put_data(payload)
+
+
+func _exchange_code_for_ticket(code: String) -> void:
+	_status.text = "Validando LiberPass…"
+	_phase = "ticket"
+	_http.timeout = 15.0
+	_http.download_file = ""
+	var body := JSON.stringify({
+		"code": code,
+		"buildId": _local_build if not _local_build.is_empty() else "2",
+	})
+	var headers := PackedStringArray(["Content-Type: application/json", "Accept: application/json"])
+	var err := _http.request(TICKET_EXCHANGE_URL, headers, HTTPClient.METHOD_POST, body)
+	if err != OK:
+		_enter_auth_gate("Erro de rede ao validar LiberPass. Tente novamente.")
+
+
+func _on_ticket_response(result: int, response_code: int, body: PackedByteArray) -> void:
+	if result != HTTPRequest.RESULT_SUCCESS:
+		_enter_auth_gate("Sem conexão com wallet.liberether.com. Tente novamente.")
+		return
+	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
+	var data: Dictionary = parsed if typeof(parsed) == TYPE_DICTIONARY else {}
+	if response_code == 403:
+		_enter_auth_gate("LiberPass inativo. Ative seu LiberPass na LiberWallet para jogar.", true)
+		return
+	if response_code != 200 or not _validate_ticket_response(data):
+		var err_code := str(data.get("error", ""))
+		if err_code == "liberpass_required" or err_code == "pass_expired":
+			_enter_auth_gate("LiberPass inativo ou expirado. Renove na LiberWallet para jogar.", true)
+			return
+		_enter_auth_gate("Falha ao autenticar na LiberWallet (HTTP %d). Tente novamente." % response_code)
+		return
+	_auth_ticket = str(data.get("ticket", "")).strip_edges()
+	_auth_server_host = str(data.get("serverHost", "")).strip_edges()
+	_status.text = "LiberPass verificado! Iniciando LiberEther…"
+	_start_installed_game()
+
+
+static func _random_state() -> String:
+	var crypto := Crypto.new()
+	var raw := crypto.generate_random_bytes(24)
+	var b64 := Marshalls.raw_to_base64(raw)
+	b64 = b64.replace("+", "-").replace("/", "_")
+	while b64.ends_with("="):
+		b64 = b64.substr(0, b64.length() - 1)
+	return b64
+
+
+static func _parse_callback_query(request_line: String) -> Dictionary:
+	var parts := request_line.strip_edges().split(" ")
+	if parts.size() < 2 or parts[0] != "GET":
+		return {}
+	var target := parts[1]
+	var q_idx := target.find("?")
+	if q_idx < 0:
+		return {}
+	var path := target.substr(0, q_idx)
+	if path != "/cb":
+		return {}
+	var query := target.substr(q_idx + 1)
+	var out := {}
+	for pair in query.split("&"):
+		var eq := pair.find("=")
+		if eq <= 0:
+			continue
+		var k := pair.substr(0, eq).uri_decode()
+		var v := pair.substr(eq + 1).uri_decode()
+		out[k] = v
+	return out
+
+
+static func _validate_ticket_response(data: Dictionary) -> bool:
+	var ticket := str(data.get("ticket", "")).strip_edges()
+	if not ticket.begins_with("v1."):
+		return false
+	return ticket.split(".").size() == 3
 
 
 func _download_url() -> String:
@@ -216,10 +440,19 @@ func _start_installed_game() -> void:
 	if not ready:
 		_status.text = "Jogo não encontrado."
 		return
+	# Pass the signed LiberPass ticket via child process environment ONLY (never CLI args).
+	OS.set_environment("LIBER_AUTH_TICKET", _auth_ticket)
+	if not _auth_server_host.is_empty():
+		OS.set_environment("LIBER_MMO_SERVER_HOST", _auth_server_host)
 	if OS.get_name() == "macOS":
-		OS.create_process("/usr/bin/open", ["-n", game])
+		var mac_bin := game.path_join("Contents/MacOS/LiberEtherGame")
+		if FileAccess.file_exists(mac_bin):
+			OS.create_process(mac_bin, [])
+		else:
+			OS.create_process("/usr/bin/open", ["-n", game])
 	else:
 		OS.create_process(game, [])
+	OS.set_environment("LIBER_AUTH_TICKET", "")
 	get_tree().quit()
 
 
@@ -299,6 +532,18 @@ func _self_test() -> bool:
 	if _action_for("1", "2", false) != "start":
 		return false
 	if _action_for("1", "", true) != "start":
+		return false
+	var cb := _parse_callback_query("GET /cb?code=otc%2D123&state=state_abc_987 HTTP/1.1")
+	if str(cb.get("code", "")) != "otc-123" or str(cb.get("state", "")) != "state_abc_987":
+		return false
+	if not _parse_callback_query("GET /wrong?code=1&state=2 HTTP/1.1").is_empty():
+		return false
+	if not _validate_ticket_response({"ticket": "v1.abc.def"}):
+		return false
+	if _validate_ticket_response({"ticket": "bad"}):
+		return false
+	var st := _random_state()
+	if st.length() < 24:
 		return false
 	var location := PackedStringArray(["Location: https://github.com/gogoneriel/liber-mmo/releases/download/desktop-1/liber-mmo_windows.zip"])
 	if _redirect_target(307, location) != "https://github.com/gogoneriel/liber-mmo/releases/download/desktop-1/liber-mmo_windows.zip":

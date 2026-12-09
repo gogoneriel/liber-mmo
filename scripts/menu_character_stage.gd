@@ -66,6 +66,7 @@ var _vfx_pillar_mat: StandardMaterial3D
 var _motes: Array[Dictionary] = []
 
 var _model: Node3D
+var _eth_companion: EthCompanion
 var _anim: AnimationPlayer
 var _anim_idle := ""
 var _anim_strike := ""
@@ -442,6 +443,26 @@ func _build_3d_scene() -> void:
 
 	_hero_holder = Node3D.new()
 	_turntable.add_child(_hero_holder)
+	refresh_eth_companion(Game.eth_equipped)
+
+
+func refresh_eth_companion(relic: Dictionary) -> void:
+	if _hero_holder == null:
+		return
+	var clean := EthRelicRules.sanitize_relic(relic)
+	if not EthRelicRules.has_relic(clean):
+		if _eth_companion != null and is_instance_valid(_eth_companion):
+			_eth_companion.queue_free()
+		_eth_companion = null
+		return
+	if _eth_companion == null or not is_instance_valid(_eth_companion):
+		_eth_companion = EthCompanion.new()
+		_eth_companion.name = "MenuEthCompanion"
+		_eth_companion.local_offset = Vector3(0.76, 1.58, -0.12)
+		_hero_holder.add_child(_eth_companion)
+		_eth_companion.setup(clean, false)
+	else:
+		_eth_companion.update_relic(clean)
 
 
 func set_language(lang: String) -> void:
@@ -496,6 +517,8 @@ func preview_skill(skill_key: String, skill: Dictionary) -> void:
 	_last_preview_skill = skill.duplicate(true)
 	var accent := MenuIcons.skill_accent(_current_class, skill)
 	_trigger_vfx(accent, 0.85)
+	if _eth_companion != null and is_instance_valid(_eth_companion):
+		_eth_companion.pulse_attack(true)
 	# Play exact skill clip when shipped (Paladin/Warrior), else strike/cast clip
 	var chosen := ""
 	if _anim != null:

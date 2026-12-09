@@ -38,15 +38,23 @@ var _lbl_nation_hdr: Label
 var _lbl_class_hdr: Label
 var _lbl_name_hdr: Label
 var _lbl_server_hdr: Label
+var _lbl_tower_room_hdr: Label
+var _auth_badge_lbl: Label
 var _mode_actions_host: HBoxContainer
 var _war_join_btn: Button
 var _war_host_btn: Button
 var _tower_solo_btn: Button
 var _tower_join_btn: Button
 var _tower_host_btn: Button
+var _tower_room_box: HBoxContainer
+var _tower_room_opt: OptionButton
 var _field_launch_btn: Button
 var _field_desc_lbl: Label
 var _server_box: HBoxContainer
+var _join_attempt_id := 0
+var _tower_auto_scan := false
+var _tower_scan_offset := 0
+var _join_target_host := ""
 
 
 func _ready() -> void:
@@ -68,10 +76,12 @@ func _ready() -> void:
 			selected_class = Game.my_class
 		elif arg.begins_with("--lang="):
 			Game.lang = Locale.normalize(arg.substr(7))
+		elif arg.begins_with("--eth-preview=") and not Game.autotest and not OS.has_feature("template"):
+			_apply_eth_preview_arg(arg.substr(14))
 	if "--server" in args:
 		_start_server("--tower" in args)
 		return
-	if "--preview" in args:
+	if "--preview" in args and not Game.is_strict_online_build():
 		_start_preview()
 		return
 	# A finished visit or rejected join returns here; CLI auto-start must not loop.
@@ -80,12 +90,17 @@ func _ready() -> void:
 		Game._tower_closing = false
 	if "--client" in args and not returning:
 		var address := "127.0.0.1"
+		var port := Game.PORT
 		for arg in args:
 			if arg.begins_with("--address="):
 				address = arg.substr(10)
-		_join(address, "--tower" in args)
+			elif arg.begins_with("--port="):
+				var parsed_p := int(arg.substr(7))
+				if parsed_p >= 1024 and parsed_p <= 65535:
+					port = parsed_p
+		_join(address, "--tower" in args, port)
 		return
-	if "--tower" in args and not returning:
+	if "--tower" in args and not returning and not Game.is_strict_online_build():
 		_start_tower()
 		return
 	selected_faction = Game.my_faction if Game.FACTIONS.has(Game.my_faction) else "aethor"
@@ -95,13 +110,21 @@ func _ready() -> void:
 
 func _start_server(tower_mode: bool = false) -> void:
 	Game.match_seconds = MatchRules.MATCH_SECONDS
+	var port := Game.PORT
+	var force_auth := false
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--match-seconds=") and Game.autotest:
 			var parsed := int(arg.substr(16))
 			if parsed >= 5 and parsed <= 480:
 				Game.match_seconds = float(parsed)
+		elif arg.begins_with("--port="):
+			var parsed_p := int(arg.substr(7))
+			if parsed_p >= 1024 and parsed_p <= 65535:
+				port = parsed_p
+		elif arg == "--require-auth":
+			force_auth = true
 	Game.seconds_left = Game.match_seconds
-	var err := Game.start_tower_server() if tower_mode else Game.start_server()
+	var err := Game.start_tower_server(port, force_auth) if tower_mode else Game.start_server(false, port, force_auth)
 	if err != OK:
 		print("[menu] could not start server: %s" % err)
 		get_tree().quit(1)
@@ -109,9 +132,9 @@ func _start_server(tower_mode: bool = false) -> void:
 	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
 
 
-func _join(address: String, tower_mode: bool = false) -> void:
+func _join(address: String, tower_mode: bool = false, port: int = Game.PORT) -> void:
 	Game.my_name = "Ralph" if Game.my_name.is_empty() else Game.my_name
-	var err := Game.start_tower_client(address) if tower_mode else Game.start_client(address)
+	var err := Game.start_tower_client(address, port) if tower_mode else Game.start_client(address, false, port)
 	if err != OK:
 		print("[menu] could not start client: %s" % err)
 		if Game.autotest:
@@ -219,11 +242,15 @@ func _build_top_bar(parent: VBoxContainer) -> void:
 	_lbl_name_hdr = MenuTheme.make_label("Nome", 12, MenuTheme.TEXT_MUTED)
 	name_box.add_child(_lbl_name_hdr)
 	_name_edit = LineEdit.new()
-	_name_edit.text = Game.my_name if not Game.my_name.is_empty() else "Ralph"
+	_name_edit.text = Game.auth_display_name if Game.has_client_auth() else (Game.my_name if not Game.my_name.is_empty() else "Ralph")
 	_name_edit.max_length = 16
+	_name_edit.editable = not (Game.is_strict_online_build() or Game.has_client_auth())
 	_name_edit.custom_minimum_size = Vector2(138, 34)
 	MenuTheme.apply_input(_name_edit)
 	name_box.add_child(_name_edit)
+	if Game.has_client_auth():
+		_auth_badge_lbl = MenuTheme.make_label("", 11, Color(0.45, 0.92, 0.58))
+		name_box.add_child(_auth_badge_lbl)
 	row.add_child(name_box)
 
 	# Language pills (5 languages)
@@ -458,10 +485,11 @@ func _build_play_bar(parent: VBoxContainer) -> void:
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
 	panel.add_child(row)
 
-	# 3 Mode selector cards
+	# Mode selector cards (strict online builds hide offline Solo Field)
 	var modes_row := HBoxContainer.new()
 	modes_row.add_theme_constant_override("separation", 8)
-	for mode_id in ["war", "tower", "field"]:
+	var visible_modes := ["war", "tower"] if Game.is_strict_online_build() else ["war", "tower", "field"]
+	for mode_id in visible_modes:
 		var mbtn := Button.new()
 		mbtn.custom_minimum_size = Vector2(182, 54)
 		mbtn.toggle_mode = true
@@ -510,17 +538,32 @@ func _build_play_bar(parent: VBoxContainer) -> void:
 	_mode_actions_host.alignment = BoxContainer.ALIGNMENT_END
 	right_col.add_child(_mode_actions_host)
 
-	# Shared Server IP field (visible in War & Tower modes)
+	# Shared Server IP field (visible in War & Tower modes in local/dev builds)
 	_server_box = HBoxContainer.new()
 	_server_box.add_theme_constant_override("separation", 6)
 	_lbl_server_hdr = MenuTheme.make_label("Servidor", 11, MenuTheme.TEXT_MUTED)
 	_server_box.add_child(_lbl_server_hdr)
 	_address_edit = LineEdit.new()
-	_address_edit.text = "2.24.123.145"
-	_address_edit.custom_minimum_size = Vector2(138, 36)
+	_address_edit.text = Game.server_address
+	_address_edit.custom_minimum_size = Vector2(158, 36)
 	MenuTheme.apply_input(_address_edit)
 	_server_box.add_child(_address_edit)
 	_mode_actions_host.add_child(_server_box)
+
+	# Tower room selector (Auto 7778-7789 or Sala 1..12 for party co-op)
+	_tower_room_box = HBoxContainer.new()
+	_tower_room_box.add_theme_constant_override("separation", 6)
+	_lbl_tower_room_hdr = MenuTheme.make_label("Sala", 11, MenuTheme.TEXT_MUTED)
+	_tower_room_box.add_child(_lbl_tower_room_hdr)
+	_tower_room_opt = OptionButton.new()
+	_tower_room_opt.custom_minimum_size = Vector2(128, 36)
+	_tower_room_opt.add_item("Automático", 0)
+	for room_idx in range(1, Game.TOWER_PORT_COUNT + 1):
+		_tower_room_opt.add_item("Sala %d" % room_idx, room_idx)
+	_tower_room_opt.selected = 0
+	MenuTheme.apply_button(_tower_room_opt, Color(0.76, 0.56, 1.0), 8, 10, 6)
+	_tower_room_box.add_child(_tower_room_opt)
+	_mode_actions_host.add_child(_tower_room_box)
 
 	# War contextual buttons
 	_war_host_btn = Button.new()
@@ -536,25 +579,25 @@ func _build_play_bar(parent: VBoxContainer) -> void:
 	_war_join_btn.pressed.connect(_on_join_pressed)
 	_mode_actions_host.add_child(_war_join_btn)
 
-	# Tower contextual buttons
+	# Tower contextual buttons (VPS Join is the primary CTA)
 	_tower_host_btn = Button.new()
 	_tower_host_btn.custom_minimum_size = Vector2(126, 38)
 	MenuTheme.apply_button(_tower_host_btn, Color(0.76, 0.56, 1.0), 8, 10, 6)
 	_tower_host_btn.pressed.connect(_on_tower_host_pressed)
 	_mode_actions_host.add_child(_tower_host_btn)
 
-	_tower_join_btn = Button.new()
-	_tower_join_btn.custom_minimum_size = Vector2(126, 38)
-	MenuTheme.apply_button(_tower_join_btn, Color(0.76, 0.56, 1.0), 8, 10, 6)
-	_tower_join_btn.pressed.connect(_on_tower_join_pressed)
-	_mode_actions_host.add_child(_tower_join_btn)
-
 	_tower_solo_btn = Button.new()
-	_tower_solo_btn.custom_minimum_size = Vector2(154, 42)
-	_tower_solo_btn.add_theme_font_size_override("font_size", 15)
-	MenuTheme.apply_cta(_tower_solo_btn, MenuTheme.GOLD)
+	_tower_solo_btn.custom_minimum_size = Vector2(126, 38)
+	MenuTheme.apply_button(_tower_solo_btn, Color(0.76, 0.56, 1.0), 8, 10, 6)
 	_tower_solo_btn.pressed.connect(_on_tower_pressed)
 	_mode_actions_host.add_child(_tower_solo_btn)
+
+	_tower_join_btn = Button.new()
+	_tower_join_btn.custom_minimum_size = Vector2(174, 42)
+	_tower_join_btn.add_theme_font_size_override("font_size", 15)
+	MenuTheme.apply_cta(_tower_join_btn, MenuTheme.GOLD)
+	_tower_join_btn.pressed.connect(_on_tower_join_pressed)
+	_mode_actions_host.add_child(_tower_join_btn)
 
 	# Solo Field contextual controls
 	_field_desc_lbl = MenuTheme.make_label("", 12, MenuTheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
@@ -608,27 +651,36 @@ func _select_mode(mode_id: String, with_sound: bool = true) -> void:
 		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		(info["title"] as Label).add_theme_color_override("font_color", MenuTheme.GOLD_BRIGHT if is_sel else MenuTheme.TEXT_PRIMARY)
 
+	var strict_online := Game.is_strict_online_build()
+	var locked := strict_online and not Game.has_client_auth()
 	var is_war := mode_id == "war"
 	var is_tower := mode_id == "tower"
-	var is_field := mode_id == "field"
-	_server_box.visible = is_war or is_tower
-	_war_host_btn.visible = is_war
+	var is_field := mode_id == "field" and not strict_online
+	_server_box.visible = (is_war or is_tower) and not strict_online
+	_tower_room_box.visible = is_tower
+	_war_host_btn.visible = is_war and not strict_online
 	_war_join_btn.visible = is_war
-	_tower_host_btn.visible = is_tower
+	_war_join_btn.disabled = locked
+	_tower_host_btn.visible = is_tower and not strict_online
 	_tower_join_btn.visible = is_tower
-	_tower_solo_btn.visible = is_tower
+	_tower_join_btn.disabled = locked
+	_tower_solo_btn.visible = is_tower and not strict_online
 	_field_desc_lbl.visible = is_field
 	_field_launch_btn.visible = is_field
+	if locked:
+		_set_status(Locale.line(Game.lang, "auth_gate_notice"), true)
 
 
 func _on_map_mode_selected(mode_id: String, launch_now: bool) -> void:
+	if Game.is_strict_online_build() and mode_id == "field":
+		return
 	_select_mode(mode_id, false)
 	if not launch_now:
 		return
 	if mode_id == "war":
 		_on_join_pressed()
 	elif mode_id == "tower":
-		_on_tower_pressed()
+		_on_tower_join_pressed()
 	elif mode_id == "field":
 		_on_preview_pressed()
 
@@ -719,6 +771,15 @@ func _apply_language() -> void:
 		_lbl_class_hdr.text = Locale.line(lang, "label_class")
 	if _lbl_server_hdr != null:
 		_lbl_server_hdr.text = Locale.line(lang, "label_server")
+	if _lbl_tower_room_hdr != null:
+		_lbl_tower_room_hdr.text = Locale.line(lang, "tower_room_label")
+	if _tower_room_opt != null and _tower_room_opt.item_count > 0:
+		_tower_room_opt.set_item_text(0, Locale.line(lang, "tower_room_auto"))
+		var room_fmt := Locale.line(lang, "tower_room_num")
+		for idx in range(1, _tower_room_opt.item_count):
+			_tower_room_opt.set_item_text(idx, room_fmt % idx)
+	if _auth_badge_lbl != null:
+		_auth_badge_lbl.text = "● " + Locale.line(lang, "auth_badge_active")
 	for code in _class_cards:
 		var info: Dictionary = _class_cards[code]
 		(info["role"] as Label).text = Locale.line(lang, "class_role_" + str(code))
@@ -846,29 +907,63 @@ func _on_join_pressed() -> void:
 
 
 func _begin_menu_join(tower_mode: bool) -> void:
+	if Game.is_strict_online_build() and not Game.has_client_auth():
+		_set_status(Locale.line(Game.lang, "auth_gate_notice"), true)
+		return
 	Game.preview = false
-	var address := _address_edit.text.strip_edges()
+	var address := Game.server_address if Game.is_strict_online_build() else _address_edit.text.strip_edges()
 	if address.is_empty():
-		address = "127.0.0.1"
-	var err := Game.start_tower_client(address) if tower_mode else Game.start_client(address)
+		address = Game.DEFAULT_SERVER_HOST
+	_join_target_host = address
+	var port := Game.PORT
+	_tower_auto_scan = false
+	_tower_scan_offset = 0
+	if tower_mode:
+		var sel := _tower_room_opt.selected if _tower_room_opt != null else 0
+		if sel <= 0:
+			_tower_auto_scan = true
+			port = Game.TOWER_PORT_START
+		else:
+			port = Game.TOWER_PORT_START + (sel - 1)
+	_start_menu_connect(address, tower_mode, port)
+
+
+func _start_menu_connect(address: String, tower_mode: bool, port: int) -> void:
+	_join_attempt_id += 1
+	var attempt := _join_attempt_id
+	var err := Game.start_tower_client(address, port) if tower_mode else Game.start_client(address, false, port)
 	if err != OK:
+		_tower_auto_scan = false
 		_set_status(Locale.line(Game.lang, "status_no_server"), true)
 		return
 	join_waiting = true
 	_set_status(Locale.line(Game.lang, "status_connecting"), false)
 	if not multiplayer.connection_failed.is_connected(_on_menu_failed):
 		multiplayer.connection_failed.connect(_on_menu_failed, CONNECT_ONE_SHOT)
-	get_tree().create_timer(5.0).timeout.connect(_on_menu_timeout)
+	get_tree().create_timer(5.0).timeout.connect(_on_menu_timeout.bind(attempt))
 
 
 func _on_join_accepted() -> void:
 	if not join_waiting:
 		return
 	join_waiting = false
+	_tower_auto_scan = false
 	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
 
 
 func _on_join_rejected(reason: String) -> void:
+	if reason == "tower_full" and _tower_auto_scan:
+		_tower_scan_offset += 1
+		if _tower_scan_offset < Game.TOWER_PORT_COUNT:
+			Game.tower_join_error = ""
+			_start_menu_connect(_join_target_host, true, Game.TOWER_PORT_START + _tower_scan_offset)
+			return
+		_tower_auto_scan = false
+		join_waiting = false
+		_set_status(Locale.line(Game.lang, "all_towers_full"), true)
+		Game.tower_join_error = ""
+		return
+	_tower_auto_scan = false
 	join_waiting = false
 	_set_status(Locale.line(Game.lang, reason), true)
 	Game.tower_join_error = ""
@@ -876,6 +971,7 @@ func _on_join_rejected(reason: String) -> void:
 
 func _start_preview() -> void:
 	join_waiting = false
+	_tower_auto_scan = false
 	Game.close_peer()
 	Game.tower = false
 	Game.preview = true
@@ -893,16 +989,34 @@ func _on_tower_pressed() -> void:
 
 func _start_tower() -> void:
 	join_waiting = false
+	_tower_auto_scan = false
 	Game.close_peer()
 	Game.begin_tower()
-	for arg in OS.get_cmdline_user_args():
-		if arg.begins_with("--tower-level="):
-			var parsed := int(arg.substr(14))
-			if parsed >= 1:
-				Game.tower_level = parsed
+	if not OS.has_feature("template"):
+		for arg in OS.get_cmdline_user_args():
+			if arg.begins_with("--tower-level="):
+				var parsed := int(arg.substr(14))
+				if parsed >= 1:
+					Game.tower_level = parsed
+			elif arg.begins_with("--tower-floor="):
+				var parsed_f := int(arg.substr(14))
+				if parsed_f >= 1:
+					Game.tower_floor = parsed_f
+			elif arg.begins_with("--eth-preview=") and not Game.autotest:
+				_apply_eth_preview_arg(arg.substr(14))
 	if Game.my_name.is_empty():
 		Game.my_name = "Ralph"
 	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
+
+
+func _apply_eth_preview_arg(spec_text: String) -> void:
+	var parts := spec_text.split(":")
+	var refine := clampi(int(parts[0]) if parts.size() >= 1 else 7, 0, EthRelicRules.MAX_REFINE)
+	var elem := parts[1].strip_edges().to_lower() if parts.size() >= 2 else "ether"
+	Game.eth_equipped = EthRelicRules.sanitize_relic({"refine": refine, "element": elem})
+	Game.eth_shards = maxi(Game.eth_shards, 25)
+	Game.gold = maxi(Game.gold, 300)
+	Game.safeguards = maxi(Game.safeguards, 2)
 
 
 func _exit_tree() -> void:
@@ -915,17 +1029,30 @@ func _exit_tree() -> void:
 
 
 func _on_menu_failed() -> void:
+	if _tower_auto_scan:
+		_tower_scan_offset += 1
+		if _tower_scan_offset < Game.TOWER_PORT_COUNT:
+			_start_menu_connect(_join_target_host, true, Game.TOWER_PORT_START + _tower_scan_offset)
+			return
+		_tower_auto_scan = false
 	_stop_join(Locale.line(Game.lang, "status_no_server"))
 
 
-func _on_menu_timeout() -> void:
-	if not join_waiting:
+func _on_menu_timeout(attempt: int = -1) -> void:
+	if not join_waiting or (attempt >= 0 and attempt != _join_attempt_id):
 		return
+	if _tower_auto_scan:
+		_tower_scan_offset += 1
+		if _tower_scan_offset < Game.TOWER_PORT_COUNT:
+			_start_menu_connect(_join_target_host, true, Game.TOWER_PORT_START + _tower_scan_offset)
+			return
+		_tower_auto_scan = false
 	_stop_join(Locale.line(Game.lang, "status_no_server"))
 
 
 func _stop_join(message: String) -> void:
 	join_waiting = false
+	_tower_auto_scan = false
 	Game.close_peer()
 	_set_status(message, true)
 

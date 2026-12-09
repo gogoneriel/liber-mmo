@@ -257,7 +257,8 @@ func _server_flight(capped: float, now: float) -> void:
 	var step := dir * speed * capped
 	var next_pos := position + step
 	remaining -= step.length()
-	var blocked := absf(next_pos.x) >= WALL_LIMIT or absf(next_pos.z) >= WALL_LIMIT or Vector2(next_pos.x, next_pos.z).length() <= PLINTH_RADIUS
+	var blocked := absf(next_pos.x) >= WALL_LIMIT or absf(next_pos.z) >= WALL_LIMIT \
+		or (not Game.tower and Vector2(next_pos.x, next_pos.z).length() <= PLINTH_RADIUS)
 	if remaining <= 0.0 or blocked:
 		# A click-placed burst ends on the ground point even when no body
 		# stood there. A wall stops it short of that point.

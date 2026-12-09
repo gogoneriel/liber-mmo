@@ -42,6 +42,8 @@ var timer_label: Label
 var relic_bar: ProgressBar
 var relic_label: Label
 var coords_label: Label
+var ping_label: Label
+var _ping_accum := 0.0
 var chat_log: RichTextLabel
 var chat_input: LineEdit
 var chat_tab_all: Button
@@ -101,6 +103,22 @@ var score_root: VBoxContainer
 var menu_row: HBoxContainer
 var exp_bar: ProgressBar
 var exp_caption: Label
+var eth_badge_label: Label
+var tower_banner_center: CenterContainer
+var tower_banner_root: VBoxContainer
+var tower_floor_title: Label
+var tower_floor_sub: Label
+var tower_portal_pill: PanelContainer
+var tower_portal_label: Label
+var boss_panel: PanelContainer
+var boss_name_label: Label
+var boss_hp_bar: ProgressBar
+var boss_hp_text: Label
+var stairs_prompt_pill: PanelContainer
+var stairs_prompt_label: Label
+var eth_toast_pill: PanelContainer
+var eth_toast_label: Label
+var _eth_toast_timer := 0.0
 ## Each entry is root, place, custom. custom stays on this HUD only.
 var _blocks: Array = []
 var _drag: Dictionary = {}
@@ -112,24 +130,34 @@ func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	Game.chat_received.connect(_on_chat)
+	if not Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
+		Game.eth_shard_looted.connect(_on_eth_shard_looted)
 	_build_portrait()
 	_build_status_row()
 	_build_target_frame()
 	_build_scoreboard()
+	_build_tower_header()
 	_build_minimap()
 	_build_chat()
 	_build_skill_bar()
 	_build_menu_icons()
 	_build_exp_bar()
 	_build_banner()
+	_build_eth_toast()
 	if Game.tower:
 		_build_party_panel()
+		_build_stairs_prompt()
 		var shop := preload("res://scripts/shop_ui.gd").new()
 		shop.name = "Shop"
 		add_child(shop)
 	ScreenFx.attach()
 	resized.connect(_layout_all)
 	call_deferred("_layout_all")
+
+
+func _exit_tree() -> void:
+	if Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
+		Game.eth_shard_looted.disconnect(_on_eth_shard_looted)
 
 
 func _process(_delta: float) -> void:
@@ -139,9 +167,13 @@ func _process(_delta: float) -> void:
 	_refresh_target_frame()
 	_refresh_party_panel()
 	_refresh_clock_and_scores()
+	_refresh_tower_header()
+	_refresh_stairs_prompt()
+	_refresh_eth_toast(_delta)
 	_refresh_tower_exp()
 	_refresh_gold(_delta)
 	_refresh_skill_bar()
+	_refresh_ping(_delta)
 	minimap.queue_redraw()
 
 
@@ -224,6 +256,8 @@ func _build_portrait() -> void:
 	box.add_child(mp_text)
 	gold_label = _label("%s  0" % Locale.line(Game.lang, "gold_name"), 13, GOLD)
 	box.add_child(gold_label)
+	eth_badge_label = _label("", 12, Color(0.55, 0.94, 1.0))
+	box.add_child(eth_badge_label)
 	portrait_panel.add_child(box)
 	self_block.add_child(portrait_panel)
 	add_child(self_block)
@@ -262,6 +296,24 @@ func _refresh_gold(delta: float) -> void:
 	gold_label.text = "%s  %d" % [Locale.line(Game.lang, "gold_name"), int(round(_gold_view))]
 	var hot := target > _gold_view + 0.5
 	gold_label.add_theme_color_override("font_color", Color(1.0, 0.97, 0.72) if hot else GOLD)
+	if eth_badge_label != null:
+		var relic := Game.eth_equipped
+		if EthRelicRules.has_relic(relic):
+			var r := EthRelicRules.refine_level(relic)
+			var el := EthRelicRules.relic_element(relic)
+			var pal := EthRelicRules.element_palette(el)
+			var el_name := (" · " + Locale.line(Game.lang, "eth_elem_" + el)) if not el.is_empty() else ""
+			eth_badge_label.text = "◆ %s +%d%s  |  ETH %d" % [
+				Locale.line(Game.lang, "eth_relic_name"), r, el_name, Game.eth_shards]
+			eth_badge_label.add_theme_color_override("font_color", (pal["core"] as Color).lerp(Color.WHITE, 0.3))
+			eth_badge_label.visible = true
+		elif Game.tower or Game.eth_shards > 0:
+			eth_badge_label.text = "◆ %s: %d / %d" % [
+				Locale.line(Game.lang, "eth_shards_owned"), Game.eth_shards, EthRelicRules.SHARDS_TO_FORGE]
+			eth_badge_label.add_theme_color_override("font_color", Color(0.58, 0.88, 1.0))
+			eth_badge_label.visible = true
+		else:
+			eth_badge_label.visible = false
 
 
 ## Timed buff/debuff badges beside the portrait (battle-feel addendum).
@@ -500,6 +552,210 @@ func _build_scoreboard() -> void:
 	add_child(center)
 
 
+func _build_tower_header() -> void:
+	tower_banner_root = VBoxContainer.new()
+	tower_banner_root.custom_minimum_size = Vector2(540, 0)
+	tower_banner_root.alignment = BoxContainer.ALIGNMENT_BEGIN
+	tower_banner_root.add_theme_constant_override("separation", 6)
+	tower_banner_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	var card := PanelContainer.new()
+	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	card.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.055, 0.065, 0.105, 0.88), Color(GOLD.r, GOLD.g, GOLD.b, 0.55), 11, 1, 16, 8
+	))
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_theme_constant_override("separation", 3)
+
+	tower_floor_title = _label("", 18, MenuTheme.GOLD_BRIGHT)
+	tower_floor_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(tower_floor_title)
+
+	tower_floor_sub = _label("", 12, Color(0.82, 0.86, 0.96))
+	tower_floor_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(tower_floor_sub)
+
+	tower_portal_pill = PanelContainer.new()
+	tower_portal_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tower_portal_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.07, 0.09, 0.14, 0.9), Color(GOLD.r, GOLD.g, GOLD.b, 0.35), 8, 1, 10, 3
+	))
+	tower_portal_label = _label("", 12, Color(0.95, 0.88, 0.65))
+	tower_portal_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tower_portal_pill.add_child(tower_portal_label)
+	col.add_child(tower_portal_pill)
+	card.add_child(col)
+	tower_banner_root.add_child(card)
+
+	# --- Top-Center Boss HP Bar ---
+	boss_panel = PanelContainer.new()
+	boss_panel.visible = false
+	boss_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	boss_panel.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.11, 0.038, 0.052, 0.92), Color(1.0, 0.42, 0.28, 0.78), 10, 2, 14, 7
+	))
+	var bcol := VBoxContainer.new()
+	bcol.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bcol.add_theme_constant_override("separation", 4)
+	var bhdr := HBoxContainer.new()
+	bhdr.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var btag := _label(Locale.line(Game.lang, "boss_bar_tag"), 11, Color(1.0, 0.72, 0.42))
+	bhdr.add_child(btag)
+	boss_name_label = _label("", 14, Color(1.0, 0.94, 0.88))
+	boss_name_label.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	boss_name_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	bhdr.add_child(boss_name_label)
+	boss_hp_text = _label("", 12, Color(1.0, 0.78, 0.72))
+	bhdr.add_child(boss_hp_text)
+	bcol.add_child(bhdr)
+
+	boss_hp_bar = _bar(Color(0.88, 0.16, 0.22), 460)
+	boss_hp_bar.custom_minimum_size = Vector2(460, 14)
+	bcol.add_child(boss_hp_bar)
+	boss_panel.add_child(bcol)
+	tower_banner_root.add_child(boss_panel)
+
+	tower_banner_center = CenterContainer.new()
+	tower_banner_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tower_banner_center.visible = Game.tower
+	tower_banner_center.add_child(tower_banner_root)
+	add_child(tower_banner_center)
+
+
+func _refresh_tower_header() -> void:
+	if tower_banner_center == null:
+		return
+	tower_banner_center.visible = Game.tower and not Game.tower_hold
+	if not Game.tower:
+		return
+	var spec := TowerFloors.spec(Game.tower_floor)
+	var fname := Locale.line(Game.lang, str(spec.get("name_key", "")))
+	var tname := Locale.line(Game.lang, str(spec.get("tier_key", "")))
+	var mod_key := str(spec.get("modifier", ""))
+	var floor_word := Locale.line(Game.lang, "floor")
+	tower_floor_title.text = "%s %d / %d  ·  %s" % [
+		floor_word, Game.tower_floor, TowerFloors.FLOOR_COUNT, fname
+	]
+	var weakness := str(spec.get("weakness", ""))
+	var parts: PackedStringArray = [tname]
+	if not mod_key.is_empty():
+		parts.append(Locale.line(Game.lang, "mod_" + mod_key))
+	if not weakness.is_empty():
+		var wlabel := Locale.line(Game.lang, "eth_elem_" + weakness)
+		parts.append("%s: %s (+25%%)" % [Locale.line(Game.lang, "weakness_prefix"), wlabel])
+	tower_floor_sub.text = "  ·  ".join(parts)
+	if not weakness.is_empty():
+		var pal := EthRelicRules.element_palette(weakness)
+		tower_floor_sub.add_theme_color_override("font_color", (pal["core"] as Color).lerp(Color.WHITE, 0.35))
+	else:
+		tower_floor_sub.add_theme_color_override("font_color", Color(0.8, 0.86, 0.96))
+
+	if Game.tower_stairs_open:
+		tower_portal_label.text = "✦  " + Locale.line(Game.lang, "stairs_open")
+		tower_portal_label.add_theme_color_override("font_color", Color(0.55, 1.0, 0.85))
+		tower_portal_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+			Color(0.05, 0.16, 0.16, 0.92), Color(0.45, 0.98, 0.82, 0.85), 8, 1, 10, 3
+		))
+	else:
+		var alive_foes := 0
+		for node in get_tree().get_nodes_in_group("players"):
+			if is_instance_valid(node) and bool(node.get("is_mob")) and bool(node.get("alive")):
+				alive_foes += 1
+		tower_portal_label.text = "%s (%d)" % [Locale.line(Game.lang, "stairs_locked"), alive_foes]
+		tower_portal_label.add_theme_color_override("font_color", Color(0.95, 0.85, 0.62))
+		tower_portal_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+			Color(0.08, 0.08, 0.13, 0.88), Color(GOLD.r, GOLD.g, GOLD.b, 0.32), 8, 1, 10, 3
+		))
+
+	if coords_label != null:
+		coords_label.text = "%s %d · %s" % [floor_word, Game.tower_floor, tname]
+
+	# Live Floor Boss HP bar
+	var live_boss: Node = null
+	for node in get_tree().get_nodes_in_group("players"):
+		if is_instance_valid(node) and bool(node.get("is_mob")) and bool(node.get("alive")):
+			var info_d: Dictionary = node.get("info")
+			if bool(info_d.get("boss", false)):
+				live_boss = node
+				break
+	if live_boss != null:
+		var st: Dictionary = live_boss.get("state")
+		var b_hp := float(st.get("hp", 0))
+		var b_max := maxf(1.0, float(st.get("max_hp", 1)))
+		boss_panel.visible = true
+		boss_name_label.text = str((live_boss.get("info") as Dictionary).get("name", "Boss"))
+		boss_hp_bar.max_value = b_max
+		boss_hp_bar.value = b_hp
+		boss_hp_text.text = "%d / %d" % [int(b_hp), int(b_max)]
+	else:
+		boss_panel.visible = false
+
+
+func _build_stairs_prompt() -> void:
+	stairs_prompt_pill = PanelContainer.new()
+	stairs_prompt_pill.visible = false
+	stairs_prompt_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	stairs_prompt_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.04, 0.12, 0.16, 0.94), Color(0.45, 0.96, 0.88, 0.9), 11, 2, 18, 7
+	))
+	stairs_prompt_label = _label("", 16, Color(0.75, 1.0, 0.94))
+	stairs_prompt_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	stairs_prompt_pill.add_child(stairs_prompt_label)
+	add_child(stairs_prompt_pill)
+
+
+func _refresh_stairs_prompt() -> void:
+	if stairs_prompt_pill == null:
+		return
+	var world := get_tree().current_scene
+	var show_it := Game.tower and Game.tower_stairs_open and not Game.tower_hold and not Game.ui_modal_open \
+		and world != null and world.has_method("is_near_stairs") and bool(world.call("is_near_stairs"))
+	stairs_prompt_pill.visible = show_it
+	if show_it:
+		stairs_prompt_label.text = Locale.line(Game.lang, "stairs_prompt") % (Game.tower_floor + 1)
+		var psz := stairs_prompt_pill.get_combined_minimum_size()
+		stairs_prompt_pill.size = Vector2(maxf(240.0, psz.x), psz.y)
+		stairs_prompt_pill.position = Vector2((size.x - stairs_prompt_pill.size.x) * 0.5, size.y - 164.0)
+
+
+func _build_eth_toast() -> void:
+	eth_toast_pill = PanelContainer.new()
+	eth_toast_pill.visible = false
+	eth_toast_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	eth_toast_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.05, 0.11, 0.16, 0.95), Color(0.45, 0.94, 1.0, 0.92), 12, 2, 18, 8
+	))
+	eth_toast_label = _label("", 16, Color(0.72, 0.98, 1.0))
+	eth_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	eth_toast_pill.add_child(eth_toast_label)
+	add_child(eth_toast_pill)
+
+
+func _on_eth_shard_looted(count: int, total: int) -> void:
+	if eth_toast_pill == null:
+		return
+	eth_toast_label.text = "◆  %s  (%d / %d)" % [
+		Locale.line(Game.lang, "eth_drop_toast") % count,
+		total, EthRelicRules.SHARDS_TO_FORGE,
+	]
+	_eth_toast_timer = 3.4
+	eth_toast_pill.visible = true
+	eth_toast_pill.modulate.a = 1.0
+
+
+func _refresh_eth_toast(delta: float) -> void:
+	if eth_toast_pill == null or _eth_toast_timer <= 0.0:
+		return
+	_eth_toast_timer = maxf(0.0, _eth_toast_timer - delta)
+	var tsz := eth_toast_pill.get_combined_minimum_size()
+	eth_toast_pill.size = Vector2(maxf(280.0, tsz.x), tsz.y)
+	eth_toast_pill.position = Vector2((size.x - eth_toast_pill.size.x) * 0.5, 168.0)
+	eth_toast_pill.modulate.a = clampf(_eth_toast_timer / 0.7, 0.0, 1.0)
+	if _eth_toast_timer <= 0.0:
+		eth_toast_pill.visible = false
+
+
 func _nation_column(columns: HBoxContainer, code: String) -> Label:
 	var panel := _panel()
 	var box := VBoxContainer.new()
@@ -567,6 +823,32 @@ func _build_minimap() -> void:
 	coords_label.custom_minimum_size = Vector2(164, 0)
 	coords_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	add_child(coords_label)
+	ping_label = _label("", 11, Color(0.45, 0.92, 0.58))
+	ping_label.custom_minimum_size = Vector2(164, 0)
+	ping_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ping_label.visible = false
+	add_child(ping_label)
+
+
+func _refresh_ping(delta: float) -> void:
+	if ping_label == null:
+		return
+	_ping_accum += delta
+	if _ping_accum < 0.5:
+		return
+	_ping_accum = 0.0
+	var rtt := Game.get_ping_ms()
+	if rtt < 0:
+		ping_label.visible = false
+		return
+	ping_label.visible = true
+	ping_label.text = "%d ms" % rtt
+	if rtt <= 60:
+		ping_label.add_theme_color_override("font_color", Color(0.45, 0.92, 0.58))
+	elif rtt <= 120:
+		ping_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.38))
+	else:
+		ping_label.add_theme_color_override("font_color", Color(1.0, 0.42, 0.38))
 
 
 ## --------------------------------------------------------------------- chat --
@@ -1319,8 +1601,13 @@ func _layout_all() -> void:
 func _layout_fixed() -> void:
 	var content_h := score_root.get_combined_minimum_size().y
 	_pin(score_center, 0.0, 0.0, 1.0, 0.0, 0.0, 8.0, 0.0, 8.0 + content_h)
+	if tower_banner_center != null and tower_banner_root != null:
+		var tower_h := maxf(130.0, tower_banner_root.get_combined_minimum_size().y)
+		_pin(tower_banner_center, 0.0, 0.0, 1.0, 0.0, 0.0, 8.0, 0.0, 8.0 + tower_h)
 	_pin(minimap, 1.0, 0.0, 1.0, 0.0, -180.0, 8.0, -16.0, 172.0)
 	_pin(coords_label, 1.0, 0.0, 1.0, 0.0, -180.0, 176.0, -16.0, 196.0)
+	if ping_label != null:
+		_pin(ping_label, 1.0, 0.0, 1.0, 0.0, -180.0, 196.0, -16.0, 214.0)
 	var menu_sz := menu_row.get_combined_minimum_size()
 	_pin(menu_row, 1.0, 1.0, 1.0, 1.0, -EDGE - menu_sz.x, -28.0 - menu_sz.y, -EDGE, -28.0)
 	exp_bar.custom_minimum_size = Vector2(0, 10)
@@ -1591,6 +1878,9 @@ class Minimap:
 	extends Control
 
 	func _draw() -> void:
+		if Game.tower:
+			_draw_tower()
+			return
 		var center := size * 0.5
 		var radius := minf(center.x, center.y) - 4.0
 		draw_circle(center, radius, Color(0.08, 0.1, 0.14, 0.92))
@@ -1616,6 +1906,75 @@ class Minimap:
 			if not pawn.alive:
 				color = Color(color, 0.4)
 			draw_circle(dot, 3.5, color)
+
+	func _draw_tower() -> void:
+		var pad := 6.0
+		var box := Rect2(pad, pad, size.x - pad * 2.0, size.y - pad * 2.0)
+		draw_rect(box, Color(0.06, 0.075, 0.12, 0.94), true)
+		draw_rect(box, Color(1.0, 0.85, 0.4, 0.55), false, 1.5)
+		var hall := Rect2(box.position.x + 6.0, box.position.y + 6.0, box.size.x - 12.0, box.size.y - 12.0)
+		draw_rect(hall, Color(0.10, 0.12, 0.18, 0.95), true)
+		draw_rect(hall, Color(0.75, 0.78, 0.88, 0.35), false, 1.0)
+		var map_pos := func(wx: float, wz: float) -> Vector2:
+			var nx := clampf((wx + 50.0) / 100.0, 0.0, 1.0)
+			var nz := clampf((wz + 50.0) / 100.0, 0.0, 1.0)
+			return Vector2(hall.position.x + nx * hall.size.x, hall.position.y + nz * hall.size.y)
+
+		# Interior cover obstacles for this floor (cylinder pillars/altars/statues & box walls)
+		var world := get_tree().current_scene
+		if world != null and world.has_method("get_tower_obstacles"):
+			var obs_list: Array = world.call("get_tower_obstacles")
+			for ob in obs_list:
+				var d := ob as Dictionary
+				var pos: Vector3 = d.get("pos", Vector3.ZERO)
+				var p := map_pos.call(pos.x, pos.z) as Vector2
+				if str(d.get("shape", "box")) == "cylinder":
+					var r_px := maxf(2.4, float(d.get("radius", 1.5)) / 100.0 * hall.size.x)
+					draw_circle(p, r_px, Color(0.48, 0.54, 0.66, 0.88))
+				else:
+					var sz: Vector3 = d.get("size", Vector3(2, 2, 2))
+					var rw := maxf(3.0, sz.x / 100.0 * hall.size.x)
+					var rh := maxf(3.0, sz.z / 100.0 * hall.size.y)
+					draw_rect(Rect2(p.x - rw * 0.5, p.y - rh * 0.5, rw, rh), Color(0.48, 0.54, 0.66, 0.88), true)
+
+		# West Stairs Portal
+		var stairs_pt := map_pos.call(TowerFloors.STAIRS_POS.x, TowerFloors.STAIRS_POS.z) as Vector2
+		if Game.tower_stairs_open:
+			draw_circle(stairs_pt, 6.5, Color(0.35, 0.98, 0.86, 0.32))
+			draw_arc(stairs_pt, 6.0, 0.0, TAU, 20, Color(0.45, 1.0, 0.88, 0.95), 1.8, true)
+			draw_circle(stairs_pt, 3.0, Color(1.0, 0.92, 0.48, 1.0))
+		else:
+			draw_arc(stairs_pt, 4.5, 0.0, TAU, 16, Color(0.55, 0.58, 0.68, 0.65), 1.2, true)
+
+		# Alquimista NPC
+		var keeper := get_tree().get_first_node_in_group("shopkeeper")
+		if keeper != null:
+			var kp := map_pos.call(keeper.position.x, keeper.position.z) as Vector2
+			draw_circle(kp, 4.0, Color(1.0, 0.82, 0.30, 0.95))
+			draw_arc(kp, 5.5, 0.0, TAU, 16, Color(1.0, 0.95, 0.65, 0.8), 1.0, true)
+
+		# Players, Mobs, and Floor Boss
+		for pawn in get_tree().get_nodes_in_group("players"):
+			if not is_instance_valid(pawn):
+				continue
+			var pt := map_pos.call(pawn.position.x, pawn.position.z) as Vector2
+			var is_mob := bool(pawn.get("is_mob"))
+			var is_alive := bool(pawn.get("alive"))
+			if is_mob:
+				if not is_alive:
+					continue
+				var is_boss := bool((pawn.get("info") as Dictionary).get("boss", false))
+				if is_boss:
+					draw_circle(pt, 5.0, Color(0.95, 0.22, 0.26, 1.0))
+					draw_arc(pt, 6.5, 0.0, TAU, 18, Color(1.0, 0.85, 0.35, 0.95), 1.4, true)
+				else:
+					draw_circle(pt, 3.2, Color(0.92, 0.30, 0.26, 0.95))
+			else:
+				var pcol: Color = Game.nation_color(str((pawn.get("info") as Dictionary).get("faction", "aethor")))
+				if not is_alive:
+					pcol = Color(pcol, 0.4)
+				draw_circle(pt, 4.0, pcol)
+				draw_arc(pt, 5.0, 0.0, TAU, 16, Color(1, 1, 1, 0.85), 1.1, true)
 
 
 ## A flask and one pip per potion tier, drawn over the shortcut slot.

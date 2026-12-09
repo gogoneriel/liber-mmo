@@ -242,6 +242,8 @@ var _zone_ring: MeshInstance3D
 var _zone_ring_radius := -1.0
 var _zone_kind := ""
 var _echo_visuals: Array = []
+var eth_relic: Dictionary = {}
+var _eth_companion: EthCompanion
 ## The mesh identity this pawn's body was built from (ClassData.mesh).
 var mesh_code := ""
 ## Clip names on the body's AnimationPlayer: resolved per mesh, because the
@@ -323,13 +325,16 @@ func _ready() -> void:
 		var mob_hp := TowerData.boss_hp(class_code, floor_n, party_n) if bool(info.get("boss", false)) else TowerData.enemy_hp(class_code, floor_n, party_n)
 		state["hp"] = mob_hp
 		state["max_hp"] = mob_hp
-	elif Game.tower:
-		apply_tower_growth(false)
+	elif not is_mob and not is_clone and not _is_bystander():
+		eth_relic = Game.pawn_eth_relic(owner_id)
+		apply_hero_growth(false)
 
 	_build_body()
 	_build_tags()
 	_build_overhead_bar()
 	_build_flash()
+	if not is_mob and not is_clone and not _is_bystander():
+		sync_eth_companion()
 
 	# Orbit camera: the solo preview player, and the local player on a client.
 	# Dummies never qualify: in preview Game.preview is true for every pawn,
@@ -760,6 +765,7 @@ func build_spawn_spec() -> Dictionary:
 		"telegraph_active": _telegraph_active,
 		"telegraph_yaw": _telegraph_yaw,
 		"sprint": sprint_intent,
+		"eth_relic": eth_relic.duplicate(true),
 		"server_t": now,
 	}
 
@@ -795,6 +801,9 @@ func apply_spawn_spec(spec: Dictionary) -> void:
 	var active: Variant = spec.get("statuses", {})
 	if active is Dictionary:
 		apply_sync_statuses(active as Dictionary)
+	if spec.has("eth_relic") and not is_mob and not is_clone and not _is_bystander():
+		eth_relic = EthRelicRules.sanitize_relic(spec.get("eth_relic", {}))
+		sync_eth_companion()
 	_set_telegraph(bool(spec.get("telegraph_active", false)), float(spec.get("telegraph_yaw", 0.0)))
 	_apply_camera_rig()
 
@@ -1502,11 +1511,13 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 		if _echo_in_reach(target_pawn, position, SkillData.ATTACK_RANGE):
 			results.append({})
 			continue
-		var chance := 0.0
-		var mult := 1.0
+		var chance := _eth_crit_bonus()
+		var mult := 1.5 if chance > 0.0 else 1.0
+		if chance > 0.0:
+			mult += _eth_crit_mult_bonus()
 		if str(state.get("stealth_exit", "")) == "crit":
 			chance = 1.0
-			mult = 1.5
+			mult = maxf(mult, 1.5 + _eth_crit_mult_bonus())
 		var result: Dictionary = SkillEngine.damage(
 			rng, statuses, owner_id, target_pawn.state,
 			swing_damage, "physical", now, true, chance, mult)
@@ -2350,12 +2361,14 @@ func _direct_hit(skill: Dictionary, target_pawn: CharacterBody3D, now: float) ->
 		# zone announce is the existing vehicle, so no new sync is added.
 		_mark_area(Vector3(target_pawn.position.x, position.y, target_pawn.position.z),
 			float(skill.get("radius", 4.0)), _area_mark_time(skill), "", "meteor")
-	var chance := float(skill.get("crit_chance", 0.0))
+	var chance := float(skill.get("crit_chance", 0.0)) + _eth_crit_bonus()
 	var mult := float(skill.get("crit_mult", 1.0))
+	if chance > 0.0:
+		mult = maxf(mult, 1.5) + _eth_crit_mult_bonus()
 	var exit := str(state.get("stealth_exit", skill.get("stealth_exit", "")))
 	if exit == "crit":
 		chance = 1.0
-		mult = maxf(mult, 1.5)
+		mult = maxf(mult, 1.5 + _eth_crit_mult_bonus())
 	var amount := tower_outgoing(SkillEngine.roll_int(rng, skill["damage"]))
 	var result: Dictionary = SkillEngine.damage(
 		rng, state["statuses"], owner_id, target_pawn.state,
@@ -2517,6 +2530,7 @@ func _pay_on_hit(attacker_id: int, target_pawn: CharacterBody3D, result: Diction
 			attacker._emit_hit_event(attacker_id, {"heal": healed, "attacker_id": attacker_id, "direct": false})
 			attacker._sync_vitals(now)
 	if attacker != null and attacker.alive and not attacker.is_clone and int(result.get("dealt", 0)) >= 1:
+		attacker._trigger_eth_element_proc(target_pawn, result, now)
 		var has_live_clone := false
 		for ek in (attacker.state["statuses"] as Dictionary):
 			if str(ek).begins_with("echo") and int(((attacker.state["statuses"] as Dictionary)[ek] as Dictionary).get("clone_id", 0)) > 0:
@@ -2625,11 +2639,15 @@ func projectile_hit(skill: Dictionary, caster_id: int, caster_name: String, cast
 	var attacker_statuses: Dictionary = {} if caster == null else caster.state["statuses"]
 	var key := str(skill["key"])
 	var statuses: Dictionary = state["statuses"]
-	var chance := float(skill.get("crit_chance", 0.0))
-	var mult := float(skill.get("crit_mult", 1.0))
+	var bonus_crit: float = float(caster.call("_eth_crit_bonus")) if caster != null else 0.0
+	var bonus_mult: float = float(caster.call("_eth_crit_mult_bonus")) if caster != null else 0.0
+	var chance: float = float(skill.get("crit_chance", 0.0)) + bonus_crit
+	var mult: float = float(skill.get("crit_mult", 1.0))
+	if chance > 0.0:
+		mult = maxf(mult, 1.5) + bonus_mult
 	if str(skill.get("stealth_exit", "")) == "crit":
 		chance = 1.0
-		mult = maxf(mult, 1.5)
+		mult = maxf(mult, 1.5 + bonus_mult)
 	if key == "dispel_shot":
 		var result: Dictionary = SkillEngine.damage(rng, attacker_statuses, caster_id, state, 0, "physical", now, true, 0.0, 1.0, true)
 		var blocked := bool(result.get("warded", false)) or bool(result.get("parried", false)) \
@@ -3132,7 +3150,14 @@ func _server_die(killer_name: String) -> void:
 	_play_death_anim()
 	Game.report_kill(killer_name, str(info.get("name", "?")))
 	if is_mob:
-		Game.grant_drop(global_position, GoldRules.kill_gold(bool(info.get("boss", false))), last_hitter_id)
+		var is_boss := bool(info.get("boss", false))
+		var killer_id := last_hitter_id
+		Game.grant_drop(global_position, GoldRules.kill_gold(is_boss), killer_id)
+		if Game.tower and killer_id > 0:
+			var floor_n := int(info.get("floor", Game.tower_floor))
+			var shard_count := EthRelicRules.roll_shard_drop(rng, floor_n, is_boss)
+			if shard_count > 0:
+				Game.grant_eth_shard(global_position, shard_count, killer_id, killer_name)
 		last_hitter_id = 0
 	if Game.tower and is_mob:
 		Game.add_tower_exp(TowerData.kill_exp(bool(info.get("boss", false))))
@@ -3295,12 +3320,19 @@ func absi(value: int) -> int:
 	return value if value >= 0 else -value
 
 
-## Level and Perfect Party growth for a tower player pawn. Enemies skip this.
-func apply_tower_growth(sync_now: bool = true) -> void:
-	if not Game.tower or is_mob or _is_bystander():
+## Level, Perfect Party, and ETH Relic growth for a player pawn. Active across
+## Infinity Tower, Solo Field, and War of Nations (base stats untouched when no
+## ETH Relic is equipped).
+func apply_hero_growth(sync_now: bool = true) -> void:
+	if is_mob or is_clone or _is_bystander():
 		return
-	var new_hp := TowerData.scaled_stat(ClassData.max_hp(class_code), Game.tower_level, Game.tower_perfect_party)
-	var new_mp := TowerData.scaled_stat(ClassData.max_mp(class_code), Game.tower_level, Game.tower_perfect_party)
+	var base_hp := ClassData.max_hp(class_code)
+	var base_mp := ClassData.max_mp(class_code)
+	if Game.tower:
+		base_hp = TowerData.scaled_stat(base_hp, Game.tower_level, Game.tower_perfect_party)
+		base_mp = TowerData.scaled_stat(base_mp, Game.tower_level, Game.tower_perfect_party)
+	var new_hp := EthRelicRules.scale_stat(base_hp, eth_relic, false)
+	var new_mp := EthRelicRules.scale_stat(base_mp, eth_relic, true)
 	var old_hp := maxi(1, int(state["max_hp"]))
 	var old_mp := maxi(1, int(state["max_mp"]))
 	if alive:
@@ -3312,6 +3344,98 @@ func apply_tower_growth(sync_now: bool = true) -> void:
 	state["max_mp"] = new_mp
 	if sync_now:
 		_sync_vitals(Game.sim_clock)
+
+
+func apply_tower_growth(sync_now: bool = true) -> void:
+	apply_hero_growth(sync_now)
+
+
+func apply_eth_relic(relic: Dictionary, sync_now: bool = true) -> void:
+	if is_mob or is_clone or _is_bystander():
+		return
+	eth_relic = EthRelicRules.sanitize_relic(relic)
+	apply_hero_growth(sync_now)
+	sync_eth_companion()
+
+
+func sync_eth_companion() -> void:
+	if DisplayServer.get_name() == "headless" or is_mob or is_clone or _is_bystander():
+		return
+	if not EthRelicRules.has_relic(eth_relic):
+		if _eth_companion != null and is_instance_valid(_eth_companion):
+			_eth_companion.queue_free()
+		_eth_companion = null
+		return
+	if _eth_companion == null or not is_instance_valid(_eth_companion):
+		_eth_companion = EthCompanion.new()
+		_eth_companion.name = "EthCompanion"
+		add_child(_eth_companion)
+		_eth_companion.setup(eth_relic, true)
+	else:
+		_eth_companion.update_relic(eth_relic)
+
+
+func _eth_crit_bonus() -> float:
+	if is_mob or is_clone or not EthRelicRules.has_relic(eth_relic):
+		return 0.0
+	return EthRelicRules.crit_bonus(eth_relic)
+
+
+func _eth_crit_mult_bonus() -> float:
+	if is_mob or is_clone or not EthRelicRules.is_elemental(eth_relic):
+		return 0.0
+	var proc := EthRelicRules.element_proc_spec(eth_relic)
+	return float(proc.get("crit_mult_bonus", 0.0))
+
+
+func _trigger_eth_element_proc(target_pawn: CharacterBody3D, result: Dictionary, now: float) -> void:
+	if is_mob or is_clone or not EthRelicRules.has_relic(eth_relic):
+		return
+	if _eth_companion != null and is_instance_valid(_eth_companion):
+		_eth_companion.pulse_attack(bool(result.get("crit", false)))
+	if not EthRelicRules.is_elemental(eth_relic):
+		return
+	var proc := EthRelicRules.element_proc_spec(eth_relic)
+	if proc.is_empty():
+		return
+	if rng.randf() >= float(proc.get("chance", 0.0)):
+		return
+	if _eth_companion != null and is_instance_valid(_eth_companion):
+		_eth_companion.pulse_attack(true)
+	var el := str(proc.get("element", ""))
+	var dealt := int(result.get("dealt", 0))
+	match el:
+		"fire":
+			if target_pawn.alive:
+				var dot_data := {
+					"dps": float(proc.get("burn_dps", 6.0)),
+					"dtype": "magic",
+					"interval": 1.0,
+					"by": owner_id,
+					"by_name": str(info.get("name", "?")),
+				}
+				StatusEffects.apply(target_pawn.state["statuses"], "dot", now, float(proc.get("burn_duration", 4.0)), dot_data)
+				target_pawn._sync_status_flags(now)
+		"ice":
+			if target_pawn.alive:
+				StatusEffects.apply(target_pawn.state["statuses"], "slow", now, float(proc.get("slow_duration", 3.0)), {"value": float(proc.get("slow_factor", 0.3))})
+				target_pawn._sync_status_flags(now)
+		"lightning":
+			if target_pawn.alive and dealt > 0:
+				var shock := maxi(4, int(round(float(dealt) * float(proc.get("shock_ratio", 0.16)))))
+				var shock_res: Dictionary = SkillEngine.damage(rng, {}, owner_id, target_pawn.state, shock, "magic", now, false)
+				target_pawn.after_damage(str(info.get("name", "?")), shock_res, owner_id, position, "magic", false)
+		"ether":
+			if alive and dealt > 0:
+				var heal_amt := maxi(3, int(round(float(dealt) * float(proc.get("heal_ratio", 0.14)))))
+				var healed := SkillEngine.heal(state, heal_amt)
+				var mp_gain := SkillEngine.restore_mp(state, int(proc.get("mp_restore", 6)))
+				if healed > 0:
+					_emit_hit_event(owner_id, {"heal": healed, "attacker_id": owner_id, "direct": false})
+				if mp_gain > 0:
+					_emit_hit_event(owner_id, {"mp_restore": mp_gain, "attacker_id": owner_id, "direct": false})
+				if healed > 0 or mp_gain > 0:
+					_sync_vitals(now)
 
 
 ## Rescale a living tower creature when a teammate drops in mid-floor.
@@ -3354,11 +3478,18 @@ func apply_sync_tower_entrance() -> void:
 	_apply_camera_rig()
 
 
-## The tower's +5% per level on this pawn's own hits. Mobs and the war return the base.
+## Outgoing damage scaling: Tower level (+5%/lvl) plus equipped ETH Relic
+## damage & elemental floor-weakness multiplier (active across all modes).
 func tower_outgoing(amount: int) -> int:
-	if not Game.tower or is_mob or amount <= 0:
+	if is_mob or amount <= 0:
 		return amount
-	return TowerData.scale_outgoing(amount, Game.tower_level)
+	var out := amount
+	if Game.tower:
+		out = TowerData.scale_outgoing(out, Game.tower_level)
+	if EthRelicRules.has_relic(eth_relic):
+		var weakness := str(TowerFloors.spec(Game.tower_floor).get("weakness", "")) if Game.tower else ""
+		out = EthRelicRules.scale_damage(out, eth_relic, weakness)
+	return out
 
 
 ## Push the status flags and full status deadlines when they changed. Preview
