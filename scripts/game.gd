@@ -7,6 +7,8 @@ extends Node
 
 const PORT := 7777
 const MAX_PLAYERS := 32
+## Bump this, export again, and publish the same value in version.json.
+const BUILD_ID := "1"
 ## Display names and colors live in docs/design/vision.md. These codes stay.
 const NATIONS := {
 	"aethor": {"name": "Arbone", "color": Color(0.25, 0.5, 1.0)},
@@ -198,7 +200,7 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 func _on_connected_to_server() -> void:
-	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower)
+	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID)
 
 
 func _on_connection_failed() -> void:
@@ -231,10 +233,13 @@ func reject_join(reason: String) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}, expect_tower: bool = false) -> void:
+func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}, expect_tower: bool = false, p_build: String = "") -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
+	if p_build != BUILD_ID:
+		reject_join.rpc_id(sender, "update_required")
+		return
 	if expect_tower != tower:
 		reject_join.rpc_id(sender, "tower_wrong_mode" if expect_tower else "war_wrong_mode")
 		return

@@ -88,7 +88,7 @@ func _ready() -> void:
 		add_child(hud)
 		var peer := multiplayer.multiplayer_peer
 		if peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
-			Game.register.rpc_id(1, Game.my_name, Game.my_faction, Game.my_class, Game.my_evolutions, Game.wallet_payload(), true)
+			Game.register.rpc_id(1, Game.my_name, Game.my_faction, Game.my_class, Game.my_evolutions, Game.wallet_payload(), true, Game.BUILD_ID)
 		_maybe_start_scenario()
 		return
 	_spawn_mobs()
@@ -104,7 +104,7 @@ func _ready() -> void:
 		# first register can land before "world" exists. Register again.
 		var peer := multiplayer.multiplayer_peer
 		if peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
-			Game.register.rpc_id(1, Game.my_name, Game.my_faction, Game.my_class, Game.my_evolutions, Game.wallet_payload(), false)
+			Game.register.rpc_id(1, Game.my_name, Game.my_faction, Game.my_class, Game.my_evolutions, Game.wallet_payload(), false, Game.BUILD_ID)
 		_maybe_start_scenario()
 	elif Game.is_server and multiplayer.is_server():
 		# A register can arrive before this world exists. Spawn anyone

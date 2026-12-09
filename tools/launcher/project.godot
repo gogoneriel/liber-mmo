@@ -1,0 +1,22 @@
+; Engine configuration file.
+; Tiny Godot 4.6 project. People open this instead of the game.
+
+config_version=5
+
+[application]
+
+config/name="LiberEther"
+config/description="LiberEther launcher. Checks for a newer build, then starts the game."
+run/main_scene="res://launcher.tscn"
+config/features=PackedStringArray("4.6", "GL Compatibility")
+
+[display]
+
+window/size/viewport_width=520
+window/size/viewport_height=200
+window/size/resizable=false
+
+[rendering]
+
+renderer/rendering_method="gl_compatibility"
+textures/vram_compression/import_etc2_astc=true
