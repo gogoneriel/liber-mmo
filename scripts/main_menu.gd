@@ -1,31 +1,52 @@
 extends Node
-## Entry scene: name + nation + class + address, then "Entrar" (client) or
-## "Criar servidor". Headless modes:
+## Entry scene: Dark Arcane Fantasy Hub featuring a live 3D character selection
+## turntable, interactive skill & evolution showcase, illustrated Magnolia
+## continent map, Tower leaderboard, and contextual Play bar.
+## Headless / CLI modes stay identical before any UI is built:
 ##   godot --headless -- --server            -> server, no window
 ##   godot --headless -- --client --autotest -> selftest client
 ##   godot -- --tower                        -> solo Torre Infinita
+##   godot -- --preview                      -> solo battlefield view
 ## Client args: --address=, --faction=, --name= (16-char cut), --class=,
-## --scenario=, --expect-players=. Server args: --match-seconds=N (5..480,
-## only with --server and --autotest together).
+## --scenario=, --expect-players=, --lang=. Server args: --match-seconds=N.
 
-const BLUE := Color(0.25, 0.5, 1.0)
-const RED := Color(0.9, 0.25, 0.2)
-const PANEL := Color(0.07, 0.07, 0.09, 0.9)
-
-var name_edit: LineEdit
-var address_edit: LineEdit
-var faction_button: Button
-var class_button: Button
-var status_label: Label
 var selected_faction := "aethor"
 var selected_class := "paladin"
+var active_tab := "hero"
+var active_mode := "war"
 var join_waiting := false
-var tower_button: Button
-var tower_host_button: Button
-var tower_join_button: Button
-var rank_title_label: Label
-var rank_rows: VBoxContainer
-var lang_buttons := {}
+
+var _backdrop: MenuTheme.EtherBackdrop
+var _name_edit: LineEdit
+var _address_edit: LineEdit
+var _status_label: Label
+var _tab_buttons := {}
+var _lang_buttons := {}
+var _nation_buttons := {}
+var _class_cards := {}
+var _mode_cards := {}
+
+var _view_hero: Control
+var _view_map: MenuMagnoliaMap
+var _view_rank: Control
+var _stage_3d: MenuCharacterStage
+var _skill_cards: MenuSkillCards
+var _rank_title_label: Label
+var _rank_rows: VBoxContainer
+
+var _lbl_nation_hdr: Label
+var _lbl_class_hdr: Label
+var _lbl_name_hdr: Label
+var _lbl_server_hdr: Label
+var _mode_actions_host: HBoxContainer
+var _war_join_btn: Button
+var _war_host_btn: Button
+var _tower_solo_btn: Button
+var _tower_join_btn: Button
+var _tower_host_btn: Button
+var _field_launch_btn: Button
+var _field_desc_lbl: Label
+var _server_box: HBoxContainer
 
 
 func _ready() -> void:
@@ -64,6 +85,8 @@ func _ready() -> void:
 	if "--tower" in args and not returning:
 		_start_tower()
 		return
+	selected_faction = Game.my_faction if Game.FACTIONS.has(Game.my_faction) else "aethor"
+	selected_class = SkillData.normalize_class(Game.my_class)
 	_build_menu()
 
 
@@ -80,7 +103,6 @@ func _start_server(tower_mode: bool = false) -> void:
 		print("[menu] could not start server: %s" % err)
 		get_tree().quit(1)
 		return
-	# Deferred: changing scenes from inside _ready makes the tree busy.
 	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
 
 
@@ -100,280 +122,696 @@ func _build_menu() -> void:
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(root)
 
-	var background := ColorRect.new()
-	background.color = Color(0.05, 0.07, 0.12)
-	background.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.add_child(background)
+	_backdrop = MenuTheme.EtherBackdrop.new()
+	_backdrop.set_nation_color(Game.nation_color(selected_faction))
+	root.add_child(_backdrop)
 
-	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
-	root.add_child(center)
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 14)
+	margin.add_theme_constant_override("margin_right", 14)
+	margin.add_theme_constant_override("margin_top", 12)
+	margin.add_theme_constant_override("margin_bottom", 12)
+	root.add_child(margin)
 
-	var layout := HBoxContainer.new()
-	layout.add_theme_constant_override("separation", 18)
-	layout.alignment = BoxContainer.ALIGNMENT_CENTER
-	center.add_child(layout)
+	var shell := VBoxContainer.new()
+	shell.add_theme_constant_override("separation", 10)
+	shell.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	shell.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	margin.add_child(shell)
 
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(620, 0)
-	var style := StyleBoxFlat.new()
-	style.bg_color = PANEL
-	style.set_corner_radius_all(16)
-	style.set_border_width_all(1)
-	style.border_color = Color(0.9, 0.9, 0.95, 0.2)
-	style.content_margin_left = 18
-	style.content_margin_right = 18
-	style.content_margin_top = 14
-	style.content_margin_bottom = 14
-	panel.add_theme_stylebox_override("panel", style)
-	layout.add_child(panel)
+	_build_top_bar(shell)
 
-	var box := VBoxContainer.new()
-	box.add_theme_constant_override("separation", 8)
+	# Central stacked view host (Hero 3D / Magnolia Map / Tower Ranking)
+	var content_host := Control.new()
+	content_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	content_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	shell.add_child(content_host)
 
-	var title := Label.new()
-	title.text = "LiberEther MMO"
-	title.add_theme_font_size_override("font_size", 28)
-	title.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
-	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(title)
+	_build_hero_view(content_host)
+	_build_map_view(content_host)
+	_build_rank_view(content_host)
 
-	var subtitle := Label.new()
-	subtitle.text = "Guerra de Nações — marco 2"
-	subtitle.add_theme_font_size_override("font_size", 14)
-	subtitle.add_theme_color_override("font_color", Color(0.7, 0.75, 0.85))
-	subtitle.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(subtitle)
+	_build_play_bar(shell)
 
-	box.add_child(_field_label("Seu nome"))
-	name_edit = LineEdit.new()
-	name_edit.text = Game.my_name if not Game.my_name.is_empty() else "Ralph"
-	name_edit.custom_minimum_size = Vector2(0, 34)
-	box.add_child(name_edit)
-
-	box.add_child(_field_label("Nação"))
-	var factions := HBoxContainer.new()
-	factions.alignment = BoxContainer.ALIGNMENT_CENTER
-	factions.add_theme_constant_override("separation", 10)
-	for code in ["drakhar", "aethor", "uni"]:
-		var button := Button.new()
-		button.text = Game.nation_name(code)
-		button.toggle_mode = true
-		button.button_pressed = code == selected_faction
-		button.modulate = Game.nation_color(code).lerp(Color.WHITE, 0.45)
-		button.set_meta("faction", code)
-		button.pressed.connect(_select_faction.bind(code))
-		factions.add_child(button)
-		if code == selected_faction:
-			faction_button = button
-	box.add_child(factions)
-
-	box.add_child(_field_label("Classe"))
-	var classes := HBoxContainer.new()
-	classes.alignment = BoxContainer.ALIGNMENT_CENTER
-	classes.add_theme_constant_override("separation", 6)
-	for code in SkillData.CLASSES:
-		var class_btn := Button.new()
-		class_btn.text = SkillData.display_name(code)
-		class_btn.toggle_mode = true
-		class_btn.button_pressed = code == selected_class
-		class_btn.custom_minimum_size = Vector2(0, 30)
-		class_btn.set_meta("class", code)
-		class_btn.pressed.connect(_select_class.bind(code))
-		classes.add_child(class_btn)
-		if code == selected_class:
-			class_button = class_btn
-	box.add_child(classes)
-	_build_evolutions(box)
-
-	box.add_child(_field_label("Endereço do servidor"))
-	address_edit = LineEdit.new()
-	address_edit.text = "2.24.123.145"
-	address_edit.custom_minimum_size = Vector2(0, 34)
-	box.add_child(address_edit)
-
-	var join := Button.new()
-	join.text = "Entrar na guerra"
-	join.custom_minimum_size = Vector2(0, 44)
-	join.pressed.connect(_on_join_pressed)
-	box.add_child(join)
-
-	var serve := Button.new()
-	serve.text = "Criar servidor (janela)"
-	serve.custom_minimum_size = Vector2(0, 40)
-	serve.pressed.connect(_on_serve_pressed)
-	box.add_child(serve)
-
-	var preview := Button.new()
-	preview.text = "Ver o campo"
-	preview.custom_minimum_size = Vector2(0, 40)
-	preview.pressed.connect(_on_preview_pressed)
-	box.add_child(preview)
-
-	_build_languages(box)
-
-	tower_button = Button.new()
-	tower_button.text = Locale.line(Game.lang, "title")
-	tower_button.custom_minimum_size = Vector2(0, 38)
-	tower_button.pressed.connect(_on_tower_pressed)
-	box.add_child(tower_button)
-
-	var tower_mp_row := HBoxContainer.new()
-	tower_mp_row.add_theme_constant_override("separation", 8)
-	tower_join_button = Button.new()
-	tower_join_button.text = Locale.line(Game.lang, "tower_join")
-	tower_join_button.custom_minimum_size = Vector2(0, 36)
-	tower_join_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tower_join_button.pressed.connect(_on_tower_join_pressed)
-	tower_mp_row.add_child(tower_join_button)
-
-	tower_host_button = Button.new()
-	tower_host_button.text = Locale.line(Game.lang, "tower_host")
-	tower_host_button.custom_minimum_size = Vector2(0, 36)
-	tower_host_button.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	tower_host_button.pressed.connect(_on_tower_host_pressed)
-	tower_mp_row.add_child(tower_host_button)
-	box.add_child(tower_mp_row)
-
-	var hint := Label.new()
-	hint.text = "Servidor: --server (guerra) | --server --tower (torre até 6)"
-	hint.add_theme_font_size_override("font_size", 11)
-	hint.add_theme_color_override("font_color", Color(0.55, 0.6, 0.7))
-	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	box.add_child(hint)
-
-	status_label = Label.new()
-	status_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	status_label.add_theme_font_size_override("font_size", 13)
-	status_label.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45))
-	box.add_child(status_label)
 	if not Game.tower_join_error.is_empty():
 		_set_status(Locale.line(Game.lang, Game.tower_join_error))
 		Game.tower_join_error = ""
 
-	panel.add_child(box)
-	_build_rank_panel(layout, style)
 	if not Game.tower_rank_changed.is_connected(_refresh_rank):
 		Game.tower_rank_changed.connect(_refresh_rank)
 	if not Game.join_accepted.is_connected(_on_join_accepted):
 		Game.join_accepted.connect(_on_join_accepted)
 	if not Game.join_rejected.is_connected(_on_join_rejected):
 		Game.join_rejected.connect(_on_join_rejected)
+
+	_apply_language()
+	_select_faction(selected_faction, false)
+	_select_class(selected_class, false)
+	_switch_tab("hero", false)
+	_select_mode("war", false)
 	AudioDirector.open_menu()
 
 
-func _build_rank_panel(parent: HBoxContainer, base_style: StyleBoxFlat) -> void:
-	var rank_panel := PanelContainer.new()
-	rank_panel.custom_minimum_size = Vector2(360, 560)
-	rank_panel.add_theme_stylebox_override("panel", base_style)
-	var rbox := VBoxContainer.new()
-	rbox.add_theme_constant_override("separation", 8)
-	rank_title_label = Label.new()
-	rank_title_label.text = Locale.line(Game.lang, "rank_title")
-	rank_title_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	rank_title_label.add_theme_font_size_override("font_size", 18)
-	rank_title_label.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4))
-	rbox.add_child(rank_title_label)
+func _build_top_bar(parent: VBoxContainer) -> void:
+	var bar_panel := PanelContainer.new()
+	bar_panel.add_theme_stylebox_override("panel", MenuTheme.panel_box(MenuTheme.PANEL_BG, MenuTheme.GOLD_DIM, 12, 1, 14, 8))
+	parent.add_child(bar_panel)
+
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	bar_panel.add_child(row)
+
+	# Brand crest
+	var brand_col := VBoxContainer.new()
+	brand_col.add_theme_constant_override("separation", 0)
+	var title := MenuTheme.make_label("LIBERETHER MMO", 20, MenuTheme.GOLD_BRIGHT)
+	var sub := MenuTheme.make_label("MAGNOLIA", 10, MenuTheme.TEXT_MUTED)
+	brand_col.add_child(title)
+	brand_col.add_child(sub)
+	row.add_child(brand_col)
+
+	var vsep := ColorRect.new()
+	vsep.color = Color(MenuTheme.GOLD.r, MenuTheme.GOLD.g, MenuTheme.GOLD.b, 0.25)
+	vsep.custom_minimum_size = Vector2(1, 32)
+	row.add_child(vsep)
+
+	# Navigation tabs
+	var tabs := HBoxContainer.new()
+	tabs.add_theme_constant_override("separation", 8)
+	tabs.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	for tab_id in ["hero", "map", "rank"]:
+		var btn := Button.new()
+		btn.add_theme_font_size_override("font_size", 13)
+		btn.custom_minimum_size = Vector2(148, 36)
+		btn.pressed.connect(_switch_tab.bind(tab_id, true))
+		tabs.add_child(btn)
+		_tab_buttons[tab_id] = btn
+	row.add_child(tabs)
+
+	# Player name input
+	var name_box := HBoxContainer.new()
+	name_box.add_theme_constant_override("separation", 6)
+	_lbl_name_hdr = MenuTheme.make_label("Nome", 12, MenuTheme.TEXT_MUTED)
+	name_box.add_child(_lbl_name_hdr)
+	_name_edit = LineEdit.new()
+	_name_edit.text = Game.my_name if not Game.my_name.is_empty() else "Ralph"
+	_name_edit.max_length = 16
+	_name_edit.custom_minimum_size = Vector2(138, 34)
+	MenuTheme.apply_input(_name_edit)
+	name_box.add_child(_name_edit)
+	row.add_child(name_box)
+
+	# Language pills (5 languages)
+	var langs := HBoxContainer.new()
+	langs.add_theme_constant_override("separation", 4)
+	for code in Locale.CODES:
+		var lbtn := Button.new()
+		lbtn.text = Locale.short_name(code)
+		lbtn.tooltip_text = Locale.name(code)
+		lbtn.custom_minimum_size = Vector2(34, 30)
+		lbtn.add_theme_font_size_override("font_size", 11)
+		lbtn.pressed.connect(_select_lang.bind(code))
+		langs.add_child(lbtn)
+		_lang_buttons[code] = lbtn
+	row.add_child(langs)
+
+
+func _build_hero_view(parent: Control) -> void:
+	var split := HBoxContainer.new()
+	split.set_anchors_preset(Control.PRESET_FULL_RECT)
+	split.add_theme_constant_override("separation", 12)
+	parent.add_child(split)
+	_view_hero = split
+
+	# LEFT COLUMN: Nation crests + 6 Class selector cards
+	var left_panel := PanelContainer.new()
+	left_panel.custom_minimum_size = Vector2(300, 0)
+	left_panel.add_theme_stylebox_override("panel", MenuTheme.panel_box(MenuTheme.PANEL_BG, MenuTheme.GOLD_DIM, 14, 1, 12, 10))
+	split.add_child(left_panel)
+
+	var left_box := VBoxContainer.new()
+	left_box.add_theme_constant_override("separation", 8)
+	left_panel.add_child(left_box)
+
+	_lbl_nation_hdr = MenuTheme.make_label("Nação", 13, MenuTheme.GOLD)
+	left_box.add_child(_lbl_nation_hdr)
+
+	var nations_row := HBoxContainer.new()
+	nations_row.add_theme_constant_override("separation", 6)
+	for code in ["drakhar", "aethor", "uni"]:
+		var col := Game.nation_color(code)
+		var btn := Button.new()
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size = Vector2(0, 44)
+		btn.toggle_mode = true
+		btn.pressed.connect(_select_faction.bind(code, true))
+		var inner := HBoxContainer.new()
+		inner.set_anchors_preset(Control.PRESET_FULL_RECT)
+		inner.alignment = BoxContainer.ALIGNMENT_CENTER
+		inner.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		inner.add_theme_constant_override("separation", 5)
+		inner.add_child(MenuIcons.NationCrest.new(code, col, 22.0))
+		var nlbl := MenuTheme.make_label(Game.nation_name(code), 12, col.lerp(Color.WHITE, 0.45))
+		inner.add_child(nlbl)
+		btn.add_child(inner)
+		nations_row.add_child(btn)
+		_nation_buttons[code] = btn
+	left_box.add_child(nations_row)
+
+	var div := ColorRect.new()
+	div.color = Color(MenuTheme.GOLD.r, MenuTheme.GOLD.g, MenuTheme.GOLD.b, 0.22)
+	div.custom_minimum_size = Vector2(0, 1)
+	left_box.add_child(div)
+
+	_lbl_class_hdr = MenuTheme.make_label("Classe", 13, MenuTheme.GOLD)
+	left_box.add_child(_lbl_class_hdr)
+
+	var class_scroll := ScrollContainer.new()
+	class_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	class_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	left_box.add_child(class_scroll)
+
+	var class_list := VBoxContainer.new()
+	class_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	class_list.add_theme_constant_override("separation", 6)
+	class_scroll.add_child(class_list)
+
+	for code in SkillData.CLASSES:
+		var card := _build_class_card(code)
+		class_list.add_child(card)
+
+	# CENTER COLUMN: Live 3D Character Turntable Stage
+	_stage_3d = MenuCharacterStage.new()
+	_stage_3d.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_stage_3d.size_flags_stretch_ratio = 1.25
+	split.add_child(_stage_3d)
+
+	# RIGHT COLUMN: Interactive Skills & Evolutions Cards
+	_skill_cards = MenuSkillCards.new()
+	_skill_cards.custom_minimum_size = Vector2(410, 0)
+	_skill_cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_skill_cards.size_flags_stretch_ratio = 1.05
+	_skill_cards.skill_preview_requested.connect(_on_skill_preview_requested)
+	_skill_cards.evolutions_changed.connect(_on_evolutions_changed)
+	split.add_child(_skill_cards)
+
+
+func _build_class_card(code: String) -> Button:
+	var btn := Button.new()
+	btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	btn.custom_minimum_size = Vector2(0, 62)
+	btn.toggle_mode = true
+	btn.pressed.connect(_select_class.bind(code, true))
+
+	var pad := MarginContainer.new()
+	pad.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	pad.add_theme_constant_override("margin_left", 8)
+	pad.add_theme_constant_override("margin_right", 8)
+	pad.add_theme_constant_override("margin_top", 5)
+	pad.add_theme_constant_override("margin_bottom", 5)
+	btn.add_child(pad)
+
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 9)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	pad.add_child(row)
+
+	var emblem := MenuIcons.ClassEmblem.new(code, 42.0)
+	emblem.accent = MenuIcons.skill_accent(code, {})
+	row.add_child(emblem)
+
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_theme_constant_override("separation", 3)
+	row.add_child(col)
+
+	var title_lbl := MenuTheme.make_label(SkillData.display_name(code), 14, MenuTheme.TEXT_PRIMARY)
+	col.add_child(title_lbl)
+
+	var role_lbl := MenuTheme.make_label("", 10, MenuTheme.TEXT_MUTED)
+	col.add_child(role_lbl)
+
+	# Compact HP & MP bars
+	var bars := HBoxContainer.new()
+	bars.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	bars.add_theme_constant_override("separation", 8)
+	var hp := ClassData.max_hp(code)
+	var mp := ClassData.max_mp(code)
+	bars.add_child(_mini_stat_bar("HP %d" % hp, float(hp) / 130.0, MenuTheme.HP_RED))
+	bars.add_child(_mini_stat_bar("MP %d" % mp, float(mp) / 150.0, MenuTheme.MP_BLUE))
+	col.add_child(bars)
+
+	_class_cards[code] = {
+		"btn": btn,
+		"emblem": emblem,
+		"title": title_lbl,
+		"role": role_lbl,
+	}
+	return btn
+
+
+func _mini_stat_bar(text: String, ratio: float, color: Color) -> VBoxContainer:
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	box.add_theme_constant_override("separation", 2)
+	var lbl := MenuTheme.make_label(text, 9, color.lerp(Color.WHITE, 0.45))
+	box.add_child(lbl)
+	var track := ColorRect.new()
+	track.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	track.color = Color(0.05, 0.06, 0.09, 0.9)
+	track.custom_minimum_size = Vector2(0, 4)
+	var fill := ColorRect.new()
+	fill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	fill.color = color
+	fill.anchor_left = 0.0
+	fill.anchor_top = 0.0
+	fill.anchor_bottom = 1.0
+	fill.anchor_right = clampf(ratio, 0.1, 1.0)
+	track.add_child(fill)
+	box.add_child(track)
+	return box
+
+
+func _build_map_view(parent: Control) -> void:
+	_view_map = MenuMagnoliaMap.new()
+	_view_map.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_view_map.visible = false
+	_view_map.nation_selected.connect(func(code: String) -> void:
+		_select_faction(code, false)
+	)
+	_view_map.mode_selected.connect(_on_map_mode_selected)
+	parent.add_child(_view_map)
+
+
+func _build_rank_view(parent: Control) -> void:
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.visible = false
+	parent.add_child(center)
+	_view_rank = center
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(760, 470)
+	panel.add_theme_stylebox_override("panel", MenuTheme.panel_box(MenuTheme.PANEL_BG, MenuTheme.GOLD, 14, 1, 22, 18))
+	center.add_child(panel)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	panel.add_child(box)
+
+	_rank_title_label = MenuTheme.make_label("", 22, MenuTheme.GOLD_BRIGHT, HORIZONTAL_ALIGNMENT_CENTER)
+	box.add_child(_rank_title_label)
+
+	var div := ColorRect.new()
+	div.color = Color(MenuTheme.GOLD.r, MenuTheme.GOLD.g, MenuTheme.GOLD.b, 0.28)
+	div.custom_minimum_size = Vector2(0, 1)
+	box.add_child(div)
+
 	var scroll := ScrollContainer.new()
 	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.custom_minimum_size = Vector2(320, 480)
-	rank_rows = VBoxContainer.new()
-	rank_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	rank_rows.add_theme_constant_override("separation", 6)
-	scroll.add_child(rank_rows)
-	rbox.add_child(scroll)
-	rank_panel.add_child(rbox)
-	parent.add_child(rank_panel)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(scroll)
+
+	_rank_rows = VBoxContainer.new()
+	_rank_rows.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_rank_rows.add_theme_constant_override("separation", 8)
+	scroll.add_child(_rank_rows)
 	_refresh_rank()
 
 
-func _refresh_rank() -> void:
-	if rank_rows == null:
-		return
-	for child in rank_rows.get_children():
-		child.queue_free()
-	var entries := TowerRank.sorted_entries(Game.tower_records)
-	if entries.is_empty():
-		var empty_lbl := Label.new()
-		empty_lbl.text = Locale.line(Game.lang, "rank_empty")
-		empty_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-		empty_lbl.add_theme_font_size_override("font_size", 13)
-		empty_lbl.add_theme_color_override("font_color", Color(0.6, 0.65, 0.75))
-		rank_rows.add_child(empty_lbl)
-		return
-	var floor_short := Locale.line(Game.lang, "rank_floor_short")
-	for idx in entries.size():
-		var entry: Dictionary = entries[idx]
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 6)
-		var pos_lbl := Label.new()
-		pos_lbl.text = "#%d" % (idx + 1)
-		pos_lbl.custom_minimum_size = Vector2(30, 0)
-		pos_lbl.add_theme_font_size_override("font_size", 13)
-		pos_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4) if idx == 0 else Color(0.75, 0.78, 0.86))
-		row.add_child(pos_lbl)
-		var name_lbl := Label.new()
-		name_lbl.text = "%s · %s" % [str(entry.get("name", "?")), SkillData.display_name(str(entry.get("class", "paladin")))]
-		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		name_lbl.add_theme_font_size_override("font_size", 13)
-		name_lbl.add_theme_color_override("font_color", Color(0.92, 0.93, 0.97))
-		row.add_child(name_lbl)
-		var badge := "★ " if bool(entry.get("perfect_party", false)) else ""
-		var stat_lbl := Label.new()
-		stat_lbl.text = "%s%s %d (%d/%d)" % [badge, floor_short, int(entry.get("floor", 1)), int(entry.get("party_size", 1)), TowerData.MAX_PLAYERS]
-		stat_lbl.add_theme_font_size_override("font_size", 12)
-		stat_lbl.add_theme_color_override("font_color", Color(1.0, 0.85, 0.4) if bool(entry.get("perfect_party", false)) else Color(0.72, 0.82, 0.95))
-		row.add_child(stat_lbl)
-		rank_rows.add_child(row)
+func _build_play_bar(parent: VBoxContainer) -> void:
+	var panel := PanelContainer.new()
+	panel.add_theme_stylebox_override("panel", MenuTheme.panel_box(MenuTheme.PANEL_ELEVATED, MenuTheme.GOLD_DIM, 14, 1, 14, 10))
+	parent.add_child(panel)
 
-
-func _build_languages(box: VBoxContainer) -> void:
 	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 14)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 8)
-	for code in Locale.CODES:
-		var button := Button.new()
-		button.text = Locale.name(code)
-		button.toggle_mode = true
-		button.button_pressed = code == Game.lang
-		button.pressed.connect(_select_lang.bind(code))
-		row.add_child(button)
-		lang_buttons[code] = button
-	box.add_child(row)
+	panel.add_child(row)
+
+	# 3 Mode selector cards
+	var modes_row := HBoxContainer.new()
+	modes_row.add_theme_constant_override("separation", 8)
+	for mode_id in ["war", "tower", "field"]:
+		var mbtn := Button.new()
+		mbtn.custom_minimum_size = Vector2(182, 54)
+		mbtn.toggle_mode = true
+		mbtn.pressed.connect(_select_mode.bind(mode_id, true))
+		var pad := MarginContainer.new()
+		pad.set_anchors_preset(Control.PRESET_FULL_RECT)
+		pad.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		pad.add_theme_constant_override("margin_left", 10)
+		pad.add_theme_constant_override("margin_right", 8)
+		pad.add_theme_constant_override("margin_top", 6)
+		pad.add_theme_constant_override("margin_bottom", 6)
+		mbtn.add_child(pad)
+		var mrow := HBoxContainer.new()
+		mrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mrow.add_theme_constant_override("separation", 8)
+		mrow.alignment = BoxContainer.ALIGNMENT_CENTER
+		var accent := MenuTheme.GOLD if mode_id == "war" else (Color(0.76, 0.56, 1.0) if mode_id == "tower" else Color(0.45, 0.85, 0.65))
+		mrow.add_child(MenuIcons.ModeEmblem.new(mode_id, accent, 26.0))
+		var mtxt := VBoxContainer.new()
+		mtxt.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		mtxt.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		mtxt.add_theme_constant_override("separation", 1)
+		var mtitle := MenuTheme.make_label("", 13, MenuTheme.TEXT_PRIMARY)
+		var msub := MenuTheme.make_label("", 10, MenuTheme.TEXT_MUTED)
+		mtxt.add_child(mtitle)
+		mtxt.add_child(msub)
+		mrow.add_child(mtxt)
+		pad.add_child(mrow)
+		modes_row.add_child(mbtn)
+		_mode_cards[mode_id] = {"btn": mbtn, "title": mtitle, "sub": msub, "accent": accent}
+	row.add_child(modes_row)
+
+	var vsep := ColorRect.new()
+	vsep.color = Color(MenuTheme.GOLD.r, MenuTheme.GOLD.g, MenuTheme.GOLD.b, 0.25)
+	vsep.custom_minimum_size = Vector2(1, 44)
+	row.add_child(vsep)
+
+	# Contextual action strip + status label
+	var right_col := VBoxContainer.new()
+	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_col.add_theme_constant_override("separation", 4)
+	row.add_child(right_col)
+
+	_mode_actions_host = HBoxContainer.new()
+	_mode_actions_host.add_theme_constant_override("separation", 8)
+	_mode_actions_host.alignment = BoxContainer.ALIGNMENT_END
+	right_col.add_child(_mode_actions_host)
+
+	# Shared Server IP field (visible in War & Tower modes)
+	_server_box = HBoxContainer.new()
+	_server_box.add_theme_constant_override("separation", 6)
+	_lbl_server_hdr = MenuTheme.make_label("Servidor", 11, MenuTheme.TEXT_MUTED)
+	_server_box.add_child(_lbl_server_hdr)
+	_address_edit = LineEdit.new()
+	_address_edit.text = "2.24.123.145"
+	_address_edit.custom_minimum_size = Vector2(138, 36)
+	MenuTheme.apply_input(_address_edit)
+	_server_box.add_child(_address_edit)
+	_mode_actions_host.add_child(_server_box)
+
+	# War contextual buttons
+	_war_host_btn = Button.new()
+	_war_host_btn.custom_minimum_size = Vector2(124, 38)
+	MenuTheme.apply_button(_war_host_btn, MenuTheme.GOLD, 8, 12, 6)
+	_war_host_btn.pressed.connect(_on_serve_pressed)
+	_mode_actions_host.add_child(_war_host_btn)
+
+	_war_join_btn = Button.new()
+	_war_join_btn.custom_minimum_size = Vector2(174, 42)
+	_war_join_btn.add_theme_font_size_override("font_size", 15)
+	MenuTheme.apply_cta(_war_join_btn, MenuTheme.GOLD)
+	_war_join_btn.pressed.connect(_on_join_pressed)
+	_mode_actions_host.add_child(_war_join_btn)
+
+	# Tower contextual buttons
+	_tower_host_btn = Button.new()
+	_tower_host_btn.custom_minimum_size = Vector2(126, 38)
+	MenuTheme.apply_button(_tower_host_btn, Color(0.76, 0.56, 1.0), 8, 10, 6)
+	_tower_host_btn.pressed.connect(_on_tower_host_pressed)
+	_mode_actions_host.add_child(_tower_host_btn)
+
+	_tower_join_btn = Button.new()
+	_tower_join_btn.custom_minimum_size = Vector2(126, 38)
+	MenuTheme.apply_button(_tower_join_btn, Color(0.76, 0.56, 1.0), 8, 10, 6)
+	_tower_join_btn.pressed.connect(_on_tower_join_pressed)
+	_mode_actions_host.add_child(_tower_join_btn)
+
+	_tower_solo_btn = Button.new()
+	_tower_solo_btn.custom_minimum_size = Vector2(154, 42)
+	_tower_solo_btn.add_theme_font_size_override("font_size", 15)
+	MenuTheme.apply_cta(_tower_solo_btn, MenuTheme.GOLD)
+	_tower_solo_btn.pressed.connect(_on_tower_pressed)
+	_mode_actions_host.add_child(_tower_solo_btn)
+
+	# Solo Field contextual controls
+	_field_desc_lbl = MenuTheme.make_label("", 12, MenuTheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_RIGHT)
+	_field_desc_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_mode_actions_host.add_child(_field_desc_lbl)
+
+	_field_launch_btn = Button.new()
+	_field_launch_btn.custom_minimum_size = Vector2(174, 42)
+	_field_launch_btn.add_theme_font_size_override("font_size", 15)
+	MenuTheme.apply_cta(_field_launch_btn, MenuTheme.GOLD)
+	_field_launch_btn.pressed.connect(_on_preview_pressed)
+	_mode_actions_host.add_child(_field_launch_btn)
+
+	_status_label = MenuTheme.make_label("", 12, MenuTheme.DANGER, HORIZONTAL_ALIGNMENT_RIGHT)
+	right_col.add_child(_status_label)
+
+
+func _switch_tab(tab_id: String, with_sound: bool = true) -> void:
+	if with_sound:
+		AudioDirector.play_ui("ui_click")
+	active_tab = tab_id
+	if _view_hero != null:
+		_view_hero.visible = tab_id == "hero"
+	if _view_map != null:
+		_view_map.visible = tab_id == "map"
+	if _view_rank != null:
+		_view_rank.visible = tab_id == "rank"
+	for id in _tab_buttons:
+		MenuTheme.apply_tab(_tab_buttons[id] as Button, str(id) == tab_id)
+
+
+func _select_mode(mode_id: String, with_sound: bool = true) -> void:
+	if with_sound:
+		AudioDirector.play_ui("ui_click")
+	active_mode = mode_id
+	for id in _mode_cards:
+		var info: Dictionary = _mode_cards[id]
+		var btn := info["btn"] as Button
+		var accent := info["accent"] as Color
+		var is_sel := str(id) == mode_id
+		btn.button_pressed = is_sel
+		var bg := Color(accent.r * 0.20 + 0.05, accent.g * 0.18 + 0.05, accent.b * 0.16 + 0.07, 0.98) if is_sel else MenuTheme.PANEL_INNER
+		var border := accent if is_sel else Color(0.75, 0.80, 0.94, 0.16)
+		var st := MenuTheme.flat_box(bg, border, 10, 2 if is_sel else 1, 0, 0)
+		btn.add_theme_stylebox_override("normal", st)
+		btn.add_theme_stylebox_override("pressed", st)
+		btn.add_theme_stylebox_override("hover_pressed", st)
+		var hover := MenuTheme.flat_box(Color(accent.r * 0.16 + 0.08, accent.g * 0.15 + 0.08, accent.b * 0.15 + 0.11, 0.98), accent, 10, 1, 0, 0)
+		btn.add_theme_stylebox_override("hover", hover)
+		btn.add_theme_stylebox_override("focus", hover)
+		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		(info["title"] as Label).add_theme_color_override("font_color", MenuTheme.GOLD_BRIGHT if is_sel else MenuTheme.TEXT_PRIMARY)
+
+	var is_war := mode_id == "war"
+	var is_tower := mode_id == "tower"
+	var is_field := mode_id == "field"
+	_server_box.visible = is_war or is_tower
+	_war_host_btn.visible = is_war
+	_war_join_btn.visible = is_war
+	_tower_host_btn.visible = is_tower
+	_tower_join_btn.visible = is_tower
+	_tower_solo_btn.visible = is_tower
+	_field_desc_lbl.visible = is_field
+	_field_launch_btn.visible = is_field
+
+
+func _on_map_mode_selected(mode_id: String, launch_now: bool) -> void:
+	_select_mode(mode_id, false)
+	if not launch_now:
+		return
+	if mode_id == "war":
+		_on_join_pressed()
+	elif mode_id == "tower":
+		_on_tower_pressed()
+	elif mode_id == "field":
+		_on_preview_pressed()
+
+
+func _select_faction(faction: String, with_sound: bool = true) -> void:
+	if with_sound:
+		AudioDirector.play_ui("ui_click")
+	selected_faction = faction if Game.FACTIONS.has(faction) else "aethor"
+	var col := Game.nation_color(selected_faction)
+	if _backdrop != null:
+		_backdrop.set_nation_color(col)
+	if _stage_3d != null:
+		_stage_3d.set_nation(selected_faction)
+	if _view_map != null:
+		_view_map.set_selected_nation(selected_faction)
+	for code in _nation_buttons:
+		var btn := _nation_buttons[code] as Button
+		var c := Game.nation_color(str(code))
+		var is_sel := str(code) == selected_faction
+		btn.button_pressed = is_sel
+		var bg := Color(c.r * 0.28 + 0.05, c.g * 0.26 + 0.05, c.b * 0.26 + 0.07, 0.98) if is_sel else MenuTheme.PANEL_INNER
+		var st := MenuTheme.flat_box(bg, c if is_sel else Color(c.r, c.g, c.b, 0.26), 8, 2 if is_sel else 1, 4, 4)
+		btn.add_theme_stylebox_override("normal", st)
+		btn.add_theme_stylebox_override("pressed", st)
+		btn.add_theme_stylebox_override("hover_pressed", st)
+		btn.add_theme_stylebox_override("hover", MenuTheme.flat_box(Color(c.r * 0.20 + 0.08, c.g * 0.20 + 0.08, c.b * 0.20 + 0.10, 0.98), c, 8, 1, 4, 4))
+		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+
+func _select_class(class_code: String, with_sound: bool = true) -> void:
+	if with_sound:
+		AudioDirector.play_ui("ui_click")
+	selected_class = SkillData.normalize_class(class_code)
+	for code in _class_cards:
+		var info: Dictionary = _class_cards[code]
+		var btn := info["btn"] as Button
+		var emblem := info["emblem"] as MenuIcons.ClassEmblem
+		var title_lbl := info["title"] as Label
+		var is_sel := str(code) == selected_class
+		var accent := MenuIcons.skill_accent(str(code), {})
+		btn.button_pressed = is_sel
+		emblem.active = is_sel
+		emblem.queue_redraw()
+		title_lbl.add_theme_color_override("font_color", MenuTheme.GOLD_BRIGHT if is_sel else MenuTheme.TEXT_PRIMARY)
+		var bg := Color(accent.r * 0.18 + 0.06, accent.g * 0.16 + 0.06, accent.b * 0.16 + 0.09, 0.98) if is_sel else MenuTheme.PANEL_INNER
+		var st := MenuTheme.flat_box(bg, MenuTheme.GOLD if is_sel else Color(0.75, 0.80, 0.94, 0.14), 10, 2 if is_sel else 1, 0, 0)
+		btn.add_theme_stylebox_override("normal", st)
+		btn.add_theme_stylebox_override("pressed", st)
+		btn.add_theme_stylebox_override("hover_pressed", st)
+		btn.add_theme_stylebox_override("hover", MenuTheme.flat_box(Color(0.11, 0.125, 0.185, 0.96), accent, 10, 1, 0, 0))
+		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	if _stage_3d != null:
+		_stage_3d.set_class(selected_class, with_sound)
+	if _skill_cards != null:
+		_skill_cards.set_class(selected_class, true)
+
+
+func _on_skill_preview_requested(skill_key: String, skill: Dictionary) -> void:
+	if _stage_3d != null:
+		_stage_3d.preview_skill(skill_key, skill)
+
+
+func _on_evolutions_changed(evo_str: String) -> void:
+	Game.my_evolutions = evo_str
 
 
 func _select_lang(code: String) -> void:
 	AudioDirector.play_ui("ui_click")
 	Game.lang = Locale.normalize(code)
-	for key in lang_buttons:
-		var button: Button = lang_buttons[key]
-		button.button_pressed = str(key) == Game.lang
-	if tower_button != null:
-		tower_button.text = Locale.line(Game.lang, "title")
-	if tower_host_button != null:
-		tower_host_button.text = Locale.line(Game.lang, "tower_host")
-	if tower_join_button != null:
-		tower_join_button.text = Locale.line(Game.lang, "tower_join")
-	if rank_title_label != null:
-		rank_title_label.text = Locale.line(Game.lang, "rank_title")
+	_apply_language()
+
+
+func _apply_language() -> void:
+	var lang := Game.lang
+	for key in _lang_buttons:
+		MenuTheme.apply_pill(_lang_buttons[key] as Button, str(key) == lang, MenuTheme.GOLD)
+	if _tab_buttons.has("hero"):
+		(_tab_buttons["hero"] as Button).text = Locale.line(lang, "tab_hero")
+	if _tab_buttons.has("map"):
+		(_tab_buttons["map"] as Button).text = Locale.line(lang, "tab_map")
+	if _tab_buttons.has("rank"):
+		(_tab_buttons["rank"] as Button).text = Locale.line(lang, "tab_rank")
+	if _lbl_name_hdr != null:
+		_lbl_name_hdr.text = Locale.line(lang, "label_name")
+	if _lbl_nation_hdr != null:
+		_lbl_nation_hdr.text = Locale.line(lang, "label_nation")
+	if _lbl_class_hdr != null:
+		_lbl_class_hdr.text = Locale.line(lang, "label_class")
+	if _lbl_server_hdr != null:
+		_lbl_server_hdr.text = Locale.line(lang, "label_server")
+	for code in _class_cards:
+		var info: Dictionary = _class_cards[code]
+		(info["role"] as Label).text = Locale.line(lang, "class_role_" + str(code))
+	if _mode_cards.has("war"):
+		(_mode_cards["war"]["title"] as Label).text = Locale.line(lang, "mode_war")
+		(_mode_cards["war"]["sub"] as Label).text = Locale.line(lang, "mode_war_sub")
+	if _mode_cards.has("tower"):
+		(_mode_cards["tower"]["title"] as Label).text = Locale.line(lang, "title")
+		(_mode_cards["tower"]["sub"] as Label).text = Locale.line(lang, "mode_tower_sub")
+	if _mode_cards.has("field"):
+		(_mode_cards["field"]["title"] as Label).text = Locale.line(lang, "mode_field")
+		(_mode_cards["field"]["sub"] as Label).text = Locale.line(lang, "mode_field_sub")
+	if _war_join_btn != null:
+		_war_join_btn.text = Locale.line(lang, "btn_join_war")
+	if _war_host_btn != null:
+		_war_host_btn.text = Locale.line(lang, "btn_host_war")
+	if _tower_solo_btn != null:
+		_tower_solo_btn.text = Locale.line(lang, "btn_tower_solo")
+	if _tower_join_btn != null:
+		_tower_join_btn.text = Locale.line(lang, "tower_join")
+	if _tower_host_btn != null:
+		_tower_host_btn.text = Locale.line(lang, "tower_host")
+	if _field_launch_btn != null:
+		_field_launch_btn.text = Locale.line(lang, "btn_view_field")
+	if _field_desc_lbl != null:
+		_field_desc_lbl.text = Locale.line(lang, "field_desc")
+	if _rank_title_label != null:
+		_rank_title_label.text = Locale.line(lang, "rank_title")
+	if _stage_3d != null:
+		_stage_3d.set_language(lang)
+	if _skill_cards != null:
+		_skill_cards.set_language(lang)
+	if _view_map != null:
+		_view_map.set_language(lang)
 	_refresh_rank()
 
 
-func _field_label(text: String) -> Label:
-	var label := Label.new()
-	label.text = text
-	label.add_theme_font_size_override("font_size", 13)
-	label.add_theme_color_override("font_color", Color(0.85, 0.85, 0.9))
-	return label
+func _refresh_rank() -> void:
+	if _rank_rows == null:
+		return
+	for child in _rank_rows.get_children():
+		child.queue_free()
+	var entries := TowerRank.sorted_entries(Game.tower_records)
+	if entries.is_empty():
+		var empty_box := PanelContainer.new()
+		empty_box.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, MenuTheme.BORDER_SUBTLE, 10, 1, 16, 28))
+		var empty_lbl := MenuTheme.make_label(Locale.line(Game.lang, "rank_empty"), 15, MenuTheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+		empty_box.add_child(empty_lbl)
+		_rank_rows.add_child(empty_box)
+		return
+	var floor_short := Locale.line(Game.lang, "rank_floor_short")
+	for idx in entries.size():
+		var entry: Dictionary = entries[idx]
+		var is_top := idx == 0
+		var is_perfect := bool(entry.get("perfect_party", false))
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+			Color(0.12, 0.10, 0.06, 0.92) if is_top else MenuTheme.PANEL_INNER,
+			MenuTheme.GOLD if is_top else MenuTheme.BORDER_SUBTLE,
+			10,
+			1,
+			14,
+			10
+		))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 12)
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		var pos_lbl := MenuTheme.make_label("#%d" % (idx + 1), 16, MenuTheme.GOLD_BRIGHT if is_top else MenuTheme.TEXT_MUTED)
+		pos_lbl.custom_minimum_size = Vector2(40, 0)
+		row.add_child(pos_lbl)
+		var cls_code := str(entry.get("class", "paladin"))
+		var emblem := MenuIcons.ClassEmblem.new(cls_code, 30.0)
+		emblem.accent = MenuIcons.skill_accent(cls_code, {})
+		row.add_child(emblem)
+		var name_lbl := MenuTheme.make_label("%s  ·  %s" % [str(entry.get("name", "?")), SkillData.display_name(cls_code)], 15, MenuTheme.TEXT_PRIMARY)
+		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(name_lbl)
+		var badge := "★ " if is_perfect else ""
+		var stat_lbl := MenuTheme.make_label(
+			"%s%s %d  (%d/%d)" % [badge, floor_short, int(entry.get("floor", 1)), int(entry.get("party_size", 1)), TowerData.MAX_PLAYERS],
+			14,
+			MenuTheme.GOLD_BRIGHT if is_perfect else Color(0.72, 0.84, 1.0)
+		)
+		row.add_child(stat_lbl)
+		card.add_child(row)
+		_rank_rows.add_child(card)
 
 
 func _remember_player() -> void:
-	Game.my_name = name_edit.text.strip_edges()
+	Game.my_name = _name_edit.text.strip_edges().substr(0, 16)
 	if Game.my_name.is_empty():
 		Game.my_name = "Ralph"
 	Game.my_faction = selected_faction
 	Game.my_class = selected_class
-	Game.my_evolutions = SkillData.sanitize_evolutions(selected_class, _evolution_string())
+	var evo := _skill_cards.get_evolution_string() if _skill_cards != null else ""
+	Game.my_evolutions = SkillData.sanitize_evolutions(selected_class, evo)
 
 
 func _on_preview_pressed() -> void:
@@ -406,15 +844,15 @@ func _on_join_pressed() -> void:
 
 func _begin_menu_join(tower_mode: bool) -> void:
 	Game.preview = false
-	var address := address_edit.text.strip_edges()
+	var address := _address_edit.text.strip_edges()
 	if address.is_empty():
 		address = "127.0.0.1"
 	var err := Game.start_tower_client(address) if tower_mode else Game.start_client(address)
 	if err != OK:
-		_set_status("Servidor não encontrado")
+		_set_status(Locale.line(Game.lang, "status_no_server"), true)
 		return
 	join_waiting = true
-	_set_status("Conectando…")
+	_set_status(Locale.line(Game.lang, "status_connecting"), false)
 	if not multiplayer.connection_failed.is_connected(_on_menu_failed):
 		multiplayer.connection_failed.connect(_on_menu_failed, CONNECT_ONE_SHOT)
 	get_tree().create_timer(5.0).timeout.connect(_on_menu_timeout)
@@ -429,7 +867,7 @@ func _on_join_accepted() -> void:
 
 func _on_join_rejected(reason: String) -> void:
 	join_waiting = false
-	_set_status(Locale.line(Game.lang, reason))
+	_set_status(Locale.line(Game.lang, reason), true)
 	Game.tower_join_error = ""
 
 
@@ -474,113 +912,24 @@ func _exit_tree() -> void:
 
 
 func _on_menu_failed() -> void:
-	_stop_join("Servidor não encontrado")
+	_stop_join(Locale.line(Game.lang, "status_no_server"))
 
 
 func _on_menu_timeout() -> void:
 	if not join_waiting:
 		return
-	_stop_join("Servidor não encontrado")
+	_stop_join(Locale.line(Game.lang, "status_no_server"))
 
 
 func _stop_join(message: String) -> void:
 	join_waiting = false
 	Game.close_peer()
-	_set_status(message)
+	_set_status(message, true)
 
 
-func _set_status(message: String) -> void:
-	if message == "Servidor não encontrado":
+func _set_status(message: String, is_error: bool = true) -> void:
+	if is_error and not message.is_empty():
 		AudioDirector.play_ui("ui_fail")
-	if status_label:
-		status_label.text = message
-
-
-func _select_faction(faction: String) -> void:
-	AudioDirector.play_ui("ui_click")
-	selected_faction = faction
-	var parent := faction_button.get_parent()
-	for child in parent.get_children():
-		if child is Button:
-			child.button_pressed = str(child.get_meta("faction")) == faction
-
-
-func _select_class(class_code: String) -> void:
-	AudioDirector.play_ui("ui_click")
-	selected_class = class_code
-	var parent := class_button.get_parent()
-	for child in parent.get_children():
-		if child is Button:
-			child.button_pressed = str(child.get_meta("class")) == class_code
-	evolution_picks.clear()
-	if evolution_box != null:
-		_fill_evolutions()
-
-
-var evolution_box: VBoxContainer
-var evolution_picks := {}
-var evolution_buttons := {}
-
-
-func _build_evolutions(box: VBoxContainer) -> void:
-	evolution_box = VBoxContainer.new()
-	evolution_box.add_theme_constant_override("separation", 4)
-	box.add_child(evolution_box)
-	_fill_evolutions()
-
-
-func _fill_evolutions() -> void:
-	if evolution_box == null:
-		return
-	for child in evolution_box.get_children():
-		evolution_box.remove_child(child)
-		child.free()
-	evolution_buttons.clear()
-	evolution_box.add_child(_field_label("Evolução"))
-	var rows: Array = SkillData.evolution_rows(selected_class)
-	for row in rows:
-		var line := HBoxContainer.new()
-		line.add_theme_constant_override("separation", 6)
-		var name := Label.new()
-		name.text = str(row["name"])
-		name.custom_minimum_size = Vector2(150, 0)
-		name.add_theme_font_size_override("font_size", 13)
-		name.add_theme_color_override("font_color", Color(0.9, 0.9, 0.95))
-		line.add_child(name)
-		var buttons := {}
-		for branch in row["branches"]:
-			var button := Button.new()
-			button.text = str(branch["label"])
-			button.toggle_mode = true
-			button.custom_minimum_size = Vector2(0, 28)
-			button.pressed.connect(_pick_evolution.bind(str(row["key"]), str(branch["id"])))
-			line.add_child(button)
-			buttons[str(branch["id"])] = button
-		evolution_buttons[str(row["key"])] = buttons
-		evolution_box.add_child(line)
-	evolution_box.visible = not rows.is_empty()
-
-
-func _pick_evolution(skill_key: String, branch: String) -> void:
-	if str(evolution_picks.get(skill_key, "")) == branch:
-		evolution_picks.erase(skill_key)
-	else:
-		evolution_picks[skill_key] = branch
-	_refresh_evolution_buttons()
-
-
-func _refresh_evolution_buttons() -> void:
-	for skill_key in evolution_buttons:
-		var buttons: Dictionary = evolution_buttons[skill_key]
-		var picked := str(evolution_picks.get(skill_key, ""))
-		for branch_id in buttons:
-			(buttons[branch_id] as Button).button_pressed = str(branch_id) == picked
-
-
-func _evolution_string() -> String:
-	var parts: PackedStringArray = []
-	for skill_key in evolution_picks:
-		var branch := str(evolution_picks[skill_key])
-		if not branch.is_empty():
-			parts.append("%s=%s" % [skill_key, branch])
-	return ",".join(parts)
+	if _status_label != null:
+		_status_label.text = message
+		_status_label.add_theme_color_override("font_color", MenuTheme.DANGER if is_error else MenuTheme.GOLD)
