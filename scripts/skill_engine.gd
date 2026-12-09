@@ -95,11 +95,15 @@ static func damage(
 	if is_direct and StatusEffects.evades(rng, statuses, now):
 		result["evaded"] = true
 		return result
-	# A blinded attacker’s direct hits deal nothing. Shrink makes this
-	# attacker’s direct hits against the caster who shrank them deal nothing.
+	# A blinded attacker’s direct hits miss (100% from real casters, 50% from
+	# Shadow Clones). Shrink makes this attacker’s direct hits against the
+	# caster who shrank them deal nothing.
 	if is_direct and StatusEffects.has(attacker_statuses, "blind", now):
-		result["evaded"] = true
-		return result
+		var blind_entry: Dictionary = attacker_statuses["blind"]
+		var blind_chance := float(blind_entry.get("chance", 1.0))
+		if blind_chance >= 0.999 or rng.randf() < blind_chance:
+			result["evaded"] = true
+			return result
 	if is_direct and StatusEffects.has(attacker_statuses, "shrink", now):
 		var guarded := int(StatusEffects.value(attacker_statuses, "shrink", "by"))
 		if guarded == int(target.get("id", -1)):

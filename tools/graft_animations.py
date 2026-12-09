@@ -169,7 +169,7 @@ class Model:
             drift = max(drift, abs(x), abs(z))
         return drift
 
-    def graft(self, clip_path):
+    def graft(self, clip_path, rename=None):
         clip_gltf, clip_bin = read_glb(clip_path)
         clip_names = [str(n.get("name", "")) for n in clip_gltf.get("nodes", [])]
         clip_animations = clip_gltf.get("animations", [])
@@ -211,8 +211,10 @@ class Model:
                 })
             if not channels:
                 raise ValueError(f"clip {clip_path} produced no channels")
+            clip_name = rename if rename else str(anim.get("name", "clip"))
+            self.gltf["animations"] = [a for a in self.gltf.get("animations", []) if str(a.get("name", "")) != clip_name]
             self.gltf["animations"].append({
-                "name": str(anim.get("name", "clip")),
+                "name": clip_name,
                 "channels": channels,
                 "samplers": samplers,
             })
@@ -221,22 +223,32 @@ class Model:
 
 def main(argv):
     keep_root = "--keep-root" in argv
-    argv = [arg for arg in argv if arg != "--keep-root"]
-    if len(argv) < 3:
+    append_mode = "--append" in argv
+    rename = None
+    filtered = []
+    for arg in argv:
+        if arg in ("--keep-root", "--append"):
+            continue
+        if arg.startswith("--rename="):
+            rename = arg.split("=", 1)[1]
+            continue
+        filtered.append(arg)
+    if len(filtered) < 3:
         print(__doc__)
         return 2
-    model_path, clip_paths = argv[1], argv[2:]
+    model_path, clip_paths = filtered[1], filtered[2:]
     model = Model(model_path, keep_root)
-    dropped = model.drop_animations()
-    if dropped:
-        print(f"{model_path}: dropped baked animations {dropped} (corrupt vendor bake)")
+    if not append_mode:
+        dropped = model.drop_animations()
+        if dropped:
+            print(f"{model_path}: dropped baked animations {dropped} (corrupt vendor bake)")
     for clip_path in clip_paths:
         try:
-            report = model.graft(clip_path)
+            report = model.graft(clip_path, rename=rename)
         except ValueError as exc:
             print(f"{clip_path}: ERROR {exc}")
             return 1
-        clip_name = read_glb(clip_path)[0]["animations"][0].get("name", "clip")
+        clip_name = rename if rename else read_glb(clip_path)[0]["animations"][0].get("name", "clip")
         print(f"{clip_path}: grafted clip {clip_name!r}")
         for line in report:
             print(f"  {line}")

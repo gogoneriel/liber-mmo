@@ -90,6 +90,10 @@ var _pending_ready_peers := {}
 var _pending_kicks := {}
 var _pawn_sync_accum := 0.0
 var _next_proj_id := 1
+var _next_clone_id := CloneRules.CLONE_ID_BASE
+## True while a centered modal (Alquimista shop, Tower card) is open so 3D
+## world nameplates do not bleed behind the panel.
+var ui_modal_open := false
 ## Client only: single-shot registration/world-ready guards and net clock offset.
 var _registered_self := false
 var _world_ready_sent := false
@@ -525,20 +529,20 @@ func sync_despawn_pawn(pawn_id: int) -> void:
 		world.despawn_remote_pawn(pawn_id)
 
 
-func broadcast_pawn_snap(pawn_id: int, pos: Vector3, yaw: float) -> void:
+func broadcast_pawn_snap(pawn_id: int, pos: Vector3, yaw: float, travel_kind: String = "") -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
 	for peer_id in live_peers():
-		sync_pawn_snap.rpc_id(peer_id, pawn_id, sim_clock, pos, yaw)
+		sync_pawn_snap.rpc_id(peer_id, pawn_id, sim_clock, pos, yaw, travel_kind)
 
 
 @rpc("authority", "call_remote", "reliable")
-func sync_pawn_snap(pawn_id: int, server_t: float, pos: Vector3, yaw: float) -> void:
+func sync_pawn_snap(pawn_id: int, server_t: float, pos: Vector3, yaw: float, travel_kind: String = "") -> void:
 	_net_clock_offset = NetInterp.update_clock_offset(_net_clock_offset, _net_clock_has, _local_time(), server_t)
 	_net_clock_has = true
 	var pawn := _pawn_node(pawn_id)
 	if pawn != null:
-		pawn.apply_net_state(server_t, pos, yaw, Vector3.ZERO, false, true)
+		pawn.apply_net_state(server_t, pos, yaw, Vector3.ZERO, false, true, travel_kind)
 
 
 func _broadcast_pawn_states() -> void:
@@ -700,18 +704,18 @@ func sync_pawn_hit_event(pawn_id: int, ev: Dictionary) -> void:
 		pawn._on_hit_event(ev)
 
 
-func broadcast_pawn_telegraph(pawn_id: int, active: bool, yaw: float) -> void:
+func broadcast_pawn_telegraph(pawn_id: int, active: bool, yaw: float, kind: String = "sector", radius: float = SkillData.ATTACK_RANGE, length: float = 0.0, duration: float = MobData.WINDUP_TIME, at: Vector3 = Vector3.INF) -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
 	for peer_id in live_peers():
-		sync_pawn_telegraph.rpc_id(peer_id, pawn_id, active, yaw)
+		sync_pawn_telegraph.rpc_id(peer_id, pawn_id, active, yaw, kind, radius, length, duration, at)
 
 
 @rpc("authority", "call_remote", "reliable")
-func sync_pawn_telegraph(pawn_id: int, active: bool, yaw: float) -> void:
+func sync_pawn_telegraph(pawn_id: int, active: bool, yaw: float, kind: String = "sector", radius: float = SkillData.ATTACK_RANGE, length: float = 0.0, duration: float = MobData.WINDUP_TIME, at: Vector3 = Vector3.INF) -> void:
 	var pawn := _pawn_node(pawn_id)
 	if pawn != null:
-		pawn._set_telegraph(active, yaw)
+		pawn._set_telegraph(active, yaw, kind, radius, length, duration, at)
 
 
 func send_pawn_cast(peer_id: int, pawn_id: int, slot: int, ready_at: float) -> void:
@@ -767,6 +771,12 @@ func sync_pawn_potion_drank(pawn_id: int) -> void:
 func next_projectile_id() -> int:
 	var id := _next_proj_id
 	_next_proj_id += 1
+	return id
+
+
+func next_clone_id() -> int:
+	var id := _next_clone_id
+	_next_clone_id += 1
 	return id
 
 
@@ -1049,6 +1059,7 @@ func _server_frame(capped: float) -> void:
 			pawn._server_cast_step(sim_clock, active)
 		for pawn in tower_pawns:
 			pawn._mob_ai_step(sim_clock, active)
+			pawn._clone_ai_step(sim_clock, active)
 		if active:
 			for pawn in tower_pawns:
 				pawn._server_status_step(capped, sim_clock)
@@ -1087,10 +1098,10 @@ func _server_frame(capped: float) -> void:
 		for pawn in pawns:
 			pawn._server_respawn_step(sim_clock)
 
-	# 3.6 Milestone-3 mobs: face and queue a Golpe at nearby players; the
-	# swing step on the next frame enforces the 0.8 s cooldown and the arc.
+	# 3.6 Milestone-3 mobs and Assassin Shadow Clones.
 	for pawn in pawns:
 		pawn._mob_ai_step(sim_clock, phase_running)
+		pawn._clone_ai_step(sim_clock, phase_running)
 
 	# 3.5 Milestone-3 statuses: MP regen, DoT/HoT ticks, expiries.
 	for pawn in pawns:
@@ -1142,7 +1153,7 @@ func _relic_frame(pawns: Array, capped: float) -> void:
 	var aethor_count := 0
 	var drakhar_count := 0
 	for pawn in pawns:
-		if not pawn.alive:
+		if not pawn.alive or pawn.is_clone:
 			continue
 		if not RelicRules.in_radius(pawn.position):
 			continue

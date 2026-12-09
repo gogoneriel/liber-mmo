@@ -89,19 +89,22 @@ static func _build_status(key: String) -> Node3D:
 static func _blade_storm_aura() -> Node3D:
 	var root := AuraSpinner.new(5.4)
 	root.position = Vector3(0.0, 1.05, 0.0)
-	var bmat := FxShaders.beam_material(Color(1.0, 0.98, 0.85), Color(0.98, 0.82, 0.34), Color(0.75, 0.42, 0.08), 4.6, 0.92, 6.0, 2.0)
+	var bmat := FxShaders.beam_material(Color(1.0, 0.92, 0.64), Color(0.95, 0.68, 0.16), Color(0.58, 0.28, 0.04), 1.85, 0.82, 6.0, 2.0)
 	for i in 4:
 		var a := TAU * float(i) / 4.0
 		var blade := MeshInstance3D.new()
 		blade.mesh = FxBuilders.blade_shard_mesh(1.5, 0.24)
-		blade.position = Vector3(sin(a) * 1.95, 0.0, cos(a) * 1.95)
+		blade.position = Vector3(sin(a) * 2.05, 0.0, cos(a) * 2.05)
 		blade.rotation = Vector3(PI * 0.45, a + PI * 0.5, 0.15)
 		blade.material_override = bmat
 		root.add_child(blade)
 	var ring := MeshInstance3D.new()
-	ring.mesh = FxBuilders.ground_quad(4.6)
+	ring.mesh = FxBuilders.ground_quad(4.8)
 	ring.position = Vector3(0.0, -0.96, 0.0)
-	ring.material_override = FxShaders.rune_ring_material(Color(1.0, 0.98, 0.86), Color(0.98, 0.82, 0.34), Color(0.72, 0.4, 0.08), 3.0, 0.65, false, 2.8)
+	var rmat := FxShaders.rune_ring_material(Color(1.0, 0.92, 0.68), Color(0.92, 0.68, 0.18), Color(0.58, 0.30, 0.04), 1.35, 0.48, false, 2.8)
+	rmat.set_shader_parameter("fill_strength", 0.02)
+	rmat.set_shader_parameter("center_cutout", 0.56)
+	ring.material_override = rmat
 	root.add_child(ring)
 	return root
 
@@ -109,7 +112,7 @@ static func _blade_storm_aura() -> Node3D:
 static func _orbit_plates(core: Color, mid: Color, rim: Color, count: int, radius: float, height: float, speed: float) -> Node3D:
 	var root := AuraSpinner.new(speed)
 	root.position = Vector3(0.0, height, 0.0)
-	var mat := FxShaders.energy_dome_material(core, mid, rim, 3.6, 0.82, 8.0)
+	var mat := FxShaders.energy_dome_material(core, mid, rim, 2.5, 0.74, 8.0)
 	for i in count:
 		var a := TAU * float(i) / float(count)
 		var plate := MeshInstance3D.new()
@@ -129,7 +132,7 @@ static func _shell_aura(core: Color, mid: Color, rim: Color, radius: float, alph
 	sph.height = radius * 2.1
 	dome.mesh = sph
 	dome.position = Vector3(0.0, 1.1, 0.0)
-	dome.material_override = FxShaders.energy_dome_material(core, mid, rim, 2.8, alpha, hex_scale)
+	dome.material_override = FxShaders.energy_dome_material(core, mid, rim, 2.0, alpha * 0.78, hex_scale)
 	root.add_child(dome)
 	return root
 
@@ -139,9 +142,12 @@ static func _foot_ring_and_motes(core: Color, mid: Color, rim: Color, diameter: 
 	var ring := MeshInstance3D.new()
 	ring.mesh = FxBuilders.ground_quad(diameter)
 	ring.position = Vector3(0.0, 0.08, 0.0)
-	ring.material_override = FxShaders.rune_ring_material(core, mid, rim, 2.8, 0.72, false, 1.4)
+	var rmat := FxShaders.rune_ring_material(core, mid, rim, 2.1, 0.62, false, 1.4)
+	rmat.set_shader_parameter("fill_strength", 0.035)
+	rmat.set_shader_parameter("center_cutout", 0.50)
+	ring.material_override = rmat
 	root.add_child(ring)
-	var p := FxBuilders.make_loop_particles(mid, mote_count, 0.95, diameter * 0.35, Vector3.UP, 0.6, 1.7, Vector3(0.0, 0.5, 0.0), 0.05, 0.11, streak, true, 3.4)
+	var p := FxBuilders.make_loop_particles(mid, mote_count, 0.95, diameter * 0.35, Vector3.UP, 0.6, 1.7, Vector3(0.0, 0.5, 0.0), 0.05, 0.11, streak, true, 2.5)
 	p.position = Vector3(0.0, 0.35, 0.0)
 	root.add_child(p)
 	return root
@@ -152,9 +158,12 @@ static func _halo_and_motes(core: Color, mid: Color, rim: Color, height: float, 
 	var halo := MeshInstance3D.new()
 	halo.mesh = FxBuilders.ground_quad(1.45)
 	halo.position = Vector3(0.0, height, 0.0)
-	halo.material_override = FxShaders.rune_ring_material(core, mid, rim, 3.4, 0.78, false, 1.6)
+	var hmat := FxShaders.rune_ring_material(core, mid, rim, 2.2, 0.64, false, 1.6)
+	hmat.set_shader_parameter("fill_strength", 0.03)
+	hmat.set_shader_parameter("center_cutout", 0.50)
+	halo.material_override = hmat
 	root.add_child(halo)
-	var p := FxBuilders.make_loop_particles(mid, count, 1.0, 0.65, Vector3.UP, 0.4, 1.2, Vector3(0.0, 0.4, 0.0), 0.05, 0.1, false, true, 3.2)
+	var p := FxBuilders.make_loop_particles(mid, count, 1.0, 0.65, Vector3.UP, 0.4, 1.2, Vector3(0.0, 0.4, 0.0), 0.05, 0.1, false, true, 2.4)
 	p.position = Vector3(0.0, 0.9, 0.0)
 	root.add_child(p)
 	return root

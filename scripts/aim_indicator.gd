@@ -402,18 +402,85 @@ class ArcFlash:
 		_material.set_shader_parameter("alpha_scale", left)
 
 
-## The red sector a training dummy shows while its wind-up runs, so a
-## player can step out of the arc before the swing resolves.
+## The red shape a mob shows while its wind-up runs, with an inner fill
+## sweeping from 0% to 100% over the wind-up duration so players can read
+## exact impact timing and dodge out of sectors, dash lanes, and AoE rings.
 class Telegraph:
 	extends MeshInstance3D
+
+	var _fill_node: MeshInstance3D
+	var _fill_mat: ShaderMaterial
+	var _duration := MobData.WINDUP_TIME
+	var _elapsed := 0.0
+	var _kind := "sector"
+	var _radius := 0.0
+	var _length := 0.0
+	var _arc_dot := 0.5
 
 	func _init(radius: float, arc_dot: float) -> void:
 		top_level = true
 		material_override = AimIndicator._indicator_material()
-		var built := ArrayMesh.new()
-		AimIndicator._sector_surface(built, radius, AimShapes.sector_half_angle(arc_dot), AimIndicator.TELEGRAPH_RED)
-		self.mesh = built
+		_fill_node = MeshInstance3D.new()
+		_fill_mat = AimIndicator._indicator_material()
+		_fill_mat.set_shader_parameter("alpha_scale", 0.95)
+		_fill_node.material_override = _fill_mat
+		_fill_node.position = Vector3(0.0, 0.008, 0.0)
+		add_child(_fill_node)
+		_rebuild("sector", radius, radius, arc_dot)
 		visible = false
+
+	func _ready() -> void:
+		set_process(true)
+
+	func configure(kind: String, radius: float, length: float, arc_dot: float, duration: float, world_pos: Vector3, yaw: float, restart: bool = true) -> void:
+		var safe_r := maxf(0.4, radius)
+		var safe_l := maxf(0.5, length if length > 0.0 else safe_r)
+		if kind != _kind or not is_equal_approx(safe_r, _radius) or not is_equal_approx(safe_l, _length) or not is_equal_approx(arc_dot, _arc_dot):
+			_rebuild(kind, safe_r, safe_l, arc_dot)
+		_duration = maxf(0.15, duration)
+		if restart:
+			_elapsed = 0.0
+		global_position = Vector3(world_pos.x, AimIndicator.GROUND_Y, world_pos.z)
+		rotation = Vector3(0.0, yaw, 0.0)
+		_apply_progress()
+
+	func _rebuild(kind: String, radius: float, length: float, arc_dot: float) -> void:
+		_kind = kind
+		_radius = radius
+		_length = length
+		_arc_dot = arc_dot
+		var outer := ArrayMesh.new()
+		var inner := ArrayMesh.new()
+		var fill_tint := Color(1.0, 0.42, 0.16)
+		match kind:
+			"lane":
+				AimIndicator._lane_surface(outer, length, radius, AimIndicator.TELEGRAPH_RED)
+				AimIndicator._lane_surface(inner, length, radius, fill_tint)
+			"ring":
+				AimIndicator._circle_surface(outer, radius, AimIndicator.TELEGRAPH_RED, Vector3.ZERO)
+				AimIndicator._circle_surface(inner, radius, fill_tint, Vector3.ZERO)
+			_:
+				var half := AimShapes.sector_half_angle(arc_dot)
+				AimIndicator._sector_surface(outer, radius, half, AimIndicator.TELEGRAPH_RED)
+				AimIndicator._sector_surface(inner, radius, half, fill_tint)
+		self.mesh = outer
+		_fill_node.mesh = inner
+
+	func _process(delta: float) -> void:
+		if not visible:
+			return
+		_elapsed = minf(_duration, _elapsed + delta)
+		_apply_progress()
+
+	func _apply_progress() -> void:
+		var t := clampf(_elapsed / maxf(0.05, _duration), 0.08, 1.0)
+		if _kind == "lane":
+			_fill_node.scale = Vector3(1.0, 1.0, t)
+		else:
+			_fill_node.scale = Vector3(t, 1.0, t)
+		if _fill_mat != null:
+			var hot := 0.65 + 0.55 * t
+			_fill_mat.set_shader_parameter("alpha_scale", hot)
 
 
 ## The pulsing red circle where an Explosive Arrow will detonate, from the

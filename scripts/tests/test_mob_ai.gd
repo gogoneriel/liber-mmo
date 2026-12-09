@@ -94,4 +94,66 @@ static func run() -> Dictionary:
 	if str(closing["mode"]) != "chase" or (cmd_close["intent"] as Vector2).x <= 0.0:
 		failures.append("a mage past the shot stop did not close to cast range")
 
+	# 9. Tower mode: flanking & ally separation push stacked mobs apart while chasing.
+	var t_melee := MobAI.new_state(post)
+	MobAI.on_damaged(t_melee, 11)
+	var player_mid := [{"id": 11, "pos": post + Vector3(6.0, 0.0, 0.0), "alive": true, "stealthed": false, "same_faction": false}]
+	var ally_south := [{"id": 99, "pos": post + Vector3(0.0, 0.0, 0.8), "hp_ratio": 1.0, "alive": true}]
+	var cmd_sep := MobAI.step(t_melee, post, post, 1.0, 10.0, true, player_mid, rng, -1.0, {
+		"tower_mode": true, "class_code": "warrior", "is_boss": false,
+		"allies": ally_south, "ready_slots": {}, "next_skill_at": 99.0, "self_hp_ratio": 1.0,
+	})
+	var sep_intent: Vector2 = cmd_sep["intent"]
+	if sep_intent.x <= 0.0 or sep_intent.y >= 0.0:
+		failures.append("tower melee separation did not steer away from close south ally")
+
+	# 10. Tower mode: ranged mob kites backward when player closes inside KITE_MIN_DIST.
+	var t_archer := MobAI.new_state(post)
+	MobAI.on_damaged(t_archer, 12)
+	var close_player := [{"id": 12, "pos": post + Vector3(3.0, 0.0, 0.0), "alive": true, "stealthed": false, "same_faction": false}]
+	var cmd_kite := MobAI.step(t_archer, post, post, 1.0, 10.0, true, close_player, rng, TowerData.RANGED_HOLD_DIST, {
+		"tower_mode": true, "class_code": "archer", "is_boss": false,
+		"allies": [], "ready_slots": {}, "next_skill_at": 99.0, "self_hp_ratio": 1.0,
+	})
+	if (cmd_kite["intent"] as Vector2).x >= -0.1:
+		failures.append("tower ranged mob did not kite away from close player")
+
+	# 11. Tower mode: class skill wind-up produces typed telegraph, fills, and emits cast_slot; CC interrupts it.
+	var t_boss := MobAI.new_state(post)
+	MobAI.on_damaged(t_boss, 13)
+	var mid_foe := [{"id": 13, "pos": post + Vector3(9.0, 0.0, 0.0), "alive": true, "stealthed": false, "same_faction": false}]
+	var w_kit := SkillData.get_kit("warrior")
+	var ready := {"charge": {"slot": 1, "skill": w_kit[1]}}
+	var boss_opts := {
+		"tower_mode": true, "class_code": "warrior", "is_boss": true,
+		"allies": [], "ready_slots": ready, "next_skill_at": 0.0, "self_hp_ratio": 1.0,
+	}
+	var cmd_sk_wu := MobAI.step(t_boss, post, post, 2.0, 10.0, true, mid_foe, rng, -1.0, boss_opts)
+	if str(t_boss["mode"]) != "windup" or not bool(cmd_sk_wu["telegraph"]) or str(cmd_sk_wu["telegraph_kind"]) != "lane":
+		failures.append("tower warrior did not wind up charge with lane telegraph")
+	var cmd_sk_mid := MobAI.step(t_boss, post, post, 2.34, 10.0, true, mid_foe, rng, -1.0, boss_opts)
+	if float(cmd_sk_mid["windup_progress"]) < 0.4 or float(cmd_sk_mid["windup_progress"]) > 0.65:
+		failures.append("tower skill windup progress did not advance mid-windup")
+	var cmd_sk_fire := MobAI.step(t_boss, post, post, 2.8, 10.0, true, mid_foe, rng, -1.0, boss_opts)
+	if int(cmd_sk_fire["cast_slot"]) != 1 or bool(cmd_sk_fire["swing"]):
+		failures.append("tower skill windup did not fire cast_slot 1")
+	# CC interruption during skill windup clears windup_slot without firing cast.
+	MobAI.step(t_boss, post, post, 5.0, 10.0, true, mid_foe, rng, -1.0, boss_opts)
+	var cmd_sk_cc := MobAI.step(t_boss, post, post, 5.2, 10.0, false, mid_foe, rng, -1.0, boss_opts)
+	if int(cmd_sk_cc["cast_slot"]) != 0 or bool(cmd_sk_cc["telegraph"]) or str(t_boss["mode"]) != "chase":
+		failures.append("CC did not cleanly interrupt tower skill windup")
+
+	# 12. Tower mode: White Mage heals a wounded ally mob when cure is ready.
+	var t_healer := MobAI.new_state(post)
+	MobAI.on_damaged(t_healer, 14)
+	var wm_kit := SkillData.get_kit("white_mage")
+	var cmd_heal := MobAI.step(t_healer, post, post, 3.0, 10.0, true, mid_foe, rng, TowerData.RANGED_HOLD_DIST, {
+		"tower_mode": true, "class_code": "white_mage", "is_boss": false,
+		"allies": [{"id": 77, "pos": post + Vector3(0.0, 0.0, 4.0), "hp_ratio": 0.4, "alive": true}],
+		"ready_slots": {"cure": {"slot": 2, "skill": wm_kit[2]}},
+		"next_skill_at": 0.0, "self_hp_ratio": 1.0,
+	})
+	if str(t_healer["mode"]) != "windup" or int(t_healer["windup_target"]) != 77 or int(t_healer["windup_slot"]) != 2:
+		failures.append("tower white_mage did not target wounded ally with cure")
+
 	return {"pass": failures.is_empty(), "failures": failures}

@@ -61,7 +61,8 @@ void fragment() {
 	float mask = clamp(body * dissolve * (0.55 + 0.45 * tail_cut + hot_edge), 0.0, 1.0);
 	vec3 col = mix(rim_color.rgb, mid_color.rgb, smoothstep(0.15, 0.7, radial));
 	col = mix(col, core_color.rgb, clamp(hot_edge * 0.9 + streaks * 0.25, 0.0, 1.0));
-	ALBEDO = col * energy;
+	float eff_e = min(energy, 2.8) + max(0.0, energy - 2.8) * 0.25;
+	ALBEDO = col * eff_e;
 	ALPHA = clamp(mask * alpha, 0.0, 1.0);
 }
 """)
@@ -89,7 +90,8 @@ uniform float energy = 3.2;
 uniform float alpha = 0.9;
 uniform float hostile_mix = 0.0;
 uniform float spin_speed = 0.85;
-uniform float fill_strength = 0.22;
+uniform float fill_strength = 0.06;
+uniform float center_cutout = 0.44;
 
 void fragment() {
 	vec2 p = UV * 2.0 - 1.0;
@@ -98,12 +100,14 @@ void fragment() {
 		discard;
 	}
 	float a = atan(p.y, p.x);
-	float pulse = 0.88 + 0.12 * sin(TIME * 5.0 - r * 8.0);
+	float pulse = 0.9 + 0.1 * sin(TIME * 5.0 - r * 8.0);
+	// Keep the character silhouette clear in the middle of ground runes.
+	float cutout = smoothstep(center_cutout * 0.65, center_cutout, r);
 
 	// Outer crisp ring and secondary inner ring.
 	float outer_ring = smoothstep(0.97, 0.93, r) * smoothstep(0.84, 0.91, r);
 	float inner_ring = smoothstep(0.76, 0.73, r) * smoothstep(0.67, 0.71, r);
-	float center_ring = smoothstep(0.38, 0.35, r) * smoothstep(0.30, 0.33, r);
+	float center_ring = smoothstep(0.46, 0.43, r) * smoothstep(0.38, 0.41, r) * cutout;
 
 	// Rotating geometric rune glyphs between 0.74 and 0.89.
 	float rot_a = a + TIME * spin_speed;
@@ -114,21 +118,22 @@ void fragment() {
 	float rot_b = a - TIME * spin_speed * 1.4;
 	float ticks = tick_band * step(0.55, fract(rot_b * 24.0 / 6.2831853));
 
-	// Subtle radial starburst spokes.
-	float spokes = pow(abs(cos((a + TIME * spin_speed * 0.45) * 3.0)), 14.0) * smoothstep(0.15, 0.35, r) * (1.0 - smoothstep(0.68, 0.88, r));
+	// Subtle radial starburst spokes outside the cutout.
+	float spokes = pow(abs(cos((a + TIME * spin_speed * 0.45) * 3.0)), 14.0) * smoothstep(0.38, 0.56, r) * (1.0 - smoothstep(0.68, 0.88, r)) * cutout;
 
-	// Soft glowing fill inside the circle.
-	float soft_fill = (1.0 - smoothstep(0.0, 0.96, r)) * fill_strength * pulse;
-	float edge_glow = smoothstep(0.75, 0.96, r) * (1.0 - smoothstep(0.96, 1.0, r)) * 0.65;
+	// Soft glowing fill strictly outside the center cutout.
+	float soft_fill = (1.0 - smoothstep(0.35, 0.96, r)) * fill_strength * pulse * cutout;
+	float edge_glow = smoothstep(0.76, 0.96, r) * (1.0 - smoothstep(0.96, 1.0, r)) * 0.55;
 
-	float pattern = clamp(outer_ring * 1.2 + inner_ring * 0.85 + center_ring * 0.6 + glyph * 0.9 + ticks * 0.55 + spokes * 0.5 + soft_fill + edge_glow, 0.0, 1.5);
+	float pattern = clamp(outer_ring * 1.1 + inner_ring * 0.8 + center_ring * 0.45 + glyph * 0.85 + ticks * 0.5 + spokes * 0.4 + soft_fill + edge_glow, 0.0, 1.25);
 
-	vec3 base_col = mix(mid_color.rgb, core_color.rgb, clamp(outer_ring + glyph * 0.6 + center_ring * 0.5, 0.0, 1.0));
+	vec3 base_col = mix(mid_color.rgb, core_color.rgb, clamp(outer_ring * 0.8 + glyph * 0.5 + center_ring * 0.35, 0.0, 1.0));
 	// Hostile AoE warning rim hugs the outer edge without hiding class identity.
 	float danger_edge = smoothstep(0.84, 0.97, r) * hostile_mix;
-	vec3 final_col = mix(base_col, rim_color.rgb * 1.25, clamp(danger_edge, 0.0, 0.95));
+	vec3 final_col = mix(base_col, rim_color.rgb * 1.15, clamp(danger_edge, 0.0, 0.95));
 
-	ALBEDO = final_col * energy * pulse;
+	float eff_e = min(energy, 2.5) + max(0.0, energy - 2.5) * 0.22;
+	ALBEDO = final_col * eff_e * pulse;
 	ALPHA = clamp(pattern * alpha, 0.0, 1.0);
 }
 """)
@@ -175,16 +180,17 @@ float hex_grid(vec2 uv) {
 
 void fragment() {
 	float ndv = clamp(abs(dot(normalize(NORMAL), normalize(VIEW))), 0.0, 1.0);
-	float fresnel = pow(1.0 - ndv, 2.3);
+	float fresnel = pow(1.0 - ndv, 2.8);
 	vec2 grid_uv = UV * vec2(hex_scale * 2.0, hex_scale) + vec2(TIME * 0.18, -TIME * 0.32);
 	float hex = hex_grid(grid_uv);
 	float scan = 0.5 + 0.5 * sin(UV.y * 28.0 - TIME * 5.0);
-	float band = smoothstep(0.72, 0.98, scan) * 0.4;
-	float bottom_rim = smoothstep(0.84, 0.99, UV.y) * 0.75;
-	float mask = clamp(fresnel * 1.15 + hex * (0.28 + fresnel * 0.55) + band + bottom_rim, 0.0, 1.2);
-	vec3 col = mix(rim_color.rgb, mid_color.rgb, clamp(fresnel + hex * 0.4, 0.0, 1.0));
-	col = mix(col, core_color.rgb, clamp(pow(fresnel, 2.0) + hex * band, 0.0, 1.0));
-	ALBEDO = col * energy;
+	float band = smoothstep(0.75, 0.98, scan) * 0.3;
+	float bottom_rim = smoothstep(0.86, 0.99, UV.y) * 0.55;
+	float mask = clamp(fresnel * 1.1 + hex * (0.14 + fresnel * 0.55) + band * (0.25 + fresnel * 0.75) + bottom_rim, 0.0, 1.05);
+	vec3 col = mix(rim_color.rgb, mid_color.rgb, clamp(fresnel + hex * 0.35, 0.0, 1.0));
+	col = mix(col, core_color.rgb, clamp(pow(fresnel, 2.2) + hex * band, 0.0, 1.0));
+	float eff_e = min(energy, 2.4) + max(0.0, energy - 2.4) * 0.22;
+	ALBEDO = col * eff_e;
 	ALPHA = clamp(mask * alpha, 0.0, 1.0);
 }
 """)
@@ -222,7 +228,8 @@ void fragment() {
 	float strength = (core_f * 0.85 + wave * 0.35 + spiral * 0.25) * ends;
 	vec3 col = mix(rim_color.rgb, mid_color.rgb, clamp(wave * 0.5 + core_f * 0.6, 0.0, 1.0));
 	col = mix(col, core_color.rgb, clamp(core_f * 0.85 + spiral * 0.2, 0.0, 1.0));
-	ALBEDO = col * energy;
+	float eff_e = min(energy, 2.6) + max(0.0, energy - 2.6) * 0.22;
+	ALBEDO = col * eff_e;
 	ALPHA = clamp(strength * alpha, 0.0, 1.0);
 }
 """)

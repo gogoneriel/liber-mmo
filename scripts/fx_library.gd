@@ -252,51 +252,73 @@ static func spawn_hit(tree: SceneTree, at: Vector3, crit: bool, killed: bool) ->
 	flash_light(world, at + Vector3(0.0, 1.2, 0.0), mid, 4.2 if killed else (3.4 if crit else 2.2), 9.0 if killed else 6.5, 0.24, PRIO_SKILL if crit else PRIO_SPARK)
 
 
-## The Golpe's own arc: shader-driven HDR crescent sweep with trailing sparks.
+## The Golpe's own arc: shader-driven HDR crescent sweep escalating 1 -> 2 -> 3.
+## Variant 0 = diagonal cleave, 1 = wider reverse backhand, 2 = epic dual-arc finisher.
 static func slash_arc(tree: SceneTree, at: Vector3, yaw: float, tint: Color, variant: int) -> void:
 	if not _live(tree):
 		return
 	var world := _world(tree)
 	if world == null:
 		return
-	var core := tint.lightened(0.65)
+	var step := posmod(variant, 3)
+	var core := tint.lightened(0.72 if step == 2 else 0.65)
 	var rim := tint.darkened(0.45)
 	var root := Node3D.new()
-	root.position = at + Vector3(0.0, 1.12, 0.0)
-	match posmod(variant, 3):
+	root.position = at + Vector3(0.0, 1.15 if step == 2 else 1.12, 0.0)
+	match step:
 		0:
-			root.rotation = Vector3(0.22, yaw, 0.38)
+			root.rotation = Vector3(0.24, yaw, 0.42)
 		1:
-			root.rotation = Vector3(-0.14, yaw, -0.34)
+			root.rotation = Vector3(-0.18, yaw, -0.40)
 		_:
-			root.rotation = Vector3(0.0, yaw, PI * 0.48)
+			root.rotation = Vector3(0.10, yaw, PI * 0.48)
 	world.add_child(root)
+	var inner_r := 0.62 if step == 0 else (0.66 if step == 1 else 0.72)
+	var outer_r := 2.15 if step == 0 else (2.38 if step == 1 else 2.75)
+	var arc_rad := 2.55 if step == 0 else (2.75 if step == 1 else 3.05)
+	var energy := 4.4 if step == 0 else (5.0 if step == 1 else 5.8)
 	var blade := MeshInstance3D.new()
-	blade.mesh = FxBuilders.crescent_mesh(0.65, 2.05, 2.5, 26)
-	var smat := FxShaders.slash_material(core, tint, rim, 4.4, 0.0, 0.95)
+	blade.mesh = FxBuilders.crescent_mesh(inner_r, outer_r, arc_rad, 28)
+	var smat := FxShaders.slash_material(core, tint, rim, energy, 0.0, 0.96)
 	blade.material_override = smat
 	blade.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(blade)
-	# Subtle spark spray along the sweep.
-	var sparks := FxBuilders.make_burst_particles(tint, 12, 1.8, 4.2, 0.24, -2.5, 65.0, 0.06, 0.12, true, true, 3.8)
-	sparks.position = Vector3(0.0, 0.0, 1.15)
+	var smat2: ShaderMaterial = null
+	if step == 2:
+		# Secondary cross-flash crescent + crisp shock ring on Hit 3 finisher.
+		var blade2 := MeshInstance3D.new()
+		blade2.mesh = FxBuilders.crescent_mesh(0.85, 2.35, 2.6, 24)
+		blade2.rotation = Vector3(0.0, 0.0, -PI * 0.42)
+		smat2 = FxShaders.slash_material(Color.WHITE, core, tint, 5.2, 0.0, 0.88)
+		blade2.material_override = smat2
+		blade2.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		root.add_child(blade2)
+		flash_light(world, at + Vector3(0.0, 1.2, 0.0) + Vector3(sin(yaw), 0.0, cos(yaw)) * 1.1, tint, 3.6, 7.5, 0.22, PRIO_SPARK)
+	var spark_count := 14 if step == 0 else (18 if step == 1 else 28)
+	var sparks := FxBuilders.make_burst_particles(tint, spark_count, 2.0, 5.2 if step == 2 else 4.4, 0.28 if step == 2 else 0.24, -2.5, 70.0, 0.06, 0.14 if step == 2 else 0.12, true, true, 4.2)
+	sparks.position = Vector3(0.0, 0.0, 1.25 if step == 2 else 1.15)
 	root.add_child(sparks)
 	sparks.emitting = true
-	admit(world, root, 0.36, PRIO_SPARK)
+	admit(world, root, 0.42 if step == 2 else 0.36, PRIO_SPARK)
 	var tw := world.create_tween()
 	tw.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.tween_property(root, "scale", Vector3(1.22, 1.22, 1.22), 0.16)
-	tw.parallel().tween_property(smat, "shader_parameter/progress", 1.15, 0.24)
-	tw.parallel().tween_property(smat, "shader_parameter/alpha", 0.0, 0.28)
+	var end_scale := 1.38 if step == 2 else (1.28 if step == 1 else 1.22)
+	tw.tween_property(root, "scale", Vector3.ONE * end_scale, 0.18 if step == 2 else 0.16)
+	tw.parallel().tween_property(smat, "shader_parameter/progress", 1.18, 0.26 if step == 2 else 0.24)
+	tw.parallel().tween_property(smat, "shader_parameter/alpha", 0.0, 0.32 if step == 2 else 0.28)
+	if smat2 != null:
+		tw.parallel().tween_property(smat2, "shader_parameter/progress", 1.18, 0.24)
+		tw.parallel().tween_property(smat2, "shader_parameter/alpha", 0.0, 0.28)
 
 
-## The archer's snap: crisp emerald wind-snap ring + string flash at the bow.
-static func bow_flash(tree: SceneTree, at: Vector3, yaw: float, tint: Color) -> void:
+## The archer's snap: crisp emerald wind-snap ring + string flash escalating 1 -> 2 -> 3.
+static func bow_flash(tree: SceneTree, at: Vector3, yaw: float, tint: Color, variant: int = 0) -> void:
 	if not _live(tree):
 		return
 	var world := _world(tree)
 	if world == null:
 		return
+	var step := posmod(variant, 3)
 	var forward := Vector3(sin(yaw), 0.0, cos(yaw))
 	var tip := at + Vector3(0.0, 1.22, 0.0) + forward * 0.45
 	var root := Node3D.new()
@@ -305,24 +327,29 @@ static func bow_flash(tree: SceneTree, at: Vector3, yaw: float, tint: Color) -> 
 	world.add_child(root)
 	# Vertical muzzle shock ring facing along +Z.
 	var ring := MeshInstance3D.new()
-	ring.mesh = FxBuilders.ground_quad(0.95)
+	ring.mesh = FxBuilders.ground_quad(1.30 if step == 2 else (1.08 if step == 1 else 0.95))
 	ring.rotation.x = PI * 0.5
-	var rmat := FxShaders.rune_ring_material(tint.lightened(0.6), tint, tint.darkened(0.4), 3.6, 0.9, false, 4.0)
+	var rmat := FxShaders.rune_ring_material(tint.lightened(0.65), tint, tint.darkened(0.4), 4.6 if step == 2 else 3.6, 0.92, false, 4.5)
 	ring.material_override = rmat
 	root.add_child(ring)
 	# Sharp forward wind streak.
 	var streak := MeshInstance3D.new()
-	streak.mesh = FxBuilders.open_cylinder(0.01, 0.12, 1.35, 10)
+	streak.mesh = FxBuilders.open_cylinder(0.01, 0.16 if step == 2 else 0.12, 1.85 if step == 2 else 1.35, 10)
 	streak.rotation.x = PI * 0.5
-	streak.position = Vector3(0.0, 0.0, 0.55)
-	streak.material_override = FxShaders.beam_material(tint.lightened(0.65), tint, tint.darkened(0.4), 4.0, 0.9, 6.0, 2.0)
+	streak.position = Vector3(0.0, 0.0, 0.72 if step == 2 else 0.55)
+	streak.material_override = FxShaders.beam_material(tint.lightened(0.7), tint, tint.darkened(0.4), 4.8 if step == 2 else 4.0, 0.92, 6.5, 2.0)
 	root.add_child(streak)
+	if step == 2:
+		var sparks := FxBuilders.make_burst_particles(tint, 18, 2.0, 5.0, 0.26, -1.0, 55.0, 0.05, 0.12, true, true, 4.2)
+		root.add_child(sparks)
+		sparks.emitting = true
+		flash_light(world, tip, tint, 3.0, 6.5, 0.18, PRIO_SPARK)
 	var tw := world.create_tween()
 	tw.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.tween_property(ring, "scale", Vector3.ONE * 1.65, 0.2)
-	tw.parallel().tween_property(rmat, "shader_parameter/alpha", 0.0, 0.22)
-	tw.parallel().tween_property(streak, "scale", Vector3(0.3, 1.4, 0.3), 0.18)
-	admit(world, root, 0.26, PRIO_SPARK)
+	tw.tween_property(ring, "scale", Vector3.ONE * (1.95 if step == 2 else 1.65), 0.22)
+	tw.parallel().tween_property(rmat, "shader_parameter/alpha", 0.0, 0.24)
+	tw.parallel().tween_property(streak, "scale", Vector3(0.35, 1.6 if step == 2 else 1.4, 0.35), 0.20)
+	admit(world, root, 0.30, PRIO_SPARK)
 
 
 ## A charge flash at the staff tip when a mage's Golpe leaves the hand.
@@ -344,28 +371,28 @@ static func staff_flash(tree: SceneTree, at: Vector3, yaw: float, tint: Color, v
 	world.add_child(root)
 	# Mini vertical cast sigil ring at the staff tip.
 	var sigil := MeshInstance3D.new()
-	sigil.mesh = FxBuilders.ground_quad(1.35 if shape == 1 else 0.95)
+	sigil.mesh = FxBuilders.ground_quad(1.48 if shape == 2 else (1.30 if shape == 1 else 0.98))
 	sigil.rotation.x = PI * 0.5
-	var smat := FxShaders.rune_ring_material(core, tint, rim, 4.2, 0.95, false, 3.2)
+	var smat := FxShaders.rune_ring_material(core, tint, rim, 5.2 if shape == 2 else 4.2, 0.96, false, 3.6)
 	sigil.material_override = smat
 	root.add_child(sigil)
 	if shape == 2:
 		var lance := MeshInstance3D.new()
-		lance.mesh = FxBuilders.open_cylinder(0.02, 0.14, 1.85, 10)
+		lance.mesh = FxBuilders.open_cylinder(0.02, 0.18, 2.25, 10)
 		lance.rotation.x = PI * 0.5
-		lance.position = Vector3(0.0, 0.0, 0.85)
-		lance.material_override = FxShaders.beam_material(core, tint, rim, 4.8, 0.95, 7.0, 2.0)
+		lance.position = Vector3(0.0, 0.0, 1.05)
+		lance.material_override = FxShaders.beam_material(Color.WHITE, core, tint, 5.6, 0.96, 7.5, 2.2)
 		root.add_child(lance)
-	var sparks := FxBuilders.make_burst_particles(tint, 18 if shape == 1 else 12, 1.5, 4.4, 0.28, -1.0, 60.0, 0.06, 0.14, shape != 1, true, 4.0)
+	var sparks := FxBuilders.make_burst_particles(tint, 24 if shape == 2 else (18 if shape == 1 else 12), 1.8, 5.0 if shape == 2 else 4.4, 0.30, -1.0, 65.0, 0.06, 0.15 if shape == 2 else 0.14, shape != 1, true, 4.4)
 	root.add_child(sparks)
 	sparks.emitting = true
 	var tw := world.create_tween()
 	tw.set_trans(Tween.TRANS_CUBIC).set_ease(Tween.EASE_OUT)
-	tw.tween_property(sigil, "scale", Vector3.ONE * (1.75 if shape == 1 else 1.4), 0.22)
-	tw.parallel().tween_property(smat, "shader_parameter/alpha", 0.0, 0.24)
-	admit(world, root, 0.34, PRIO_SPARK)
-	flash_light(world, tip, tint, 3.4 if shape == 1 else 2.4, 7.5 if shape == 1 else 5.5, 0.2, PRIO_SPARK)
-	punch(tree, 0.04)
+	tw.tween_property(sigil, "scale", Vector3.ONE * (1.95 if shape == 2 else (1.72 if shape == 1 else 1.42)), 0.24)
+	tw.parallel().tween_property(smat, "shader_parameter/alpha", 0.0, 0.26)
+	admit(world, root, 0.36, PRIO_SPARK)
+	flash_light(world, tip, tint, 4.0 if shape == 2 else (3.4 if shape == 1 else 2.4), 8.5 if shape == 2 else (7.5 if shape == 1 else 5.5), 0.22, PRIO_SPARK)
+	punch(tree, 0.065 if shape == 2 else 0.035)
 
 
 ## A long-lived glow light (a projectile), inside the priority light budget.

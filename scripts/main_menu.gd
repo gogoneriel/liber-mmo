@@ -50,6 +50,9 @@ var _server_box: HBoxContainer
 
 
 func _ready() -> void:
+	# Play captures the cursor for camera look. Coming back must show it,
+	# including when the button-up was eaten by the HUD before the scene swap.
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var args := OS.get_cmdline_user_args()
 	Game.autotest = "--autotest" in args
 	for arg in args:

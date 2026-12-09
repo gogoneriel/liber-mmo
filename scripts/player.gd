@@ -96,6 +96,12 @@ var info: Dictionary = {}
 ## Set before add_child for server-spawned NPCs: wins over the roster.
 var custom_info: Dictionary = {}
 var is_mob := false
+var is_clone := false
+var clone_owner_id := 0
+var clone_ratio := CloneRules.DEFAULT_RATIO
+var clone_until := 0.0
+var clone_slot_index := 0
+var _clone_echo_key := ""
 ## Peer id of the last pawn whose hit actually landed. Gold pays this id.
 var last_hitter_id := 0
 var spawn_override := Vector3.ZERO
@@ -165,6 +171,10 @@ var _auto_next := 0.0
 var _chase_holding := false
 ## Kit slot being walked to for one cast. -1 is none. Auto is a separate chase.
 var _approach_slot := -1
+## Short client-side combat input buffer so presses just before a cooldown or
+## brief CC ends fire on the exact frame the slot becomes ready.
+var _buffered_slot := -1
+var _buffered_until := 0.0
 ## Server copy of the enemy the owning client is staring at. 0 is nobody.
 var face_lock := 0
 ## True on the scenario client, which has no mouse lock of its own.
@@ -184,8 +194,15 @@ var _mob_ai: Dictionary = {}
 var _telegraph: AimIndicator.Telegraph
 var _telegraph_active := false
 var _telegraph_yaw := 0.0
+var _telegraph_kind := "sector"
+var _telegraph_radius := SkillData.ATTACK_RANGE
+var _telegraph_length := 0.0
+var _telegraph_duration := MobData.WINDUP_TIME
+var _telegraph_pos := Vector3.ZERO
+var _mob_next_skill := 0.0
 
 ## Visuals.
+var _body_pivot: Node3D
 var knight: Node3D
 var name_tag: Label3D
 var class_tag: Label3D
@@ -199,8 +216,23 @@ var collision_shape: CollisionShape3D
 var _base_colors: Array = []
 var flash_left := 0.0
 var _action_anim_left := 0.0
+var _action_commit_left := 0.0
+var _action_kind := ""
+var _swing_variant := 0
+var _attack_span := 0.72
+var _attack_elapsed := 0.0
 var _hit_pause_left := 0.0
+var _hit_stop_delay := 0.0
+var _hit_stop_pending := 0.0
+var _hit_stop_punch := 0.0
 var _recoil_offset := Vector3.ZERO
+var _travel: Dictionary = {}
+var _rig_pitch := 0.0
+var _rig_roll := 0.0
+var _land_squash := 0.0
+var _prev_yaw := 0.0
+var _visual_vel := Vector3.ZERO
+var _windup_progress := 0.0
 var _cam_shake_left := 0.0
 var _cam_shake_amp := 0.0
 var class_code := "paladin"
@@ -260,6 +292,11 @@ func _ready() -> void:
 	class_code = SkillData.normalize_class(str(info.get("class", "paladin")))
 	evolutions = str(info.get("evolutions", ""))
 	is_mob = is_mob or str(info.get("faction", "")) == MobData.FACTION
+	is_clone = is_clone or bool(info.get("is_clone", false))
+	if info.has("clone_owner"):
+		clone_owner_id = int(info.get("clone_owner", clone_owner_id))
+	if info.has("clone_ratio"):
+		clone_ratio = float(info.get("clone_ratio", clone_ratio))
 	mesh_code = ClassData.mesh(class_code)
 	# A tower creature wears its own body and keeps its class for every rule.
 	var worn := str(info.get("mesh", ""))
@@ -298,11 +335,11 @@ func _ready() -> void:
 	# Dummies never qualify: in preview Game.preview is true for every pawn,
 	# and each pawn that passes here builds a camera and fights for
 	# cam.current — the last dummy to spawn used to steal the view.
-	var local_view := (Game.preview and not is_mob and not _is_bystander()) \
-			or (not Game.preview and not multiplayer.is_server() and owner_id == multiplayer.get_unique_id())
+	var local_view := (Game.preview and not is_mob and not is_clone and not _is_bystander()) \
+			or (not Game.preview and not multiplayer.is_server() and not is_clone and owner_id == multiplayer.get_unique_id())
 	if _is_bystander():
 		add_to_group("shopkeeper")
-	if Game.tower and not is_mob:
+	if Game.tower and not is_mob and not is_clone:
 		# The camp is due west of the tower entrance. Look at it.
 		_cam_yaw = PI / 2.0
 	if local_view:
@@ -384,6 +421,10 @@ func _refresh_info() -> void:
 func _exit_tree() -> void:
 	if Game.players_changed.is_connected(_refresh_info):
 		Game.players_changed.disconnect(_refresh_info)
+	# Camera look hides the cursor. Leaving the world (menu, death, disconnect)
+	# must show it again even if the button-up never reached this pawn.
+	if arm != null and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 
 
 ## ---------------------------------------------------------------- building --
@@ -401,8 +442,13 @@ func _build_body() -> void:
 
 
 func _mount_body_mesh() -> void:
+	if _body_pivot == null:
+		_body_pivot = Node3D.new()
+		_body_pivot.name = "BodyPivot"
+		add_child(_body_pivot)
 	if knight != null:
-		remove_child(knight)
+		if knight.get_parent() != null:
+			knight.get_parent().remove_child(knight)
 		knight.free()
 		knight = null
 	var old_trail := get_node_or_null("WeaponTrail")
@@ -440,7 +486,7 @@ func _mount_body_mesh() -> void:
 		_body_scale *= grow
 		_body_height *= grow
 		knight.scale = _body_scale
-	add_child(knight)
+	_body_pivot.add_child(knight)
 	# A body made empty-handed gets its sword or shield hung on the hand
 	# bone here, before _apply_gear caches the materials: the weapon then
 	# fades and flashes with the body. The shopkeeper stands without one.
@@ -472,7 +518,15 @@ func _mount_body_mesh() -> void:
 			var action := anim.get_animation(clip)
 			if action:
 				action.loop_mode = Animation.LOOP_NONE
-		for clip_name in ["hook", "aegis", "blood_pact", "still_field", "sanctum", "blade_storm", "charge", "war_stomp", "crushing_leap", "second_wind", "keen_edge", "crescent_cut"]:
+		for clip_name in [
+			"hook", "aegis", "blood_pact", "still_field", "sanctum", "blade_storm",
+			"charge", "war_stomp", "crushing_leap", "second_wind", "keen_edge", "crescent_cut",
+			"shadow_blink", "vanish", "blinding_powder", "killer_instinct", "adrenaline", "shadow_clones",
+			"pinning_shot", "arrow_rain", "backstep_volley", "fade", "explosive_trap", "predator",
+			"white_rain", "cure", "bastion", "zeal", "cleanse", "sanctuary",
+			"mana_shield", "shrink", "slumber_mist", "dark_bolt", "black_rain", "meteor",
+			"cast", "strike_b", "strike_c",
+		]:
 			if not anim.has_animation(clip_name):
 				continue
 			var once := anim.get_animation(clip_name)
@@ -600,30 +654,30 @@ func _build_tags() -> void:
 	name_tag.text = str(info.get("name", "Player"))
 	name_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	name_tag.modulate = color
-	name_tag.font_size = 64
-	name_tag.pixel_size = 0.01
+	name_tag.font_size = 48
+	name_tag.pixel_size = 0.0085
 	name_tag.position = Vector3(0, _body_height + NAME_TAG_DY, 0)
-	name_tag.outline_size = 12
+	name_tag.outline_size = 10
 	add_child(name_tag)
 
 	class_tag = Label3D.new()
 	class_tag.text = _class_tag_text()
 	class_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
-	class_tag.modulate = Color(1, 1, 1, 0.75)
-	class_tag.font_size = 40
-	class_tag.pixel_size = 0.01
+	class_tag.modulate = Color(1, 1, 1, 0.78)
+	class_tag.font_size = 32
+	class_tag.pixel_size = 0.008
 	class_tag.position = Vector3(0, _body_height + CLASS_TAG_DY, 0)
-	class_tag.outline_size = 10
+	class_tag.outline_size = 8
 	add_child(class_tag)
 
 	status_tag = Label3D.new()
 	status_tag.text = ""
 	status_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	status_tag.modulate = Color(1.0, 0.92, 0.55)
-	status_tag.font_size = 36
-	status_tag.pixel_size = 0.0085
+	status_tag.font_size = 28
+	status_tag.pixel_size = 0.0075
 	status_tag.position = Vector3(0, _body_height + STATUS_TAG_DY, 0)
-	status_tag.outline_size = 10
+	status_tag.outline_size = 8
 	status_tag.visible = false
 	add_child(status_tag)
 
@@ -635,14 +689,14 @@ func _build_overhead_bar() -> void:
 
 	hp_bar_bg = MeshInstance3D.new()
 	var bg_mesh := QuadMesh.new()
-	bg_mesh.size = Vector2(1.06, 0.18)
+	bg_mesh.size = Vector2(0.92, 0.13)
 	hp_bar_bg.mesh = bg_mesh
 	hp_bar_bg.material_override = _flat(Color(0.05, 0.05, 0.07, 0.92))
 	hp_bar_root.add_child(hp_bar_bg)
 
 	hp_bar_fill = MeshInstance3D.new()
 	hp_bar_fill_mesh = QuadMesh.new()
-	hp_bar_fill_mesh.size = Vector2(1.0, 0.11)
+	hp_bar_fill_mesh.size = Vector2(0.86, 0.08)
 	hp_bar_fill.mesh = hp_bar_fill_mesh
 	hp_bar_fill.material_override = _flat(Color(0.85, 0.15, 0.15))
 	hp_bar_root.add_child(hp_bar_fill)
@@ -690,6 +744,10 @@ func build_spawn_spec() -> Dictionary:
 		"pos": position,
 		"yaw": rotation.y,
 		"is_mob": is_mob,
+		"is_clone": is_clone,
+		"clone_owner_id": clone_owner_id,
+		"clone_ratio": clone_ratio,
+		"clone_until": clone_until,
 		"info": info.duplicate(true),
 		"hp": float(state["hp"]),
 		"mp": float(state["mp"]),
@@ -742,7 +800,8 @@ func apply_spawn_spec(spec: Dictionary) -> void:
 
 
 ## Client: accept a batched snapshot or explicit teleport snap from Game.
-func apply_net_state(server_t: float, pos: Vector3, yaw: float, vel: Vector3, sprint: bool, snap: bool) -> void:
+func apply_net_state(server_t: float, pos: Vector3, yaw: float, vel: Vector3, sprint: bool, snap: bool, travel_kind: String = "") -> void:
+	var prev_pos := position
 	remote_target = pos
 	remote_has_target = true
 	_remote_sprint = sprint
@@ -750,10 +809,22 @@ func apply_net_state(server_t: float, pos: Vector3, yaw: float, vel: Vector3, sp
 	if snapped:
 		position = pos
 		rotation.y = yaw
+		if not travel_kind.is_empty():
+			_start_travel(prev_pos, pos, travel_kind)
 		last_anim_pos = global_position
 		_foot_dist = 0.0
 		_foot_wait = 0.25
 		_apply_camera_rig()
+
+
+func _start_travel(from_pos: Vector3, to_pos: Vector3, kind: String) -> void:
+	if DisplayServer.get_name() == "headless" or Game.autotest:
+		return
+	var state_tr := BattleMotion.create_travel(from_pos, to_pos, kind)
+	if bool(state_tr.get("active", false)):
+		_travel = state_tr
+		if kind == "leap" and arm != null:
+			_trigger_shake(0.22)
 
 
 ## ------------------------------------------------------------------- frame --
@@ -784,6 +855,7 @@ func _process(delta: float) -> void:
 func _physics_process(delta: float) -> void:
 	var capped := minf(delta, 0.1)
 	if arm != null:
+		_tick_input_buffer()
 		_tick_auto_attack()
 	if Game.preview:
 		# Solo preview: this pawn is its own authority and runs the same
@@ -795,6 +867,7 @@ func _physics_process(delta: float) -> void:
 		_tick_approach()
 	_apply_camera_rig()
 	_face_overhead_bar()
+	_update_overhead_scale()
 	_update_overhead_bar()
 	_tick_visuals(delta)
 	if _target_marker != null:
@@ -827,14 +900,14 @@ func _local_step(capped: float) -> void:
 	if alive:
 		velocity.y -= JumpRules.GRAVITY * capped
 		if _is_bystander():
-			_apply_motion(Vector2.ZERO, 1.0)
+			_apply_motion(Vector2.ZERO, 1.0, capped)
 			if is_on_floor():
 				air_jumps_used = 0
 			_server_status_step(capped, now)
 			_apply_visual_state()
 			_update_overhead_bar()
 			return
-		if not is_mob and queued_jump:
+		if not is_mob and not is_clone and queued_jump:
 			queued_jump = false
 			var jump_grounded := is_on_floor()
 			if JumpRules.can_jump(true, true, false, jump_grounded, air_jumps_used):
@@ -843,15 +916,17 @@ func _local_step(capped: float) -> void:
 				_play_jump_anim(jump_grounded)
 		if is_mob:
 			_mob_ai_step(now, true)
+		elif is_clone:
+			_clone_ai_step(now, true)
 		var factor := StatusEffects.speed_factor(state["statuses"], now)
-		# Sprint rides on top of every status factor; dummies never sprint.
-		var sprint_mult := SPRINT_MULT if (not is_mob and _read_sprint()) else 1.0
-		var steer := intent if is_mob else steer_intent()
+		# Sprint rides on top of every status factor; dummies and clones never sprint.
+		var sprint_mult := SPRINT_MULT if (not is_mob and not is_clone and _read_sprint()) else 1.0
+		var steer := intent if (is_mob or is_clone) else steer_intent()
 		# Same Predator rule as the server step: a cap under 1 m/s breaks
 		# as soon as you steer. The walk branch clamps instead.
 		var move_cap := -1.0
 		var statuses: Dictionary = state["statuses"]
-		if not is_mob and StatusEffects.has(statuses, "stealth", now):
+		if not is_mob and not is_clone and StatusEffects.has(statuses, "stealth", now):
 			var stealth_entry: Dictionary = statuses["stealth"]
 			if stealth_entry.has("move_cap"):
 				move_cap = float(stealth_entry["move_cap"])
@@ -862,8 +937,8 @@ func _local_step(capped: float) -> void:
 		var speed_mult := maxf(factor, 0.0) * sprint_mult
 		if move_cap >= 1.0 and speed_mult > 0.0:
 			speed_mult = minf(speed_mult, move_cap / SPEED)
-		_apply_motion(steer, speed_mult)
-		if not is_mob:
+		_apply_motion(steer, speed_mult, capped)
+		if not is_mob and not is_clone:
 			_turn_toward_lock(capped)
 		if is_on_floor():
 			air_jumps_used = 0
@@ -877,20 +952,75 @@ func _local_step(capped: float) -> void:
 
 
 func _tick_visuals(delta: float) -> void:
+	var dt := minf(delta, 0.1)
 	if flash_left > 0.0:
-		flash_left = maxf(0.0, flash_left - delta)
+		flash_left = maxf(0.0, flash_left - dt)
 		if flash_left <= 0.0:
 			flash_mesh.visible = false
+	if _hit_stop_delay > 0.0:
+		_hit_stop_delay = maxf(0.0, _hit_stop_delay - dt)
+		if _hit_stop_delay <= 0.0 and _hit_stop_pending > 0.0:
+			_hit_pause_left = maxf(_hit_pause_left, _hit_stop_pending)
+			_hit_stop_pending = 0.0
+			if arm != null and _hit_stop_punch > 0.0:
+				_trigger_shake(_hit_stop_punch)
+			_hit_stop_punch = 0.0
 	if _hit_pause_left > 0.0:
-		_hit_pause_left = maxf(0.0, _hit_pause_left - delta)
-	elif _action_anim_left > 0.0:
-		_action_anim_left = maxf(0.0, _action_anim_left - delta)
-	if knight != null and _recoil_offset.length_squared() > 0.0001:
-		_recoil_offset = _recoil_offset.move_toward(Vector3.ZERO, RECOIL_RECOVER * delta)
-		knight.position = Vector3(_recoil_offset.x, _body_y, _recoil_offset.z)
+		_hit_pause_left = maxf(0.0, _hit_pause_left - dt)
+	else:
+		if _action_anim_left > 0.0:
+			_action_anim_left = maxf(0.0, _action_anim_left - dt)
+			if _action_kind == "attack":
+				_attack_elapsed += dt
+			if _action_anim_left <= 0.0:
+				_action_kind = ""
+		if _action_commit_left > 0.0:
+			_action_commit_left = maxf(0.0, _action_commit_left - dt)
+	if _recoil_offset.length_squared() > 0.0001:
+		_recoil_offset = _recoil_offset.move_toward(Vector3.ZERO, RECOIL_RECOVER * dt)
+	if _land_squash > 0.0001:
+		_land_squash = maxf(0.0, _land_squash - 1.1 * dt)
+	if _body_pivot != null:
+		var travel_off := Vector3.ZERO
+		var travel_arc_y := 0.0
+		var travel_lean := 0.0
+		var was_travel := bool(_travel.get("active", false))
+		if was_travel:
+			var tr := BattleMotion.sample_travel(_travel, dt)
+			travel_off = (tr["offset"] as Vector3).rotated(Vector3.UP, -rotation.y)
+			travel_arc_y = float(tr["arc_y"])
+			travel_lean = float(tr["lean"])
+			if not bool(tr["active"]) and str(_travel.get("kind", "")) == "leap":
+				_land_squash = maxf(_land_squash, 0.18)
+		var atk_imp := Vector3.ZERO
+		if _action_kind == "attack" and _action_anim_left > 0.0 and _attack_span > 0.05:
+			atk_imp = BattleMotion.attack_body_impulse(_swing_variant, _attack_elapsed / _attack_span)
+		_body_pivot.position = Vector3(
+			_recoil_offset.x + travel_off.x,
+			travel_arc_y,
+			_recoil_offset.z + travel_off.z + atk_imp.z,
+		)
+		var local_v := _visual_vel.rotated(Vector3.UP, -rotation.y)
+		var dyaw := wrapf(rotation.y - _prev_yaw, -PI, PI)
+		var yaw_rate := dyaw / maxf(dt, 0.008)
+		_prev_yaw = rotation.y
+		var want_tilt := Vector2.ZERO
+		if alive and not _is_bystander():
+			want_tilt = BattleMotion.compute_rig_tilt(
+				Vector2(local_v.x, local_v.z),
+				yaw_rate,
+				_sprinting_now(),
+				_windup_progress if _telegraph_active else 0.0,
+			)
+		var tilt_blend := 1.0 - exp(-14.0 * dt)
+		_rig_pitch = lerpf(_rig_pitch, want_tilt.x + travel_lean, tilt_blend)
+		_rig_roll = lerpf(_rig_roll, want_tilt.y, tilt_blend)
+		_body_pivot.rotation = Vector3(_rig_pitch + atk_imp.x, atk_imp.y, _rig_roll)
+		var sq := _land_squash
+		_body_pivot.scale = Vector3(1.0 + sq * 0.45, 1.0 - sq, 1.0 + sq * 0.45)
 	if arm != null:
 		if _cam_shake_left > 0.0:
-			_cam_shake_left = maxf(0.0, _cam_shake_left - delta)
+			_cam_shake_left = maxf(0.0, _cam_shake_left - dt)
 			var decay := _cam_shake_left / 0.16
 			arm.position = Vector3(
 				randf_range(-_cam_shake_amp, _cam_shake_amp) * decay,
@@ -941,14 +1071,18 @@ func camera_intent() -> Vector2:
 	return Vector2(world.x, world.z)
 
 
-func _apply_motion(dir2: Vector2, speed_mult: float) -> void:
+func _apply_motion(dir2: Vector2, speed_mult: float, delta: float = 0.016) -> void:
 	var dir := Vector3(dir2.x, 0.0, dir2.y)
+	var desired_xz := Vector2(dir.x, dir.z) * SPEED * speed_mult
+	var next_xz := BattleMotion.step_ground_velocity(Vector2(velocity.x, velocity.z), desired_xz, delta, is_on_floor())
 	# The vertical component is gravity-and-jump territory; keep it.
-	velocity = Vector3(dir.x * SPEED * speed_mult, velocity.y, dir.z * SPEED * speed_mult)
+	velocity = Vector3(next_xz.x, velocity.y, next_xz.y)
 	if dir.length() > 0.01 and _enemy_to_face() == null:
 		# Movement records yaw so facing (sin, cos) is the travel direction.
 		# A locked enemy keeps that yaw for the stare instead.
-		rotation.y = atan2(dir.x, dir.z)
+		var want_yaw := atan2(dir.x, dir.z)
+		var turn_rate := BattleMotion.MOB_TURN_RATE if is_mob else BattleMotion.FREE_TURN_RATE
+		rotation.y = BattleMotion.step_facing_yaw(rotation.y, want_yaw, delta, turn_rate)
 	move_and_slide()
 	position.x = clampf(position.x, -ARENA_HALF, ARENA_HALF)
 	position.z = clampf(position.z, -ARENA_HALF, ARENA_HALF)
@@ -961,41 +1095,47 @@ func _apply_motion(dir2: Vector2, speed_mult: float) -> void:
 func _update_anim() -> void:
 	if anim == null or not alive:
 		return
-	if _hit_pause_left > 0.0:
-		anim.speed_scale = 0.0
-		return
-	if _action_anim_left > 0.0:
-		anim.speed_scale = _action_anim_speed
-		last_anim_pos = global_position
-		_foot_dist = 0.0
-		return
-	anim.speed_scale = 1.0
 	var dx := global_position.x - last_anim_pos.x
 	var dz := global_position.z - last_anim_pos.z
 	var horiz := sqrt(dx * dx + dz * dz)
-	last_anim_pos = global_position
 	var dt := maxf(_frame_delta, 0.001)
 	var horiz_speed := horiz / dt
+	_visual_vel = Vector3(dx / dt, 0.0, dz / dt)
+	last_anim_pos = global_position
+	if _hit_pause_left > 0.0:
+		anim.speed_scale = 0.05
+		return
+	if _action_anim_left > 0.0:
+		if BattleMotion.can_cancel_action_for_move(_action_kind, _action_commit_left, horiz_speed):
+			_action_anim_left = 0.0
+			_action_commit_left = 0.0
+			_action_kind = ""
+		else:
+			anim.speed_scale = _action_anim_speed
+			_foot_dist = 0.0
+			return
 	var grounded := is_on_floor() if (Game.preview or multiplayer.is_server()) \
 		else (global_position.y <= 1.08 and (_anim_jump.is_empty() or anim.current_animation != _anim_jump))
-	var moving := false if _is_bystander() else (horiz > 0.015 and horiz_speed >= 1.5)
-	var sprinting := moving and _sprinting_now()
+	var loco := {"state": "idle", "speed_scale": 1.0}
+	if not _is_bystander() and horiz > 0.008:
+		loco = BattleMotion.locomotion_state(horiz_speed, _sprinting_now(), is_mob, not _anim_run.is_empty())
+	var state_name := str(loco["state"])
+	var moving := state_name != "idle"
+	var running := state_name == "run"
 	var clip := _anim_idle
-	if moving:
-		if sprinting and not _anim_run.is_empty():
-			clip = _anim_run
-		else:
-			clip = _anim_walk
-			if sprinting:
-				anim.speed_scale = 1.45
+	if running:
+		clip = _anim_run
+	elif moving:
+		clip = _anim_walk
+	anim.speed_scale = float(loco["speed_scale"])
 	if _foot_wait > 0.0:
 		_foot_wait = maxf(0.0, _foot_wait - _frame_delta)
 	if moving and grounded and _foot_armed:
 		_foot_dist += horiz
-		var stride := 3.2 if sprinting else 2.8
+		var stride := 3.2 if running else 2.8
 		if _foot_wait <= 0.0 and _foot_dist >= stride:
 			_foot_dist = 0.0
-			_foot_wait = 0.28 if sprinting else 0.38
+			_foot_wait = 0.26 if running else 0.36
 			AudioDirector.play_pawn("footstep", self)
 	else:
 		_foot_dist = 0.0
@@ -1011,10 +1151,12 @@ func _clip_length(clip: String) -> float:
 	return animation.length if animation else 0.0
 
 
-func _play_action_anim(clip: String, duration: float, speed: float = 1.0) -> void:
+func _play_action_anim(clip: String, duration: float, speed: float = 1.0, kind: String = "attack", commit: float = -1.0) -> void:
 	if anim == null or not anim.has_animation(clip):
 		return
 	_action_anim_left = duration
+	_action_commit_left = duration if commit < 0.0 else minf(duration, commit)
+	_action_kind = kind
 	_action_anim_speed = speed
 	anim.speed_scale = speed
 	if anim.current_animation == clip:
@@ -1032,7 +1174,8 @@ func _play_action_anim(clip: String, duration: float, speed: float = 1.0) -> voi
 func _play_cast_anim(slot: int, fx_ctx: Dictionary = {}) -> void:
 	var skill := _skill(slot)
 	var key := str(skill.get("key", ""))
-	var pitch := 0.82 if FxLibrary.is_ultimate(key) else 1.0
+	var is_ult := FxLibrary.is_ultimate(key)
+	var pitch := 0.82 if is_ult else 1.0
 	AudioDirector.play_pawn(AudioDirector.cast_cue(class_code, key), self, pitch)
 	var ctx := fx_ctx.duplicate()
 	if not ctx.has("evolution"):
@@ -1042,17 +1185,28 @@ func _play_cast_anim(slot: int, fx_ctx: Dictionary = {}) -> void:
 	var cf := str(ctx.get("caster_faction", info.get("faction", "")))
 	if not cf.is_empty():
 		ctx["hostile"] = not Game.are_allies(cf, Game.my_faction)
+	if not Game.is_server and not Game.preview and arm == null and ctx.has("target_pos"):
+		var tp: Vector3 = ctx["target_pos"]
+		var flat := Vector2(tp.x - position.x, tp.z - position.z)
+		if flat.length() > 0.05:
+			rotation.y = atan2(flat.x, flat.y)
 	FxLibrary.spawn_cast(get_tree(), key, global_position, rotation.y, ctx)
-	if FxLibrary.is_ultimate(key):
+	if is_ult:
 		# Heavier audio layer plus the cinematic beat for the viewer.
 		AudioDirector.play_pawn(AudioDirector.cast_cue(class_code, key), self, 0.55, 3.0)
 		Hitstop.trigger(0.12)
 		ScreenFx.flash(FxLibrary.color_for_key(key))
 	if anim != null and not key.is_empty() and anim.has_animation(key):
 		var length := _clip_length(key)
-		_play_action_anim(key, maxf(length, 0.2), 1.0)
+		var span := maxf(length, 0.28)
+		_play_action_anim(key, span, 1.0, "skill", BattleMotion.skill_commit(span, is_ult))
 		return
-	_play_attack_anim()
+	if anim != null and is_mob and anim.has_animation("cast"):
+		var cast_len := _clip_length("cast")
+		var cast_span := 0.85
+		_play_action_anim("cast", cast_span, cast_len / cast_span if cast_len > 0.05 else 1.0, "skill", BattleMotion.skill_commit(cast_span, is_ult))
+		return
+	_play_attack_anim(posmod(slot, AttackVariants.COUNT), true)
 
 
 ## The Golpe's cosmetic arc, one plane per variant. The archer gets a bow
@@ -1066,25 +1220,54 @@ func _play_swing_fx(variant: int, swing_yaw: float = NAN) -> void:
 	if not AttackVariants.cycles(class_code):
 		return
 	if class_code == "archer":
-		FxLibrary.bow_flash(get_tree(), global_position, yaw, tint)
+		FxLibrary.bow_flash(get_tree(), global_position, yaw, tint, posmod(variant, AttackVariants.COUNT))
 		return
 	FxLibrary.slash_arc(get_tree(), global_position, yaw, tint, posmod(variant, AttackVariants.COUNT))
 
 
-func _play_attack_anim(variant: int = 0) -> void:
+func _play_attack_anim(variant: int = 0, as_skill: bool = false) -> void:
 	# `variant` is the clip index. A class that does not cycle stays on strike.
 	var index := 0 if not AttackVariants.cycles(class_code) else posmod(variant, AttackVariants.COUNT)
-	AudioDirector.play_pawn(AudioDirector.golpe_cue(class_code, index), self, 0.9 + float(index) * 0.08)
+	if not as_skill:
+		_swing_variant = index
+		AudioDirector.play_pawn(AudioDirector.golpe_cue(class_code, index), self, 0.9 + float(index) * 0.08)
 	var clip := _anim_strike
 	if index < _anim_strikes.size():
 		clip = _anim_strikes[index]
+	var timing := BattleMotion.attack_timing(class_code, index)
+	var span := float(timing["span"])
+	var commit := float(timing["commit"])
+	var kind := "skill" if as_skill else "attack"
+	if not as_skill:
+		_attack_span = span
+		_attack_elapsed = 0.0
 	if not clip.is_empty():
 		var length := _clip_length(clip)
-		var span := 1.1
-		_play_action_anim(clip, span, length / span if length > 0.05 else 1.0)
+		_play_action_anim(clip, span, length / span if length > 0.05 else 1.0, kind, commit)
 		return
 	var fallback := "2H_Melee_Attack_Slice" if class_code == "warrior" else "1H_Melee_Attack_Slice_Diagonal"
-	_play_action_anim(fallback, 0.36)
+	_play_action_anim(fallback, 0.36, 1.0, kind, 0.24)
+
+
+func _queue_melee_hit_stop(variant: int, hit_ids: Array, crits: Array, killeds: Array) -> void:
+	if hit_ids.is_empty():
+		return
+	if class_code == "archer" or class_code == "white_mage" or class_code == "black_mage":
+		return
+	var has_crit := false
+	for c in crits:
+		if bool(c):
+			has_crit = true
+			break
+	var has_kill := false
+	for k in killeds:
+		if bool(k):
+			has_kill = true
+			break
+	_hit_stop_delay = BattleMotion.HIT_STOP_IMPACT_DELAY
+	_hit_stop_pending = BattleMotion.hit_stop_duration(variant, has_crit, has_kill)
+	var step := posmod(variant, AttackVariants.COUNT)
+	_hit_stop_punch = 0.095 if (has_crit or has_kill) else (0.075 if step == 2 else 0.045)
 
 
 func _play_death_anim() -> void:
@@ -1094,7 +1277,7 @@ func _play_death_anim() -> void:
 	if _anim_death.is_empty():
 		return
 	var length := _clip_length(_anim_death)
-	_play_action_anim(_anim_death, maxf(length, 0.2), 1.0)
+	_play_action_anim(_anim_death, maxf(length, 0.2), 1.0, "death", maxf(length, 0.2))
 
 
 ## The jump takeoff: one accepted Space edge plays the jump clip once, timed
@@ -1117,10 +1300,12 @@ func _play_jump_anim(grounded: bool) -> void:
 		var from := length * AIR_JUMP_REWIND
 		anim.seek(from, true)
 		_action_anim_left = airtime
+		_action_commit_left = airtime
+		_action_kind = "jump"
 		_action_anim_speed = (length - from) / airtime
 		anim.speed_scale = _action_anim_speed
 		return
-	_play_action_anim(_anim_jump, airtime, length / airtime if length > 0.05 else 1.0)
+	_play_action_anim(_anim_jump, airtime, length / airtime if length > 0.05 else 1.0, "jump", airtime)
 
 
 ## The landing edge: cut the jump clip the frame the pawn is back on the
@@ -1131,6 +1316,9 @@ func _cut_jump_anim() -> void:
 		return
 	if anim.current_animation == _anim_jump:
 		_action_anim_left = 0.0
+		_action_commit_left = 0.0
+		_action_kind = ""
+		_land_squash = maxf(_land_squash, 0.13)
 
 
 func _trigger_shake(amplitude: float) -> void:
@@ -1188,8 +1376,8 @@ func _server_move_step(capped: float, now: float, phase: String) -> void:
 		var speed_mult := factor * (SPRINT_MULT if sprint_intent else 1.0)
 		if move_cap >= 1.0 and speed_mult > 0.0:
 			speed_mult = minf(speed_mult, move_cap / SPEED)
-		_apply_motion(intent, speed_mult)
-	if not is_mob:
+		_apply_motion(intent, speed_mult, capped)
+	if not is_mob and not is_clone:
 		_turn_toward_lock(capped)
 	if is_on_floor():
 		air_jumps_used = 0
@@ -1223,7 +1411,11 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 		swing_cooldown = MobData.STRIKE_COOLDOWN
 		if Game.tower:
 			var floor_n := int(info.get("floor", Game.tower_floor))
-			swing_damage = TowerData.boss_strike(floor_n) if bool(info.get("boss", false)) else TowerData.enemy_strike(floor_n)
+			var is_boss := bool(info.get("boss", false))
+			swing_damage = TowerData.boss_strike(floor_n) if is_boss else TowerData.enemy_strike(floor_n)
+			swing_cooldown = TowerData.BOSS_STRIKE_COOLDOWN if is_boss else TowerData.STRIKE_COOLDOWN
+	elif is_clone:
+		swing_damage = CloneRules.scale_damage(tower_outgoing(swing_damage), clone_ratio)
 	else:
 		swing_damage = tower_outgoing(swing_damage)
 	# A marked enemy past the shot is not a cast. Drop it before the
@@ -1346,6 +1538,7 @@ func _present_swing(variant: int, hit_ids: Array, hps: Dictionary, bleeds: Array
 			AimIndicator.spawn_swing_flash(get_tree(), position, rotation.y)
 		_play_attack_anim(variant)
 		_play_swing_fx(variant, rotation.y)
+		_queue_melee_hit_stop(variant, hit_ids, crits, killeds)
 		_spill_blood(hit_ids, bleeds, crits, killeds)
 		return
 	Game.broadcast_pawn_swing(owner_id, hit_ids, hps, position, rotation.y, variant, bleeds, crits, killeds)
@@ -1378,9 +1571,11 @@ func _lunge_toward(target: Vector3) -> void:
 	var next := position + flat.normalized() * step
 	if Vector2(next.x, next.z).length() < 3.4:
 		return
+	var prev := position
 	position.x = clampf(next.x, -ARENA_HALF, ARENA_HALF)
 	position.z = clampf(next.z, -ARENA_HALF, ARENA_HALF)
-	_note_position()
+	_start_travel(prev, position, "lunge")
+	_note_position("lunge")
 
 
 func _server_cast_step(now: float, phase_running: bool) -> void:
@@ -1433,10 +1628,26 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 			fx_ctx["target_pos"] = fx_target.position
 			fx_ctx["has_target"] = true
 	SkillEngine.commit(state, skill, slot, now)
+	# Align body facing with the cast target or ground point so animations and
+	# projectiles always launch along the pawn's visual front.
+	if has_point:
+		var face_pt := Vector2(point.x - position.x, point.y - position.z)
+		if face_pt.length() > 0.05:
+			rotation.y = atan2(face_pt.x, face_pt.y)
+	elif target_id > 0:
+		var face_target := _pawn_by_id(queued_cast_target if kind == "ally" else target_id)
+		if face_target != null and face_target != self and face_target.alive:
+			var face_vec := Vector2(face_target.position.x - position.x, face_target.position.z - position.z)
+			if face_vec.length() > 0.05:
+				rotation.y = atan2(face_vec.x, face_vec.y)
+	elif delivery == "projectile":
+		rotation.y = queued_cast_yaw
 	_cast_has_point = has_point
 	_cast_point = point
 	_resolve_skill(skill, now)
 	_cast_has_point = false
+	if not is_clone and CloneRules.should_mirror_skill(str(skill.get("key", ""))):
+		_mirror_skill_to_clones(slot, skill, target_id, has_point, point, now)
 	_clear_stealth_exit()
 	_sync_vitals(now)
 	_sync_status_flags(now)
@@ -1669,11 +1880,11 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 		return true
 	if bool(skill.get("leap", false)):
 		if _cast_has_point:
-			_dash_toward(_cast_point, float(skill.get("dash_stop", 2.0)), float(skill["range"]))
+			_dash_toward(_cast_point, float(skill.get("dash_stop", 2.0)), float(skill["range"]), "leap")
 		else:
 			var leapt := _pawn_by_id(queued_cast_target)
 			if leapt != null:
-				_dash_to(leapt, float(skill.get("dash_stop", 2.0)), float(skill["range"]))
+				_dash_to(leapt, float(skill.get("dash_stop", 2.0)), float(skill["range"]), "leap")
 		_hit_enemies_in_radius(skill, float(skill["radius"]), now)
 		_mark_area(position, float(skill["radius"]), _area_mark_time(skill), "", str(skill.get("key", "")))
 		return true
@@ -1704,21 +1915,263 @@ func _clear_stealth_exit() -> void:
 
 
 func _summon_echoes(skill: Dictionary, now: float) -> void:
+	if is_clone:
+		return
+	_despawn_owned_clones()
 	var statuses: Dictionary = state["statuses"]
 	for key in statuses.keys():
 		if str(key).begins_with("echo"):
 			statuses.erase(key)
-	var offsets: Array[Vector2] = [Vector2(1.2, 0.4), Vector2(-1.2, 0.4), Vector2(0.0, -1.3)]
-	var count := mini(int(skill["clones"]), offsets.size())
-	var until := now + float(skill["clone_time"])
-	for i in count:
+	var count := int(skill.get("clones", 2))
+	var offsets := CloneRules.formation_offsets(count)
+	var until := now + float(skill.get("clone_time", 30.0))
+	var ratio := float(skill.get("clone_ratio", CloneRules.DEFAULT_RATIO))
+	var world := get_tree().get_first_node_in_group("world")
+	var forward := Vector2(sin(rotation.y), cos(rotation.y))
+	var right := Vector2(cos(rotation.y), -sin(rotation.y))
+	var origin_flat := Vector2(position.x, position.z)
+	# Subtle lateral shift for the real Assassin on cast so enemies cannot
+	# tell who remained stationary at the center of the smoke burst.
+	var step_side := 1.0 if rng.randf() >= 0.5 else -1.0
+	var shifted := origin_flat + right * (step_side * 0.85)
+	if absf(shifted.x) < ARENA_HALF - 1.2 and absf(shifted.y) < ARENA_HALF - 1.2 and shifted.length() > PLINTH_RADIUS + 1.0:
+		var prev := position
+		position.x = shifted.x
+		position.z = shifted.y
+		_start_travel(prev, position, "blink")
+		_note_position("blink")
+	for i in offsets.size():
+		var off: Vector2 = offsets[i]
+		var target_flat := origin_flat + right * off.x + forward * off.y
+		target_flat.x = clampf(target_flat.x, -ARENA_HALF + 0.8, ARENA_HALF - 0.8)
+		target_flat.y = clampf(target_flat.y, -ARENA_HALF + 0.8, ARENA_HALF - 0.8)
+		if target_flat.length() < PLINTH_RADIUS + 0.8:
+			var push := target_flat.normalized() if target_flat.length() > 0.01 else Vector2(1.0, 0.0)
+			target_flat = push * (PLINTH_RADIUS + 0.85)
+		var spawn_pos := Vector3(target_flat.x, maxf(position.y, 1.0), target_flat.y)
+		var clone_id := 0
+		if world != null and world.has_method("spawn_shadow_clone"):
+			var clone: CharacterBody3D = world.spawn_shadow_clone(self, spawn_pos, rotation.y, until, ratio, i)
+			if clone != null:
+				clone._clone_echo_key = "echo%d" % i
+				clone_id = clone.owner_id
+				if StatusEffects.has(statuses, "stealth", now):
+					clone.state["statuses"]["stealth"] = (statuses["stealth"] as Dictionary).duplicate(true)
+					clone._sync_status_flags(now)
 		statuses["echo%d" % i] = {
 			"until": until,
 			"at": now,
-			"ox": offsets[i].x,
-			"oz": offsets[i].y,
-			"ratio": float(skill["clone_ratio"]),
+			"ox": off.x,
+			"oz": off.y,
+			"ratio": ratio,
+			"clone_id": clone_id,
 		}
+
+
+func _live_owned_clones() -> Array[CharacterBody3D]:
+	var out: Array[CharacterBody3D] = []
+	for node in get_tree().get_nodes_in_group("players"):
+		var pawn := node as CharacterBody3D
+		if pawn != null and is_instance_valid(pawn) and not pawn.is_queued_for_deletion() and pawn.is_clone and pawn.clone_owner_id == owner_id and pawn.alive:
+			out.append(pawn)
+	return out
+
+
+func _despawn_owned_clones() -> void:
+	var world := get_tree().get_first_node_in_group("world")
+	for clone in _live_owned_clones():
+		if world != null and world.has_method("despawn_shadow_clone"):
+			world.despawn_shadow_clone(clone)
+		else:
+			clone.queue_free()
+
+
+func _clear_owner_echo_key(now: float) -> void:
+	if not is_clone or clone_owner_id <= 0:
+		return
+	var owner_pawn := _pawn_by_id(clone_owner_id)
+	if owner_pawn == null or not owner_pawn.state.has("statuses"):
+		return
+	var statuses: Dictionary = owner_pawn.state["statuses"]
+	var changed := false
+	if not _clone_echo_key.is_empty() and statuses.has(_clone_echo_key):
+		statuses.erase(_clone_echo_key)
+		changed = true
+	else:
+		for key in statuses.keys():
+			if str(key).begins_with("echo") and int((statuses[key] as Dictionary).get("clone_id", 0)) == owner_id:
+				statuses.erase(key)
+				changed = true
+	if changed:
+		owner_pawn._sync_status_flags(now)
+
+
+func _mirror_skill_to_clones(slot: int, skill: Dictionary, target_id_in: int, has_point: bool, point: Vector2, now: float) -> void:
+	var clones := _live_owned_clones()
+	if clones.is_empty():
+		return
+	var key := str(skill.get("key", ""))
+	var is_stealth_skill := skill.has("stealth")
+	var total := clones.size()
+	for idx in total:
+		var clone := clones[idx]
+		var scaled := CloneRules.scale_skill(skill, clone.clone_ratio)
+		var clone_target_id := target_id_in
+		if clone_target_id <= 0:
+			var fallback: CharacterBody3D = clone._clone_pick_target(now)
+			if fallback != null:
+				clone_target_id = fallback.owner_id
+		clone.queued_cast_target = clone_target_id
+		clone.queued_cast_yaw = clone.rotation.y
+		clone._cast_has_point = has_point
+		clone._cast_point = point
+		if is_stealth_skill:
+			# Clones turn invisible right alongside the owner on Vanish.
+			var stealth_data := {
+				"break_on_damage": bool(skill.get("stealth_break_on_damage", true)),
+				"persist": bool(skill.get("stealth_persist", false)),
+				"exit": str(skill.get("stealth_exit", "")),
+				"exit_stun": float(scaled.get("stealth_exit_stun", 0.0)),
+			}
+			if skill.has("move_cap"):
+				stealth_data["move_cap"] = float(skill["move_cap"])
+			StatusEffects.apply(clone.state["statuses"], "stealth", now, float(skill["stealth"]), stealth_data)
+			if scaled.has("haste"):
+				StatusEffects.apply(clone.state["statuses"], "haste", now, float(scaled.get("buff_time", skill["stealth"])), {"value": float(scaled["haste"]), "from_clone": true})
+		else:
+			# Offensive or utility skill breaks this clone's own stealth.
+			var released := StatusEffects.release_on_action(clone.state["statuses"])
+			if bool(released.get("broke", false)):
+				clone.state["stealth_exit"] = str(released.get("exit", ""))
+				clone.state["stealth_exit_stun"] = float(released.get("exit_stun", 0.0))
+			if key == "shadow_blink":
+				var victim := _pawn_by_id(clone_target_id)
+				if victim != null and victim.alive and not Game.are_allies(str(victim.info.get("faction", "")), str(clone.info.get("faction", ""))):
+					clone._step_behind_angled(victim, float(scaled.get("teleport_behind", 1.2)), CloneRules.blink_angle_offset(idx, total))
+					clone._direct_hit(scaled, victim, now)
+			else:
+				clone._resolve_skill(scaled, now)
+			clone._clear_stealth_exit()
+		clone._cast_has_point = false
+		clone._sync_vitals(now)
+		clone._sync_status_flags(now)
+		var c_fx := {
+			"origin": clone.position,
+			"evolution": str(skill.get("evolution", "")),
+			"radius": float(skill.get("radius", 0.0)),
+			"caster_faction": str(clone.info.get("faction", "")),
+		}
+		if has_point:
+			c_fx["target_pos"] = Vector3(point.x, clone.position.y, point.y)
+			c_fx["has_target"] = true
+		elif clone_target_id > 0:
+			var fx_t := _pawn_by_id(clone_target_id)
+			if fx_t != null and fx_t != clone:
+				c_fx["target_pos"] = fx_t.position
+				c_fx["has_target"] = true
+		if Game.preview:
+			clone._play_cast_anim(slot, c_fx)
+		else:
+			Game.broadcast_pawn_cast_anim(clone.owner_id, slot, c_fx)
+
+
+func _step_behind_angled(target_pawn: CharacterBody3D, gap: float, angle_offset: float) -> void:
+	var target_yaw := float(target_pawn.rotation.y) + angle_offset
+	var behind := Vector3(
+		target_pawn.position.x - sin(target_yaw) * gap,
+		maxf(position.y, 0.9),
+		target_pawn.position.z - cos(target_yaw) * gap)
+	behind.x = clampf(behind.x, -ARENA_HALF, ARENA_HALF)
+	behind.z = clampf(behind.z, -ARENA_HALF, ARENA_HALF)
+	var flat := Vector2(behind.x, behind.z)
+	if flat.length() < PLINTH_RADIUS + 0.5:
+		var push := flat.normalized() if flat.length() > 0.01 else Vector2(1.0, 0.0)
+		behind.x = push.x * (PLINTH_RADIUS + 0.5)
+		behind.z = push.y * (PLINTH_RADIUS + 0.5)
+	var prev := position
+	position = behind
+	var to_target := target_pawn.position - position
+	rotation.y = atan2(to_target.x, to_target.z)
+	_start_travel(prev, position, "blink")
+	_note_position("blink")
+
+
+func _clone_pick_target(now: float) -> CharacterBody3D:
+	var owner_pawn := _pawn_by_id(clone_owner_id)
+	var my_faction := str(info.get("faction", "aethor"))
+	if owner_pawn != null and int(owner_pawn.target_id) > 0:
+		var locked := _pawn_by_id(int(owner_pawn.target_id))
+		if locked != null and locked.alive and not locked._is_bystander() \
+				and not Game.are_allies(str(locked.info.get("faction", "")), my_faction) \
+				and not StatusEffects.has(locked.state["statuses"], "stealth", now):
+			var d_locked := Vector2(locked.position.x - position.x, locked.position.z - position.z).length()
+			if d_locked <= CloneRules.ENGAGE_RANGE + 4.0:
+				return locked
+	var best: CharacterBody3D = null
+	var best_d := CloneRules.ENGAGE_RANGE
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == null or other == self or not other.alive or other._is_bystander():
+			continue
+		if Game.are_allies(str(other.info.get("faction", "")), my_faction):
+			continue
+		if StatusEffects.has(other.state["statuses"], "stealth", now):
+			continue
+		var d := Vector2(other.position.x - position.x, other.position.z - position.z).length()
+		if d < best_d:
+			best_d = d
+			best = other
+	return best
+
+
+func _clone_ai_step(now: float, phase_running: bool) -> void:
+	if not is_clone:
+		return
+	var owner_pawn := _pawn_by_id(clone_owner_id)
+	if not alive or now >= clone_until or owner_pawn == null or not owner_pawn.alive:
+		_clear_owner_echo_key(now)
+		var world := get_tree().get_first_node_in_group("world")
+		if world != null and world.has_method("despawn_shadow_clone"):
+			world.despawn_shadow_clone(self)
+		else:
+			queue_free()
+		return
+	if not phase_running or not StatusEffects.can_act(state["statuses"], now):
+		intent = Vector2.ZERO
+		return
+	# When the owner is stealthed and idle, stay stealthy alongside them instead
+	# of immediately breaking stealth to poke a distant mob.
+	var my_stealth := StatusEffects.has(state["statuses"], "stealth", now)
+	var foe: CharacterBody3D = null
+	if not my_stealth:
+		foe = _clone_pick_target(now)
+	if foe != null:
+		var flat := Vector2(foe.position.x - position.x, foe.position.z - position.z)
+		var dist := flat.length()
+		if dist > 0.05:
+			rotation.y = atan2(flat.x, flat.y)
+		if dist <= SkillData.ATTACK_RANGE - 0.15:
+			intent = Vector2.ZERO
+			var next_swing := float((state["next_cast"] as Dictionary).get(0, 0.0))
+			if now >= next_swing:
+				queued_swing = true
+				queued_swing_target = foe.owner_id
+				queued_from_auto = true
+		else:
+			intent = flat.normalized()
+		return
+	# Out of combat (or moving silently in Vanish): hold flanking formation around owner.
+	var offsets := CloneRules.formation_offsets(3)
+	var off := offsets[clone_slot_index % offsets.size()]
+	var forward := Vector2(sin(owner_pawn.rotation.y), cos(owner_pawn.rotation.y))
+	var right := Vector2(cos(owner_pawn.rotation.y), -sin(owner_pawn.rotation.y))
+	var goal := Vector2(owner_pawn.position.x, owner_pawn.position.z) + right * off.x + forward * off.y
+	var to_goal := goal - Vector2(position.x, position.z)
+	if to_goal.length() > 0.65:
+		intent = to_goal.normalized()
+	else:
+		intent = Vector2.ZERO
+		rotation.y = lerp_angle(rotation.y, owner_pawn.rotation.y, 0.18)
 
 
 func _cast_cleanse(skill: Dictionary, now: float) -> void:
@@ -1774,6 +2227,12 @@ func _heal_allies_near(center: CharacterBody3D, radius: float, amount: int, now:
 
 func _tag_enemies(skill: Dictionary, status_key: String, duration: float, now: float) -> void:
 	var radius := float(skill.get("radius", 0.0))
+	var from_clone := is_clone or bool(skill.get("from_clone", false))
+	var extra := {}
+	if from_clone:
+		extra["from_clone"] = true
+	if status_key == "blind" and skill.has("blind_chance"):
+		extra["chance"] = float(skill["blind_chance"])
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
 		if other == self or not other.alive or other._is_bystander():
@@ -1784,7 +2243,7 @@ func _tag_enemies(skill: Dictionary, status_key: String, duration: float, now: f
 			continue
 		if now < float(other.state.get("invuln_until", -1.0)):
 			continue
-		StatusEffects.apply(other.state["statuses"], status_key, now, duration)
+		StatusEffects.apply(other.state["statuses"], status_key, now, duration, extra)
 		other._sync_status_flags(now)
 
 
@@ -1857,8 +2316,10 @@ func _step_back(distance: float) -> void:
 			break
 		candidate = next
 		walked += advance
+	var prev := position
 	position = Vector3(candidate.x, position.y, candidate.y)
-	_note_position()
+	_start_travel(prev, position, "backstep")
+	_note_position("backstep")
 
 
 func _hit_enemies_near(origin: Vector3, skill: Dictionary, radius: float, now: float) -> void:
@@ -1914,30 +2375,42 @@ func _direct_hit(skill: Dictionary, target_pawn: CharacterBody3D, now: float) ->
 ## The rider effects of a landed hit.
 func _apply_hit_statuses(skill: Dictionary, target_pawn: CharacterBody3D, now: float) -> void:
 	var target_statuses: Dictionary = target_pawn.state["statuses"]
+	var from_clone := is_clone or bool(skill.get("from_clone", false))
+	var tag := {"from_clone": true} if from_clone else {}
 	if skill.has("stun"):
-		StatusEffects.apply(target_statuses, "stun", now, float(skill["stun"]))
+		StatusEffects.apply(target_statuses, "stun", now, float(skill["stun"]), tag)
 	if skill.has("slow"):
-		StatusEffects.apply(target_statuses, "slow", now, float(skill["slow_time"]), {"value": float(skill["slow"])})
+		var slow_data := {"value": float(skill["slow"])}
+		if from_clone:
+			slow_data["from_clone"] = true
+		StatusEffects.apply(target_statuses, "slow", now, float(skill["slow_time"]), slow_data)
 	if skill.has("vulnerability"):
-		StatusEffects.apply(target_statuses, "vulnerability", now, float(skill["vulnerability_time"]), {"value": float(skill["vulnerability"])})
+		var vuln_data := {"value": float(skill["vulnerability"])}
+		if from_clone:
+			vuln_data["from_clone"] = true
+		StatusEffects.apply(target_statuses, "vulnerability", now, float(skill["vulnerability_time"]), vuln_data)
 	if skill.has("root"):
-		StatusEffects.apply(target_statuses, "root", now, float(skill["root"]))
+		StatusEffects.apply(target_statuses, "root", now, float(skill["root"]), tag)
 	if skill.has("silence"):
-		StatusEffects.apply(target_statuses, "silence", now, float(skill["silence"]))
+		StatusEffects.apply(target_statuses, "silence", now, float(skill["silence"]), tag)
 	if skill.has("dot"):
-		StatusEffects.apply(target_statuses, "dot", now, float(skill["dot_time"]),
-			{"dps": float(skill["dot"]), "dtype": str(skill.get("dot_type", "physical")), "interval": 1.0,
-			 "by": owner_id, "by_name": str(info.get("name", "?"))})
+		var dot_data := {
+			"dps": float(skill["dot"]), "dtype": str(skill.get("dot_type", "physical")), "interval": 1.0,
+			"by": owner_id, "by_name": str(info.get("name", "?")),
+		}
+		if from_clone:
+			dot_data["from_clone"] = true
+		StatusEffects.apply(target_statuses, "dot", now, float(skill["dot_time"]), dot_data)
 	if skill.has("polymorph"):
-		StatusEffects.apply(target_statuses, "polymorph", now, float(skill["polymorph"]))
+		StatusEffects.apply(target_statuses, "polymorph", now, float(skill["polymorph"]), tag)
 	target_pawn._sync_status_flags(now)
 
 
-func _dash_to(target_pawn: CharacterBody3D, stop_distance: float, max_distance: float) -> void:
-	_dash_toward(Vector2(target_pawn.position.x, target_pawn.position.z), stop_distance, max_distance)
+func _dash_to(target_pawn: CharacterBody3D, stop_distance: float, max_distance: float, travel_kind: String = "dash") -> void:
+	_dash_toward(Vector2(target_pawn.position.x, target_pawn.position.z), stop_distance, max_distance, travel_kind)
 
 
-func _dash_toward(flat_target: Vector2, stop_distance: float, max_distance: float) -> void:
+func _dash_toward(flat_target: Vector2, stop_distance: float, max_distance: float, travel_kind: String = "dash") -> void:
 	var flat := Vector2(flat_target.x - position.x, flat_target.y - position.z)
 	if flat.length() < 0.001:
 		return
@@ -1954,9 +2427,11 @@ func _dash_toward(flat_target: Vector2, stop_distance: float, max_distance: floa
 			break
 		candidate = probe
 		walked += step
+	var prev := position
 	position = candidate
 	rotation.y = atan2(dir.x, dir.y)
-	_note_position()
+	_start_travel(prev, position, travel_kind)
+	_note_position(travel_kind)
 
 
 ## Drag the enemy to `stop_distance` metres in front of this pawn. Walls
@@ -1982,11 +2457,13 @@ func _pull_enemy(target_pawn: CharacterBody3D, stop_distance: float) -> void:
 			break
 		candidate = next
 		walked += advance
+	var prev := target_pawn.position
 	target_pawn.position = Vector3(candidate.x, target_pawn.position.y, candidate.y)
 	var face := Vector2(position.x - candidate.x, position.z - candidate.y)
 	if face.length_squared() > 0.0001:
 		target_pawn.rotation.y = atan2(face.x, face.y)
-	target_pawn._note_position()
+	target_pawn._start_travel(prev, target_pawn.position, "pull")
+	target_pawn._note_position("pull")
 
 
 ## One skill cast against every living enemy inside `radius`.
@@ -2039,12 +2516,18 @@ func _pay_on_hit(attacker_id: int, target_pawn: CharacterBody3D, result: Diction
 		if healed > 0:
 			attacker._emit_hit_event(attacker_id, {"heal": healed, "attacker_id": attacker_id, "direct": false})
 			attacker._sync_vitals(now)
-	if attacker != null and attacker.alive and int(result.get("dealt", 0)) >= 1:
-		var extra := StatusEffects.echo_damage(int(result["dealt"]), attacker.state["statuses"], now)
-		if extra > 0 and target_pawn.alive:
-			var echo_hit: Dictionary = SkillEngine.damage(
-				rng, {}, attacker_id, target_pawn.state, extra, "physical", now, false)
-			target_pawn.after_damage(str(attacker.info.get("name", "?")), echo_hit, attacker_id, attacker.position)
+	if attacker != null and attacker.alive and not attacker.is_clone and int(result.get("dealt", 0)) >= 1:
+		var has_live_clone := false
+		for ek in (attacker.state["statuses"] as Dictionary):
+			if str(ek).begins_with("echo") and int(((attacker.state["statuses"] as Dictionary)[ek] as Dictionary).get("clone_id", 0)) > 0:
+				has_live_clone = true
+				break
+		if not has_live_clone:
+			var extra := StatusEffects.echo_damage(int(result["dealt"]), attacker.state["statuses"], now)
+			if extra > 0 and target_pawn.alive:
+				var echo_hit: Dictionary = SkillEngine.damage(
+					rng, {}, attacker_id, target_pawn.state, extra, "physical", now, false)
+				target_pawn.after_damage(str(attacker.info.get("name", "?")), echo_hit, attacker_id, attacker.position)
 	var reflect_amt := int(result.get("reflect", 0))
 	if reflect_amt <= 0 or attacker == null or attacker == target_pawn or not attacker.alive:
 		return
@@ -2074,10 +2557,12 @@ func _step_behind(target_pawn: CharacterBody3D, gap: float) -> void:
 		var push := flat.normalized() if flat.length() > 0.01 else Vector2(1.0, 0.0)
 		behind.x = push.x * (PLINTH_RADIUS + 0.5)
 		behind.z = push.y * (PLINTH_RADIUS + 0.5)
+	var prev := position
 	position = behind
 	var to_target := target_pawn.position - position
 	rotation.y = atan2(to_target.x, to_target.z)
-	_note_position()
+	_start_travel(prev, position, "blink")
+	_note_position("blink")
 
 
 func _spawn_projectile(skill: Dictionary, now: float, aim_target: int) -> void:
@@ -2212,6 +2697,8 @@ func _echo_in_reach(target_pawn: CharacterBody3D, from_pos: Vector3, reach: floa
 		if not str(key).begins_with("echo") or not StatusEffects.has(statuses, str(key), now):
 			continue
 		var entry: Dictionary = statuses[key]
+		if int(entry.get("clone_id", 0)) > 0:
+			continue
 		var yaw := float(target_pawn.rotation.y)
 		var forward := Vector2(sin(yaw), cos(yaw))
 		var right := Vector2(cos(yaw), -sin(yaw))
@@ -2382,10 +2869,10 @@ func _note_cast(slot: int, ready_at: float) -> void:
 
 ## The authoritative position after a teleport: a reliable snap RPC from the
 ## server, a no-op in preview (the local transform already is the truth).
-func _note_position() -> void:
+func _note_position(travel_kind: String = "") -> void:
 	if Game.preview:
 		return
-	Game.broadcast_pawn_snap(owner_id, position, rotation.y)
+	Game.broadcast_pawn_snap(owner_id, position, rotation.y, travel_kind)
 
 
 ## The respawn point: an NPC returns to its own post, a player to the
@@ -2396,23 +2883,34 @@ func _respawn_position() -> Vector3:
 	return RespawnRules.spawn_point(str(info.get("faction", "aethor")))
 
 
-## Training-mob AI: wander near the post, chase players seen within 10 m or
-## who hit from afar, lock facing and telegraph a red sector for 0.6 s before
-## swinging Golpe, and return home past the 20 m leash.
+## Training-mob AI (war field) and Torre Infinita tactical enemy AI.
 func _mob_ai_step(now: float, phase_running: bool) -> void:
 	if not is_mob:
 		return
 	if not alive or not phase_running:
 		intent = Vector2.ZERO
+		_windup_progress = 0.0
 		_update_telegraph(false, 0.0)
 		return
 	if _mob_ai.is_empty():
 		_mob_ai = MobAI.new_state(_respawn_position())
+		_mob_ai["flank_sign"] = -1.0 if (owner_id % 2 == 0) else 1.0
 	var players: Array = []
+	var allies: Array = []
 	var my_faction := str(info.get("faction", MobData.FACTION))
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == null or other == self or other.is_mob:
+		if other == null or other == self:
+			continue
+		if other.is_mob:
+			if Game.tower and Game.are_allies(str(other.info.get("faction", "")), my_faction):
+				var omax := maxf(1.0, float(other.state.get("max_hp", 100.0)))
+				allies.append({
+					"id": other.owner_id,
+					"pos": other.position,
+					"hp_ratio": float(other.state.get("hp", omax)) / omax,
+					"alive": other.alive,
+				})
 			continue
 		players.append({
 			"id": other.owner_id,
@@ -2424,39 +2922,102 @@ func _mob_ai_step(now: float, phase_running: bool) -> void:
 	var next_swing := float((state["next_cast"] as Dictionary).get(0, 0.0))
 	var can_act := StatusEffects.can_act(state["statuses"], now)
 	var mage := class_code == "white_mage" or class_code == "black_mage"
-	var hold := AimRules.CHASE_ARROW_STOP if mage else -1.0
-	var cmd := MobAI.step(_mob_ai, position, _respawn_position(), now, next_swing, can_act, players, rng, hold)
+	var ranged := mage or (Game.tower and class_code == "archer")
+	var hold := (TowerData.RANGED_HOLD_DIST if Game.tower else AimRules.CHASE_ARROW_STOP) if ranged else -1.0
+	var opts := {}
+	if Game.tower:
+		var ready_slots := {}
+		var kit := SkillData.get_kit(class_code)
+		for slot_i in range(1, kit.size()):
+			var skill: Dictionary = kit[slot_i]
+			if not bool(skill.get("active", false)):
+				continue
+			if SkillEngine.can_cast(state, skill, slot_i, now, phase_running).is_empty():
+				ready_slots[str(skill.get("key", ""))] = {"slot": slot_i, "skill": skill}
+		var my_max := maxf(1.0, float(state.get("max_hp", 100.0)))
+		opts = {
+			"tower_mode": true,
+			"class_code": class_code,
+			"is_boss": bool(info.get("boss", false)),
+			"allies": allies,
+			"ready_slots": ready_slots,
+			"next_skill_at": _mob_next_skill,
+			"self_hp_ratio": float(state.get("hp", my_max)) / my_max,
+		}
+	var cmd := MobAI.step(_mob_ai, position, _respawn_position(), now, next_swing, can_act, players, rng, hold, opts)
 	intent = cmd["intent"]
+	_windup_progress = float(cmd.get("windup_progress", 0.0))
 	var face_yaw := float(cmd["face_yaw"])
 	if not is_nan(face_yaw):
 		rotation.y = face_yaw
-	if bool(cmd["swing"]):
+	var cast_slot := int(cmd.get("cast_slot", 0))
+	if cast_slot > 0:
+		queued_cast_slot = cast_slot
+		queued_cast_target = int(cmd.get("cast_target", 0))
+		queued_cast_yaw = face_yaw if not is_nan(face_yaw) else rotation.y
+		queued_cast_has_point = bool(cmd.get("cast_has_point", false))
+		queued_cast_point = cmd.get("cast_point", Vector2.ZERO)
+		var skill_cd := TowerData.BOSS_SKILL_INTERVAL if bool(info.get("boss", false)) else TowerData.SKILL_INTERVAL
+		_mob_next_skill = now + skill_cd
+	elif bool(cmd["swing"]):
 		queued_swing = true
-		queued_swing_target = int(_mob_ai.get("target_id", 0)) if mage else 0
-	_update_telegraph(bool(cmd["telegraph"]), float(cmd["telegraph_yaw"]))
+		queued_swing_target = int(_mob_ai.get("target_id", 0)) if ranged else 0
+	var tpos: Vector3 = cmd.get("telegraph_pos", position)
+	_update_telegraph(
+		bool(cmd["telegraph"]),
+		float(cmd["telegraph_yaw"]),
+		str(cmd.get("telegraph_kind", "sector")),
+		float(cmd.get("telegraph_radius", SkillData.ATTACK_RANGE)),
+		float(cmd.get("telegraph_length", 0.0)),
+		float(cmd.get("telegraph_duration", MobData.WINDUP_TIME)),
+		tpos
+	)
 
 
-func _update_telegraph(active: bool, yaw: float) -> void:
-	var changed := active != _telegraph_active or (active and absf(yaw - _telegraph_yaw) > 0.02)
+func _update_telegraph(active: bool, yaw: float, kind: String = "sector", radius: float = SkillData.ATTACK_RANGE, length: float = 0.0, duration: float = MobData.WINDUP_TIME, at: Vector3 = Vector3.INF) -> void:
+	var pos := position if not at.is_finite() else at
+	var changed := (
+		active != _telegraph_active
+		or (active and (
+			absf(yaw - _telegraph_yaw) > 0.02
+			or kind != _telegraph_kind
+			or absf(radius - _telegraph_radius) > 0.05
+			or absf(length - _telegraph_length) > 0.05
+			or pos.distance_to(_telegraph_pos) > 0.2
+		))
+	)
 	_telegraph_active = active
 	_telegraph_yaw = yaw
+	_telegraph_kind = kind
+	_telegraph_radius = radius
+	_telegraph_length = length
+	_telegraph_duration = duration
+	_telegraph_pos = pos
 	if Game.preview:
-		_set_telegraph(active, yaw)
+		_set_telegraph(active, yaw, kind, radius, length, duration, pos)
 	elif changed and Game.is_server and multiplayer.is_server():
-		Game.broadcast_pawn_telegraph(owner_id, active, yaw)
+		Game.broadcast_pawn_telegraph(owner_id, active, yaw, kind, radius, length, duration, pos)
 
 
-func _set_telegraph(active: bool, yaw: float) -> void:
+func _set_telegraph(active: bool, yaw: float, kind: String = "sector", radius: float = SkillData.ATTACK_RANGE, length: float = 0.0, duration: float = MobData.WINDUP_TIME, at: Vector3 = Vector3.INF) -> void:
+	var was_active := _telegraph_active
+	var kind_changed := kind != _telegraph_kind or absf(radius - _telegraph_radius) > 0.05
 	_telegraph_active = active
 	_telegraph_yaw = yaw
+	_telegraph_kind = kind
+	_telegraph_radius = radius
+	_telegraph_length = length
+	_telegraph_duration = duration
 	if active and _telegraph == null:
 		_telegraph = AimIndicator.Telegraph.new(SkillData.ATTACK_RANGE, SkillData.ATTACK_ARC_DOT)
 		add_child(_telegraph)
 	if _telegraph != null:
 		_telegraph.visible = active
 		if active:
-			_telegraph.global_position = Vector3(position.x, AimIndicator.GROUND_Y, position.z)
-			_telegraph.rotation = Vector3(0.0, yaw, 0.0)
+			var world_pos := position if not at.is_finite() else at
+			_telegraph_pos = world_pos
+			var restart := (not was_active) or kind_changed
+			_telegraph.configure(kind, radius, length, SkillData.ATTACK_ARC_DOT, duration, world_pos, yaw, restart)
 
 
 func _server_respawn_step(now: float) -> void:
@@ -2547,6 +3108,17 @@ func _server_die(killer_name: String) -> void:
 		state["alive"] = true
 		state["hp"] = int(state.get("max_hp", 1))
 		return
+	if is_clone:
+		state["alive"] = false
+		state["hp"] = 0
+		_clear_owner_echo_key(Game.sim_clock)
+		var world := get_tree().get_first_node_in_group("world")
+		if world != null and world.has_method("despawn_shadow_clone"):
+			world.despawn_shadow_clone(self)
+		else:
+			queue_free()
+		return
+	_despawn_owned_clones()
 	state["alive"] = false
 	state["hp"] = 0
 	died_at = Game.sim_clock
@@ -2584,7 +3156,8 @@ func after_damage(attacker_name: String, result: Dictionary, attacker_id: int = 
 		state["alive"] = true
 		return
 	if is_mob and attacker_id > 0 and int(result.get("dealt", 0)) > 0:
-		last_hitter_id = attacker_id
+		var attacker_pawn := _pawn_by_id(attacker_id)
+		last_hitter_id = attacker_pawn.clone_owner_id if (attacker_pawn != null and attacker_pawn.is_clone and attacker_pawn.clone_owner_id > 0) else attacker_id
 	if is_mob and attacker_id > 0:
 		MobAI.on_damaged(_mob_ai, attacker_id)
 	if Game.preview and int(result.get("dealt", 0)) > 0:
@@ -2630,17 +3203,21 @@ func _emit_hit_event(attacker_id: int, ev: Dictionary) -> void:
 		or bool(ev.get("parried", false)) or bool(ev.get("evaded", false)) or bool(ev.get("invuln", false))
 	if not has_content:
 		return
+	var credit_attacker := attacker_id
+	var attacker_pawn := _pawn_by_id(attacker_id)
+	if attacker_pawn != null and attacker_pawn.is_clone and attacker_pawn.clone_owner_id > 0:
+		credit_attacker = attacker_pawn.clone_owner_id
 	if Game.preview:
 		# In preview, the solo human pawn has owner_id == 1 and is_mob == false.
-		if not is_mob or attacker_id == 1:
+		if (not is_mob and not is_clone) or credit_attacker == 1:
 			_on_hit_event(ev)
 		return
 	if not (Game.is_server and multiplayer.is_server()):
 		return
-	if not is_mob and Game.players.has(owner_id):
+	if not is_mob and not is_clone and Game.players.has(owner_id):
 		Game.send_pawn_hit_event(owner_id, owner_id, ev)
-	if attacker_id > 0 and attacker_id != owner_id and Game.players.has(attacker_id):
-		Game.send_pawn_hit_event(attacker_id, owner_id, ev)
+	if credit_attacker > 0 and credit_attacker != owner_id and Game.players.has(credit_attacker):
+		Game.send_pawn_hit_event(credit_attacker, owner_id, ev)
 
 
 func _on_hit_event(ev: Dictionary) -> void:
@@ -2648,26 +3225,30 @@ func _on_hit_event(ev: Dictionary) -> void:
 	var dealt := int(ev.get("dealt", 0))
 	if not bool(ev.get("direct", false)) or dealt <= 0:
 		return
-	AudioDirector.play_pawn("hit", self, 1.0, 3.0 if bool(ev.get("crit", false)) else 0.0)
-	var clip := _anim_hit if not _anim_hit.is_empty() else "Hit_A"
-	var length := _clip_length(clip)
-	var span := 0.55
-	_play_action_anim(clip, span, length / span if length > 0.05 else 1.0)
+	var crit := bool(ev.get("crit", false))
+	var killed := bool(ev.get("killed", false))
+	var max_hp := maxi(1, int(state.get("max_hp", 100)))
+	var flinch := BattleMotion.should_play_hit_flinch(dealt, max_hp, crit, _action_kind, _action_anim_left)
+	AudioDirector.play_pawn("hit", self, 1.0, 3.0 if crit else 0.0)
+	if flinch:
+		var clip := _anim_hit if not _anim_hit.is_empty() else "Hit_A"
+		var length := _clip_length(clip)
+		var span := 0.42
+		_play_action_anim(clip, span, length / span if length > 0.05 else 1.0, "hit", 0.20)
 	var attacker_pos: Vector3 = ev.get("attacker_pos", position)
 	var away := Vector3(position.x - attacker_pos.x, 0.0, position.z - attacker_pos.z)
 	if away.length_squared() > 0.0001:
 		var local_away := away.normalized().rotated(Vector3.UP, -rotation.y)
-		_recoil_offset = local_away * RECOIL_DIST
-		if knight != null:
-			knight.position = Vector3(_recoil_offset.x, _body_y, _recoil_offset.z)
-	var crit := bool(ev.get("crit", false))
-	var killed := bool(ev.get("killed", false))
-	_hit_pause_left = HIT_PAUSE_CRIT if crit else HIT_PAUSE_TIME
+		var knock := RECOIL_DIST if flinch else RECOIL_DIST * 0.45
+		_recoil_offset = local_away * knock
+	if flinch or crit or killed:
+		_hit_pause_left = HIT_PAUSE_CRIT if crit else HIT_PAUSE_TIME
 	var attacker_id := int(ev.get("attacker_id", -1))
 	var atk := _pawn_by_id(attacker_id)
 	if arm != null:
 		# This is my screen and I took the hit.
-		_trigger_shake(0.32 if crit else 0.18)
+		if flinch or crit or killed:
+			_trigger_shake(0.32 if crit else 0.16)
 		if killed:
 			ScreenFx.hurt(1.0)
 			Hitstop.trigger(0.12)
@@ -2676,7 +3257,8 @@ func _on_hit_event(ev: Dictionary) -> void:
 			if crit:
 				Hitstop.trigger(0.1)
 	if atk != null and atk != self:
-		atk._hit_pause_left = HIT_PAUSE_CRIT if crit else HIT_PAUSE_TIME
+		if crit or killed or dealt >= 15:
+			atk._hit_pause_left = HIT_PAUSE_CRIT if crit else HIT_PAUSE_TIME
 		if atk.arm != null:
 			# I landed this hit: heavier feedback on crits and kills.
 			atk._trigger_shake(0.2 if crit else 0.12)
@@ -2822,6 +3404,21 @@ func _pawn_by_id(peer_id: int) -> CharacterBody3D:
 
 ## ------------------------------------------------------------------- input --
 
+## Runs before the HUD. A right-click release over the skill bar is consumed
+## there, so the look-capture has to be cleared here or the cursor stays hidden
+## after the pawn is gone and the menu is back.
+func _input(event: InputEvent) -> void:
+	if arm == null or not (event is InputEventMouseButton):
+		return
+	var button := event as InputEventMouseButton
+	if button.button_index != MOUSE_BUTTON_RIGHT:
+		return
+	if _chat_focused():
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		return
+	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if button.pressed else Input.MOUSE_MODE_VISIBLE
+
+
 func _unhandled_input(event: InputEvent) -> void:
 	if arm == null:
 		return
@@ -2831,10 +3428,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseButton:
 		var button := event as InputEventMouseButton
-		if button.button_index == MOUSE_BUTTON_RIGHT:
-			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if button.pressed else Input.MOUSE_MODE_VISIBLE
-			get_viewport().set_input_as_handled()
-		elif button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_UP:
+		if button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_UP:
 			arm.spring_length = clampf(arm.spring_length - 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
 		elif button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			arm.spring_length = clampf(arm.spring_length + 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
@@ -2863,6 +3457,7 @@ func _unhandled_input(event: InputEvent) -> void:
 			elif key == KEY_ESCAPE:
 				clear_lock()
 				held_slot = 0
+				_buffered_slot = -1
 				if _aim_indicator != null:
 					_aim_indicator.hide_all()
 				get_viewport().set_input_as_handled()
@@ -2876,9 +3471,12 @@ func _unhandled_input(event: InputEvent) -> void:
 					if slot >= 1:
 						var skill := _skill(slot)
 						if bool(skill.get("active", false)):
-							held_slot = slot
-							if _aim_indicator != null:
-								_aim_indicator.show_skill(skill)
+							if _should_cast_on_press(skill):
+								engage_skill(slot)
+							else:
+								held_slot = slot
+								if _aim_indicator != null:
+									_aim_indicator.show_skill(skill)
 		else:
 			var released_potion := _potion_shortcut(key)
 			if released_potion >= 0 and not str(Game.potion_slots[released_potion]).is_empty():
@@ -2935,7 +3533,62 @@ func engage_attack() -> void:
 		if locked != null and _is_enemy(locked):
 			auto_attack = true
 			return
+	var now := Game.clock()
+	var ready_at := float((state.get("next_cast", {}) as Dictionary).get(0, 0.0))
+	if not _ray_fallback and now < ready_at and (ready_at - now) <= BattleMotion.INPUT_BUFFER_WINDOW:
+		_buffered_slot = 0
+		_buffered_until = now + BattleMotion.INPUT_BUFFER_WINDOW
+		return
+	_buffered_slot = -1
 	request_cast(0)
+
+
+## Whether pressing a skill key should fire immediately instead of holding an
+## aim reticle until release. Everything except un-locked ground placement
+## fires on the key-down edge for zero release lag.
+func _should_cast_on_press(skill: Dictionary) -> bool:
+	if _ray_fallback:
+		return true
+	if AimShapes.places_on_ground(skill):
+		return _focus_pawn(true) != null
+	return true
+
+
+## Drain a buffered attack or skill press as soon as its cooldown / brief CC
+## clears within the buffer window.
+func _tick_input_buffer() -> void:
+	if _buffered_slot < 0:
+		return
+	var now := Game.clock()
+	if not alive or Game.tower_hold or now > _buffered_until:
+		_buffered_slot = -1
+		return
+	var slot := _buffered_slot
+	if slot == 0:
+		var ready_at := float((state.get("next_cast", {}) as Dictionary).get(0, 0.0))
+		if now < ready_at:
+			return
+		var statuses: Dictionary = {}
+		if Game.preview:
+			statuses = state["statuses"]
+		else:
+			for key in _status_mirror:
+				statuses[str(key)] = {"until": float(_status_mirror[key]), "at": 0.0}
+		if not StatusEffects.can_act(statuses, now):
+			return
+		_buffered_slot = -1
+		request_cast(0)
+		return
+	var skill := _skill(slot)
+	if skill.is_empty():
+		_buffered_slot = -1
+		return
+	var reason := _skill_block_reason(slot, skill)
+	if reason == "cooldown" or reason == "cc":
+		return
+	_buffered_slot = -1
+	if reason.is_empty():
+		engage_skill(slot)
 
 
 ## One bar click or key. A ready skill that needs range walks in and casts
@@ -2958,11 +3611,16 @@ func engage_skill(slot: int) -> void:
 	if _ray_fallback:
 		_finish_ready_cast(slot)
 		return
-	if not _skill_block_reason(slot, skill).is_empty():
+	var block := _skill_block_reason(slot, skill)
+	if not block.is_empty():
+		if block == "cooldown" or block == "cc":
+			_buffered_slot = slot
+			_buffered_until = Game.clock() + BattleMotion.INPUT_BUFFER_WINDOW
 		held_slot = 0
 		if _aim_indicator != null:
 			_aim_indicator.hide_all()
 		return
+	_buffered_slot = -1
 	var kind := str(skill.get("target", "self"))
 	var skill_range := float(skill.get("range", 0.0))
 	if kind == "ally":
@@ -3200,7 +3858,7 @@ func _turn_toward_lock(delta: float) -> void:
 	if flat.length() < 0.05:
 		return
 	var want := atan2(flat.x, flat.y)
-	rotation.y = rotate_toward(rotation.y, want, FACE_TURN * delta)
+	rotation.y = BattleMotion.step_facing_yaw(rotation.y, want, delta, BattleMotion.LOCK_TURN_RATE)
 
 
 ## Auto repeats the Golpe edge while a living enemy is locked and in reach.
@@ -3813,6 +4471,7 @@ func apply_sync_swing(hit_ids: Array, hps: Dictionary, swing_pos: Vector3 = Vect
 		_net_yaw_override_until = Game.clock() + 0.25
 	_play_attack_anim(variant)
 	_play_swing_fx(variant, swing_yaw)
+	_queue_melee_hit_stop(variant, hit_ids, crits, killeds)
 	_spill_blood(hit_ids, bleeds, crits, killeds)
 	for hit_id in hit_ids:
 		var victim := _pawn_by_id(int(hit_id))
@@ -3914,81 +4573,55 @@ func _refresh_zone_ring() -> void:
 
 
 func _refresh_echoes() -> void:
-	var entries := _echo_entries()
-	var hidden := not alive
-	while _echo_visuals.size() < entries.size() and knight != null:
-		# A live duplicate of the rigged body collapses the skin, so the
-		# echo instantiates the same scene the pawn was built from.
-		var body: Dictionary = MESH_BODIES.get(mesh_code, MESH_BODIES["kaykit_knight"])
-		var body_scene: PackedScene = load(str(body["scene"]))
-		var copy := body_scene.instantiate() as Node3D
-		copy.name = "echo_%d" % _echo_visuals.size()
-		copy.rotation.y = float(body.get("yaw", 0.0))
-		add_child(copy)
-		ClassGear.attach(copy, mesh_code)
-		var clone_mat := FxShaders.spectral_clone_material(
-			Color(0.95, 0.74, 1.0),
-			Color(0.44, 0.12, 0.72),
-			Color(0.06, 0.02, 0.14),
-			2.8,
-			0.78
-		)
-		for mesh in copy.find_children("*", "MeshInstance3D", true, false):
-			(mesh as MeshInstance3D).material_override = clone_mat
-		if DisplayServer.get_name() != "headless" and not Game.autotest:
-			var wisp := FxBuilders.make_loop_particles(
-				Color(0.68, 0.26, 0.96), 10, 0.75, 0.45, Vector3.UP, 0.4, 1.1,
-				Vector3(0.0, 0.4, 0.0), 0.05, 0.1, false, true, 3.2
-			)
-			wisp.position = Vector3(0.0, 0.8, 0.0)
-			copy.add_child(wisp)
-		_echo_visuals.append(copy)
-	for i in _echo_visuals.size():
-		var node := _echo_visuals[i] as Node3D
-		var on := i < entries.size() and not hidden
-		node.visible = on
-		if not on:
-			continue
-		var entry: Dictionary = entries[i]
-		node.position = Vector3(float(entry.get("ox", 0.0)), _body_y, float(entry.get("oz", 0.0)))
-		node.scale = _body_scale
+	# Shadow Clones are now full targetable Assassin pawns with normal armor,
+	# so legacy passive spectral mesh copies are cleared if any remain.
+	if not _echo_visuals.is_empty():
+		for node in _echo_visuals:
+			if is_instance_valid(node):
+				node.queue_free()
+		_echo_visuals.clear()
 
 
-func _echo_entries() -> Array:
+func _has_active_clones() -> bool:
 	var now := Game.clock()
-	var entries: Array = []
-	if state.has("statuses"):
-		var statuses: Dictionary = state["statuses"]
-		for key in statuses:
-			if str(key).begins_with("echo") and StatusEffects.has(statuses, str(key), now):
-				entries.append(statuses[key])
-		return entries
-	var offsets: Array[Vector2] = [Vector2(1.2, 0.4), Vector2(-1.2, 0.4), Vector2(0.0, -1.3)]
 	var active := active_statuses(now)
-	for i in offsets.size():
-		if active.has("echo%d" % i):
-			entries.append({"ox": offsets[i].x, "oz": offsets[i].y})
-	return entries
+	for key in active:
+		if str(key).begins_with("echo"):
+			return true
+	if not is_clone and is_inside_tree():
+		for node in get_tree().get_nodes_in_group("players"):
+			var pawn := node as CharacterBody3D
+			if pawn != null and is_instance_valid(pawn) and not pawn.is_queued_for_deletion() \
+					and pawn.is_clone and pawn.clone_owner_id == owner_id and pawn.alive:
+				return true
+	return false
+
+
+func _clone_deception_active() -> bool:
+	return is_clone or _has_active_clones()
 
 
 func _refresh_status_tag() -> void:
 	FxLibrary.sync_auras(self, _status_mirror)
 	if status_tag == null:
 		return
-	var is_local := (Game.preview and not is_mob) \
-			or (not Game.preview and not Game.is_server and owner_id == multiplayer.get_unique_id())
+	var is_local := (Game.preview and not is_mob and not is_clone) \
+			or (not Game.preview and not Game.is_server and not is_clone and owner_id == multiplayer.get_unique_id())
 	var same_faction := Game.are_allies(str(info.get("faction", "aethor")), str(Game.my_faction))
 	var hidden := stealthed() and not (is_local or same_faction)
-	if not alive or hidden:
+	if not alive or hidden or _clone_deception_active() or Game.ui_modal_open:
 		status_tag.visible = false
 		return
 	var active := active_statuses(Game.clock())
 	var codes: Array = []
 	var has_debuff := false
 	for key in active:
-		if str(key) == "stealth" and not (is_local or same_faction):
+		var k := str(key)
+		if k.begins_with("echo"):
 			continue
-		var meta := StatusEffects.badge(str(key))
+		if k == "stealth" and not (is_local or same_faction):
+			continue
+		var meta := StatusEffects.badge(k)
 		codes.append("[%s]" % str(meta["code"]))
 		if bool(meta.get("debuff", false)):
 			has_debuff = true
@@ -4006,10 +4639,52 @@ func _update_overhead_bar() -> void:
 	var max_hp := maxf(1.0, float(state.get("max_hp", 100)))
 	var fraction := clampf(float(state.get("hp", 0.0)) / max_hp, 0.0, 1.0)
 	# Left edge stays put. The fill only grows to the right, inside the track.
-	var width := 1.0 * fraction
-	hp_bar_fill_mesh.size = Vector2(maxf(width, 0.001), 0.11)
-	hp_bar_fill.position = Vector3(-(1.0 - fraction) / 2.0, 0.0, 0.02)
+	var full_w := 0.86
+	var width := full_w * fraction
+	hp_bar_fill_mesh.size = Vector2(maxf(width, 0.001), 0.08)
+	hp_bar_fill.position = Vector3(-(full_w - width) * 0.5, 0.0, 0.015)
 	hp_bar_fill.visible = hp_bar_bg.visible and fraction > 0.001
+
+
+## Scale overhead labels and HP bar smoothly with camera distance so zooming
+## in shrinks tags instead of letting them balloon over the pawn.
+func _update_overhead_scale() -> void:
+	var cam := get_viewport().get_camera_3d()
+	if cam == null:
+		return
+	var anchor := global_position + Vector3(0.0, _body_height + 0.5, 0.0)
+	var dist := cam.global_position.distance_to(anchor)
+	var s := UiScaleRules.overhead_scale(dist)
+	var stack := UiScaleRules.overhead_stack_y(_body_height, s)
+	var sv := Vector3.ONE * s
+	if class_tag != null:
+		class_tag.scale = sv
+		class_tag.position.y = float(stack["class_y"])
+	if name_tag != null:
+		name_tag.scale = sv
+		name_tag.position.y = float(stack["name_y"])
+	if hp_bar_root != null:
+		hp_bar_root.scale = sv
+		hp_bar_root.position.y = float(stack["bar_y"])
+	if status_tag != null:
+		status_tag.scale = sv
+		status_tag.position.y = float(stack["status_y"])
+	# Keep 3D overhead tags hidden immediately whenever a modal opens on both
+	# preview and multiplayer clients, without waiting for the next status RPC.
+	if Game.ui_modal_open:
+		if name_tag != null:
+			name_tag.visible = false
+		if class_tag != null:
+			class_tag.visible = false
+		if status_tag != null:
+			status_tag.visible = false
+		if hp_bar_root != null:
+			hp_bar_root.visible = false
+		if hp_bar_bg != null:
+			hp_bar_bg.visible = false
+			hp_bar_fill.visible = false
+	elif name_tag != null and not name_tag.visible and not _clone_deception_active():
+		_apply_visual_state()
 
 
 ## Point the whole bar at the camera so the red fill and the black track
@@ -4043,25 +4718,38 @@ func _apply_visual_state() -> void:
 		_status_mirror = StatusEffects.visible_statuses(state["statuses"], Game.clock())
 	# Preview has no peer, so "local" is the human's pawn and never a dummy.
 	# The second clause is not evaluated while Game.preview is true.
-	var is_local := (Game.preview and not is_mob) \
-			or (not Game.preview and not Game.is_server and owner_id == multiplayer.get_unique_id())
+	var is_local := (Game.preview and not is_mob and not is_clone) \
+			or (not Game.preview and not Game.is_server and not is_clone and owner_id == multiplayer.get_unique_id())
 	var same_faction := Game.are_allies(str(info.get("faction", "aethor")), str(Game.my_faction))
 	# You and your allies see a ghost. Enemies lose the body, the name and the bar.
 	var ghost := stealthed() and (is_local or same_faction)
 	var hidden := stealthed() and not ghost
+	var hide_overhead := hidden or _clone_deception_active() or Game.ui_modal_open
 	knight.visible = not hidden
 	if name_tag != null:
-		name_tag.visible = not hidden
+		name_tag.visible = not hide_overhead
 	if class_tag != null:
-		class_tag.visible = not hidden
+		class_tag.visible = not hide_overhead
+	if status_tag != null and hide_overhead:
+		status_tag.visible = false
 	if hp_bar_bg != null:
-		hp_bar_bg.visible = alive and not hidden
-		hp_bar_fill.visible = alive and not hidden
+		var show_bar := alive and not hide_overhead and not _is_bystander()
+		if hp_bar_root != null:
+			hp_bar_root.visible = show_bar
+		hp_bar_bg.visible = show_bar
+		hp_bar_fill.visible = show_bar
 
+	var ally_clone_rim := is_clone and alive and (is_local or same_faction)
 	var invuln := Game.clock() < float(state.get("invuln_until", -1.0))
 	for entry in _base_colors:
 		var mat: StandardMaterial3D = entry["mat"]
 		var base: Color = entry["base"]
+		if ally_clone_rim:
+			mat.emission_enabled = true
+			mat.emission = Color(0.28, 0.34, 0.52)
+			mat.emission_energy_multiplier = 0.08
+		else:
+			mat.emission_enabled = false
 		if not alive:
 			mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 			mat.albedo_color = Color(base.r * 0.25, base.g * 0.25, base.b * 0.25, 1.0)
