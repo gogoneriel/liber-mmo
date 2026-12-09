@@ -34,6 +34,12 @@ const TOWER_BRAZIERS := [
 	Vector3(-4.0, 0.0, -16.0), Vector3(-4.0, 0.0, 16.0),
 	Vector3(10.0, 0.0, -6.0), Vector3(10.0, 0.0, 6.0),
 ]
+## Warm sconce fills grazing the perimeter cloister walls and boss stairs.
+const TOWER_WALL_LIGHTS := [
+	Vector3(-44.0, 5.2, -24.0), Vector3(-44.0, 5.5, 0.0), Vector3(-44.0, 5.2, 24.0),
+	Vector3(-20.0, 5.2, -44.0), Vector3(-20.0, 5.2, 44.0),
+	Vector3(10.0, 5.2, -44.0), Vector3(10.0, 5.2, 44.0),
+]
 
 var players_root: Node3D
 var projectiles_root: Node3D
@@ -593,7 +599,7 @@ func _build_tower_hall() -> void:
 		sky.sky_material = sky_mat
 		environment.background_mode = Environment.BG_SKY
 		environment.background_sky = sky
-		environment.background_energy_multiplier = 0.72
+		environment.background_energy_multiplier = 0.85
 	else:
 		environment.background_mode = Environment.BG_COLOR
 		environment.background_color = Color(0.02, 0.025, 0.04)
@@ -607,8 +613,8 @@ func _build_tower_hall() -> void:
 	environment.glow_hdr_threshold = 1.1
 	environment.fog_enabled = true
 	environment.fog_light_color = Color(0.05, 0.07, 0.1)
-	environment.fog_density = 0.015
-	environment.fog_sky_affect = 0.22
+	environment.fog_density = 0.014
+	environment.fog_sky_affect = 0.12
 	var world_env := WorldEnvironment.new()
 	world_env.environment = environment
 	add_child(world_env)
@@ -673,6 +679,13 @@ func _build_tower_hall() -> void:
 		flame.omni_range = 13.0
 		flame.light_energy = 2.2
 		add_child(flame)
+	for at in TOWER_WALL_LIGHTS:
+		var sconce := OmniLight3D.new()
+		sconce.position = at
+		sconce.light_color = Color(1.0, 0.74, 0.42)
+		sconce.omni_range = 24.0
+		sconce.light_energy = 1.65
+		add_child(sconce)
 	var altar_glow := OmniLight3D.new()
 	altar_glow.position = Vector3(0.0, 3.0, 0.0)
 	altar_glow.light_color = Color(0.4, 0.9, 0.85)
