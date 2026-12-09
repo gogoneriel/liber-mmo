@@ -50,6 +50,7 @@ const MESH_BODIES := {
 	"tripo_crypt_brute": {"scene": "res://assets/tower/mobs/crypt_brute/CryptBrute.glb", "clips": "res://assets/tower/mobs/crypt_brute/CryptBrute_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 	"tripo_obsidian_stalker": {"scene": "res://assets/tower/mobs/obsidian_stalker/ObsidianStalker.glb", "clips": "res://assets/tower/mobs/obsidian_stalker/ObsidianStalker_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 	"tripo_ether_fletcher": {"scene": "res://assets/tower/mobs/ether_fletcher/EtherFletcher.glb", "clips": "res://assets/tower/mobs/ether_fletcher/EtherFletcher_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_ash_acolyte": {"scene": "res://assets/tower/mobs/ash_acolyte/AshAcolyte.glb", "clips": "res://assets/tower/mobs/ash_acolyte/AshAcolyte_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 }
 const PLINTH_RADIUS := 3.0
 const TARGET_RANGE := 30.0
