@@ -60,6 +60,8 @@ var _tower_card: TowerCard
 var _floor_start_level := 1
 var _card_mode := ""
 var _spawn_after_card := false
+var _server_card_mode := ""
+var _server_card_left := 0.0
 
 
 func _ready() -> void:
@@ -73,9 +75,22 @@ func _ready() -> void:
 	if Game.preview and Game.tower:
 		_open_tower_visit()
 		return
-	_build_environment()
 	_build_players_root()
 	_build_projectiles_root()
+	_build_environment()
+	if Game.tower and Game.is_server and multiplayer.is_server():
+		_spawn_shopkeeper()
+		_spawn_connected_players.call_deferred()
+		return
+	if Game.tower and not Game.preview and not Game.is_server:
+		_mount_remote_tower_card()
+		var hud := preload("res://scenes/hud.tscn").instantiate()
+		add_child(hud)
+		var peer := multiplayer.multiplayer_peer
+		if peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
+			Game.register.rpc_id(1, Game.my_name, Game.my_faction, Game.my_class, Game.my_evolutions, Game.wallet_payload(), true)
+		_maybe_start_scenario()
+		return
 	_spawn_mobs()
 	if Game.preview:
 		_spawn_preview()
@@ -89,7 +104,7 @@ func _ready() -> void:
 		# first register can land before "world" exists. Register again.
 		var peer := multiplayer.multiplayer_peer
 		if peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
-			Game.register.rpc_id(1, Game.my_name, Game.my_faction, Game.my_class, Game.my_evolutions, Game.wallet_payload())
+			Game.register.rpc_id(1, Game.my_name, Game.my_faction, Game.my_class, Game.my_evolutions, Game.wallet_payload(), false)
 		_maybe_start_scenario()
 	elif Game.is_server and multiplayer.is_server():
 		# A register can arrive before this world exists. Spawn anyone
@@ -106,6 +121,8 @@ func _physics_process(delta: float) -> void:
 				_open_tower_clear()
 		else:
 			_watch_tower_floor()
+	elif Game.is_server and multiplayer.is_server() and Game.tower:
+		_server_tower_step(delta)
 	# The local client reads its own input and sends the intent to the server
 	# at 20 Hz, like the design premises say.
 	if multiplayer.multiplayer_peer == null or multiplayer.is_server():
@@ -118,10 +135,11 @@ func _physics_process(delta: float) -> void:
 		_intent_accum = 0.0
 		me.server_move.rpc_id(1, me.steer_intent(), me.sprint_held(), me.face_lock_id())
 	if Game.autotest:
-		# The locked line is players_seen: dummies (faction mob) never count.
+		# The locked line is players_seen: dummies (faction mob) and shopkeeper never count.
 		var seen := 0
 		for child in players_root.get_children():
-			if str(child.info.get("faction", "")) != "mob":
+			var fac := str(child.info.get("faction", ""))
+			if fac != "mob" and fac != "npc":
 				seen += 1
 		if seen >= autotest_expected:
 			Game.autotest = false
@@ -181,6 +199,8 @@ func _spawn_preview() -> void:
 
 ## The Alquimista stands beside the entrance, facing the visitor, with no staff.
 func _spawn_shopkeeper() -> void:
+	if players_root.has_node("1900000001"):
+		return
 	var post := Vector3(13.5, 1.5, 2.5)
 	var body := PLAYER_SCENE.instantiate()
 	body.name = "1900000001"
@@ -194,21 +214,27 @@ func _spawn_shopkeeper() -> void:
 	var toward := Vector2(TowerData.PLAYER_SPAWN.x - post.x, TowerData.PLAYER_SPAWN.z - post.z)
 	if toward.length() > 0.001:
 		body.rotation.y = atan2(toward.x, toward.y)
-	players_root.add_child(body)
+	if Game.is_server and multiplayer.is_server():
+		Game.register_npc(1900000001, "Alquimista", "npc", "black_mage", {"no_weapon": true})
+		players_root.add_child.call_deferred(body, true)
+		body.push_initial_syncs.call_deferred()
+	else:
+		players_root.add_child(body)
 
 
 ## The current floor: three creatures on the war posts, and an elite boss behind them.
-## The visitor stands at the entrance again, so the new bodies are not on them.
+## Visitors stand at the entrance again, so the new bodies are not on them.
 func _spawn_tower_floor() -> void:
 	_return_tower_player()
 	var floor_n := Game.tower_floor
+	var party_n := 1 if Game.preview else maxi(1, Game.players.size())
 	var classes: Array = TowerData.trio(floor_n)
 	for index in classes.size():
-		_add_tower_body(str(classes[index]), MobData.POSTS[index], false, floor_n, index)
-	_add_tower_body(TowerData.boss_class(floor_n), TowerData.BOSS_POST, true, floor_n, 3)
+		_add_tower_body(str(classes[index]), MobData.POSTS[index], false, floor_n, index, party_n)
+	_add_tower_body(TowerData.boss_class(floor_n), TowerData.BOSS_POST, true, floor_n, 3, party_n)
 
 
-func _add_tower_body(class_code: String, post: Vector3, boss: bool, floor_n: int, index: int) -> void:
+func _add_tower_body(class_code: String, post: Vector3, boss: bool, floor_n: int, index: int, party_n: int = 1) -> void:
 	var id := MobData.mob_id(index)
 	var creature := TowerData.creature(class_code, boss)
 	var body := PLAYER_SCENE.instantiate()
@@ -216,6 +242,13 @@ func _add_tower_body(class_code: String, post: Vector3, boss: bool, floor_n: int
 	var shown := Locale.line(Game.lang, "mob_" + creature)
 	if shown.is_empty():
 		shown = TowerData.BOSS_NAME if boss else TowerData.ENEMY_NAME
+	var extra := {
+		"creature": creature,
+		"mesh": TowerData.creature_mesh(creature),
+		"boss": boss,
+		"floor": floor_n,
+		"party_size": party_n,
+	}
 	body.custom_info = {
 		"name": shown,
 		"faction": MobData.FACTION,
@@ -224,36 +257,187 @@ func _add_tower_body(class_code: String, post: Vector3, boss: bool, floor_n: int
 		"mesh": TowerData.creature_mesh(creature),
 		"boss": boss,
 		"floor": floor_n,
+		"party_size": party_n,
 	}
 	body.is_mob = true
 	body.spawn_override = post
 	body.has_spawn_override = true
 	body.position = post
-	players_root.add_child(body)
+	if Game.is_server and multiplayer.is_server():
+		Game.register_npc(id, shown, MobData.FACTION, class_code, extra)
+		players_root.add_child.call_deferred(body, true)
+		body.push_initial_syncs.call_deferred()
+	else:
+		players_root.add_child(body)
 
 
 ## Back to the entrance, looking west at the camp, with the last fight's velocity gone.
 func _return_tower_player() -> void:
 	if players_root == null:
 		return
+	var slot := 0
 	for child in players_root.get_children():
 		if child.is_mob:
 			continue
 		if child.has_method("_is_bystander") and child._is_bystander():
 			continue
-		if child.has_method("stand_at_tower_entrance"):
-			child.stand_at_tower_entrance()
+		if Game.is_server and multiplayer.is_server() and child.has_method("revive_for_tower_floor"):
+			child.revive_for_tower_floor(slot)
+		elif child.has_method("stand_at_tower_entrance"):
+			child.stand_at_tower_entrance(slot)
 		else:
-			child.position = TowerData.PLAYER_SPAWN
+			child.position = TowerData.entrance_position(slot)
+		slot += 1
 
 
-## A level-up rescales the solo pawn. The floor's enemies keep the HP they spawned with.
+## A level-up or Perfect Party shift rescales every player pawn.
 func refresh_tower_player() -> void:
+	if players_root == null:
+		return
 	for child in players_root.get_children():
 		if child.is_mob:
 			continue
 		if child.has_method("apply_tower_growth"):
 			child.apply_tower_growth()
+
+
+func _mount_remote_tower_card() -> void:
+	var layer := CanvasLayer.new()
+	layer.layer = 100
+	_tower_card = TowerCard.new()
+	_tower_card.finished.connect(_on_tower_card_finished)
+	layer.add_child(_tower_card)
+	add_child(layer)
+
+
+## Multiplayer Tower client: display the server-synced floor or wipe card.
+func apply_remote_tower_card(mode: String, floor_n: int, leveled: bool, level_n: int, gold_gain: int, perfect: bool, hold_seconds: float) -> void:
+	if _tower_card == null:
+		_mount_remote_tower_card()
+	_card_mode = mode
+	_spawn_after_card = false
+	if mode == "clear":
+		AudioDirector.play_ui("floor_reward")
+		_tower_card.open_clear(floor_n, leveled, level_n, gold_gain, perfect, hold_seconds, false)
+	elif mode == "death":
+		_tower_card.open_death(floor_n, level_n, hold_seconds, false)
+	else:
+		_tower_card.open_enter(perfect, hold_seconds, false)
+	_tower_card.arm()
+
+
+func _server_tower_step(delta: float) -> void:
+	if _server_card_left > 0.0:
+		_server_card_left -= delta
+		if _server_card_left <= 0.0:
+			var finished_mode := _server_card_mode
+			_server_card_mode = ""
+			_server_card_left = 0.0
+			if finished_mode == "death":
+				_reset_multiplayer_tower(false)
+			elif finished_mode == "clear":
+				_floor_start_level = Game.tower_level
+				_spawn_tower_floor()
+				Game.tower_hold = false
+				Game.push_tower_state()
+			else:
+				Game.tower_hold = false
+				Game.push_tower_state()
+		return
+	if Game.players.is_empty():
+		return
+	if _floor_beat >= 0.0:
+		_floor_beat += delta
+		if _floor_beat >= FLOOR_BEAT:
+			_floor_beat = -1.0
+			_open_tower_clear()
+	else:
+		_watch_tower_floor()
+
+
+func on_tower_player_joined(peer_id: int) -> void:
+	if not (Game.is_server and multiplayer.is_server() and Game.tower):
+		return
+	var has_mobs := false
+	for child in players_root.get_children():
+		if child.is_mob:
+			has_mobs = true
+			break
+	if not has_mobs and _server_card_mode == "":
+		_floor_start_level = Game.tower_level
+		_spawn_tower_floor()
+		Game.tower_hold = true
+		_server_card_mode = "enter"
+		_server_card_left = TowerCard.HOLD
+		Game.push_tower_state()
+		Game.broadcast_tower_card("enter", Game.tower_floor, false, Game.tower_level, 0, Game.tower_perfect_party, TowerCard.HOLD)
+		return
+	var party_n := maxi(1, Game.players.size())
+	for child in players_root.get_children():
+		if child.is_mob and child.has_method("rescale_tower_mob"):
+			child.rescale_tower_mob(party_n)
+	if _server_card_left > 0.25 and _server_card_mode != "":
+		Game.broadcast_tower_card(_server_card_mode, Game.tower_floor, false, Game.tower_level, 0, Game.tower_perfect_party, _server_card_left, peer_id)
+
+
+func on_tower_player_left(peer_id: int) -> void:
+	if not (Game.is_server and multiplayer.is_server() and Game.tower):
+		return
+	if Game.players.is_empty():
+		_reset_multiplayer_tower(false)
+		return
+	on_tower_player_died(peer_id)
+
+
+func on_tower_player_died(exclude_id: int = 0) -> void:
+	if not (Game.is_server and multiplayer.is_server() and Game.tower):
+		return
+	if Game.players.is_empty() or _server_card_mode == "death":
+		return
+	var living := 0
+	for child in players_root.get_children():
+		if child.is_queued_for_deletion() or child.is_mob:
+			continue
+		if exclude_id > 0 and int(child.owner_id) == exclude_id:
+			continue
+		if child.has_method("_is_bystander") and child._is_bystander():
+			continue
+		if child.alive:
+			living += 1
+	if living > 0:
+		return
+	Game.record_party_floor()
+	_floor_beat = -1.0
+	_tower_clearing = false
+	Game.tower_hold = true
+	_server_card_mode = "death"
+	_server_card_left = TowerCard.HOLD
+	Game.push_tower_state()
+	Game.broadcast_tower_card("death", Game.tower_floor, false, Game.tower_level, 0, Game.tower_perfect_party, TowerCard.HOLD)
+
+
+func _reset_multiplayer_tower(respawn_if_present: bool = true) -> void:
+	_floor_beat = -1.0
+	_tower_clearing = false
+	_server_card_mode = ""
+	_server_card_left = 0.0
+	var old_mobs: Array = []
+	for child in players_root.get_children():
+		if child.is_mob:
+			old_mobs.append(child)
+	for child in old_mobs:
+		Game.unregister_npc(int(child.owner_id))
+		players_root.remove_child(child)
+		child.queue_free()
+	Game.tower_floor = 1
+	Game.tower_level = 1
+	Game.tower_exp = 0
+	Game.tower_hold = false
+	_floor_start_level = 1
+	if respawn_if_present and not Game.players.is_empty():
+		_spawn_tower_floor()
+		Game.record_party_floor()
+		Game.push_tower_state()
 
 
 func _open_first_card() -> void:
@@ -269,13 +453,13 @@ func _open_first_card() -> void:
 			forced = arg.substr(13)
 	if forced == "clear":
 		_card_mode = "clear"
-		_tower_card.open_clear(2, false, Game.tower_level)
+		_tower_card.open_clear(2, false, Game.tower_level, 0, Game.tower_perfect_party)
 	elif forced == "death":
 		_card_mode = "death"
 		_tower_card.open_death(Game.tower_floor, Game.tower_level)
 	else:
 		_card_mode = "enter"
-		_tower_card.open_enter()
+		_tower_card.open_enter(Game.tower_perfect_party)
 
 
 func _on_tower_card_finished() -> void:
@@ -284,11 +468,12 @@ func _on_tower_card_finished() -> void:
 	if mode == "death":
 		Game.end_tower()
 		return
-	if _spawn_after_card:
-		_spawn_after_card = false
-		_spawn_tower_floor()
-		_floor_start_level = Game.tower_level
-	Game.tower_hold = false
+	if Game.preview:
+		if _spawn_after_card:
+			_spawn_after_card = false
+			_spawn_tower_floor()
+			_floor_start_level = Game.tower_level
+		Game.tower_hold = false
 
 
 ## Death covers the camp, then the menu. The floor and level are the ones reached.
@@ -297,6 +482,7 @@ func show_tower_death() -> void:
 	_tower_clearing = false
 	if _card_mode == "death":
 		return
+	Game.record_party_floor()
 	if _tower_card == null:
 		Game.end_tower()
 		return
@@ -308,7 +494,11 @@ func show_tower_death() -> void:
 
 ## All four bodies down: let the last death read, then the card.
 func _watch_tower_floor() -> void:
-	if _tower_clearing or not Game.tower or _card_mode != "":
+	if _tower_clearing or not Game.tower:
+		return
+	if Game.preview and _card_mode != "":
+		return
+	if not Game.preview and _server_card_mode != "":
 		return
 	var found := false
 	for child in players_root.get_children():
@@ -329,21 +519,34 @@ func _open_tower_clear() -> void:
 	var cleared := Game.tower_floor
 	var bonus := GoldRules.clear_gold(cleared)
 	Game.add_tower_exp(TowerData.CLEAR_EXP)
-	Game.grant_drop(TowerData.PLAYER_SPAWN + Vector3(0.0, 0.0, 0.0), bonus, 1)
+	Game.grant_tower_clear_gold(TowerData.PLAYER_SPAWN, bonus)
 	Game.tower_floor += 1
-	AudioDirector.play_ui("floor_reward")
+	Game.record_party_floor()
 	var leveled := Game.tower_level > started
 	var doomed: Array = []
 	for child in players_root.get_children():
 		if child.is_mob:
 			doomed.append(child)
+	if Game.is_server and multiplayer.is_server():
+		for child in doomed:
+			Game.unregister_npc(int(child.owner_id))
+			child.queue_free()
+		_return_tower_player()
+		Game.tower_hold = true
+		_server_card_mode = "clear"
+		_server_card_left = TowerCard.HOLD
+		Game.push_tower_state()
+		Game.broadcast_tower_card("clear", Game.tower_floor, leveled, Game.tower_level, bonus, Game.tower_perfect_party, TowerCard.HOLD)
+		_tower_clearing = false
+		return
+	AudioDirector.play_ui("floor_reward")
 	for child in doomed:
 		players_root.remove_child(child)
 		child.free()
 	_spawn_after_card = true
 	_card_mode = "clear"
 	if _tower_card != null:
-		_tower_card.open_clear(Game.tower_floor, leveled, Game.tower_level, bonus)
+		_tower_card.open_clear(Game.tower_floor, leveled, Game.tower_level, bonus, Game.tower_perfect_party)
 		_tower_card.arm()
 	else:
 		_spawn_tower_floor()
@@ -392,6 +595,8 @@ func _spawn_connected_players() -> void:
 		return
 	for id in Game.players.keys():
 		spawn_player(int(id))
+		if Game.tower:
+			on_tower_player_joined(int(id))
 
 
 func spawn_player(id: int) -> void:
@@ -402,7 +607,12 @@ func spawn_player(id: int) -> void:
 	var info: Dictionary = Game.players.get(id, {"faction": "aethor", "class": "paladin"})
 	var pawn := PLAYER_SCENE.instantiate()
 	pawn.name = str(id)
-	pawn.position = SPAWNS.get(str(info.get("faction", "aethor")), SPAWNS["aethor"])
+	if Game.tower:
+		var slot := maxi(0, Game.players.keys().find(id))
+		pawn.position = TowerData.entrance_position(slot)
+		pawn.rotation.y = -PI / 2.0
+	else:
+		pawn.position = SPAWNS.get(str(info.get("faction", "aethor")), SPAWNS["aethor"])
 	players_root.add_child.call_deferred(pawn, true)
 	pawn.push_initial_syncs.call_deferred()
 

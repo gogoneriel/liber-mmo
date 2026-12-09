@@ -135,9 +135,9 @@ func _server_flight(capped: float, now: float) -> void:
 	var next_xz := Vector2(next_pos.x, next_pos.z)
 	for node in get_tree().get_nodes_in_group("players"):
 		var pawn := node as CharacterBody3D
-		if pawn.owner_id == caster_id or not pawn.alive:
+		if pawn.owner_id == caster_id or not pawn.alive or pawn._is_bystander():
 			continue
-		if str(pawn.info.get("faction", "")) == caster_faction:
+		if Game.are_allies(str(pawn.info.get("faction", "")), caster_faction):
 			continue
 		if AimRules.segment_hits_pawn(from_xz, next_xz, Vector2(pawn.position.x, pawn.position.z)):
 			pawn.projectile_hit(skill, caster_id, caster_name, caster_faction, next_pos, now)

@@ -64,15 +64,37 @@ static func run() -> Dictionary:
 	if TowerData.scale_outgoing(0, 4) != 0:
 		failures.append("a zero hit grew")
 
-	if TowerData.enemy_hp("warrior", 1) != 130 or TowerData.enemy_hp("warrior", 2) != 260:
-		failures.append("enemy HP is not class HP times the floor")
-	if TowerData.enemy_hp("archer", 1) != 90 or TowerData.enemy_hp("black_mage", 1) != 80:
-		failures.append("floor 1 does not keep the archer and black mage HP")
-	if TowerData.boss_hp("warrior", 1) != 260:
-		failures.append("the floor 1 boss is not double the warrior")
-	if TowerData.enemy_strike(1) != MobData.STRIKE_DAMAGE or TowerData.enemy_strike(3) != 6:
-		failures.append("enemy strike is not the training hit times the floor")
-	if TowerData.boss_strike(1) != 4 or TowerData.boss_strike(2) != 8:
+	if TowerData.MAX_PLAYERS != 6:
+		failures.append("tower cap is not 6 players")
+	if not is_equal_approx(TowerData.PERFECT_PARTY_MULT, 1.20):
+		failures.append("perfect party multiplier is not 1.20")
+	if not TowerData.is_perfect_party(["paladin", "warrior", "assassin", "archer", "white_mage", "black_mage"]):
+		failures.append("all 6 distinct classes did not trigger Perfect Party")
+	if TowerData.is_perfect_party(["paladin", "warrior", "assassin", "archer", "white_mage", "paladin"]):
+		failures.append("duplicate classes triggered Perfect Party")
+	if TowerData.is_perfect_party(["paladin", "warrior", "assassin", "archer", "white_mage"]):
+		failures.append("5 players triggered Perfect Party")
+	if TowerData.scaled_stat(100, 1, true) != 120 or TowerData.scaled_stat(100, 2, true) != 126:
+		failures.append("Perfect Party +20% HP/MP does not multiply cleanly with tower level")
+
+	if not is_equal_approx(TowerData.party_hp_multiplier(1), 1.50):
+		failures.append("solo HP multiplier is not 1.50")
+	if not is_equal_approx(TowerData.party_hp_multiplier(6), 4.25):
+		failures.append("6-player HP multiplier is not 4.25")
+	if TowerData.party_hp_multiplier(6) / 6.0 >= TowerData.party_hp_multiplier(1):
+		failures.append("6-player party is not more efficient per player than solo")
+
+	if TowerData.enemy_hp("warrior", 1) != 195 or TowerData.enemy_hp("warrior", 2) != 390:
+		failures.append("solo warrior enemy HP is not 1.5x class HP times the floor")
+	if TowerData.enemy_hp("archer", 1) != 135 or TowerData.enemy_hp("black_mage", 1) != 120:
+		failures.append("floor 1 solo does not scale archer and black mage HP by 1.5x")
+	if TowerData.enemy_hp("warrior", 1, 6) != 553:
+		failures.append("6-player warrior enemy HP is not scaled by 4.25x")
+	if TowerData.boss_hp("warrior", 1) != 390 or TowerData.boss_hp("warrior", 1, 6) != 1106:
+		failures.append("the boss is not double the party-scaled enemy HP")
+	if TowerData.enemy_strike(1) != 3 or TowerData.enemy_strike(3) != 9:
+		failures.append("enemy strike is not 1.5x the training hit times the floor")
+	if TowerData.boss_strike(1) != 6 or TowerData.boss_strike(2) != 12:
 		failures.append("boss strike is not double the floor strike")
 
 	if not is_equal_approx(TowerData.BOSS_VISUAL, 1.5):
@@ -82,11 +104,13 @@ static func run() -> Dictionary:
 	if TowerData.PLAYER_SPAWN != Vector3(11.0, 1.5, 0.0):
 		failures.append("the tower spawn moved")
 	var camp_reach := MobData.SIGHT_RANGE + MobData.WANDER_RADIUS
-	if TowerData.PLAYER_SPAWN.distance_to(TowerData.BOSS_POST) <= camp_reach:
-		failures.append("the tower spawn is inside the boss reach")
-	for post in MobData.POSTS:
-		if TowerData.PLAYER_SPAWN.distance_to(post) <= camp_reach:
-			failures.append("the tower spawn is inside a camp post")
+	for slot in TowerData.MAX_PLAYERS:
+		var spot := TowerData.entrance_position(slot)
+		if spot.distance_to(TowerData.BOSS_POST) <= camp_reach:
+			failures.append("tower entrance slot %d is inside boss reach" % slot)
+		for post in MobData.POSTS:
+			if spot.distance_to(post) <= camp_reach:
+				failures.append("tower entrance slot %d is inside a camp post" % slot)
 	if TowerData.ENEMY_NAME != "Enemy" or TowerData.BOSS_NAME != "Boss":
 		failures.append("tower names are not Enemy and Boss")
 

@@ -1,21 +1,16 @@
 class_name PotionRules
 extends RefCounted
-## The six potions the Alquimista sells. Each restores a percent of the
-## drinker's own max HP or max MP, they share one cooldown, and a drink
-## that would do nothing is refused. No scene tree, no wallet.
+## The Alquimista's potion: a single 5% HP vial at unit price 4. Restores a
+## percent of the drinker's own max HP, shares one cooldown, and refuses a
+## drink that would do nothing. No scene tree, no wallet.
 
 
 const COOLDOWN := 5.0
 const SHORTCUTS := 4
 const SKUS := {
 	"hp5": {"kind": "hp", "pct": 5, "price": 4, "name_key": "potion_hp5"},
-	"hp20": {"kind": "hp", "pct": 20, "price": 12, "name_key": "potion_hp20"},
-	"hp30": {"kind": "hp", "pct": 30, "price": 22, "name_key": "potion_hp30"},
-	"mp5": {"kind": "mp", "pct": 5, "price": 4, "name_key": "potion_mp5"},
-	"mp20": {"kind": "mp", "pct": 20, "price": 12, "name_key": "potion_mp20"},
-	"mp30": {"kind": "mp", "pct": 30, "price": 22, "name_key": "potion_mp30"},
 }
-const ORDER := ["hp5", "hp20", "hp30", "mp5", "mp20", "mp30"]
+const ORDER := ["hp5"]
 
 
 static func sku(id: String) -> Dictionary:

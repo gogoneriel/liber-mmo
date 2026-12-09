@@ -32,6 +32,7 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_aim_shapes.gd",
 	"res://scripts/tests/test_mob_ai.gd",
 	"res://scripts/tests/test_tower_data.gd",
+	"res://scripts/tests/test_tower_rank.gd",
 	"res://scripts/tests/test_locale.gd",
 	"res://scripts/tests/test_audio_cues.gd",
 	"res://scripts/tests/test_attack_variants.gd",

@@ -1,15 +1,23 @@
 class_name TowerData
 extends RefCounted
-## Solo Torre Infinita. A floor is three creatures on the war camp posts plus
-## one bigger elite boss, each fighting with the rules of its class. EXP and
-## the rising level cost live here so the war mob constants in MobData stay
-## the training contract.
+## Torre Infinita (solo or up to 6-player co-op). A floor is three creatures
+## on the war camp posts plus one bigger elite boss, each fighting with the
+## rules of its class. EXP, rising level cost, party scaling, and the 6-class
+## Perfect Party bonus live here so war MobData stays untouched.
 
 
+const MAX_PLAYERS := 6
 const KILL_EXP := 8
 const CLEAR_EXP := 16
 const LEVEL_STEP := 50
 const STAT_BONUS := 0.05
+const PERFECT_PARTY_BONUS := 0.20
+const PERFECT_PARTY_MULT := 1.20
+## Solo starts tougher so grouping up is rewarded; each extra player adds
+## sub-linear enemy HP so a full 6-player party has the best efficiency.
+const SOLO_HP_MULT := 1.5
+const PARTY_HP_STEP := 0.55
+const SOLO_STRIKE_MULT := 1.5
 const BOSS_HP_MULT := 2
 const BOSS_STRIKE_MULT := 2
 const BOSS_VISUAL := 1.5
@@ -18,6 +26,14 @@ const BOSS_NAME := "Boss"
 ## East of the Relíquia Central, on the line that looks west at the camp.
 ## Far enough that sight plus wander cannot start a fight at the entrance.
 const PLAYER_SPAWN := Vector3(11.0, 1.5, 0.0)
+const ENTRANCE_OFFSETS: Array[Vector3] = [
+	Vector3(0.0, 0.0, 0.0),
+	Vector3(0.0, 0.0, -2.5),
+	Vector3(0.0, 0.0, 2.5),
+	Vector3(2.2, 0.0, -1.5),
+	Vector3(2.2, 0.0, -4.0),
+	Vector3(2.2, 0.0, 4.5),
+]
 const BOSS_POST := Vector3(-42.0, 1.5, 0.0)
 
 ## Tower creatures (docs/design/tower-dungeon.md). A body keeps its class
@@ -84,8 +100,30 @@ static func stat_multiplier(level: int) -> float:
 	return 1.0 + STAT_BONUS * float(maxi(level, 1) - 1)
 
 
-static func scaled_stat(base: int, level: int) -> int:
-	return maxi(1, int(round(float(base) * stat_multiplier(level))))
+static func party_hp_multiplier(party_size: int) -> float:
+	var n := clampi(party_size, 1, MAX_PLAYERS)
+	return SOLO_HP_MULT + PARTY_HP_STEP * float(n - 1)
+
+
+## True only when a full 6-player party brings all six distinct classes.
+static func is_perfect_party(class_codes: Array) -> bool:
+	if class_codes.size() != MAX_PLAYERS:
+		return false
+	var seen := {}
+	for raw in class_codes:
+		var code := SkillData.normalize_class(str(raw))
+		seen[code] = true
+	return seen.size() == SkillData.CLASSES.size()
+
+
+static func entrance_position(slot: int) -> Vector3:
+	var idx := posmod(slot, ENTRANCE_OFFSETS.size())
+	return PLAYER_SPAWN + ENTRANCE_OFFSETS[idx]
+
+
+static func scaled_stat(base: int, level: int, perfect_party: bool = false) -> int:
+	var mult := stat_multiplier(level) * (PERFECT_PARTY_MULT if perfect_party else 1.0)
+	return maxi(1, int(round(float(base) * mult)))
 
 
 static func scale_outgoing(amount: int, level: int) -> int:
@@ -99,16 +137,17 @@ static func kill_exp(boss: bool) -> int:
 	return 0 if boss else KILL_EXP
 
 
-static func enemy_hp(class_code: String, floor: int) -> int:
-	return ClassData.max_hp(class_code) * maxi(floor, 1)
+static func enemy_hp(class_code: String, floor: int, party_size: int = 1) -> int:
+	var base := float(ClassData.max_hp(class_code) * maxi(floor, 1))
+	return maxi(1, int(round(base * party_hp_multiplier(party_size))))
 
 
-static func boss_hp(class_code: String, floor: int) -> int:
-	return enemy_hp(class_code, floor) * BOSS_HP_MULT
+static func boss_hp(class_code: String, floor: int, party_size: int = 1) -> int:
+	return enemy_hp(class_code, floor, party_size) * BOSS_HP_MULT
 
 
 static func enemy_strike(floor: int) -> int:
-	return MobData.STRIKE_DAMAGE * maxi(floor, 1)
+	return maxi(1, int(ceil(float(MobData.STRIKE_DAMAGE * maxi(floor, 1)) * SOLO_STRIKE_MULT)))
 
 
 static func boss_strike(floor: int) -> int:

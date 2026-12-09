@@ -16,6 +16,8 @@ const PAINTING := preload("res://assets/ui/ether_tower.jpg")
 var _open := false
 var _armed := false
 var _arm_ms := 0
+var _hold_duration := HOLD
+var _skippable := true
 var _title: Label
 var _body: VBoxContainer
 var _bar: ColorRect
@@ -66,16 +68,18 @@ func _ready() -> void:
 	column.add_child(_body)
 
 
-func open_enter() -> void:
+func open_enter(perfect_party: bool = false, hold_seconds: float = HOLD, skippable: bool = true) -> void:
 	var lines: PackedStringArray = [
 		"%s 1" % Locale.line(Game.lang, "floor"),
 		"%s 1" % Locale.line(Game.lang, "level"),
 		_foe_line(1),
 	]
-	_show(Locale.line(Game.lang, "enter"), lines)
+	if perfect_party:
+		lines.append(Locale.line(Game.lang, "perfect_party_bonus"))
+	_show(Locale.line(Game.lang, "enter"), lines, hold_seconds, skippable)
 
 
-func open_clear(floor_n: int, leveled: bool, level_n: int, gold_gain: int = 0) -> void:
+func open_clear(floor_n: int, leveled: bool, level_n: int, gold_gain: int = 0, perfect_party: bool = false, hold_seconds: float = HOLD, skippable: bool = true) -> void:
 	var lines: PackedStringArray = [
 		"%s %d" % [Locale.line(Game.lang, "floor"), floor_n],
 		_foe_line(floor_n),
@@ -85,30 +89,36 @@ func open_clear(floor_n: int, leveled: bool, level_n: int, gold_gain: int = 0) -
 	if leveled:
 		lines.append("%s %d" % [Locale.line(Game.lang, "level"), level_n])
 		lines.append(Locale.line(Game.lang, "bonus"))
-	_show(Locale.line(Game.lang, "stair"), lines)
+	if perfect_party:
+		lines.append(Locale.line(Game.lang, "perfect_party_bonus"))
+	_show(Locale.line(Game.lang, "stair"), lines, hold_seconds, skippable)
 
 
-func open_death(floor_n: int, level_n: int) -> void:
+func open_death(floor_n: int, level_n: int, hold_seconds: float = HOLD, skippable: bool = true) -> void:
 	var lines: PackedStringArray = [
 		"%s %d" % [Locale.line(Game.lang, "floor"), floor_n],
 		"%s %d" % [Locale.line(Game.lang, "level"), level_n],
 	]
-	_show(Locale.line(Game.lang, "leave"), lines)
+	_show(Locale.line(Game.lang, "leave"), lines, hold_seconds, skippable)
 
 
-func _show(title: String, lines: PackedStringArray) -> void:
+func _show(title: String, lines: PackedStringArray, hold_seconds: float = HOLD, skippable: bool = true) -> void:
 	_title.text = title
+	_hold_duration = maxf(0.5, hold_seconds)
+	_skippable = skippable
 	if _bar != null:
 		_bar.color = Game.nation_color(Game.my_faction)
 	for child in _body.get_children():
 		child.free()
+	var perfect_text := Locale.line(Game.lang, "perfect_party_bonus")
 	var first := true
 	for line in lines:
 		var label := Label.new()
 		label.text = line
 		label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 		label.add_theme_font_size_override("font_size", 22)
-		label.add_theme_color_override("font_color", Color(0.92, 0.92, 0.95))
+		var is_perfect := (not perfect_text.is_empty()) and line == perfect_text
+		label.add_theme_color_override("font_color", GOLD if is_perfect else Color(0.92, 0.92, 0.95))
 		label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		if first:
 			label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -145,7 +155,7 @@ func _process(_delta: float) -> void:
 	if not _armed:
 		return
 	var elapsed := float(Time.get_ticks_msec() - _arm_ms) / 1000.0
-	if elapsed >= HOLD:
+	if elapsed >= _hold_duration:
 		_close()
 
 
@@ -153,6 +163,10 @@ func _input(event: InputEvent) -> void:
 	if not _open:
 		return
 	if not (event is InputEventKey or event is InputEventMouseButton):
+		return
+	# Multiplayer synced cards hold until the server timer finishes.
+	if not _skippable:
+		get_viewport().set_input_as_handled()
 		return
 	# The click that left the menu, and any click while the meshes load,
 	# must not dismiss the painting. Skip stays available once it is up.

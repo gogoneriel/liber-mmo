@@ -5,10 +5,10 @@ extends RefCounted
 ## cheaper the larger they are. No scene tree, no state.
 
 
-const ENEMY_GOLD := 3
-const BOSS_GOLD := 9
-const CLEAR_BASE := 6
-const CLEAR_PER_FLOOR := 2
+const ENEMY_GOLD := 1
+const BOSS_GOLD := 3
+const CLEAR_BASE := 2
+const CLEAR_PER_FLOOR := 1
 ## Bundle sizes the shop offers, and the fraction kept of the unit price.
 const BUNDLE_COUNTS := [1, 5, 10]
 const BUNDLE_KEEP := {1: 1.0, 5: 0.9, 10: 0.8}
@@ -18,7 +18,7 @@ static func kill_gold(boss: bool) -> int:
 	return BOSS_GOLD if boss else ENEMY_GOLD
 
 
-## Floor 1 pays 8, and each later floor adds 2.
+## Floor 1 pays 3, and each later floor adds 1.
 static func clear_gold(floor: int) -> int:
 	return CLEAR_BASE + CLEAR_PER_FLOOR * maxi(floor, 1)
 

@@ -59,6 +59,12 @@ var target_hp_text: Label
 var target_mp_bar: ProgressBar
 var target_mp_text: Label
 var target_status_label: Label
+var party_block: Control
+var party_panel: PanelContainer
+var party_header: Label
+var party_buff_label: Label
+var party_rows: VBoxContainer
+var _party_sig := ""
 var target_stripe: ColorRect
 var target_clear: Button
 var auto_button: Button
@@ -117,6 +123,7 @@ func _ready() -> void:
 	_build_exp_bar()
 	_build_banner()
 	if Game.tower:
+		_build_party_panel()
 		var shop := preload("res://scripts/shop_ui.gd").new()
 		shop.name = "Shop"
 		add_child(shop)
@@ -130,6 +137,7 @@ func _process(_delta: float) -> void:
 	_refresh_portrait()
 	_refresh_status_row()
 	_refresh_target_frame()
+	_refresh_party_panel()
 	_refresh_clock_and_scores()
 	_refresh_tower_exp()
 	_refresh_gold(_delta)
@@ -139,6 +147,9 @@ func _process(_delta: float) -> void:
 
 func _track_local_pawn() -> void:
 	if local_pawn != null and is_instance_valid(local_pawn):
+		return
+	if not Game.preview and multiplayer.multiplayer_peer == null:
+		local_pawn = null
 		return
 	for node in get_tree().get_nodes_in_group("players"):
 		var pawn := node as CharacterBody3D
@@ -268,6 +279,21 @@ func _refresh_status_row() -> void:
 		return
 	for child in status_row.get_children():
 		child.queue_free()
+	if Game.tower and Game.tower_perfect_party:
+		var pp_pill := PanelContainer.new()
+		pp_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var pp_style := StyleBoxFlat.new()
+		pp_style.bg_color = Color(0.28, 0.22, 0.05, 0.94)
+		pp_style.border_color = GOLD
+		pp_style.set_border_width_all(1)
+		pp_style.set_corner_radius_all(4)
+		pp_style.content_margin_left = 5
+		pp_style.content_margin_right = 5
+		pp_style.content_margin_top = 1
+		pp_style.content_margin_bottom = 1
+		pp_pill.add_theme_stylebox_override("panel", pp_style)
+		pp_pill.add_child(_label("★ " + Locale.line(Game.lang, "perfect_party") + " +20%", 10, GOLD))
+		status_row.add_child(pp_pill)
 	if local_pawn == null or not is_instance_valid(local_pawn) or not local_pawn.alive:
 		return
 	var now := Game.clock()
@@ -1287,13 +1313,130 @@ func _place_self() -> void:
 	portrait_panel.position = Vector2.ZERO
 	portrait_panel.size = panel_sz
 	status_row.position = Vector2(panel_sz.x + 8.0, 0.0)
-	status_row.size = Vector2(106, maxf(panel_sz.y, 48))
-	var sz := Vector2(panel_sz.x + 8.0 + 106.0, maxf(panel_sz.y, 48.0))
+	status_row.size = Vector2(156, maxf(panel_sz.y, 48))
+	var sz := Vector2(panel_sz.x + 8.0 + 156.0, maxf(panel_sz.y, 48.0))
 	self_block.size = sz
 	_pin(self_block, 0.0, 0.0, 0.0, 0.0, EDGE, EDGE, EDGE + sz.x, EDGE + sz.y)
 	var grip := self_block.get_node_or_null("Grip") as Control
 	if grip != null:
 		grip.position = Vector2(maxf(0.0, panel_sz.x - GRIP_SIZE - 4.0), 4.0)
+
+
+func _build_party_panel() -> void:
+	party_block = Control.new()
+	party_block.name = "TowerParty"
+	party_block.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	party_panel = _panel()
+	party_panel.custom_minimum_size = Vector2(246, 0)
+	var box := VBoxContainer.new()
+	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	box.add_theme_constant_override("separation", 4)
+	party_header = _label("", 12, GOLD)
+	box.add_child(party_header)
+	party_buff_label = _label("", 11, GOLD)
+	party_buff_label.visible = false
+	box.add_child(party_buff_label)
+	party_rows = VBoxContainer.new()
+	party_rows.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	party_rows.add_theme_constant_override("separation", 4)
+	box.add_child(party_rows)
+	party_panel.add_child(box)
+	party_block.add_child(party_panel)
+	add_child(party_block)
+	_bind_block(party_block, _place_party, Vector2(2, 2))
+
+
+func _place_party() -> void:
+	if party_block == null or party_panel == null:
+		return
+	var sz := party_panel.get_combined_minimum_size()
+	if sz.x < 200.0:
+		sz.x = 246.0
+	if sz.y < 36.0:
+		sz.y = 48.0
+	party_panel.position = Vector2.ZERO
+	party_panel.size = sz
+	party_block.size = sz
+	_pin(party_block, 0.0, 0.0, 0.0, 0.0, EDGE, 236.0, EDGE + sz.x, 236.0 + sz.y)
+	var grip := party_block.get_node_or_null("Grip") as Control
+	if grip != null:
+		grip.position = Vector2(maxf(0.0, sz.x - GRIP_SIZE - 4.0), 4.0)
+
+
+func _refresh_party_panel() -> void:
+	if not Game.tower or party_rows == null or party_header == null:
+		return
+	var members: Array = []
+	for node in get_tree().get_nodes_in_group("players"):
+		var pawn := node as CharacterBody3D
+		if pawn == null or pawn.is_mob:
+			continue
+		if pawn.has_method("_is_bystander") and pawn._is_bystander():
+			continue
+		members.append(pawn)
+	members.sort_custom(func(a, b): return int(a.owner_id) < int(b.owner_id))
+	var sig_parts: PackedStringArray = [Game.lang, str(Game.tower_perfect_party), str(members.size())]
+	for pawn in members:
+		sig_parts.append("%d:%s:%s:%d:%d:%s" % [
+			int(pawn.owner_id),
+			str(pawn.info.get("name", "?")),
+			str(pawn.info.get("class", "paladin")),
+			int(pawn.state.get("hp", 0)),
+			int(pawn.state.get("max_hp", 100)),
+			str(pawn.alive),
+		])
+	var sig := "|".join(sig_parts)
+	if sig == _party_sig:
+		return
+	_party_sig = sig
+	party_header.text = "%s  %d/%d" % [Locale.line(Game.lang, "party_title"), members.size(), TowerData.MAX_PLAYERS]
+	if party_buff_label != null:
+		party_buff_label.visible = Game.tower_perfect_party
+		party_buff_label.text = "★ " + Locale.line(Game.lang, "perfect_party_bonus")
+	for child in party_rows.get_children():
+		party_rows.remove_child(child)
+		child.free()
+	for pawn in members:
+		var row := VBoxContainer.new()
+		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		row.add_theme_constant_override("separation", 1)
+		var top := HBoxContainer.new()
+		top.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		top.add_theme_constant_override("separation", 5)
+		var dot := ColorRect.new()
+		dot.custom_minimum_size = Vector2(6, 12)
+		dot.color = Game.nation_color(str(pawn.info.get("faction", "aethor")))
+		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		top.add_child(dot)
+		var pname := str(pawn.info.get("name", "?"))
+		var cname := SkillData.display_name(str(pawn.info.get("class", "paladin")))
+		var status_txt := " · " + Locale.line(Game.lang, "downed") if not pawn.alive else ""
+		var label_col := Color(0.65, 0.55, 0.55) if not pawn.alive else Color(0.92, 0.93, 0.97)
+		var line := _label("%s · %s%s" % [pname, cname, status_txt], 11, label_col)
+		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		top.add_child(line)
+		var max_hp := maxf(1.0, float(pawn.state.get("max_hp", 100)))
+		var cur_hp := maxf(0.0, float(pawn.state.get("hp", 0.0)))
+		top.add_child(_label("%d/%d" % [int(cur_hp), int(max_hp)], 10, Color(0.85, 0.65, 0.65)))
+		row.add_child(top)
+		var bar := _bar(Color(0.85, 0.25, 0.25) if pawn.alive else Color(0.35, 0.35, 0.38), 220)
+		bar.custom_minimum_size = Vector2(220, 5)
+		bar.max_value = max_hp
+		bar.value = cur_hp
+		row.add_child(bar)
+		party_rows.add_child(row)
+	call_deferred("_sync_party_size")
+
+
+func _sync_party_size() -> void:
+	if party_panel == null or party_block == null:
+		return
+	party_panel.reset_size()
+	var sz := party_panel.get_combined_minimum_size()
+	party_panel.size = sz
+	party_block.size = sz
+	party_block.offset_right = party_block.offset_left + sz.x
+	party_block.offset_bottom = party_block.offset_top + sz.y
 
 
 func _place_target() -> void:
@@ -1441,7 +1584,7 @@ class Minimap:
 			var rel_z := clampf(pawn.position.z / 50.0, -1.0, 1.0)
 			var dot := center + Vector2(rel_x, rel_z) * (radius - 6.0)
 			var color: Color = Game.nation_color(str(pawn.info.get("faction", "aethor")))
-			var enemy := str(pawn.info.get("faction", "aethor")) != my_faction
+			var enemy := not Game.are_allies(str(pawn.info.get("faction", "aethor")), my_faction)
 			if enemy and bool(pawn._flag_mirror.get("stealth", false)):
 				continue
 			if not pawn.alive:
