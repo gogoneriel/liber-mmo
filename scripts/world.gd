@@ -14,6 +14,15 @@ const SPAWNS := {
 }
 const INTENT_INTERVAL := 1.0 / 20.0
 const TOWER_PIECES := "res://assets/tower/environment/"
+## The floor slab's rim stands this share of its width above the surface.
+const TOWER_SLAB_RIM := 0.022
+## Degrees that turn each piece's modeled front onto +Z.
+const TOWER_PIECE_TURN := {
+	"tower_env_wall": -90.0,
+	"tower_env_pillar": -90.0,
+	"tower_env_stairs": -90.0,
+	"tower_env_statue": -90.0,
+}
 ## Braziers flank the fight line; each one carries a warm light.
 const TOWER_BRAZIERS := [
 	Vector3(-42.0, 0.0, -7.0), Vector3(-42.0, 0.0, 7.0),
@@ -616,6 +625,13 @@ func _build_tower_hall() -> void:
 	plinth_shape.radius = 3.0
 	plinth_shape.height = 1.2
 	_add_tower_collider(plinth_shape, Vector3(0.0, 0.6, 0.0), Vector3.ZERO)
+	var dais := CSGCylinder3D.new()
+	dais.radius = 3.0
+	dais.height = 1.2
+	dais.sides = 8
+	dais.position = Vector3(0.0, 0.6, 0.0)
+	dais.material = stone
+	add_child(dais)
 
 	for piece in _tower_layout():
 		_place_tower_piece(str(piece[0]), piece[1], float(piece[2]), float(piece[3]), str(piece[4]))
@@ -635,12 +651,14 @@ func _build_tower_hall() -> void:
 
 
 ## [piece, position, yaw, size, fit]. A piece faces +Z at yaw 0. The hall
-## dresses the fight line from the stairs behind the boss post (x -47) to
-## the entrance (x 13); fog hides the rest of the 100 m field.
+## dresses the fight line from the stairs whose foot meets the boss post
+## (x -42) to the entrance (x 13); fog hides the rest of the 100 m field.
+## The stairs pass through a doorway in the west wall; the altar rides the
+## plinth dais.
 func _tower_layout() -> Array:
 	var layout: Array = [
-		["tower_env_stairs", Vector3(-46.0, 0.0, 0.0), 90.0, 14.0, "width"],
-		["tower_env_altar", Vector3(0.0, 0.0, 0.0), 90.0, 6.8, "width"],
+		["tower_env_stairs", Vector3(-49.5, 0.0, 0.0), 90.0, 10.0, "width"],
+		["tower_env_altar", Vector3(0.0, 1.2, 0.0), 90.0, 2.0, "height"],
 		["tower_env_floor", Vector3(-35.0, 0.0, 0.0), 0.0, 26.0, "slab"],
 		["tower_env_floor", Vector3(0.0, 0.004, 0.0), 22.5, 16.0, "slab"],
 		["tower_env_floor", Vector3(13.0, 0.008, 0.0), 0.0, 9.0, "slab"],
@@ -649,8 +667,9 @@ func _tower_layout() -> Array:
 		["tower_env_statue", Vector3(22.0, 0.0, -26.0), -45.0, 3.6, "height"],
 		["tower_env_statue", Vector3(22.0, 0.0, 26.0), -135.0, 3.6, "height"],
 	]
+	for z in [-45.0, -35.0, -25.0, -15.0, -8.5, 8.5, 15.0, 25.0, 35.0, 45.0]:
+		layout.append(["tower_env_wall", Vector3(-48.6, 0.0, z), 90.0, 10.4, "width"])
 	for z in range(-45, 46, 10):
-		layout.append(["tower_env_wall", Vector3(-48.6, 0.0, float(z)), 90.0, 10.4, "width"])
 		layout.append(["tower_env_wall", Vector3(48.6, 0.0, float(z)), -90.0, 10.4, "width"])
 	for x in range(-45, 46, 10):
 		layout.append(["tower_env_wall", Vector3(float(x), 0.0, -48.6), 0.0, 10.4, "width"])
@@ -676,7 +695,7 @@ func _add_tower_collider(shape: Shape3D, at: Vector3, size: Vector3) -> void:
 
 ## One stone piece, scaled from its own bounds. fit "height" or "width"
 ## sets that size in meters; "slab" fits the width and sinks the piece so its
-## top sits just above the ground, under the feet.
+## walking surface, under the raised rim, sits just above the ground.
 func _place_tower_piece(code: String, at: Vector3, yaw_deg: float, size: float, fit: String) -> void:
 	var path := TOWER_PIECES + code + ".glb"
 	if not ResourceLoader.exists(path):
@@ -691,12 +710,12 @@ func _place_tower_piece(code: String, at: Vector3, yaw_deg: float, size: float, 
 	var grow := size / span
 	var holder := Node3D.new()
 	holder.position = at
-	holder.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
+	holder.rotation_degrees = Vector3(0.0, yaw_deg + float(TOWER_PIECE_TURN.get(code, 0.0)), 0.0)
 	piece.scale = Vector3.ONE * grow
 	var center := box.get_center() * grow
 	var floor_y := box.position.y * grow
 	if fit == "slab":
-		floor_y = box.end.y * grow - 0.03
+		floor_y = (box.end.y - TOWER_SLAB_RIM * span) * grow - 0.03
 	piece.position = Vector3(-center.x, -floor_y, -center.z)
 	holder.add_child(piece)
 	add_child(holder)

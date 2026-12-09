@@ -120,6 +120,12 @@ Pieces under `assets/tower/environment/`:
 `tower_env_key.jpg` is key art only: reference and card material, never
 modeled.
 
+The field's ground, wall and plinth colliders keep their sizes. A plain
+stone dais the size of the plinth collider carries the altar. The stairs'
+foot meets the boss post and their arch passes through a doorway in the
+west wall. `World.TOWER_PIECE_TURN` turns each modeled front onto +Z, and
+slabs fit by their walking surface, under the raised rim.
+
 ## Gates
 
 - Show the image and stop. No Tripo call that spends credits before the
