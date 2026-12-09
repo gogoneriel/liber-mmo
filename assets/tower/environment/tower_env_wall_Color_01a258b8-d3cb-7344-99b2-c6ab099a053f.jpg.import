@@ -2,19 +2,19 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://crq15dlkrxifi"
-path="res://.godot/imported/tower_env_wall_ORM_01a25873-74d5-74e6-8474-50d1c45fed9d.jpg-a40b06fdade866a8c365701710349a2a.ctex"
+uid="uid://culkkk8ue6pui"
+path="res://.godot/imported/tower_env_wall_Color_01a258b8-d3cb-7344-99b2-c6ab099a053f.jpg-151192e99d73ef95e3115b3ed05df7d6.ctex"
 metadata={
 "vram_texture": false
 }
 generator_parameters={
-"md5": "bb787e619942c77a8c78c9a8707d1832"
+"md5": "74ad2a96a3df16ba4ddb369a8d091753"
 }
 
 [deps]
 
-source_file="res://assets/tower/environment/tower_env_wall_ORM_01a25873-74d5-74e6-8474-50d1c45fed9d.jpg"
-dest_files=["res://.godot/imported/tower_env_wall_ORM_01a25873-74d5-74e6-8474-50d1c45fed9d.jpg-a40b06fdade866a8c365701710349a2a.ctex"]
+source_file="res://assets/tower/environment/tower_env_wall_Color_01a258b8-d3cb-7344-99b2-c6ab099a053f.jpg"
+dest_files=["res://.godot/imported/tower_env_wall_Color_01a258b8-d3cb-7344-99b2-c6ab099a053f.jpg-151192e99d73ef95e3115b3ed05df7d6.ctex"]
 
 [params]
 
