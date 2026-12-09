@@ -14,6 +14,10 @@ const SPAWNS := {
 }
 const INTENT_INTERVAL := 1.0 / 20.0
 const TOWER_PIECES := "res://assets/tower/environment/"
+const TOWER_SKY := "res://assets/tower/environment/tower_sky_panorama.jpg"
+const TOWER_GROUND_ALBEDO := "res://assets/tower/environment/tower_ground_albedo.jpg"
+const TOWER_GROUND_NORMAL := "res://assets/tower/environment/tower_ground_normal.png"
+const TOWER_GROUND_ROUGHNESS := "res://assets/tower/environment/tower_ground_roughness.jpg"
 ## The floor slab's rim stands this share of its width above the surface.
 const TOWER_SLAB_RIM := 0.022
 ## Degrees that turn each piece's modeled front onto +Z.
@@ -578,11 +582,21 @@ func _update_relig_visuals() -> void:
 
 ## Torre Infinita hall (docs/design/tower-dungeon.md): the field's ground,
 ## walls and plinth keep their colliders and sizes; the stone pieces only
-## dress them and carry no collision. Dark sky, fog, moonlight, braziers.
+## dress them and carry no collision. Infinite tower shaft sky, fog,
+## moonlight, braziers and flagstone ground.
 func _build_tower_hall() -> void:
 	var environment := Environment.new()
-	environment.background_mode = Environment.BG_COLOR
-	environment.background_color = Color(0.02, 0.025, 0.04)
+	if ResourceLoader.exists(TOWER_SKY):
+		var sky_mat := PanoramaSkyMaterial.new()
+		sky_mat.panorama = load(TOWER_SKY)
+		var sky := Sky.new()
+		sky.sky_material = sky_mat
+		environment.background_mode = Environment.BG_SKY
+		environment.background_sky = sky
+		environment.background_energy_multiplier = 0.72
+	else:
+		environment.background_mode = Environment.BG_COLOR
+		environment.background_color = Color(0.02, 0.025, 0.04)
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	environment.ambient_light_color = Color(0.36, 0.4, 0.52)
 	environment.ambient_light_energy = 0.55
@@ -592,8 +606,9 @@ func _build_tower_hall() -> void:
 	environment.glow_bloom = 0.18
 	environment.glow_hdr_threshold = 1.1
 	environment.fog_enabled = true
-	environment.fog_light_color = Color(0.05, 0.06, 0.09)
-	environment.fog_density = 0.018
+	environment.fog_light_color = Color(0.05, 0.07, 0.1)
+	environment.fog_density = 0.015
+	environment.fog_sky_affect = 0.22
 	var world_env := WorldEnvironment.new()
 	world_env.environment = environment
 	add_child(world_env)
@@ -606,8 +621,24 @@ func _build_tower_hall() -> void:
 	add_child(moon)
 
 	var stone := StandardMaterial3D.new()
-	stone.albedo_color = Color(0.17, 0.16, 0.15)
-	stone.roughness = 0.95
+	if ResourceLoader.exists(TOWER_GROUND_ALBEDO):
+		stone.albedo_texture = load(TOWER_GROUND_ALBEDO)
+		stone.albedo_color = Color(1.05, 1.05, 1.08)
+		stone.uv1_triplanar = true
+		stone.uv1_world_triplanar = true
+		stone.uv1_scale = Vector3(0.18, 0.18, 0.18)
+		if ResourceLoader.exists(TOWER_GROUND_NORMAL):
+			stone.normal_enabled = true
+			stone.normal_texture = load(TOWER_GROUND_NORMAL)
+			stone.normal_scale = 1.6
+		if ResourceLoader.exists(TOWER_GROUND_ROUGHNESS):
+			stone.roughness_texture = load(TOWER_GROUND_ROUGHNESS)
+			stone.roughness = 1.0
+		else:
+			stone.roughness = 0.88
+	else:
+		stone.albedo_color = Color(0.17, 0.16, 0.15)
+		stone.roughness = 0.95
 	var ground := CSGBox3D.new()
 	ground.size = Vector3(100.0, 1.0, 100.0)
 	ground.position = Vector3(0.0, -0.5, 0.0)
