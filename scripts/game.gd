@@ -12,7 +12,7 @@ extends Node
 const PORT := 7777
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "1"
+const BUILD_ID := "2"
 ## Batched server pawn-state sync cadence (25 Hz).
 const PAWN_SYNC_INTERVAL := 1.0 / 25.0
 ## Display names and colors live in docs/design/vision.md. These codes stay.
