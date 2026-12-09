@@ -90,6 +90,29 @@ static func run() -> Dictionary:
 	if TowerData.ENEMY_NAME != "Enemy" or TowerData.BOSS_NAME != "Boss":
 		failures.append("tower names are not Enemy and Boss")
 
+	var echoes := {
+		"warrior": "crypt_brute", "assassin": "obsidian_stalker", "archer": "ether_fletcher",
+		"black_mage": "ash_acolyte", "paladin": "seal_warden", "white_mage": "lumen_monk",
+	}
+	for code in echoes:
+		if TowerData.creature(code, false) != echoes[code]:
+			failures.append("%s does not wear %s" % [code, echoes[code]])
+	for code in ["warrior", "paladin", "assassin"]:
+		if TowerData.creature(code, true) != "floor_warden":
+			failures.append("a %s boss is not the Floor Wraith" % code)
+	for code in ["archer", "white_mage", "black_mage"]:
+		if TowerData.creature(code, true) != "tower_eye":
+			failures.append("a %s boss is not the Tower Eye" % code)
+	for creature in TowerData.CREATURE_SCALE:
+		if TowerData.creature_mesh(creature) != "tripo_" + creature:
+			failures.append("%s has no tripo mesh id" % creature)
+		for lang in Locale.CODES:
+			if Locale.line(lang, "mob_" + creature).is_empty():
+				failures.append("%s has no %s name" % [creature, lang])
+		var grow := float(TowerData.CREATURE_SCALE[creature])
+		if grow < 1.0 or grow > 1.2:
+			failures.append("%s visual scale %.2f is outside 1.0..1.2" % [creature, grow])
+
 	if MobData.NAME != "Boneco" or MobData.CLASS != "warrior" or MobData.POSTS.size() != 3:
 		failures.append("tower data changed the war mob contract")
 

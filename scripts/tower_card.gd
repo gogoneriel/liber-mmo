@@ -70,7 +70,7 @@ func open_enter() -> void:
 	var lines: PackedStringArray = [
 		"%s 1" % Locale.line(Game.lang, "floor"),
 		"%s 1" % Locale.line(Game.lang, "level"),
-		_class_line(TowerData.trio(1)),
+		_foe_line(1),
 	]
 	_show(Locale.line(Game.lang, "enter"), lines)
 
@@ -78,7 +78,7 @@ func open_enter() -> void:
 func open_clear(floor_n: int, leveled: bool, level_n: int, gold_gain: int = 0) -> void:
 	var lines: PackedStringArray = [
 		"%s %d" % [Locale.line(Game.lang, "floor"), floor_n],
-		_class_line(TowerData.trio(floor_n)),
+		_foe_line(floor_n),
 	]
 	if gold_gain > 0:
 		lines.append("+%d %s" % [gold_gain, Locale.line(Game.lang, "gold_name")])
@@ -178,8 +178,10 @@ func _close() -> void:
 	finished.emit()
 
 
-func _class_line(codes: Array) -> String:
+## The floor's three creatures, then its elite boss.
+func _foe_line(floor_n: int) -> String:
 	var names: PackedStringArray = []
-	for code in codes:
-		names.append(SkillData.display_name(str(code)))
-	return ", ".join(names)
+	for code in TowerData.trio(floor_n):
+		names.append(Locale.line(Game.lang, "mob_" + TowerData.creature(str(code), false)))
+	var boss := TowerData.creature(TowerData.boss_class(floor_n), true)
+	return "%s  ·  %s" % [", ".join(names), Locale.line(Game.lang, "mob_" + boss)]

@@ -1,8 +1,9 @@
 class_name TowerData
 extends RefCounted
-## Solo Torre Infinita. A floor is three class enemies on the war camp posts
-## plus one bigger boss. EXP and the rising level cost live here so the war
-## mob constants in MobData stay the training contract.
+## Solo Torre Infinita. A floor is three creatures on the war camp posts plus
+## one bigger elite boss, each fighting with the rules of its class. EXP and
+## the rising level cost live here so the war mob constants in MobData stay
+## the training contract.
 
 
 const KILL_EXP := 8
@@ -18,6 +19,32 @@ const BOSS_NAME := "Boss"
 ## Far enough that sight plus wander cannot start a fight at the entrance.
 const PLAYER_SPAWN := Vector3(11.0, 1.5, 0.0)
 const BOSS_POST := Vector3(-42.0, 1.5, 0.0)
+
+## Tower creatures (docs/design/tower-dungeon.md). A body keeps its class
+## code for every rule, HP, strike and AI; only the mesh and the name change.
+const CREATURES := {
+	"warrior": "crypt_brute",
+	"assassin": "obsidian_stalker",
+	"archer": "ether_fletcher",
+	"black_mage": "ash_acolyte",
+	"paladin": "seal_warden",
+	"white_mage": "lumen_monk",
+}
+## The boss wears the elite of its role: a ranged class casts from the Eye.
+const MELEE_BOSS := "floor_warden"
+const RANGED_BOSS := "tower_eye"
+const RANGED_CLASSES := ["archer", "white_mage", "black_mage"]
+## Visual size on top of the 2.2 m class body. Capsules never change.
+const CREATURE_SCALE := {
+	"crypt_brute": 1.15,
+	"obsidian_stalker": 1.05,
+	"ether_fletcher": 1.0,
+	"ash_acolyte": 1.0,
+	"seal_warden": 1.15,
+	"lumen_monk": 1.0,
+	"floor_warden": 1.0,
+	"tower_eye": 1.0,
+}
 
 ## Index (floor - 1) % 6. The boss is the first class of the trio.
 const TRIOS: Array = [
@@ -37,6 +64,16 @@ static func trio(floor: int) -> Array:
 
 static func boss_class(floor: int) -> String:
 	return str(trio(floor)[0])
+
+
+static func creature(class_code: String, boss: bool) -> String:
+	if boss:
+		return RANGED_BOSS if RANGED_CLASSES.has(class_code) else MELEE_BOSS
+	return str(CREATURES.get(class_code, "crypt_brute"))
+
+
+static func creature_mesh(code: String) -> String:
+	return "tripo_" + code
 
 
 static func xp_to_next(level: int) -> int:
