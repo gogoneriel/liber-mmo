@@ -170,7 +170,7 @@ func _spawn_shopkeeper() -> void:
 	players_root.add_child(body)
 
 
-## The current floor: three class enemies on the war posts, and a boss behind them.
+## The current floor: three creatures on the war posts, and an elite boss behind them.
 ## The visitor stands at the entrance again, so the new bodies are not on them.
 func _spawn_tower_floor() -> void:
 	_return_tower_player()
@@ -183,12 +183,18 @@ func _spawn_tower_floor() -> void:
 
 func _add_tower_body(class_code: String, post: Vector3, boss: bool, floor_n: int, index: int) -> void:
 	var id := MobData.mob_id(index)
+	var creature := TowerData.creature(class_code, boss)
 	var body := PLAYER_SCENE.instantiate()
 	body.name = str(id)
+	var shown := Locale.line(Game.lang, "mob_" + creature)
+	if shown.is_empty():
+		shown = TowerData.BOSS_NAME if boss else TowerData.ENEMY_NAME
 	body.custom_info = {
-		"name": TowerData.BOSS_NAME if boss else TowerData.ENEMY_NAME,
+		"name": shown,
 		"faction": MobData.FACTION,
 		"class": class_code,
+		"creature": creature,
+		"mesh": TowerData.creature_mesh(creature),
 		"boss": boss,
 		"floor": floor_n,
 	}

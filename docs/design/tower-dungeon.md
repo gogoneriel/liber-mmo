@@ -43,7 +43,7 @@ purple, never the nation colors. Mesh ids follow the class pattern
 | --- | --- | --- | --- | --- |
 | `crypt_brute` | Bruto de Sepulcro | Bruto del Sepulcro | warrior | teal |
 | `obsidian_stalker` | Espreitador de Obsidiana | Acechador de Obsidiana | assassin | teal |
-| `ether_fletcher` | Arqueiro de Éter | Arquero de Éter | archer | teal/gold |
+| `ether_fletcher` | Arqueiro do Ether | Arquero del Ether | archer | teal/gold |
 | `ash_acolyte` | Acólito Cinéreo | Acólito Ceniciento | black mage | purple |
 | `seal_warden` | Guardião do Selo | Guardián del Sello | paladin | gold |
 | `lumen_monk` | Monge Luminar | Monje Luminar | white mage | gold |
@@ -56,17 +56,29 @@ A floor is still three regular enemies on the war camp posts plus one boss,
 three kills and the clear, EXP banked and the level cost rising — the whole
 `TowerData` contract, unchanged. The trios keep today's rotation with the
 class codes swapped one-for-one by the echo column above. The boss becomes
-the elite pair: `floor_warden` on odd floors, `tower_eye` on even floors, at
-the existing `BOSS_VISUAL` 1.5x with the existing boss multipliers.
+the elite of its role, at the existing `BOSS_VISUAL` 1.5x with the existing
+boss multipliers: `floor_warden` when the boss class fights in melee
+(warrior, paladin, assassin), `tower_eye` when it fights at range (archer,
+white mage, black mage). Across the six-floor rotation that is the Floor
+Wraith on floors 1, 2, 3 and 5 and the Tower Eye on floors 4 and 6.
+
+A creature keeps its class code underneath: HP, strike, skills and MobAI
+read the class. Only the mesh, the overhead name (no class line) and the
+tower card's foe line change. Names live in `Locale` for all five
+languages; "Ether" stays untranslated, as in the tower lines.
 
 ## Creature stats
 
-`MobData` gains one row per creature: sight, wander, chase and return speed
-multipliers, windup, strike damage and cooldown multipliers, and a visual
-scale — all relative to the existing constants. Everything a pawn reads
-stays on capsules; only the visual body scales. Pass 1 ships every stat at
-the existing war-mob values except the visual scale, so the first PRs change
-what the tower looks like, not how it plays.
+Pass 1 ships every stat at the existing values, so the tower changes how it
+looks, not how it plays. The one per-creature row is the visual scale,
+`TowerData.CREATURE_SCALE` (1.0 to 1.2 on top of the 2.2 m body, then the
+boss 1.5x). `MobData` stays the war training contract. Everything a pawn
+reads stays on capsules; only the visual body scales. Per-creature sight,
+speed or strike rows are a later pass with their own tests.
+
+Creature clips: the strike is the vendor `slash` cut to its real swing
+(`tools/creature_clips.py --trim`), and the hips keep their height but not
+their travel, so the death fall lies on the ground.
 
 ## Mesh pipeline (the classes.md path, unchanged)
 
@@ -77,7 +89,7 @@ vendor's baked GLB) → `tools/graft_animations.py` →
 `tools/prune_mesh_clusters.py` → `tools/fix_idle_pose.py` when idle is new
 → `*_clips.tres`. Root motion stays stripped. The Tripo rigs face +X; the
 pawn yaws −90°. The models pivot at the feet and stand 1 unit tall; the
-pawn scales them per the stat row. Never a lineup sheet: the generator
+pawn scales them by `CREATURE_SCALE`. Never a lineup sheet: the generator
 fuses a sheet into one model.
 
 Assets land under `assets/tower/mobs/<code>/`: the mesh glb, the clips
@@ -129,7 +141,7 @@ modeled.
 1. `crypt_brute` first: the pipeline proof, end to end.
 2. The rest of the roster, elites last.
 3. Environment pieces, then arena assembly.
-4. Integration: trio swap, boss pair, stat rows, locale names, TowerCard
+4. Integration: trio swap, boss by role, visual scale, locale names, TowerCard
    line — one PR, with `test_tower_data.gd` updated in the same PR.
 
 ## Prompt pack
@@ -154,7 +166,7 @@ Hulking dungeon brute golem for a dark fantasy video game, full-body single-char
 Lean dungeon stalker creature for a dark fantasy video game, full-body single-character concept art for 3D modeling: standing in a low hunched pose facing the camera, entire body visible head to toe. Body of jagged obsidian shards and thin dark sinew, a single glowing teal seam running down the chest, long blade-like shard forearms instead of hands, sharp shoulder spikes, narrow featureless face with two faint glowing teal eyes. Weathered realistic materials, soft studio lighting, plain flat neutral gray background, highly detailed, no text, no watermark, no other characters, no scenery.
 ```
 
-#### `docs/design/images/tower_ether_fletcher.jpg` — Arqueiro de Éter
+#### `docs/design/images/tower_ether_fletcher.jpg` — Arqueiro do Ether
 
 ```
 Gaunt stone archer statue brought to life, for a dark fantasy video game, full-body single-character concept art for 3D modeling: standing centered facing the camera holding a carved stone bow at its side, entire body visible head to toe. Cracked gray marble body with repaired seams of golden kintsugi-like mortar, teal light glowing through a face crack and hollow eyes, a stone quiver of crystal arrows on its back, tattered stone-carved cloth at the waist. Weathered realistic materials, soft studio lighting, plain flat neutral gray background, highly detailed, no text, no watermark, no other characters, no scenery.

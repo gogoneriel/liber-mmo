@@ -45,6 +45,10 @@ const MESH_BODIES := {
 	"tripo_archer": {"scene": "res://assets/characters/archer/Archer.glb", "clips": "res://assets/characters/archer/Archer_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 	"tripo_white_mage": {"scene": "res://assets/characters/white_mage/WhiteMage.glb", "clips": "res://assets/characters/white_mage/WhiteMage_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 	"tripo_black_mage": {"scene": "res://assets/characters/black_mage/BlackMage.glb", "clips": "res://assets/characters/black_mage/BlackMage_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	# Torre Infinita creatures (docs/design/tower-dungeon.md): worn through
+	# custom_info "mesh", sized further by TowerData.CREATURE_SCALE.
+	"tripo_crypt_brute": {"scene": "res://assets/tower/mobs/crypt_brute/CryptBrute.glb", "clips": "res://assets/tower/mobs/crypt_brute/CryptBrute_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_obsidian_stalker": {"scene": "res://assets/tower/mobs/obsidian_stalker/ObsidianStalker.glb", "clips": "res://assets/tower/mobs/obsidian_stalker/ObsidianStalker_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 }
 const PLINTH_RADIUS := 3.0
 const TARGET_RANGE := 30.0
@@ -247,6 +251,10 @@ func _ready() -> void:
 	evolutions = str(info.get("evolutions", ""))
 	is_mob = is_mob or str(info.get("faction", "")) == MobData.FACTION
 	mesh_code = ClassData.mesh(class_code)
+	# A tower creature wears its own body and keeps its class for every rule.
+	var worn := str(info.get("mesh", ""))
+	if MESH_BODIES.has(worn):
+		mesh_code = worn
 	rng.seed = owner_id * 7919 + 13
 	if is_mob:
 		_mob_ai = MobAI.new_state(_respawn_position())
@@ -330,7 +338,7 @@ func _refresh_info() -> void:
 		class_code = new_class
 		_apply_gear()
 		if class_tag != null:
-			class_tag.text = "" if _is_bystander() else SkillData.display_name(class_code)
+			class_tag.text = _class_tag_text()
 	_apply_visual_state()
 
 
@@ -370,10 +378,13 @@ func _build_body() -> void:
 	knight.position.y = _body_y
 	knight.rotation.y = float(body.get("yaw", 0.0))
 	knight.scale = _body_scale
-	if Game.tower and is_mob and bool(info.get("boss", false)):
+	if Game.tower and is_mob:
+		var grow := float(TowerData.CREATURE_SCALE.get(str(info.get("creature", "")), 1.0))
+		if bool(info.get("boss", false)):
+			grow *= TowerData.BOSS_VISUAL
 		# Mesh only. The capsule above stays radius 0.4 and height 1.8.
-		_body_scale *= TowerData.BOSS_VISUAL
-		_body_height *= TowerData.BOSS_VISUAL
+		_body_scale *= grow
+		_body_height *= grow
 		knight.scale = _body_scale
 	add_child(knight)
 	# A body made empty-handed gets its sword or shield hung on the hand
@@ -542,7 +553,7 @@ func _build_tags() -> void:
 	add_child(name_tag)
 
 	class_tag = Label3D.new()
-	class_tag.text = "" if _is_bystander() else SkillData.display_name(class_code)
+	class_tag.text = _class_tag_text()
 	class_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	class_tag.modulate = Color(1, 1, 1, 0.75)
 	class_tag.font_size = 40
@@ -3183,6 +3194,13 @@ func _valid_lock() -> CharacterBody3D:
 
 func _is_bystander() -> bool:
 	return str(info.get("faction", "")) == "npc"
+
+
+## A tower creature's name is its whole tag; its class is only its rules.
+func _class_tag_text() -> String:
+	if _is_bystander() or info.has("creature"):
+		return ""
+	return SkillData.display_name(class_code)
 
 
 func _is_enemy(other: CharacterBody3D) -> bool:
