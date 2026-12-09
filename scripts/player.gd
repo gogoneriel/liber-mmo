@@ -110,8 +110,12 @@ var held_slot := 0
 var sync_accum := 0.0
 var remote_target := Vector3.ZERO
 var remote_has_target := false
+var _net_buf: Dictionary = NetInterp.new_state()
+var _net_yaw_override := 0.0
+var _net_yaw_override_until := 0.0
 var anim: AnimationPlayer
 var last_anim_pos := Vector3.ZERO
+var _foot_dist := 0.0
 var arm: SpringArm3D
 var _cam_yaw := 0.0
 var _cam_pitch := CAM_PITCH
@@ -306,6 +310,9 @@ func _ready() -> void:
 		arm.spring_length = CAM_DIST
 		arm.position = Vector3(0, 1.2, 0)
 		arm.margin = 0.25
+		# Collide only with environment walls/floor/plinth (layer 1), never
+		# with other players or mobs (layer 2), so the camera never jumps.
+		arm.collision_mask = 1
 		add_child(arm)
 		arm.add_excluded_object(get_rid())
 		var cam := Camera3D.new()
@@ -382,6 +389,8 @@ func _exit_tree() -> void:
 ## ---------------------------------------------------------------- building --
 
 func _build_body() -> void:
+	collision_layer = 2
+	collision_mask = 3
 	collision_shape = CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.4
@@ -671,40 +680,106 @@ func _build_flash() -> void:
 	add_child(flash_mesh)
 
 
-## Server: the first syncs a fresh spawn owes its clients.
-func push_initial_syncs() -> void:
-	if not (Game.is_server and multiplayer.is_server()):
-		return
-	_flag_mirror = {"stun": false, "root": false, "polymorph": false, "stealth": false, "sleep": false, "shrink": false}
-	_status_mirror = StatusEffects.visible_statuses(state["statuses"], Game.sim_clock)
-	_vitals_mirror = {"hp": -1, "alive": true, "invuln": false}
-	_last_mp_sent = -1
-	_sync_vitals(Game.sim_clock)
-	sync_status.rpc(_flag_mirror)
-	sync_statuses.rpc(_status_mirror)
-	sync_state.rpc(position, rotation.y, sprint_intent)
+## Server: pack this pawn's full initial state for explicit Game spawn RPCs.
+func build_spawn_spec() -> Dictionary:
+	var now := Game.sim_clock
+	var flags := StatusEffects.flags(state["statuses"], now)
+	var active := StatusEffects.visible_statuses(state["statuses"], now)
+	return {
+		"id": owner_id,
+		"pos": position,
+		"yaw": rotation.y,
+		"is_mob": is_mob,
+		"info": info.duplicate(true),
+		"hp": float(state["hp"]),
+		"mp": float(state["mp"]),
+		"max_hp": int(state["max_hp"]),
+		"max_mp": int(state["max_mp"]),
+		"alive": alive,
+		"invuln_until": float(state["invuln_until"]),
+		"flags": flags,
+		"statuses": active,
+		"telegraph_active": _telegraph_active,
+		"telegraph_yaw": _telegraph_yaw,
+		"sprint": sprint_intent,
+		"server_t": now,
+	}
 
 
-## Server: the same first syncs, aimed at one late-joining peer. A
-## server-spawned NPC's remote copies build from the spawner before any
-## identity or vitals packet lands, so their state mirrors start on the
-## fallback class and stay stale until the first change would push. The
-## register flow sends this per fresh peer.
-func push_initial_syncs_to(peer_id: int) -> void:
-	if not (Game.is_server and multiplayer.is_server()):
-		return
-	_flag_mirror = {"stun": false, "root": false, "polymorph": false, "stealth": false, "sleep": false, "shrink": false}
-	_status_mirror = StatusEffects.visible_statuses(state["statuses"], Game.sim_clock)
-	_vitals_mirror = {"hp": -1, "alive": true, "invuln": false}
-	_last_mp_sent = -1
-	_sync_vitals(Game.sim_clock)
-	sync_status.rpc_id(peer_id, _flag_mirror)
-	sync_statuses.rpc_id(peer_id, _status_mirror)
-	sync_telegraph.rpc_id(peer_id, _telegraph_active, _telegraph_yaw)
-	sync_state.rpc_id(peer_id, position, rotation.y, sprint_intent)
+## Client: initialize this pawn from the server's explicit spawn spec so it
+## never appears at (0, 0, 0) or with fallback class visuals.
+func apply_spawn_spec(spec: Dictionary) -> void:
+	var pos: Vector3 = spec.get("pos", position)
+	var yaw := float(spec.get("yaw", rotation.y))
+	var sprint := bool(spec.get("sprint", false))
+	var server_t := float(spec.get("server_t", Game.net_server_clock()))
+	position = pos
+	rotation.y = yaw
+	remote_target = pos
+	remote_has_target = true
+	_remote_sprint = sprint
+	NetInterp.push(_net_buf, server_t, pos, yaw, Vector3.ZERO, sprint, true)
+	last_anim_pos = global_position
+	_foot_dist = 0.0
+	_foot_armed = false
+	_refresh_info()
+	apply_sync_vitals(
+		float(spec.get("hp", state["hp"])),
+		float(spec.get("mp", state["mp"])),
+		bool(spec.get("alive", true)),
+		float(spec.get("invuln_until", -1.0)),
+		int(spec.get("max_hp", state["max_hp"])),
+		int(spec.get("max_mp", state["max_mp"])),
+	)
+	var flags: Variant = spec.get("flags", {})
+	if flags is Dictionary:
+		apply_sync_status(flags as Dictionary)
+	var active: Variant = spec.get("statuses", {})
+	if active is Dictionary:
+		apply_sync_statuses(active as Dictionary)
+	_set_telegraph(bool(spec.get("telegraph_active", false)), float(spec.get("telegraph_yaw", 0.0)))
+	_apply_camera_rig()
+
+
+## Client: accept a batched snapshot or explicit teleport snap from Game.
+func apply_net_state(server_t: float, pos: Vector3, yaw: float, vel: Vector3, sprint: bool, snap: bool) -> void:
+	remote_target = pos
+	remote_has_target = true
+	_remote_sprint = sprint
+	var snapped := NetInterp.push(_net_buf, server_t, pos, yaw, vel, sprint, snap)
+	if snapped:
+		position = pos
+		rotation.y = yaw
+		last_anim_pos = global_position
+		_foot_dist = 0.0
+		_foot_wait = 0.25
+		_apply_camera_rig()
 
 
 ## ------------------------------------------------------------------- frame --
+
+func _process(delta: float) -> void:
+	if Game.preview or (Game.is_server and multiplayer.is_server()):
+		return
+	var dt := minf(delta, 0.1)
+	if bool(_net_buf.get("has", false)):
+		var delay := NetInterp.LOCAL_DELAY if arm != null else NetInterp.REMOTE_DELAY
+		var sample := NetInterp.sample(_net_buf, Game.net_server_clock() - delay, dt)
+		position = sample["pos"]
+		var want_yaw := float(sample["yaw"])
+		if arm == null and Game.clock() < _net_yaw_override_until:
+			want_yaw = lerp_angle(want_yaw, _net_yaw_override, 0.65)
+		rotation.y = want_yaw
+		if bool(sample.get("snapped", false)):
+			last_anim_pos = global_position
+			_foot_dist = 0.0
+	_apply_camera_rig()
+	_frame_delta = dt
+	_update_anim()
+	if _telegraph != null and _telegraph.visible:
+		_telegraph.global_position = Vector3(position.x, AimIndicator.GROUND_Y, position.z)
+		_telegraph.rotation = Vector3(0.0, _telegraph_yaw, 0.0)
+
 
 func _physics_process(delta: float) -> void:
 	var capped := minf(delta, 0.1)
@@ -714,16 +789,13 @@ func _physics_process(delta: float) -> void:
 		# Solo preview: this pawn is its own authority and runs the same
 		# steps the server would, with the sync sends turned into no-ops.
 		_local_step(capped)
-	elif not multiplayer.is_server():
-		if remote_has_target:
-			position = position.lerp(remote_target, minf(1.0, delta * 12.0))
+		_frame_delta = capped
+		_update_anim()
 	if arm != null:
 		_tick_approach()
 	_apply_camera_rig()
 	_face_overhead_bar()
 	_update_overhead_bar()
-	_frame_delta = capped
-	_update_anim()
 	_tick_visuals(delta)
 	if _target_marker != null:
 		_update_target_marker()
@@ -880,6 +952,10 @@ func _apply_motion(dir2: Vector2, speed_mult: float) -> void:
 	move_and_slide()
 	position.x = clampf(position.x, -ARENA_HALF, ARENA_HALF)
 	position.z = clampf(position.z, -ARENA_HALF, ARENA_HALF)
+	if position.y < 0.9:
+		position.y = 0.9
+		if velocity.y < 0.0:
+			velocity.y = 0.0
 
 
 func _update_anim() -> void:
@@ -890,10 +966,19 @@ func _update_anim() -> void:
 		return
 	if _action_anim_left > 0.0:
 		anim.speed_scale = _action_anim_speed
+		last_anim_pos = global_position
+		_foot_dist = 0.0
 		return
 	anim.speed_scale = 1.0
-	var moving := false if _is_bystander() else global_position.distance_to(last_anim_pos) > 0.02
+	var dx := global_position.x - last_anim_pos.x
+	var dz := global_position.z - last_anim_pos.z
+	var horiz := sqrt(dx * dx + dz * dz)
 	last_anim_pos = global_position
+	var dt := maxf(_frame_delta, 0.001)
+	var horiz_speed := horiz / dt
+	var grounded := is_on_floor() if (Game.preview or multiplayer.is_server()) \
+		else (global_position.y <= 1.08 and (_anim_jump.is_empty() or anim.current_animation != _anim_jump))
+	var moving := false if _is_bystander() else (horiz > 0.015 and horiz_speed >= 1.5)
 	var sprinting := moving and _sprinting_now()
 	var clip := _anim_idle
 	if moving:
@@ -905,9 +990,15 @@ func _update_anim() -> void:
 				anim.speed_scale = 1.45
 	if _foot_wait > 0.0:
 		_foot_wait = maxf(0.0, _foot_wait - _frame_delta)
-	if moving and _foot_armed and _action_anim_left <= 0.0 and _foot_wait <= 0.0:
-		_foot_wait = 0.26 if sprinting else 0.42
-		AudioDirector.play_pawn("footstep", self)
+	if moving and grounded and _foot_armed:
+		_foot_dist += horiz
+		var stride := 3.2 if sprinting else 2.8
+		if _foot_wait <= 0.0 and _foot_dist >= stride:
+			_foot_dist = 0.0
+			_foot_wait = 0.28 if sprinting else 0.38
+			AudioDirector.play_pawn("footstep", self)
+	else:
+		_foot_dist = 0.0
 	_foot_armed = true
 	if not clip.is_empty() and anim.current_animation != clip:
 		anim.play(clip, CLIP_BLEND)
@@ -958,17 +1049,18 @@ func _play_cast_anim(slot: int) -> void:
 
 ## The Golpe's cosmetic arc, one plane per variant. The archer gets a bow
 ## string snap instead of a blade arc.
-func _play_swing_fx(variant: int) -> void:
+func _play_swing_fx(variant: int, swing_yaw: float = NAN) -> void:
+	var yaw := rotation.y if is_nan(swing_yaw) else swing_yaw
 	var tint := FxLibrary.color_for_class(class_code)
 	if class_code == "white_mage" or class_code == "black_mage":
-		FxLibrary.staff_flash(get_tree(), global_position, rotation.y, tint, posmod(variant, AttackVariants.COUNT))
+		FxLibrary.staff_flash(get_tree(), global_position, yaw, tint, posmod(variant, AttackVariants.COUNT))
 		return
 	if not AttackVariants.cycles(class_code):
 		return
 	if class_code == "archer":
-		FxLibrary.bow_flash(get_tree(), global_position, rotation.y, tint)
+		FxLibrary.bow_flash(get_tree(), global_position, yaw, tint)
 		return
-	FxLibrary.slash_arc(get_tree(), global_position, rotation.y, tint, posmod(variant, AttackVariants.COUNT))
+	FxLibrary.slash_arc(get_tree(), global_position, yaw, tint, posmod(variant, AttackVariants.COUNT))
 
 
 func _play_attack_anim(variant: int = 0) -> void:
@@ -1061,7 +1153,7 @@ func _server_move_step(capped: float, now: float, phase: String) -> void:
 			air_jumps_used = JumpRules.air_jumps_after(grounded, air_jumps_used)
 			# The server is headless: every machine's copy of this pawn
 			# plays the clip from the sync, exactly like a Golpe.
-			sync_jump.rpc(grounded)
+			Game.broadcast_pawn_jump(owner_id, grounded)
 			_jump_landing_due = true
 	var factor := StatusEffects.speed_factor(statuses, now)
 	var move_cap := -1.0
@@ -1080,6 +1172,10 @@ func _server_move_step(capped: float, now: float, phase: String) -> void:
 		velocity.x = 0.0
 		velocity.z = 0.0
 		move_and_slide()
+		if position.y < 0.9:
+			position.y = 0.9
+			if velocity.y < 0.0:
+				velocity.y = 0.0
 	else:
 		var speed_mult := factor * (SPRINT_MULT if sprint_intent else 1.0)
 		if move_cap >= 1.0 and speed_mult > 0.0:
@@ -1091,11 +1187,7 @@ func _server_move_step(capped: float, now: float, phase: String) -> void:
 		air_jumps_used = 0
 		if _jump_landing_due:
 			_jump_landing_due = false
-			sync_land.rpc()
-	sync_accum += capped
-	if sync_accum >= SYNC_INTERVAL:
-		sync_accum = 0.0
-		sync_state.rpc(position, rotation.y, sprint_intent)
+			Game.broadcast_pawn_land(owner_id)
 
 
 func _server_swing_step(now: float, phase_running: bool) -> void:
@@ -1135,6 +1227,17 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 			var away := Vector2(marked.position.x - position.x, marked.position.z - position.z).length()
 			if away > SkillData.BASIC_ARROW_RANGE:
 				return
+		elif from_auto:
+			return
+	elif from_auto and swing_target > 0:
+		var auto_foe := _pawn_by_id(swing_target)
+		if auto_foe == null or not auto_foe.alive or Game.are_allies(str(auto_foe.info.get("faction", "")), str(info.get("faction", ""))):
+			return
+		var auto_dist := Vector2(auto_foe.position.x - position.x, auto_foe.position.z - position.z).length()
+		var in_melee := AimRules.in_skill_range(auto_dist, SkillData.ATTACK_RANGE)
+		var in_arrow := AimRules.basic_attack_mode(class_code, auto_dist) == "arrow"
+		if not in_melee and not in_arrow:
+			return
 	next_cast[0] = now + swing_cooldown
 	var swings_before := accepted_swings
 	_note_cast(0, float(next_cast[0]))
@@ -1234,10 +1337,10 @@ func _present_swing(variant: int, hit_ids: Array, hps: Dictionary, bleeds: Array
 		if class_code != "white_mage" and class_code != "black_mage":
 			AimIndicator.spawn_swing_flash(get_tree(), position, rotation.y)
 		_play_attack_anim(variant)
-		_play_swing_fx(variant)
+		_play_swing_fx(variant, rotation.y)
 		_spill_blood(hit_ids, bleeds, crits, killeds)
 		return
-	sync_swing.rpc(owner_id, hit_ids, hps, position, rotation.y, variant, bleeds, crits, killeds)
+	Game.broadcast_pawn_swing(owner_id, hit_ids, hps, position, rotation.y, variant, bleeds, crits, killeds)
 
 
 func _spill_blood(hit_ids: Array, bleeds: Array, crits: Array, killeds: Array) -> void:
@@ -1322,7 +1425,7 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 	if Game.preview:
 		_play_cast_anim(slot)
 	else:
-		sync_cast_anim.rpc(owner_id, slot)
+		Game.broadcast_pawn_cast_anim(owner_id, slot)
 
 
 ## The field-driven kit resolution. Every branch reads the skill dictionary
@@ -1939,10 +2042,15 @@ func _step_behind(target_pawn: CharacterBody3D, gap: float) -> void:
 	var target_yaw := float(target_pawn.rotation.y)
 	var behind := Vector3(
 		target_pawn.position.x - sin(target_yaw) * gap,
-		position.y,
+		maxf(position.y, 0.9),
 		target_pawn.position.z - cos(target_yaw) * gap)
 	behind.x = clampf(behind.x, -ARENA_HALF, ARENA_HALF)
 	behind.z = clampf(behind.z, -ARENA_HALF, ARENA_HALF)
+	var flat := Vector2(behind.x, behind.z)
+	if flat.length() < PLINTH_RADIUS + 0.5:
+		var push := flat.normalized() if flat.length() > 0.01 else Vector2(1.0, 0.0)
+		behind.x = push.x * (PLINTH_RADIUS + 0.5)
+		behind.z = push.y * (PLINTH_RADIUS + 0.5)
 	position = behind
 	var to_target := target_pawn.position - position
 	rotation.y = atan2(to_target.x, to_target.z)
@@ -2228,15 +2336,15 @@ func _note_cast(slot: int, ready_at: float) -> void:
 		if slot == 0:
 			accepted_swings += 1
 	else:
-		sync_cast.rpc_id(owner_id, slot, ready_at)
+		Game.send_pawn_cast(owner_id, owner_id, slot, ready_at)
 
 
-## The authoritative position after a teleport: an RPC from the server, a
-## no-op in preview (the local transform already is the truth).
+## The authoritative position after a teleport: a reliable snap RPC from the
+## server, a no-op in preview (the local transform already is the truth).
 func _note_position() -> void:
 	if Game.preview:
 		return
-	sync_state.rpc(position, rotation.y, false)
+	Game.broadcast_pawn_snap(owner_id, position, rotation.y)
 
 
 ## The respawn point: an NPC returns to its own post, a player to the
@@ -2294,7 +2402,7 @@ func _update_telegraph(active: bool, yaw: float) -> void:
 	if Game.preview:
 		_set_telegraph(active, yaw)
 	elif changed and Game.is_server and multiplayer.is_server():
-		sync_telegraph.rpc(active, yaw)
+		Game.broadcast_pawn_telegraph(owner_id, active, yaw)
 
 
 func _set_telegraph(active: bool, yaw: float) -> void:
@@ -2455,7 +2563,7 @@ func _broadcast_blood(attacker_pos: Vector3, crit: bool, killed: bool) -> void:
 		BloodFx.spurt(get_tree(), global_position, direction, crit, killed)
 		return
 	if Game.is_server and multiplayer.is_server():
-		sync_blood.rpc(global_position, direction, crit, killed)
+		Game.broadcast_pawn_blood(global_position, direction, crit, killed)
 
 
 func _hit_payload(result: Dictionary, attacker_id: int, attacker_pos: Vector3, direct: bool) -> Dictionary:
@@ -2489,9 +2597,9 @@ func _emit_hit_event(attacker_id: int, ev: Dictionary) -> void:
 	if not (Game.is_server and multiplayer.is_server()):
 		return
 	if not is_mob and Game.players.has(owner_id):
-		sync_hit_event.rpc_id(owner_id, ev)
+		Game.send_pawn_hit_event(owner_id, owner_id, ev)
 	if attacker_id > 0 and attacker_id != owner_id and Game.players.has(attacker_id):
-		sync_hit_event.rpc_id(attacker_id, ev)
+		Game.send_pawn_hit_event(attacker_id, owner_id, ev)
 
 
 func _on_hit_event(ev: Dictionary) -> void:
@@ -2557,7 +2665,7 @@ func _sync_vitals(now: float) -> void:
 	if vital_change or mp_change:
 		_vitals_mirror = {"hp": hp_now, "alive": alive, "invuln": invuln, "max_hp": max_hp_now, "max_mp": max_mp_now}
 		_last_mp_sent = mp_now
-		sync_vitals.rpc(float(state["hp"]), float(state["mp"]), alive, float(state["invuln_until"]), max_hp_now, max_mp_now)
+		Game.broadcast_pawn_vitals(owner_id, float(state["hp"]), float(state["mp"]), alive, float(state["invuln_until"]), max_hp_now, max_mp_now)
 
 
 func absi(value: int) -> int:
@@ -2615,11 +2723,10 @@ func revive_for_tower_floor(slot: int = 0) -> void:
 	stand_at_tower_entrance(slot)
 	_note_position()
 	if Game.is_server and multiplayer.is_server() and owner_id > 0:
-		sync_tower_entrance.rpc_id(owner_id)
+		Game.send_pawn_tower_entrance(owner_id)
 
 
-@rpc("authority", "call_remote", "reliable")
-func sync_tower_entrance() -> void:
+func apply_sync_tower_entrance() -> void:
 	_cam_yaw = PI / 2.0
 	_apply_camera_rig()
 
@@ -2649,10 +2756,10 @@ func _sync_status_flags(now: float) -> void:
 			changed = true
 	if changed:
 		_flag_mirror = flags
-		sync_status.rpc(flags)
+		Game.broadcast_pawn_status(owner_id, flags)
 	if _statuses_changed(active, _status_mirror):
 		_status_mirror = active
-		sync_statuses.rpc(active)
+		Game.broadcast_pawn_statuses(owner_id, active)
 
 
 func _statuses_changed(a: Dictionary, b: Dictionary) -> bool:
@@ -2708,7 +2815,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				if Game.preview:
 					queued_jump = true
 				else:
-					server_jump.rpc_id(1)
+					Game.send_jump()
 			elif key == KEY_TAB or key == KEY_BACKTAB:
 				_cycle_lock(key_event.shift_pressed or key == KEY_BACKTAB)
 				get_viewport().set_input_as_handled()
@@ -2881,6 +2988,9 @@ func clear_lock() -> void:
 ## Keys when any are held. Otherwise, while Auto is on, a step toward the
 ## locked enemy until the swing can reach. A held key wins for that moment.
 func steer_intent() -> Vector2:
+	if Game.tower_hold:
+		_chase_holding = false
+		return Vector2.ZERO
 	var keys := camera_intent()
 	if keys.length() > 0.1:
 		_chase_holding = false
@@ -3055,7 +3165,7 @@ func _turn_toward_lock(delta: float) -> void:
 ## Auto repeats the Golpe edge while a living enemy is locked and in reach.
 ## Out of range it waits, so the 0.8 s cooldown is not spent on a miss.
 func _tick_auto_attack() -> void:
-	if not auto_attack or not alive:
+	if not auto_attack or not alive or Game.tower_hold:
 		return
 	var now := Game.clock()
 	if now < _auto_next:
@@ -3079,7 +3189,7 @@ func _tick_auto_attack() -> void:
 		queued_swing_target = locked.owner_id
 		queued_from_auto = true
 	else:
-		server_attack.rpc_id(1, locked.owner_id, true)
+		Game.send_attack(locked.owner_id, true)
 
 
 ## One cast request from the owning client, by key or by a HUD slot.
@@ -3094,7 +3204,7 @@ func request_cast(slot: int) -> void:
 			queued_swing_target = aimed_id
 			queued_from_auto = false
 		else:
-			server_attack.rpc_id(1, aimed_id, false)
+			Game.send_attack(aimed_id, false)
 		return
 	var skill := _skill(slot)
 	if skill.is_empty() or not bool(skill.get("active", false)):
@@ -3155,7 +3265,7 @@ func request_cast(slot: int) -> void:
 		queued_cast_point = point
 		queued_cast_has_point = has_point
 	else:
-		server_cast.rpc_id(1, slot, aim_id, aim_yaw, point.x, point.y, has_point)
+		Game.send_cast(slot, aim_id, aim_yaw, point.x, point.y, has_point)
 
 
 ## Keys 8, 9, 0, then 7. Key 7 stays the ultimate until a potion is put there.
@@ -3175,7 +3285,7 @@ func request_potion(index: int) -> void:
 		if reason != "":
 			_potion_hint(reason, str(Game.potion_slots[index]) if index >= 0 and index < Game.potion_slots.size() else "")
 		return
-	server_potion.rpc_id(1, index)
+	Game.send_potion(index)
 
 
 func _potion_hint(reason: String, sku: String) -> void:
@@ -3583,33 +3693,22 @@ func _apply_camera_rig() -> void:
 
 
 ## ------------------------------------------------------------------- syncs --
+## All multiplayer RPCs route through /root/Game so a disconnecting or
+## unready peer never hits a missing World/Players/<id> node.
 
-@rpc("any_peer", "call_remote", "unreliable_ordered")
-func server_move(dir: Vector2, sprint: bool = false, face_id: int = 0) -> void:
-	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:
-		intent = dir
-		sprint_intent = sprint and dir.length() > 0.01
-		face_lock = face_id
-
-
-## Owning client -> server: one swing edge on key 1 or Auto.
-## aim_target is the locked enemy inside the 30 m window: the server turns
-## to it inside Golpe reach and, for an archer, trades the swing for a
-## basic arrow between melee reach and the shot range. A scenario row with
-## no lock still sends the enemy on the forward ray.
-@rpc("any_peer", "call_remote", "reliable")
-func server_attack(aim_target: int = 0, from_auto: bool = false) -> void:
-	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:
-		queued_swing = true
-		queued_swing_target = aim_target
-		queued_from_auto = from_auto
+func apply_client_move(dir: Vector2, sprint: bool = false, face_id: int = 0) -> void:
+	intent = dir
+	sprint_intent = sprint and dir.length() > 0.01
+	face_lock = face_id
 
 
-## Owning client -> server: drink the potion on shortcut `index`.
-@rpc("any_peer", "call_remote", "reliable")
-func server_potion(index: int) -> void:
-	if not (multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id):
-		return
+func apply_client_attack(aim_target: int = 0, from_auto: bool = false) -> void:
+	queued_swing = true
+	queued_swing_target = aim_target
+	queued_from_auto = from_auto
+
+
+func apply_client_potion(index: int) -> void:
 	var sku := ""
 	if index >= 0 and index < Game.potion_slots.size():
 		sku = str(Game.potion_slots[index])
@@ -3619,52 +3718,23 @@ func server_potion(index: int) -> void:
 		sku = str(slots[index])
 	var reason := Game.drink_authoritative(owner_id, self, index)
 	if reason != "":
-		potion_refused.rpc_id(owner_id, reason, sku)
+		Game.send_pawn_potion_refused(owner_id, reason, sku)
 
 
-@rpc("authority", "call_remote", "reliable")
-func potion_refused(reason: String, sku: String) -> void:
-	_potion_hint(reason, sku)
+func apply_client_jump() -> void:
+	queued_jump = true
 
 
-@rpc("authority", "call_remote", "reliable")
-func potion_drank() -> void:
-	AudioDirector.play_pawn("potion_drink", self)
+func apply_client_cast(slot: int, aim_target: int, aim_yaw: float, aim_x: float = 0.0, aim_z: float = 0.0, has_point: bool = false) -> void:
+	if slot >= 1 and slot <= 9:
+		queued_cast_slot = slot
+		queued_cast_target = aim_target
+		queued_cast_yaw = aim_yaw
+		queued_cast_point = Vector2(aim_x, aim_z)
+		queued_cast_has_point = has_point
 
 
-## Owning client -> server: one jump edge on SPACE.
-@rpc("any_peer", "call_remote", "reliable")
-func server_jump() -> void:
-	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:
-		queued_jump = true
-
-
-## Owning client -> server: one cast edge, the pawn under the crosshair
-## (0 when the shot just flies forward) and the camera's horizontal yaw.
-@rpc("any_peer", "call_remote", "reliable")
-func server_cast(slot: int, aim_target: int, aim_yaw: float, aim_x: float = 0.0, aim_z: float = 0.0, has_point: bool = false) -> void:
-	if multiplayer.is_server() and multiplayer.get_remote_sender_id() == owner_id:
-		if slot >= 1 and slot <= 9:
-			queued_cast_slot = slot
-			queued_cast_target = aim_target
-			queued_cast_yaw = aim_yaw
-			queued_cast_point = Vector2(aim_x, aim_z)
-			queued_cast_has_point = has_point
-
-
-## Server -> everyone: authoritative position at 20 Hz.
-@rpc("authority", "call_remote", "unreliable_ordered")
-func sync_state(pos: Vector3, yaw: float, sprint: bool = false) -> void:
-	remote_target = pos
-	remote_has_target = true
-	rotation.y = yaw
-	_remote_sprint = sprint
-
-
-## Server -> everyone: vitals. The invulnerability is a clock deadline so the
-## client-side alpha fades on its own between syncs.
-@rpc("authority", "call_remote", "reliable")
-func sync_vitals(hp: float, mp: float, is_alive: bool, invuln_until: float, max_hp: int, max_mp: int) -> void:
+func apply_sync_vitals(hp: float, mp: float, is_alive: bool, invuln_until: float, max_hp: int, max_mp: int) -> void:
 	var hp_before := int(float(state.get("hp", 0.0)))
 	var was_alive := bool(state.get("alive", true))
 	state["hp"] = hp
@@ -3686,88 +3756,39 @@ func sync_vitals(hp: float, mp: float, is_alive: bool, invuln_until: float, max_
 	_update_overhead_bar()
 
 
-## Server -> everyone: one accepted cast. The slot picks the clip.
-@rpc("authority", "call_remote", "reliable")
-func sync_cast_anim(caster_id: int, slot: int) -> void:
-	var caster := _pawn_by_id(caster_id)
-	if caster != null:
-		caster._play_cast_anim(slot)
-
-
-## Server -> everyone: one accepted Golpe, the ids hit and their HP after.
-@rpc("authority", "call_remote", "reliable")
-func sync_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_pos: Vector3 = Vector3.ZERO, swing_yaw: float = 0.0, variant: int = 0, bleeds: Array = [], crits: Array = [], killeds: Array = []) -> void:
-	var atk := _pawn_by_id(attacker_id)
-	var mage: bool = atk != null and (atk.class_code == "white_mage" or atk.class_code == "black_mage")
+func apply_sync_swing(hit_ids: Array, hps: Dictionary, swing_pos: Vector3 = Vector3.ZERO, swing_yaw: float = 0.0, variant: int = 0, bleeds: Array = [], crits: Array = [], killeds: Array = []) -> void:
+	var mage := class_code == "white_mage" or class_code == "black_mage"
 	if not mage:
 		AimIndicator.spawn_swing_flash(get_tree(), swing_pos, swing_yaw)
-	if atk != null:
-		atk._play_attack_anim(variant)
-		atk._play_swing_fx(variant)
-		atk._spill_blood(hit_ids, bleeds, crits, killeds)
+	if arm == null:
+		_net_yaw_override = swing_yaw
+		_net_yaw_override_until = Game.clock() + 0.25
+	_play_attack_anim(variant)
+	_play_swing_fx(variant, swing_yaw)
+	_spill_blood(hit_ids, bleeds, crits, killeds)
 	for hit_id in hit_ids:
 		var victim := _pawn_by_id(int(hit_id))
 		if victim != null:
 			victim.flash_left = 0.12
 			victim.flash_mesh.visible = true
-	if hps.has(owner_id):
-		state["hp"] = hps[owner_id]
-		_apply_visual_state()
-		_update_overhead_bar()
+			if hps.has(int(hit_id)):
+				victim.state["hp"] = hps[int(hit_id)]
+				victim._apply_visual_state()
+				victim._update_overhead_bar()
 
 
-@rpc("authority", "call_remote", "reliable")
-func sync_blood(at: Vector3, direction: Vector3, crit: bool, killed: bool) -> void:
-	BloodFx.spurt(get_tree(), at, direction, crit, killed)
-
-
-## Server -> attacker and victim only: floating numbers and impact feel.
-@rpc("authority", "call_remote", "reliable")
-func sync_hit_event(ev: Dictionary) -> void:
-	_on_hit_event(ev)
-
-
-## Server -> everyone: one accepted jump takeoff, so every machine's copy of
-## this pawn plays the jump clip. The takeoff ground flag keeps the air jump's
-## longer window honest; each machine times the clip from the same locked
-## JumpRules constants.
-@rpc("authority", "call_remote", "reliable")
-func sync_jump(grounded: bool) -> void:
-	_play_jump_anim(grounded)
-
-
-## Server -> everyone: the jump is back on the floor. Only the server knows
-## the floor, so without this a client held the air pose until the timed
-## window ran out, even after a short hop onto a ledge.
-@rpc("authority", "call_remote", "reliable")
-func sync_land() -> void:
-	_cut_jump_anim()
-
-
-## Server -> everyone: every visible status mapped to its expiry deadline.
-@rpc("authority", "call_remote", "reliable")
-func sync_statuses(active: Dictionary) -> void:
+func apply_sync_statuses(active: Dictionary) -> void:
 	_status_mirror = active
 	_refresh_status_tag()
 
 
-## Server -> everyone: mob wind-up telegraph sector on the ground.
-@rpc("authority", "call_remote", "reliable")
-func sync_telegraph(active: bool, yaw: float) -> void:
-	_set_telegraph(active, yaw)
-
-
-## Server -> owner: the slot cooldown is armed only after acceptance.
-@rpc("authority", "call_remote", "reliable")
-func sync_cast(slot: int, ready_at: float) -> void:
+func apply_sync_cast(slot: int, ready_at: float) -> void:
 	(state["next_cast"] as Dictionary)[slot] = ready_at
 	if slot == 0:
 		accepted_swings += 1
 
 
-## Server -> everyone: the status flags the clients can see.
-@rpc("authority", "call_remote", "reliable")
-func sync_status(flags: Dictionary) -> void:
+func apply_sync_status(flags: Dictionary) -> void:
 	_flag_mirror = {
 		"stun": bool(flags.get("stun", false)),
 		"root": bool(flags.get("root", false)),

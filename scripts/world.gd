@@ -1,9 +1,10 @@
 extends Node3D
 ## The battlefield: small grassy field ringed by stone walls with the glowing
 ## Relíquia Central at its heart. Server spawns/despawns pawns and
-## projectiles; clients run the same scene and get both through the
-## MultiplayerSpawners. The server never renders (headless) and builds no
-## HUD. The relic crystal and ring track the synced control state.
+## projectiles via reliable Game RPCs to ready peers; clients run the same
+## scene and mirror the authoritative state smoothly. The server never renders
+## (headless) and builds no HUD. The relic crystal and ring track the synced
+## control state.
 
 const PLAYER_SCENE := preload("res://scenes/player.tscn")
 const PROJECTILE_SCENE := preload("res://scenes/projectile.tscn")
@@ -13,6 +14,7 @@ const SPAWNS := {
 	"uni": Vector3(38.0, 1.5, 0.0),
 }
 const INTENT_INTERVAL := 1.0 / 20.0
+const INTENT_CHANGE_CAP := 0.025
 const TOWER_PIECES := "res://assets/tower/environment/"
 const TOWER_SKY := "res://assets/tower/environment/tower_sky_panorama.jpg"
 const TOWER_GROUND_ALBEDO := "res://assets/tower/environment/tower_ground_albedo.jpg"
@@ -43,10 +45,11 @@ const TOWER_WALL_LIGHTS := [
 
 var players_root: Node3D
 var projectiles_root: Node3D
-var spawner: MultiplayerSpawner
-var projectile_spawner: MultiplayerSpawner
 var autotest_expected := 1
 var _intent_accum := 0.0
+var _last_intent_dir := Vector2.ZERO
+var _last_intent_sprint := false
+var _last_intent_face := 0
 var _crystal: CSGCylinder3D
 var _ring: CSGCylinder3D
 var _crystal_material: StandardMaterial3D
@@ -62,6 +65,7 @@ var _card_mode := ""
 var _spawn_after_card := false
 var _server_card_mode := ""
 var _server_card_left := 0.0
+var _leaving := false
 
 
 func _ready() -> void:
@@ -80,15 +84,13 @@ func _ready() -> void:
 	_build_environment()
 	if Game.tower and Game.is_server and multiplayer.is_server():
 		_spawn_shopkeeper()
-		_spawn_connected_players.call_deferred()
+		_spawn_connected_players()
 		return
 	if Game.tower and not Game.preview and not Game.is_server:
 		_mount_remote_tower_card()
 		var hud := preload("res://scenes/hud.tscn").instantiate()
 		add_child(hud)
-		var peer := multiplayer.multiplayer_peer
-		if peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
-			Game.register.rpc_id(1, Game.my_name, Game.my_faction, Game.my_class, Game.my_evolutions, Game.wallet_payload(), true, Game.BUILD_ID)
+		Game.notify_world_ready()
 		_maybe_start_scenario()
 		return
 	_spawn_mobs()
@@ -100,16 +102,10 @@ func _ready() -> void:
 	elif not Game.is_server:
 		var hud := preload("res://scenes/hud.tscn").instantiate()
 		add_child(hud)
-		# The menu waits for the connection before opening this scene, so the
-		# first register can land before "world" exists. Register again.
-		var peer := multiplayer.multiplayer_peer
-		if peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED:
-			Game.register.rpc_id(1, Game.my_name, Game.my_faction, Game.my_class, Game.my_evolutions, Game.wallet_payload(), false, Game.BUILD_ID)
+		Game.notify_world_ready()
 		_maybe_start_scenario()
 	elif Game.is_server and multiplayer.is_server():
-		# A register can arrive before this world exists. Spawn anyone
-		# already on the roster once the spawner is in the tree.
-		_spawn_connected_players.call_deferred()
+		_spawn_connected_players()
 
 
 func _physics_process(delta: float) -> void:
@@ -124,16 +120,23 @@ func _physics_process(delta: float) -> void:
 	elif Game.is_server and multiplayer.is_server() and Game.tower:
 		_server_tower_step(delta)
 	# The local client reads its own input and sends the intent to the server
-	# at 20 Hz, like the design premises say.
-	if multiplayer.multiplayer_peer == null or multiplayer.is_server():
+	# at 20 Hz (plus immediately on input change, capped) via Game.
+	if not Game.is_client_connected():
 		return
 	var me := players_root.get_node_or_null(str(multiplayer.get_unique_id()))
 	if me == null:
 		return
 	_intent_accum += delta
-	if _intent_accum >= INTENT_INTERVAL:
+	var dir: Vector2 = me.steer_intent()
+	var sprint: bool = me.sprint_held()
+	var face_id: int = me.face_lock_id()
+	var changed := dir.distance_squared_to(_last_intent_dir) > 0.0004 or sprint != _last_intent_sprint or face_id != _last_intent_face
+	if _intent_accum >= INTENT_INTERVAL or (changed and _intent_accum >= INTENT_CHANGE_CAP):
 		_intent_accum = 0.0
-		me.server_move.rpc_id(1, me.steer_intent(), me.sprint_held(), me.face_lock_id())
+		_last_intent_dir = dir
+		_last_intent_sprint = sprint
+		_last_intent_face = face_id
+		Game.send_move(dir, sprint, face_id)
 	if Game.autotest:
 		# The locked line is players_seen: dummies (faction mob) and shopkeeper never count.
 		var seen := 0
@@ -216,8 +219,8 @@ func _spawn_shopkeeper() -> void:
 		body.rotation.y = atan2(toward.x, toward.y)
 	if Game.is_server and multiplayer.is_server():
 		Game.register_npc(1900000001, "Alquimista", "npc", "black_mage", {"no_weapon": true})
-		players_root.add_child.call_deferred(body, true)
-		body.push_initial_syncs.call_deferred()
+		players_root.add_child(body, true)
+		Game.broadcast_spawn_pawn(body.build_spawn_spec())
 	else:
 		players_root.add_child(body)
 
@@ -236,6 +239,9 @@ func _spawn_tower_floor() -> void:
 
 func _add_tower_body(class_code: String, post: Vector3, boss: bool, floor_n: int, index: int, party_n: int = 1) -> void:
 	var id := MobData.mob_id(index)
+	var old := players_root.get_node_or_null(str(id))
+	if old != null:
+		_remove_pawn_now(old, id)
 	var creature := TowerData.creature(class_code, boss)
 	var body := PLAYER_SCENE.instantiate()
 	body.name = str(id)
@@ -265,8 +271,8 @@ func _add_tower_body(class_code: String, post: Vector3, boss: bool, floor_n: int
 	body.position = post
 	if Game.is_server and multiplayer.is_server():
 		Game.register_npc(id, shown, MobData.FACTION, class_code, extra)
-		players_root.add_child.call_deferred(body, true)
-		body.push_initial_syncs.call_deferred()
+		players_root.add_child(body, true)
+		Game.broadcast_spawn_pawn(body.build_spawn_spec())
 	else:
 		players_root.add_child(body)
 
@@ -277,7 +283,7 @@ func _return_tower_player() -> void:
 		return
 	var slot := 0
 	for child in players_root.get_children():
-		if child.is_mob:
+		if child.is_queued_for_deletion() or child.is_mob:
 			continue
 		if child.has_method("_is_bystander") and child._is_bystander():
 			continue
@@ -295,7 +301,7 @@ func refresh_tower_player() -> void:
 	if players_root == null:
 		return
 	for child in players_root.get_children():
-		if child.is_mob:
+		if child.is_queued_for_deletion() or child.is_mob:
 			continue
 		if child.has_method("apply_tower_growth"):
 			child.apply_tower_growth()
@@ -360,7 +366,7 @@ func on_tower_player_joined(peer_id: int) -> void:
 		return
 	var has_mobs := false
 	for child in players_root.get_children():
-		if child.is_mob:
+		if not child.is_queued_for_deletion() and child.is_mob:
 			has_mobs = true
 			break
 	if not has_mobs and _server_card_mode == "":
@@ -374,7 +380,7 @@ func on_tower_player_joined(peer_id: int) -> void:
 		return
 	var party_n := maxi(1, Game.players.size())
 	for child in players_root.get_children():
-		if child.is_mob and child.has_method("rescale_tower_mob"):
+		if not child.is_queued_for_deletion() and child.is_mob and child.has_method("rescale_tower_mob"):
 			child.rescale_tower_mob(party_n)
 	if _server_card_left > 0.25 and _server_card_mode != "":
 		Game.broadcast_tower_card(_server_card_mode, Game.tower_floor, false, Game.tower_level, 0, Game.tower_perfect_party, _server_card_left, peer_id)
@@ -426,9 +432,9 @@ func _reset_multiplayer_tower(respawn_if_present: bool = true) -> void:
 		if child.is_mob:
 			old_mobs.append(child)
 	for child in old_mobs:
-		Game.unregister_npc(int(child.owner_id))
-		players_root.remove_child(child)
-		child.queue_free()
+		var mid := int(child.owner_id)
+		Game.unregister_npc(mid)
+		_remove_pawn_now(child, mid)
 	Game.tower_floor = 1
 	Game.tower_level = 1
 	Game.tower_exp = 0
@@ -502,7 +508,7 @@ func _watch_tower_floor() -> void:
 		return
 	var found := false
 	for child in players_root.get_children():
-		if not child.is_mob:
+		if child.is_queued_for_deletion() or not child.is_mob:
 			continue
 		found = true
 		if child.alive:
@@ -529,8 +535,9 @@ func _open_tower_clear() -> void:
 			doomed.append(child)
 	if Game.is_server and multiplayer.is_server():
 		for child in doomed:
-			Game.unregister_npc(int(child.owner_id))
-			child.queue_free()
+			var mid := int(child.owner_id)
+			Game.unregister_npc(mid)
+			_remove_pawn_now(child, mid)
 		_return_tower_player()
 		Game.tower_hold = true
 		_server_card_mode = "clear"
@@ -541,6 +548,7 @@ func _open_tower_clear() -> void:
 		return
 	AudioDirector.play_ui("floor_reward")
 	for child in doomed:
+		child.remove_from_group("players")
 		players_root.remove_child(child)
 		child.free()
 	_spawn_after_card = true
@@ -558,10 +566,8 @@ func _open_tower_clear() -> void:
 
 
 ## Build the three dummies as plain pawns with a fixed identity and post.
-## Server: deferred add under the spawner plus an npc registry entry.
-## Preview: direct add, same process, no registry needed.
 func _spawn_mob_instances() -> void:
-	var deferred := multiplayer.multiplayer_peer != null and multiplayer.is_server()
+	var server := Game.is_server and multiplayer.is_server()
 	for index in MobData.POSTS.size():
 		var id := MobData.mob_id(index)
 		var dummy := PLAYER_SCENE.instantiate()
@@ -571,9 +577,10 @@ func _spawn_mob_instances() -> void:
 		dummy.spawn_override = MobData.POSTS[index]
 		dummy.has_spawn_override = true
 		dummy.position = MobData.POSTS[index]
-		if deferred:
-			players_root.add_child.call_deferred(dummy, true)
+		if server:
 			Game.register_npc(id, MobData.NAME, MobData.FACTION, MobData.CLASS)
+			players_root.add_child(dummy, true)
+			Game.broadcast_spawn_pawn(dummy.build_spawn_spec())
 		else:
 			players_root.add_child(dummy)
 
@@ -589,18 +596,41 @@ func _spawn_mobs() -> void:
 	_spawn_mob_instances()
 
 
-## Server: create the pawn of a registered player.
+## Server: create pawns for any already-ready players.
 func _spawn_connected_players() -> void:
 	if not (Game.is_server and multiplayer.is_server()):
 		return
-	for id in Game.players.keys():
-		spawn_player(int(id))
+	Game.flush_pending_ready_peers()
+	for id in Game.live_peers():
+		on_peer_world_ready(id)
 		if Game.tower:
-			on_tower_player_joined(int(id))
+			on_tower_player_joined(id)
+
+
+## Server: a peer registered and mounted World. Spawn their own pawn first so
+## the client gets its camera immediately, then send existing pawns/projectiles.
+func on_peer_world_ready(peer_id: int) -> void:
+	if not (Game.is_server and multiplayer.is_server()):
+		return
+	if not Game.is_peer_live(peer_id):
+		return
+	spawn_player(peer_id)
+	for child in players_root.get_children():
+		if is_instance_valid(child) and not child.is_queued_for_deletion():
+			if int(child.owner_id) == peer_id:
+				continue
+			Game.broadcast_spawn_pawn(child.build_spawn_spec(), peer_id)
+	for proj in projectiles_root.get_children():
+		if is_instance_valid(proj) and not proj.is_queued_for_deletion():
+			var pid := int(proj.get("proj_id"))
+			if pid > 0:
+				Game.sync_spawn_projectile.rpc_id(peer_id, pid, int(proj.caster_id), proj.position, proj.dir, float(proj.speed), proj.skill)
 
 
 func spawn_player(id: int) -> void:
 	if not (Game.is_server and multiplayer.is_server()):
+		return
+	if not Game.is_peer_live(id):
 		return
 	if players_root.has_node(str(id)):
 		return
@@ -613,8 +643,43 @@ func spawn_player(id: int) -> void:
 		pawn.rotation.y = -PI / 2.0
 	else:
 		pawn.position = SPAWNS.get(str(info.get("faction", "aethor")), SPAWNS["aethor"])
-	players_root.add_child.call_deferred(pawn, true)
-	pawn.push_initial_syncs.call_deferred()
+	players_root.add_child(pawn, true)
+	Game.broadcast_spawn_pawn(pawn.build_spawn_spec())
+
+
+## Client: materialize or update a pawn from the server's explicit spawn spec.
+func spawn_remote_pawn(spec: Dictionary) -> void:
+	if players_root == null:
+		return
+	var id := int(spec.get("id", 0))
+	if id == 0:
+		return
+	var existing := players_root.get_node_or_null(str(id))
+	if existing != null and is_instance_valid(existing) and not existing.is_queued_for_deletion():
+		existing.apply_spawn_spec(spec)
+		return
+	var pawn := PLAYER_SCENE.instantiate()
+	pawn.name = str(id)
+	pawn.is_mob = bool(spec.get("is_mob", false))
+	var spec_info: Variant = spec.get("info", {})
+	if spec_info is Dictionary and not (spec_info as Dictionary).is_empty():
+		pawn.custom_info = (spec_info as Dictionary).duplicate(true)
+	pawn.position = spec.get("pos", Vector3(0.0, 1.5, 0.0))
+	pawn.rotation.y = float(spec.get("yaw", 0.0))
+	players_root.add_child(pawn)
+	pawn.apply_spawn_spec(spec)
+
+
+## Client: remove a pawn cleanly once.
+func despawn_remote_pawn(pawn_id: int) -> void:
+	if players_root == null:
+		return
+	var pawn := players_root.get_node_or_null(str(pawn_id))
+	if pawn == null:
+		return
+	pawn.remove_from_group("players")
+	players_root.remove_child(pawn)
+	pawn.queue_free()
 
 
 ## Server (or preview): launch a projectile (the pawn calls this through the group).
@@ -622,6 +687,9 @@ func spawn_projectile(spec: Dictionary) -> void:
 	if not (Game.preview or (Game.is_server and multiplayer.is_server())):
 		return
 	var projectile := PROJECTILE_SCENE.instantiate()
+	var pid := Game.next_projectile_id()
+	projectile.proj_id = pid
+	projectile.name = str(pid)
 	projectile.caster_id = int(spec["caster_id"])
 	projectile.caster_name = str(spec["caster_name"])
 	projectile.caster_faction = str(spec["caster_faction"])
@@ -630,35 +698,68 @@ func spawn_projectile(spec: Dictionary) -> void:
 	projectile.speed = float(spec["speed"])
 	projectile.remaining = float(spec["range"])
 	projectile.skill = spec["skill"]
-	projectiles_root.add_child.call_deferred(projectile, true)
+	projectiles_root.add_child(projectile, true)
+	if not Game.preview:
+		Game.broadcast_spawn_projectile(pid, projectile.caster_id, projectile.position, projectile.dir, projectile.speed, projectile.skill)
 
 
-## Server: remove the pawn of a player that left.
+## Client: spawn a projectile with its exact initial flight vector and visuals.
+func spawn_remote_projectile(proj_id: int, caster_id: int, pos: Vector3, dir: Vector3, speed: float, skill: Dictionary) -> void:
+	if projectiles_root == null:
+		return
+	if projectiles_root.has_node(str(proj_id)):
+		return
+	var projectile := PROJECTILE_SCENE.instantiate()
+	projectile.proj_id = proj_id
+	projectile.name = str(proj_id)
+	projectile.caster_id = caster_id
+	projectile.position = pos
+	projectile.dir = dir
+	projectile.speed = speed
+	projectile.skill = skill
+	projectiles_root.add_child(projectile)
+
+
+## Client: remove a projectile cleanly once.
+func despawn_remote_projectile(proj_id: int) -> void:
+	if projectiles_root == null:
+		return
+	var projectile := projectiles_root.get_node_or_null(str(proj_id))
+	if projectile == null:
+		return
+	projectile.remove_from_group("projectiles")
+	projectiles_root.remove_child(projectile)
+	projectile.queue_free()
+
+
+func _remove_pawn_now(pawn: Node, pawn_id: int) -> void:
+	pawn.remove_from_group("players")
+	if pawn.get_parent() == players_root:
+		players_root.remove_child(pawn)
+	pawn.queue_free()
+	if Game.is_server and multiplayer.is_server():
+		Game.broadcast_despawn_pawn(pawn_id)
+
+
+## Server: remove the pawn of a player that left, immediately and cleanly.
 func despawn_player(id: int) -> void:
-	if not multiplayer.is_server():
+	if not multiplayer.is_server() or players_root == null:
 		return
 	var pawn := players_root.get_node_or_null(str(id))
-	if pawn:
-		pawn.queue_free()
-
-
-## Server: re-push each training dummy's authoritative state to one fresh
-## peer. The spawner builds a late client's dummy copies before any
-## identity or vitals packet lands, so their local state mirrors start on
-## the fallback class and stay stale until the first change would push.
-## Game.register sends this per joining peer.
-func push_npc_state(peer_id: int) -> void:
-	if not multiplayer.is_server():
-		return
-	for child in players_root.get_children():
-		var pawn := child as CharacterBody3D
-		if pawn != null and pawn.is_mob:
-			pawn.push_initial_syncs_to(peer_id)
+	if pawn != null:
+		_remove_pawn_now(pawn, id)
+	else:
+		Game.broadcast_despawn_pawn(id)
 
 
 func connection_lost() -> void:
+	if _leaving:
+		return
+	_leaving = true
+	Game.close_peer()
 	await get_tree().create_timer(1.0).timeout
-	get_tree().change_scene_to_file("res://scenes/main.tscn")
+	if is_inside_tree():
+		get_tree().change_scene_to_file("res://scenes/main.tscn")
 
 
 func _build_environment() -> void:
@@ -694,11 +795,12 @@ func _build_environment() -> void:
 	sun.shadow_enabled = true
 	add_child(sun)
 
-	# Ground.
+	# Ground (immediate StaticBody3D collider so pawns never clip on frame 1).
+	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, -0.5, 0.0), Vector3(100.0, 1.0, 100.0))
 	var ground := CSGBox3D.new()
 	ground.size = Vector3(100.0, 1.0, 100.0)
 	ground.position = Vector3(0.0, -0.5, 0.0)
-	ground.use_collision = true
+	ground.use_collision = false
 	var grass := StandardMaterial3D.new()
 	grass.albedo_color = Color(0.48, 0.40, 0.22)
 	ground.material = grass
@@ -714,10 +816,11 @@ func _build_environment() -> void:
 		[Vector3(50.0, 2.0, 0.0), Vector3(2.0, 4.0, 100.0)],
 	]
 	for spec in wall_specs:
+		_add_tower_collider(BoxShape3D.new(), spec[0], spec[1])
 		var wall := CSGBox3D.new()
 		wall.position = spec[0]
 		wall.size = spec[1]
-		wall.use_collision = true
+		wall.use_collision = false
 		wall.material = stone
 		add_child(wall)
 	# Corner towers, for the castle silhouette from the preview.
@@ -733,12 +836,16 @@ func _build_environment() -> void:
 	_build_banners()
 
 	# The Relíquia Central: a glowing gold crystal on a stone plinth.
+	var war_plinth_shape := CylinderShape3D.new()
+	war_plinth_shape.radius = 3.0
+	war_plinth_shape.height = 1.2
+	_add_tower_collider(war_plinth_shape, Vector3(0.0, 0.6, 0.0), Vector3.ZERO)
 	var plinth := CSGCylinder3D.new()
 	plinth.position = Vector3(0.0, 0.6, 0.0)
 	plinth.radius = 3.0
 	plinth.height = 1.2
 	plinth.sides = 8
-	plinth.use_collision = true
+	plinth.use_collision = false
 	plinth.material = stone
 	add_child(plinth)
 	_crystal = CSGCylinder3D.new()
@@ -855,10 +962,12 @@ func _build_tower_hall() -> void:
 	else:
 		stone.albedo_color = Color(0.17, 0.16, 0.15)
 		stone.roughness = 0.95
+	# Immediate StaticBody3D ground collider (never deferred CSG collision).
+	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, -0.5, 0.0), Vector3(100.0, 1.0, 100.0))
 	var ground := CSGBox3D.new()
 	ground.size = Vector3(100.0, 1.0, 100.0)
 	ground.position = Vector3(0.0, -0.5, 0.0)
-	ground.use_collision = true
+	ground.use_collision = false
 	ground.material = stone
 	add_child(ground)
 	for spec in [
@@ -951,6 +1060,8 @@ func _add_tower_collider(shape: Shape3D, at: Vector3, size: Vector3) -> void:
 ## sets that size in meters; "slab" fits the width and sinks the piece so its
 ## walking surface, under the raised rim, sits just above the ground.
 func _place_tower_piece(code: String, at: Vector3, yaw_deg: float, size: float, fit: String) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
 	var path := TOWER_PIECES + code + ".glb"
 	if not ResourceLoader.exists(path):
 		return
@@ -1018,26 +1129,9 @@ func _build_players_root() -> void:
 	players_root = Node3D.new()
 	players_root.name = "Players"
 	add_child(players_root)
-	if Game.preview:
-		return
-	spawner = MultiplayerSpawner.new()
-	spawner.name = "Spawner"
-	spawner.add_spawnable_scene("res://scenes/player.tscn")
-	add_child(spawner)
-	# Relative to the spawner. An absolute path from get_path() is rejected
-	# while this node is still entering the tree, and that peer never
-	# receives the pawns.
-	spawner.spawn_path = NodePath("../Players")
 
 
 func _build_projectiles_root() -> void:
 	projectiles_root = Node3D.new()
 	projectiles_root.name = "Projectiles"
 	add_child(projectiles_root)
-	if Game.preview:
-		return
-	projectile_spawner = MultiplayerSpawner.new()
-	projectile_spawner.name = "ProjectileSpawner"
-	projectile_spawner.add_spawnable_scene("res://scenes/projectile.tscn")
-	add_child(projectile_spawner)
-	projectile_spawner.spawn_path = NodePath("../Projectiles")

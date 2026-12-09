@@ -3,6 +3,10 @@ extends Node
 ## here touches the disk, the shell, or the network. Headless and autotest
 ## runs never start a player. Cue names live in AudioCues.
 
+const REMOTE_PLAYER_STEP_DIST := 14.0
+const REMOTE_MOB_STEP_DIST := 10.0
+const REMOTE_STEP_DEBOUNCE_MS := 180
+
 var _streams := {}
 var _music_on: AudioStreamPlayer
 var _music_off: AudioStreamPlayer
@@ -18,6 +22,7 @@ var _holder_was := ""
 var _match_announced := false
 var _dipped := false
 var _built := false
+var _last_remote_step_ms := 0
 
 
 static func golpe_cue(class_code: String, variant: int = 0) -> String:
@@ -45,10 +50,38 @@ func play_ui(cue: String) -> void:
 
 
 func play_pawn(cue: String, pawn: Node3D, pitch: float = 1.0, volume_db: float = 0.0) -> void:
-	if pawn == null:
+	if pawn == null or not is_instance_valid(pawn):
 		return
 	var local := pawn.get("arm") != null
+	if cue == "footstep":
+		if not local:
+			var max_dist := REMOTE_MOB_STEP_DIST if bool(pawn.get("is_mob")) else REMOTE_PLAYER_STEP_DIST
+			var listener := _listener_position()
+			if listener.distance_to(pawn.global_position) > max_dist:
+				return
+			var now_ms := Time.get_ticks_msec()
+			if now_ms - _last_remote_step_ms < REMOTE_STEP_DEBOUNCE_MS:
+				return
+			_last_remote_step_ms = now_ms
+			volume_db = -11.0
+		else:
+			volume_db = -5.0
+		pitch = randf_range(0.93, 1.07)
 	_play(cue, local, pawn.global_position, false, pitch, volume_db)
+
+
+func _listener_position() -> Vector3:
+	var tree := get_tree()
+	if tree != null:
+		for node in tree.get_nodes_in_group("players"):
+			if is_instance_valid(node) and node.get("arm") != null:
+				return (node as Node3D).global_position
+	var vp := get_viewport()
+	if vp != null:
+		var cam := vp.get_camera_3d()
+		if cam != null:
+			return cam.global_position
+	return Vector3.ZERO
 
 
 func play_at(cue: String, at: Vector3) -> void:

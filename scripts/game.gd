@@ -4,11 +4,17 @@ extends Node
 ## the Relíquia Central and the round flow (milestone 2), plus the shared
 ## frame that drives pawn combat and statuses (milestone 3). Clients mirror
 ## the synced state and never simulate damage, capture or time.
+##
+## All pawn and projectile lifecycle/state RPCs route through this autoload so
+## a disconnecting, rejected, or still-loading peer can never trigger
+## "Node not found: World/Players/..." or receive an RPC after disconnect.
 
 const PORT := 7777
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
 const BUILD_ID := "1"
+## Batched server pawn-state sync cadence (25 Hz).
+const PAWN_SYNC_INTERVAL := 1.0 / 25.0
 ## Display names and colors live in docs/design/vision.md. These codes stay.
 const NATIONS := {
 	"aethor": {"name": "Arbone", "color": Color(0.25, 0.5, 1.0)},
@@ -32,6 +38,7 @@ signal players_changed
 signal chat_received(sender_name: String, faction: String, text: String, to_nation: bool)
 signal tower_state_changed
 signal tower_rank_changed
+signal join_accepted
 signal join_rejected(reason: String)
 
 var is_server := false
@@ -75,6 +82,19 @@ var players := {}
 ## Server-known NPC identities (training dummies), same shape as a roster
 ## entry. The server registers them and every client mirrors them here.
 var npcs := {}
+## Server only: peers that passed register AND have World mounted.
+var ready_peers := {}
+## Server only: peers that reported world_ready before server's World mounted.
+var _pending_ready_peers := {}
+## Server only: rejected peers scheduled for forced ENet disconnect after flush.
+var _pending_kicks := {}
+var _pawn_sync_accum := 0.0
+var _next_proj_id := 1
+## Client only: single-shot registration/world-ready guards and net clock offset.
+var _registered_self := false
+var _world_ready_sent := false
+var _net_clock_offset := 0.0
+var _net_clock_has := false
 
 ## --- Server match state (milestone 2 + 3) -----------------------------------
 var match_seconds := MatchRules.MATCH_SECONDS
@@ -112,7 +132,91 @@ var c_holder := ""
 var c_banner_left := 0.0
 
 
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_CLOSE_REQUEST:
+		close_peer()
+
+
+func _exit_tree() -> void:
+	close_peer()
+
+
+func _local_time() -> float:
+	return float(Time.get_ticks_msec()) / 1000.0
+
+
+func net_server_clock() -> float:
+	if _net_clock_has:
+		return _local_time() - _net_clock_offset
+	return c_sim_clock
+
+
+func close_peer() -> void:
+	var peer := multiplayer.multiplayer_peer
+	if peer != null:
+		peer.close()
+	multiplayer.multiplayer_peer = null
+	ready_peers.clear()
+	_pending_ready_peers.clear()
+	_pending_kicks.clear()
+	_registered_self = false
+	_world_ready_sent = false
+	_net_clock_has = false
+
+
+func is_peer_connected(peer_id: int) -> bool:
+	if not (is_server and multiplayer.is_server()) or multiplayer.multiplayer_peer == null:
+		return false
+	if peer_id <= 1:
+		return false
+	return peer_id in multiplayer.get_peers()
+
+
+func is_peer_live(peer_id: int) -> bool:
+	return is_peer_connected(peer_id) and players.has(peer_id) and ready_peers.has(peer_id)
+
+
+func live_peers() -> Array[int]:
+	var out: Array[int] = []
+	if not (is_server and multiplayer.is_server()) or multiplayer.multiplayer_peer == null:
+		return out
+	var connected := multiplayer.get_peers()
+	for id in ready_peers.keys():
+		var pid := int(id)
+		if pid > 1 and players.has(pid) and pid in connected:
+			out.append(pid)
+	return out
+
+
+func is_client_connected() -> bool:
+	if preview or is_server:
+		return false
+	var peer := multiplayer.multiplayer_peer
+	return peer != null and peer.get_connection_status() == MultiplayerPeer.CONNECTION_CONNECTED
+
+
+func _world_node() -> Node:
+	var tree := get_tree()
+	if tree == null:
+		return null
+	return tree.get_first_node_in_group("world")
+
+
+func _pawn_node(pawn_id: int) -> CharacterBody3D:
+	var world := _world_node()
+	if world == null:
+		return null
+	var root: Node = world.get("players_root")
+	if root == null:
+		return null
+	var node := root.get_node_or_null(str(pawn_id))
+	if node == null or not is_instance_valid(node) or node.is_queued_for_deletion():
+		return null
+	return node as CharacterBody3D
+
+
 func start_server(tower_mode: bool = false) -> Error:
+	close_peer()
 	preview = false
 	tower = tower_mode
 	is_server = true
@@ -120,6 +224,8 @@ func start_server(tower_mode: bool = false) -> Error:
 	players.clear()
 	npcs.clear()
 	_wallets.clear()
+	_next_proj_id = 1
+	_pawn_sync_accum = 0.0
 	if tower_mode:
 		tower_floor = 1
 		tower_level = 1
@@ -149,6 +255,7 @@ func start_tower_server() -> Error:
 
 
 func start_client(address: String, tower_mode: bool = false) -> Error:
+	close_peer()
 	preview = false
 	tower = tower_mode
 	is_server = false
@@ -178,44 +285,97 @@ func start_tower_client(address: String) -> Error:
 	return start_client(address, true)
 
 
-func _on_peer_connected(_id: int) -> void:
-	# The roster entry only exists once the client registers (name/faction).
-	pass
+func _on_peer_connected(id: int) -> void:
+	# Tighten ENet peer timeout so an abrupt crash or dropped Wi-Fi clears the
+	# pawn within ~2-4s instead of lingering for ENet's 30s default.
+	if is_server and multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+		var enet_peer := (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id)
+		if enet_peer != null:
+			enet_peer.set_timeout(16, 2000, 4000)
 
 
 func _on_peer_disconnected(id: int) -> void:
 	if not multiplayer.is_server():
 		return
+	_pending_kicks.erase(id)
+	_pending_ready_peers.erase(id)
+	ready_peers.erase(id)
 	var had := players.has(id)
 	if had:
 		players.erase(id)
 	_wallets.erase(id)
-	_sync_players()
-	_match_dirty = true
-	get_tree().call_group("world", "despawn_player", id)
+	if had:
+		_sync_players()
+		_match_dirty = true
+	var world := _world_node()
+	if world != null and world.has_method("despawn_player"):
+		world.despawn_player(id)
 	if tower and had:
 		recompute_perfect_party()
 		_tower_sync_dirty = true
-		get_tree().call_group("world", "on_tower_player_left", id)
+		if world != null and world.has_method("on_tower_player_left"):
+			world.on_tower_player_left(id)
 
 
 func _on_connected_to_server() -> void:
-	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID)
+	if _registered_self:
+		return
+	_registered_self = true
+	var world_in_tree := _world_node() != null
+	if world_in_tree:
+		_world_ready_sent = true
+	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, world_in_tree)
+
+
+## Called from World._ready() on a connected client once the scene is mounted.
+func notify_world_ready() -> void:
+	if preview or is_server or _world_ready_sent:
+		return
+	if not is_client_connected():
+		return
+	if not _registered_self:
+		_registered_self = true
+		_world_ready_sent = true
+		register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, true)
+		return
+	_world_ready_sent = true
+	client_world_ready.rpc_id(1)
 
 
 func _on_connection_failed() -> void:
 	print("[game] connection failed")
-	multiplayer.multiplayer_peer = null
+	close_peer()
 	get_tree().call_group("world", "connection_lost")
 
 
 func _on_server_disconnected() -> void:
 	print("[game] server disconnected")
+	close_peer()
 	players.clear()
 	npcs.clear()
 	tower_perfect_party = false
 	players_changed.emit()
 	get_tree().call_group("world", "connection_lost")
+
+
+func _reject_peer(sender: int, reason: String) -> void:
+	ready_peers.erase(sender)
+	var had := players.has(sender)
+	players.erase(sender)
+	_wallets.erase(sender)
+	if had:
+		_sync_players()
+		var world := _world_node()
+		if world != null and world.has_method("despawn_player"):
+			world.despawn_player(sender)
+	if is_peer_connected(sender):
+		reject_join.rpc_id(sender, reason)
+		_pending_kicks[sender] = sim_clock + 0.35
+
+
+@rpc("authority", "call_remote", "reliable")
+func join_accepted_rpc() -> void:
+	join_accepted.emit()
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -225,7 +385,7 @@ func reject_join(reason: String) -> void:
 	tower = false
 	tower_hold = false
 	tower_perfect_party = false
-	multiplayer.multiplayer_peer = null
+	close_peer()
 	players.clear()
 	npcs.clear()
 	join_rejected.emit(reason)
@@ -233,20 +393,21 @@ func reject_join(reason: String) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}, expect_tower: bool = false, p_build: String = "") -> void:
+func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}, expect_tower: bool = false, p_build: String = "", world_ready: bool = false) -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
+	if not is_peer_connected(sender):
+		return
 	if p_build != BUILD_ID:
-		reject_join.rpc_id(sender, "update_required")
+		_reject_peer(sender, "update_required")
 		return
 	if expect_tower != tower:
-		reject_join.rpc_id(sender, "tower_wrong_mode" if expect_tower else "war_wrong_mode")
+		_reject_peer(sender, "tower_wrong_mode" if expect_tower else "war_wrong_mode")
 		return
 	if tower and players.size() >= TowerData.MAX_PLAYERS and not players.has(sender):
-		reject_join.rpc_id(sender, "tower_full")
+		_reject_peer(sender, "tower_full")
 		return
-	var is_new := not players.has(sender)
 	var clean_name := p_name.strip_edges().substr(0, 16)
 	if clean_name.is_empty():
 		clean_name = "Player%d" % sender
@@ -259,31 +420,69 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 		"evolutions": SkillData.sanitize_evolutions(class_code, p_evolutions),
 	}
 	_adopt_wallet(sender, p_wallet)
+	if is_peer_connected(sender):
+		join_accepted_rpc.rpc_id(sender)
+	if world_ready:
+		_finish_peer_ready(sender)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func client_world_ready() -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	_finish_peer_ready(sender)
+
+
+func flush_pending_ready_peers() -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var queued := _pending_ready_peers.keys()
+	_pending_ready_peers.clear()
+	for id in queued:
+		_finish_peer_ready(int(id))
+
+
+func _finish_peer_ready(sender: int) -> void:
+	if not is_peer_connected(sender) or not players.has(sender):
+		return
+	var world := _world_node()
+	if world == null:
+		_pending_ready_peers[sender] = true
+		return
+	_pending_ready_peers.erase(sender)
+	if ready_peers.has(sender):
+		return
+	ready_peers[sender] = true
 	_sync_players()
-	# The dummy/creature identities precede the spawner packet on the same
-	# ordered channel, so a fresh client builds the right gear and tag on arrival.
 	for npc_id in npcs:
 		var npc: Dictionary = npcs[npc_id]
 		sync_npc.rpc_id(sender, int(npc_id), str(npc["name"]), str(npc["faction"]), str(npc["class"]), npc.get("extra", {}))
-	# The spawner's copies of the dummies still started on the fallback
-	# class, so their state mirrors are stale until the first change: push
-	# each dummy's authoritative vitals, flags and position to this peer.
-	get_tree().call_group("world", "push_npc_state", sender)
-	get_tree().call_group("world", "spawn_player", sender)
+	_push_wallet(sender)
+	if world.has_method("on_peer_world_ready"):
+		world.on_peer_world_ready(sender)
 	if tower:
 		recompute_perfect_party()
-		record_tower_floor(clean_name, tower_floor, class_code, players.size(), tower_perfect_party)
-		push_tower_state(sender)
-		sync_tower_rank.rpc_id(sender, TowerRank.sorted_entries(tower_records))
-		if is_new:
-			get_tree().call_group("world", "on_tower_player_joined", sender)
+		var entry: Dictionary = players.get(sender, {})
+		record_tower_floor(str(entry.get("name", "")), tower_floor, str(entry.get("class", "paladin")), players.size(), tower_perfect_party)
+		push_tower_state()
+		if is_peer_live(sender):
+			sync_tower_rank.rpc_id(sender, TowerRank.sorted_entries(tower_records))
+		if world.has_method("on_tower_player_joined"):
+			world.on_tower_player_joined(sender)
+	else:
+		if is_peer_live(sender):
+			sync_match.rpc_id(sender, score["aethor"], score["drakhar"], seconds_left, match_phase,
+				end_winner, end_reason, sim_clock)
+			sync_relic.rpc_id(sender, control, contested, holder)
 
 
-## Server only: push the roster to every client.
+## Server only: push the roster to every ready client.
 func _sync_players() -> void:
 	if not multiplayer.is_server():
 		return
-	sync_players.rpc(players)
+	for peer_id in live_peers():
+		sync_players.rpc_id(peer_id, players)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -292,9 +491,423 @@ func sync_players(roster: Dictionary) -> void:
 	players_changed.emit()
 
 
+## --- Safe pawn & projectile lifecycle + state RPCs --------------------------
+
+func broadcast_spawn_pawn(spec: Dictionary, target_peer: int = 0) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	if target_peer > 0:
+		if is_peer_live(target_peer):
+			sync_spawn_pawn.rpc_id(target_peer, spec)
+		return
+	for peer_id in live_peers():
+		sync_spawn_pawn.rpc_id(peer_id, spec)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_spawn_pawn(spec: Dictionary) -> void:
+	var world := _world_node()
+	if world != null and world.has_method("spawn_remote_pawn"):
+		world.spawn_remote_pawn(spec)
+
+
+func broadcast_despawn_pawn(pawn_id: int) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	for peer_id in live_peers():
+		sync_despawn_pawn.rpc_id(peer_id, pawn_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_despawn_pawn(pawn_id: int) -> void:
+	var world := _world_node()
+	if world != null and world.has_method("despawn_remote_pawn"):
+		world.despawn_remote_pawn(pawn_id)
+
+
+func broadcast_pawn_snap(pawn_id: int, pos: Vector3, yaw: float) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	for peer_id in live_peers():
+		sync_pawn_snap.rpc_id(peer_id, pawn_id, sim_clock, pos, yaw)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_snap(pawn_id: int, server_t: float, pos: Vector3, yaw: float) -> void:
+	_net_clock_offset = NetInterp.update_clock_offset(_net_clock_offset, _net_clock_has, _local_time(), server_t)
+	_net_clock_has = true
+	var pawn := _pawn_node(pawn_id)
+	if pawn != null:
+		pawn.apply_net_state(server_t, pos, yaw, Vector3.ZERO, false, true)
+
+
+func _broadcast_pawn_states() -> void:
+	var peers := live_peers()
+	if peers.is_empty():
+		return
+	var batch: Array = []
+	for node in get_tree().get_nodes_in_group("players"):
+		if not is_instance_valid(node) or node.is_queued_for_deletion():
+			continue
+		var pawn := node as CharacterBody3D
+		if pawn == null:
+			continue
+		batch.append([int(pawn.owner_id), pawn.position, float(pawn.rotation.y), pawn.velocity, bool(pawn.sprint_intent)])
+	if batch.is_empty():
+		return
+	for peer_id in peers:
+		sync_pawn_states.rpc_id(peer_id, sim_clock, batch)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func sync_pawn_states(server_t: float, batch: Array) -> void:
+	_net_clock_offset = NetInterp.update_clock_offset(_net_clock_offset, _net_clock_has, _local_time(), server_t)
+	_net_clock_has = true
+	var world := _world_node()
+	if world == null:
+		return
+	var root: Node = world.get("players_root")
+	if root == null:
+		return
+	for row in batch:
+		if not (row is Array) or (row as Array).size() < 5:
+			continue
+		var entry: Array = row
+		var pawn := root.get_node_or_null(str(int(entry[0]))) as CharacterBody3D
+		if pawn != null and is_instance_valid(pawn) and not pawn.is_queued_for_deletion():
+			pawn.apply_net_state(server_t, entry[1], float(entry[2]), entry[3], bool(entry[4]), false)
+
+
+func broadcast_pawn_vitals(pawn_id: int, hp: float, mp: float, is_alive: bool, invuln_until: float, max_hp: int, max_mp: int) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	for peer_id in live_peers():
+		sync_pawn_vitals.rpc_id(peer_id, pawn_id, hp, mp, is_alive, invuln_until, max_hp, max_mp)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_vitals(pawn_id: int, hp: float, mp: float, is_alive: bool, invuln_until: float, max_hp: int, max_mp: int) -> void:
+	var pawn := _pawn_node(pawn_id)
+	if pawn != null:
+		pawn.apply_sync_vitals(hp, mp, is_alive, invuln_until, max_hp, max_mp)
+
+
+func broadcast_pawn_status(pawn_id: int, flags: Dictionary) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	for peer_id in live_peers():
+		sync_pawn_status.rpc_id(peer_id, pawn_id, flags)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_status(pawn_id: int, flags: Dictionary) -> void:
+	var pawn := _pawn_node(pawn_id)
+	if pawn != null:
+		pawn.apply_sync_status(flags)
+
+
+func broadcast_pawn_statuses(pawn_id: int, active: Dictionary) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	for peer_id in live_peers():
+		sync_pawn_statuses.rpc_id(peer_id, pawn_id, active)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_statuses(pawn_id: int, active: Dictionary) -> void:
+	var pawn := _pawn_node(pawn_id)
+	if pawn != null:
+		pawn.apply_sync_statuses(active)
+
+
+func broadcast_pawn_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_pos: Vector3, swing_yaw: float, variant: int, bleeds: Array, crits: Array, killeds: Array) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	for peer_id in live_peers():
+		sync_pawn_swing.rpc_id(peer_id, attacker_id, hit_ids, hps, swing_pos, swing_yaw, variant, bleeds, crits, killeds)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_pos: Vector3, swing_yaw: float, variant: int, bleeds: Array, crits: Array, killeds: Array) -> void:
+	var atk := _pawn_node(attacker_id)
+	if atk != null:
+		atk.apply_sync_swing(hit_ids, hps, swing_pos, swing_yaw, variant, bleeds, crits, killeds)
+
+
+func broadcast_pawn_cast_anim(caster_id: int, slot: int) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	for peer_id in live_peers():
+		sync_pawn_cast_anim.rpc_id(peer_id, caster_id, slot)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_cast_anim(caster_id: int, slot: int) -> void:
+	var caster := _pawn_node(caster_id)
+	if caster != null:
+		caster._play_cast_anim(slot)
+
+
+func broadcast_pawn_jump(pawn_id: int, grounded: bool) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	for peer_id in live_peers():
+		sync_pawn_jump.rpc_id(peer_id, pawn_id, grounded)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_jump(pawn_id: int, grounded: bool) -> void:
+	var pawn := _pawn_node(pawn_id)
+	if pawn != null:
+		pawn._play_jump_anim(grounded)
+
+
+func broadcast_pawn_land(pawn_id: int) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	for peer_id in live_peers():
+		sync_pawn_land.rpc_id(peer_id, pawn_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_land(pawn_id: int) -> void:
+	var pawn := _pawn_node(pawn_id)
+	if pawn != null:
+		pawn._cut_jump_anim()
+
+
+func broadcast_pawn_blood(at: Vector3, direction: Vector3, crit: bool, killed: bool) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	for peer_id in live_peers():
+		sync_pawn_blood.rpc_id(peer_id, at, direction, crit, killed)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_blood(at: Vector3, direction: Vector3, crit: bool, killed: bool) -> void:
+	BloodFx.spurt(get_tree(), at, direction, crit, killed)
+
+
+func send_pawn_hit_event(peer_id: int, pawn_id: int, ev: Dictionary) -> void:
+	if is_peer_live(peer_id):
+		sync_pawn_hit_event.rpc_id(peer_id, pawn_id, ev)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_hit_event(pawn_id: int, ev: Dictionary) -> void:
+	var pawn := _pawn_node(pawn_id)
+	if pawn != null:
+		pawn._on_hit_event(ev)
+
+
+func broadcast_pawn_telegraph(pawn_id: int, active: bool, yaw: float) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	for peer_id in live_peers():
+		sync_pawn_telegraph.rpc_id(peer_id, pawn_id, active, yaw)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_telegraph(pawn_id: int, active: bool, yaw: float) -> void:
+	var pawn := _pawn_node(pawn_id)
+	if pawn != null:
+		pawn._set_telegraph(active, yaw)
+
+
+func send_pawn_cast(peer_id: int, pawn_id: int, slot: int, ready_at: float) -> void:
+	if is_peer_live(peer_id):
+		sync_pawn_cast.rpc_id(peer_id, pawn_id, slot, ready_at)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_cast(pawn_id: int, slot: int, ready_at: float) -> void:
+	var pawn := _pawn_node(pawn_id)
+	if pawn != null:
+		pawn.apply_sync_cast(slot, ready_at)
+
+
+func send_pawn_tower_entrance(peer_id: int) -> void:
+	if is_peer_live(peer_id):
+		sync_pawn_tower_entrance.rpc_id(peer_id, peer_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_tower_entrance(pawn_id: int) -> void:
+	var pawn := _pawn_node(pawn_id)
+	if pawn != null:
+		pawn.apply_sync_tower_entrance()
+
+
+func send_pawn_potion_refused(peer_id: int, reason: String, sku: String) -> void:
+	if is_peer_live(peer_id):
+		sync_pawn_potion_refused.rpc_id(peer_id, peer_id, reason, sku)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_potion_refused(pawn_id: int, reason: String, sku: String) -> void:
+	var pawn := _pawn_node(pawn_id)
+	if pawn != null:
+		pawn._potion_hint(reason, sku)
+
+
+func send_pawn_potion_drank(peer_id: int) -> void:
+	if is_peer_live(peer_id):
+		sync_pawn_potion_drank.rpc_id(peer_id, peer_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_potion_drank(pawn_id: int) -> void:
+	var pawn := _pawn_node(pawn_id)
+	if pawn != null:
+		AudioDirector.play_pawn("potion_drink", pawn)
+
+
+## --- Projectile lifecycle + position RPCs -----------------------------------
+
+func next_projectile_id() -> int:
+	var id := _next_proj_id
+	_next_proj_id += 1
+	return id
+
+
+func broadcast_spawn_projectile(proj_id: int, caster_id: int, pos: Vector3, dir: Vector3, speed: float, skill: Dictionary) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	for peer_id in live_peers():
+		sync_spawn_projectile.rpc_id(peer_id, proj_id, caster_id, pos, dir, speed, skill)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_spawn_projectile(proj_id: int, caster_id: int, pos: Vector3, dir: Vector3, speed: float, skill: Dictionary) -> void:
+	var world := _world_node()
+	if world != null and world.has_method("spawn_remote_projectile"):
+		world.spawn_remote_projectile(proj_id, caster_id, pos, dir, speed, skill)
+
+
+func broadcast_projectile_pos(proj_id: int, pos: Vector3) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	for peer_id in live_peers():
+		sync_projectile_pos.rpc_id(peer_id, proj_id, pos)
+
+
+@rpc("authority", "call_remote", "unreliable_ordered")
+func sync_projectile_pos(proj_id: int, pos: Vector3) -> void:
+	var world := _world_node()
+	if world == null:
+		return
+	var root: Node = world.get("projectiles_root")
+	if root == null:
+		return
+	var proj := root.get_node_or_null(str(proj_id))
+	if proj != null and is_instance_valid(proj) and proj.has_method("apply_sync_pos"):
+		proj.apply_sync_pos(pos)
+
+
+func broadcast_despawn_projectile(proj_id: int) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	for peer_id in live_peers():
+		sync_despawn_projectile.rpc_id(peer_id, proj_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_despawn_projectile(proj_id: int) -> void:
+	var world := _world_node()
+	if world != null and world.has_method("despawn_remote_projectile"):
+		world.despawn_remote_projectile(proj_id)
+
+
+## --- Client -> Server input RPCs (routed through Game) ----------------------
+
+func send_move(dir: Vector2, sprint: bool, face_id: int) -> void:
+	if is_client_connected():
+		client_move.rpc_id(1, dir, sprint, face_id)
+
+
+@rpc("any_peer", "call_remote", "unreliable_ordered")
+func client_move(dir: Vector2, sprint: bool = false, face_id: int = 0) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var pawn := _pawn_node(sender)
+	if pawn != null:
+		pawn.apply_client_move(dir, sprint, face_id)
+
+
+func send_attack(aim_target: int, from_auto: bool) -> void:
+	if is_client_connected():
+		client_attack.rpc_id(1, aim_target, from_auto)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func client_attack(aim_target: int = 0, from_auto: bool = false) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var pawn := _pawn_node(sender)
+	if pawn != null:
+		pawn.apply_client_attack(aim_target, from_auto)
+
+
+func send_cast(slot: int, aim_target: int, aim_yaw: float, aim_x: float, aim_z: float, has_point: bool) -> void:
+	if is_client_connected():
+		client_cast.rpc_id(1, slot, aim_target, aim_yaw, aim_x, aim_z, has_point)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func client_cast(slot: int, aim_target: int, aim_yaw: float, aim_x: float = 0.0, aim_z: float = 0.0, has_point: bool = false) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var pawn := _pawn_node(sender)
+	if pawn != null:
+		pawn.apply_client_cast(slot, aim_target, aim_yaw, aim_x, aim_z, has_point)
+
+
+func send_jump() -> void:
+	if is_client_connected():
+		client_jump.rpc_id(1)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func client_jump() -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var pawn := _pawn_node(sender)
+	if pawn != null:
+		pawn.apply_client_jump()
+
+
+func send_potion(index: int) -> void:
+	if is_client_connected():
+		client_potion.rpc_id(1, index)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func client_potion(index: int) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var pawn := _pawn_node(sender)
+	if pawn != null:
+		pawn.apply_client_potion(index)
+
+
 ## Client side: send a chat line through the server.
 func send_chat(text: String, to_nation: bool) -> void:
-	if multiplayer.multiplayer_peer == null:
+	if not is_client_connected():
 		return
 	submit_chat.rpc_id(1, text.substr(0, 200), to_nation)
 
@@ -307,7 +920,7 @@ func submit_chat(text: String, to_nation: bool) -> void:
 	if not players.has(sender) or text.strip_edges().is_empty():
 		return
 	var info: Dictionary = players[sender]
-	for id in players:
+	for id in live_peers():
 		if to_nation and players[id]["faction"] != info["faction"]:
 			continue
 		receive_chat.rpc_id(id, str(info["name"]), str(info["faction"]), text.strip_edges(), to_nation)
@@ -322,11 +935,11 @@ func receive_chat(sender_name: String, faction: String, text: String, to_nation:
 func system_chat(text: String) -> void:
 	if not multiplayer.is_server():
 		return
-	for id in players:
+	for id in live_peers():
 		receive_chat.rpc_id(id, "", "", text, false)
 
 
-## Server only: register an NPC identity and tell every connected client.
+## Server only: register an NPC identity and tell every ready client.
 func register_npc(id: int, p_name: String, p_faction: String, p_class: String, extra: Dictionary = {}) -> void:
 	if not multiplayer.is_server():
 		return
@@ -334,8 +947,8 @@ func register_npc(id: int, p_name: String, p_faction: String, p_class: String, e
 	for key in extra:
 		entry[key] = extra[key]
 	npcs[id] = entry
-	for peer in players:
-		sync_npc.rpc_id(int(peer), id, p_name, p_faction, p_class, extra)
+	for peer in live_peers():
+		sync_npc.rpc_id(peer, id, p_name, p_faction, p_class, extra)
 
 
 func unregister_npc(id: int) -> void:
@@ -343,8 +956,8 @@ func unregister_npc(id: int) -> void:
 		return
 	if npcs.has(id):
 		npcs.erase(id)
-	for peer in players:
-		sync_remove_npc.rpc_id(int(peer), id)
+	for peer in live_peers():
+		sync_remove_npc.rpc_id(peer, id)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -353,8 +966,6 @@ func sync_npc(id: int, p_name: String, p_faction: String, p_class: String, extra
 	for key in extra:
 		entry[key] = extra[key]
 	npcs[id] = entry
-	# The spawner state can land before this identity does, so the NPC pawns
-	# built with the default info need one refresh to wear their real faces.
 	get_tree().call_group("players", "_refresh_info")
 
 
@@ -400,12 +1011,34 @@ func _physics_process(delta: float) -> void:
 		_client_frame(minf(delta, 0.1))
 
 
+func _process_pending_kicks() -> void:
+	if _pending_kicks.is_empty():
+		return
+	var due: Array = []
+	for pid in _pending_kicks:
+		if float(_pending_kicks[pid]) <= sim_clock:
+			due.append(int(pid))
+	for pid in due:
+		_pending_kicks.erase(pid)
+		if is_peer_connected(pid):
+			multiplayer.multiplayer_peer.disconnect_peer(pid, false)
+
+
+func _live_pawns() -> Array:
+	var out: Array = []
+	for node in get_tree().get_nodes_in_group("players"):
+		if is_instance_valid(node) and not node.is_queued_for_deletion():
+			out.append(node)
+	return out
+
+
 ## The milestone-2 frame order: movement, swings, casts (M3), respawns,
 ## statuses (M3), relic, points, time, banner.
 func _server_frame(capped: float) -> void:
 	sim_clock += capped
+	_process_pending_kicks()
 	if tower:
-		var tower_pawns := get_tree().get_nodes_in_group("players")
+		var tower_pawns := _live_pawns()
 		var active := not tower_hold
 		if active:
 			for pawn in tower_pawns:
@@ -421,6 +1054,10 @@ func _server_frame(capped: float) -> void:
 				pawn._server_status_step(capped, sim_clock)
 		_resolve_projectiles(capped)
 		_resolve_blasts()
+		_pawn_sync_accum += capped
+		if _pawn_sync_accum >= PAWN_SYNC_INTERVAL:
+			_pawn_sync_accum = 0.0
+			_broadcast_pawn_states()
 		_tower_sync_accum += capped
 		if _tower_sync_dirty or _tower_sync_accum >= 1.0:
 			_tower_sync_accum = 0.0
@@ -431,7 +1068,7 @@ func _server_frame(capped: float) -> void:
 		match_phase = "em_jogo"
 		print("match: start seconds=%d score_cap=%d" % [int(match_seconds), MatchRules.SCORE_TO_WIN])
 		_match_dirty = true
-	var pawns := get_tree().get_nodes_in_group("players")
+	var pawns := _live_pawns()
 	var phase_running := match_phase != "encerrada"
 
 	# 1. Movement of the living, never in the encerrada phase.
@@ -482,6 +1119,10 @@ func _server_frame(capped: float) -> void:
 
 	_resolve_projectiles(capped)
 	_resolve_blasts()
+	_pawn_sync_accum += capped
+	if _pawn_sync_accum >= PAWN_SYNC_INTERVAL:
+		_pawn_sync_accum = 0.0
+		_broadcast_pawn_states()
 	_sync_frame(capped)
 
 
@@ -565,8 +1206,11 @@ func _reset_round() -> void:
 	end_reason = ""
 	pending_blasts.clear()
 	for node in get_tree().get_nodes_in_group("projectiles"):
+		var pid := int(node.get("proj_id"))
+		if pid > 0:
+			broadcast_despawn_projectile(pid)
 		node.queue_free()
-	for pawn in get_tree().get_nodes_in_group("players"):
+	for pawn in _live_pawns():
 		pawn._server_round_reset(sim_clock)
 	system_chat("Nova rodada.")
 	if _both_poles_present():
@@ -614,7 +1258,8 @@ func _sanitize_wallet(raw: Dictionary) -> Dictionary:
 
 func _adopt_wallet(peer_id: int, raw: Dictionary) -> void:
 	_wallets[peer_id] = _sanitize_wallet(raw)
-	_push_wallet(peer_id)
+	if is_peer_live(peer_id):
+		_push_wallet(peer_id)
 
 
 func _server_wallet(peer_id: int) -> Dictionary:
@@ -624,7 +1269,7 @@ func _server_wallet(peer_id: int) -> Dictionary:
 
 
 func _push_wallet(peer_id: int) -> void:
-	if not (is_server and multiplayer.is_server()) or not players.has(peer_id):
+	if not is_peer_live(peer_id) or not _wallets.has(peer_id):
 		return
 	var w: Dictionary = _wallets[peer_id]
 	var left := maxf(0.0, float(w["ready_at"]) - sim_clock)
@@ -658,7 +1303,7 @@ func buy_potion(sku: String, count: int) -> String:
 			potion_slots[slot] = sku
 		wallet_changed.emit()
 		return ""
-	if tower and not is_server and multiplayer.multiplayer_peer != null:
+	if tower and is_client_connected():
 		if gold < price:
 			return "gold"
 		server_buy_potion.rpc_id(1, sku, count)
@@ -703,7 +1348,7 @@ func assign_potion(index: int, sku: String) -> void:
 		potion_slots[index] = sku
 		wallet_changed.emit()
 		return
-	if tower and not is_server and multiplayer.multiplayer_peer != null:
+	if tower and is_client_connected():
 		server_assign_potion.rpc_id(1, index, sku)
 
 
@@ -746,8 +1391,7 @@ func drink_authoritative(peer_id: int, pawn: Node, index: int) -> String:
 	var reason := _drink_wallet(wallet, pawn, index, sim_clock, true)
 	if reason == "":
 		_push_wallet(peer_id)
-		if pawn.has_method("potion_drank"):
-			pawn.potion_drank.rpc_id(peer_id)
+		send_pawn_potion_drank(peer_id)
 	return reason
 
 
@@ -798,7 +1442,8 @@ func grant_drop(at: Vector3, amount: int, winner_id: int) -> void:
 			var wallet := _server_wallet(winner)
 			wallet["gold"] = mini(GOLD_CAP, int(wallet["gold"]) + amount)
 			_push_wallet(winner)
-		sync_gold_drop.rpc(at, amount, winner)
+		for peer_id in live_peers():
+			sync_gold_drop.rpc_id(peer_id, at, amount, winner)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -844,7 +1489,8 @@ func grant_tower_clear_gold(at: Vector3, amount: int) -> void:
 			var wallet := _server_wallet(int(id))
 			wallet["gold"] = mini(GOLD_CAP, int(wallet["gold"]) + amount)
 			_push_wallet(int(id))
-		sync_tower_clear_gold.rpc(at, amount)
+		for peer_id in live_peers():
+			sync_tower_clear_gold.rpc_id(peer_id, at, amount)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -877,7 +1523,7 @@ func end_tower() -> void:
 	if preview and tower:
 		record_party_floor()
 	if not preview and not is_server and multiplayer.multiplayer_peer != null:
-		multiplayer.multiplayer_peer = null
+		close_peer()
 		players.clear()
 		npcs.clear()
 	tower = false
@@ -906,7 +1552,7 @@ func recompute_perfect_party() -> bool:
 	tower_perfect_party = next
 	_tower_sync_dirty = true
 	tower_state_changed.emit()
-	var world := get_tree().get_first_node_in_group("world")
+	var world := _world_node()
 	if world != null and world.has_method("refresh_tower_player"):
 		world.call_deferred("refresh_tower_player")
 	if next:
@@ -922,7 +1568,9 @@ func record_tower_floor(p_name: String, floor_n: int, class_code: String, party_
 		return
 	tower_rank_changed.emit()
 	if is_server and multiplayer.is_server():
-		sync_tower_rank.rpc(TowerRank.sorted_entries(tower_records))
+		var entries := TowerRank.sorted_entries(tower_records)
+		for peer_id in live_peers():
+			sync_tower_rank.rpc_id(peer_id, entries)
 
 
 ## Record every active party member's reached floor.
@@ -942,16 +1590,20 @@ func record_party_floor() -> void:
 			changed = true
 	if changed:
 		tower_rank_changed.emit()
-		sync_tower_rank.rpc(TowerRank.sorted_entries(tower_records))
+		var entries := TowerRank.sorted_entries(tower_records)
+		for peer_id in live_peers():
+			sync_tower_rank.rpc_id(peer_id, entries)
 
 
 func push_tower_state(peer_id: int = 0) -> void:
 	if not (is_server and multiplayer.is_server() and tower):
 		return
 	if peer_id > 0:
-		sync_tower_state.rpc_id(peer_id, tower_floor, tower_level, tower_exp, tower_hold, tower_perfect_party, sim_clock)
+		if is_peer_live(peer_id):
+			sync_tower_state.rpc_id(peer_id, tower_floor, tower_level, tower_exp, tower_hold, tower_perfect_party, sim_clock)
 	else:
-		sync_tower_state.rpc(tower_floor, tower_level, tower_exp, tower_hold, tower_perfect_party, sim_clock)
+		for pid in live_peers():
+			sync_tower_state.rpc_id(pid, tower_floor, tower_level, tower_exp, tower_hold, tower_perfect_party, sim_clock)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -971,9 +1623,11 @@ func broadcast_tower_card(mode: String, floor_n: int, leveled: bool, level_n: in
 	if not (is_server and multiplayer.is_server() and tower):
 		return
 	if peer_id > 0:
-		sync_tower_card.rpc_id(peer_id, mode, floor_n, leveled, level_n, gold_gain, perfect, hold_seconds)
+		if is_peer_live(peer_id):
+			sync_tower_card.rpc_id(peer_id, mode, floor_n, leveled, level_n, gold_gain, perfect, hold_seconds)
 	else:
-		sync_tower_card.rpc(mode, floor_n, leveled, level_n, gold_gain, perfect, hold_seconds)
+		for pid in live_peers():
+			sync_tower_card.rpc_id(pid, mode, floor_n, leveled, level_n, gold_gain, perfect, hold_seconds)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -1000,7 +1654,7 @@ func add_tower_exp(amount: int) -> void:
 		if is_server and multiplayer.is_server():
 			push_tower_state()
 		return
-	var world := get_tree().get_first_node_in_group("world")
+	var world := _world_node()
 	if world != null and world.has_method("refresh_tower_player"):
 		world.refresh_tower_player()
 	if is_server and multiplayer.is_server():
@@ -1013,7 +1667,7 @@ func report_kill(killer_name: String, victim_name: String) -> void:
 		return
 	if not multiplayer.is_server():
 		return
-	for id in players:
+	for id in live_peers():
 		receive_chat.rpc_id(id, "", "", "%s abateu %s." % [killer_name, victim_name], false)
 
 
@@ -1021,7 +1675,8 @@ func report_kill(killer_name: String, victim_name: String) -> void:
 
 func _resolve_projectiles(capped: float) -> void:
 	for node in get_tree().get_nodes_in_group("projectiles"):
-		node._server_flight(capped, sim_clock)
+		if is_instance_valid(node) and not node.is_queued_for_deletion():
+			node._server_flight(capped, sim_clock)
 
 
 func _resolve_blasts() -> void:
@@ -1041,7 +1696,7 @@ func _detonate_blast(blast: Dictionary) -> void:
 	var caster_id := int(blast["caster_id"])
 	var caster_name := str(blast.get("caster_name", "?"))
 	var caster_faction := str(blast.get("caster_faction", "aethor"))
-	for pawn in get_tree().get_nodes_in_group("players"):
+	for pawn in _live_pawns():
 		if pawn.owner_id == caster_id or not pawn.alive or pawn._is_bystander():
 			continue
 		if are_allies(str(pawn.info.get("faction", "aethor")), caster_faction):
@@ -1050,7 +1705,7 @@ func _detonate_blast(blast: Dictionary) -> void:
 			continue
 		var amount := SkillEngine.roll_int(pawn.rng, blast["bounds"])
 		if tower:
-			for node in get_tree().get_nodes_in_group("players"):
+			for node in _live_pawns():
 				if int(node.owner_id) == caster_id and node.has_method("tower_outgoing"):
 					amount = node.tower_outgoing(amount)
 					break
@@ -1064,7 +1719,8 @@ func announce_blast(pos: Vector3, radius: float, delay: float) -> void:
 	if preview:
 		AimIndicator.spawn_blast_pending(get_tree(), pos, radius, delay)
 	elif multiplayer.is_server():
-		sync_blast_pending.rpc(pos, radius, delay)
+		for peer_id in live_peers():
+			sync_blast_pending.rpc_id(peer_id, pos, radius, delay)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -1081,7 +1737,8 @@ func announce_area(pos: Vector3, radius: float, seconds: float, tag := "", skill
 		AimIndicator.spawn_area_mark(get_tree(), pos, radius, seconds, tag)
 		FxLibrary.spawn_zone(get_tree(), skill_key, pos, radius)
 	elif multiplayer.is_server():
-		sync_area_mark.rpc(pos, radius, seconds, tag, skill_key)
+		for peer_id in live_peers():
+			sync_area_mark.rpc_id(peer_id, pos, radius, seconds, tag, skill_key)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -1096,7 +1753,8 @@ func clear_area(tag: String) -> void:
 	if preview:
 		AimIndicator.clear_area_mark(get_tree(), tag)
 	elif multiplayer.is_server():
-		sync_clear_area.rpc(tag)
+		for peer_id in live_peers():
+			sync_clear_area.rpc_id(peer_id, tag)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -1107,17 +1765,20 @@ func sync_clear_area(tag: String) -> void:
 ## --- Sync ---------------------------------------------------------------------
 
 func _sync_frame(capped: float) -> void:
+	var peers := live_peers()
 	_match_sync_accum += capped
 	if _match_sync_accum >= 1.0 or _match_dirty:
 		_match_sync_accum = 0.0
 		_match_dirty = false
-		sync_match.rpc(score["aethor"], score["drakhar"], seconds_left, match_phase,
-			end_winner, end_reason, sim_clock)
+		for peer_id in peers:
+			sync_match.rpc_id(peer_id, score["aethor"], score["drakhar"], seconds_left, match_phase,
+				end_winner, end_reason, sim_clock)
 	_relic_sync_accum += capped
 	if _relic_dirty or _relic_sync_accum >= 0.1:
 		_relic_sync_accum = 0.0
 		_relic_dirty = false
-		sync_relic.rpc(control, contested, holder)
+		for peer_id in peers:
+			sync_relic.rpc_id(peer_id, control, contested, holder)
 
 
 @rpc("authority", "call_remote", "reliable")
