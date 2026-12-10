@@ -31,6 +31,10 @@ var _view_map: MenuMagnoliaMap
 var _view_rank: Control
 var _stage_3d: MenuCharacterStage
 var _skill_cards: MenuSkillCards
+var _character_creator: MenuCharacterCreator
+var _right_mode := "skills"
+var _right_tab_skills: Button
+var _right_tab_creator: Button
 var _rank_title_label: Label
 var _rank_rows: VBoxContainer
 
@@ -74,6 +78,8 @@ func _ready() -> void:
 		elif arg.begins_with("--class="):
 			Game.my_class = SkillData.normalize_class(arg.substr(8))
 			selected_class = Game.my_class
+		elif arg.begins_with("--appearance="):
+			Game.my_appearance = CharacterAppearance.decode(arg.substr(13))
 		elif arg.begins_with("--lang="):
 			Game.lang = Locale.normalize(arg.substr(7))
 		elif arg.begins_with("--eth-preview=") and not Game.autotest and not OS.has_feature("template"):
@@ -194,6 +200,11 @@ func _build_menu() -> void:
 	_apply_language()
 	_select_faction(selected_faction, false)
 	_select_class(selected_class, false)
+	if _stage_3d != null:
+		_stage_3d.set_appearance(Game.my_appearance)
+	if _character_creator != null:
+		_character_creator.set_appearance(Game.my_appearance)
+	_set_right_mode("skills", false)
 	_switch_tab("hero", false)
 	_select_mode("war", false)
 	AudioDirector.open_menu()
@@ -336,16 +347,49 @@ func _build_hero_view(parent: Control) -> void:
 	_stage_3d = MenuCharacterStage.new()
 	_stage_3d.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_stage_3d.size_flags_stretch_ratio = 1.25
+	_stage_3d.helmet_toggled.connect(_on_stage_helmet_toggled)
 	split.add_child(_stage_3d)
 
-	# RIGHT COLUMN: Interactive Skills & Evolutions Cards
+	# RIGHT COLUMN: Segmented switcher between Skills & Character Creator
+	var right_col := VBoxContainer.new()
+	right_col.custom_minimum_size = Vector2(410, 0)
+	right_col.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_col.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	right_col.size_flags_stretch_ratio = 1.05
+	right_col.add_theme_constant_override("separation", 8)
+	split.add_child(right_col)
+
+	var right_tabs := HBoxContainer.new()
+	right_tabs.add_theme_constant_override("separation", 6)
+	_right_tab_skills = Button.new()
+	_right_tab_skills.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_right_tab_skills.custom_minimum_size = Vector2(0, 34)
+	_right_tab_skills.add_theme_font_size_override("font_size", 12)
+	_right_tab_skills.pressed.connect(_set_right_mode.bind("skills", true))
+	right_tabs.add_child(_right_tab_skills)
+
+	_right_tab_creator = Button.new()
+	_right_tab_creator.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_right_tab_creator.custom_minimum_size = Vector2(0, 34)
+	_right_tab_creator.add_theme_font_size_override("font_size", 12)
+	_right_tab_creator.pressed.connect(_set_right_mode.bind("creator", true))
+	right_tabs.add_child(_right_tab_creator)
+	right_col.add_child(right_tabs)
+
 	_skill_cards = MenuSkillCards.new()
-	_skill_cards.custom_minimum_size = Vector2(410, 0)
 	_skill_cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_skill_cards.size_flags_stretch_ratio = 1.05
+	_skill_cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_skill_cards.skill_preview_requested.connect(_on_skill_preview_requested)
 	_skill_cards.evolutions_changed.connect(_on_evolutions_changed)
-	split.add_child(_skill_cards)
+	right_col.add_child(_skill_cards)
+
+	_character_creator = MenuCharacterCreator.new()
+	_character_creator.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_character_creator.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_character_creator.visible = false
+	_character_creator.appearance_changed.connect(_on_appearance_changed)
+	_character_creator.camera_focus_requested.connect(_on_camera_focus_requested)
+	right_col.add_child(_character_creator)
 
 
 func _build_class_card(code: String) -> Button:
@@ -694,6 +738,8 @@ func _select_faction(faction: String, with_sound: bool = true) -> void:
 		_backdrop.set_nation_color(col)
 	if _stage_3d != null:
 		_stage_3d.set_nation(selected_faction)
+	if _character_creator != null:
+		_character_creator.set_accent(col)
 	if _view_map != null:
 		_view_map.set_selected_nation(selected_faction)
 	for code in _nation_buttons:
@@ -745,6 +791,43 @@ func _on_skill_preview_requested(skill_key: String, skill: Dictionary) -> void:
 
 func _on_evolutions_changed(evo_str: String) -> void:
 	Game.my_evolutions = evo_str
+
+
+func _set_right_mode(mode: String, with_sound: bool = true) -> void:
+	if with_sound:
+		AudioDirector.play_ui("ui_click")
+	_right_mode = "creator" if mode == "creator" else "skills"
+	var show_creator := _right_mode == "creator"
+	if _skill_cards != null:
+		_skill_cards.visible = not show_creator
+	if _character_creator != null:
+		_character_creator.visible = show_creator
+		if show_creator:
+			_character_creator.set_appearance(Game.my_appearance)
+	if _right_tab_skills != null:
+		MenuTheme.apply_pill(_right_tab_skills, not show_creator, MenuTheme.GOLD)
+	if _right_tab_creator != null:
+		MenuTheme.apply_pill(_right_tab_creator, show_creator, MenuTheme.GOLD)
+	if _stage_3d != null and not show_creator:
+		_stage_3d.set_camera_focus("full")
+
+
+func _on_appearance_changed(appearance: Dictionary) -> void:
+	Game.my_appearance = CharacterAppearance.sanitize(appearance)
+	if _stage_3d != null:
+		_stage_3d.set_appearance(Game.my_appearance)
+
+
+func _on_stage_helmet_toggled(hide_helmet: bool) -> void:
+	Game.my_appearance = CharacterAppearance.sanitize(Game.my_appearance)
+	Game.my_appearance["hide_helmet"] = hide_helmet
+	if _character_creator != null:
+		_character_creator.set_appearance(Game.my_appearance)
+
+
+func _on_camera_focus_requested(mode: String) -> void:
+	if _stage_3d != null:
+		_stage_3d.set_camera_focus(mode)
 
 
 func _select_lang(code: String) -> void:
@@ -812,6 +895,12 @@ func _apply_language() -> void:
 		_stage_3d.set_language(lang)
 	if _skill_cards != null:
 		_skill_cards.set_language(lang)
+	if _character_creator != null:
+		_character_creator.set_language(lang)
+	if _right_tab_skills != null:
+		_right_tab_skills.text = Locale.line(lang, "panel_skills")
+	if _right_tab_creator != null:
+		_right_tab_creator.text = Locale.line(lang, "panel_creator")
 	if _view_map != null:
 		_view_map.set_language(lang)
 	_refresh_rank()

@@ -38,6 +38,7 @@ const REASON_TEXT := {
 }
 
 signal players_changed
+signal appearance_changed(peer_id: int)
 signal chat_received(sender_name: String, faction: String, text: String, to_nation: bool)
 signal tower_state_changed
 signal tower_rank_changed
@@ -87,6 +88,8 @@ var my_faction := "aethor"
 var my_class := "paladin"
 ## Paladin evolution picks, "key=branch,key=branch". Empty is every base effect.
 var my_evolutions := ""
+## Customized character appearance (gender, face, hair, palettes, height, weight, hide_helmet).
+var my_appearance: Dictionary = CharacterAppearance.defaults()
 var server_address := DEFAULT_SERVER_HOST
 var server_port := PORT
 ## LiberWallet + LiberPass HMAC ticket injected by the Launcher via env var.
@@ -425,7 +428,7 @@ func _on_connected_to_server() -> void:
 	var world_in_tree := _world_node() != null
 	if world_in_tree:
 		_world_ready_sent = true
-	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, world_in_tree, auth_ticket)
+	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, world_in_tree, auth_ticket, CharacterAppearance.sanitize(my_appearance))
 
 
 ## Called from World._ready() on a connected client once the scene is mounted.
@@ -437,7 +440,7 @@ func notify_world_ready() -> void:
 	if not _registered_self:
 		_registered_self = true
 		_world_ready_sent = true
-		register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, true, auth_ticket)
+		register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, true, auth_ticket, CharacterAppearance.sanitize(my_appearance))
 		return
 	_world_ready_sent = true
 	client_world_ready.rpc_id(1)
@@ -495,7 +498,7 @@ func reject_join(reason: String) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}, expect_tower: bool = false, p_build: String = "", world_ready: bool = false, p_auth_ticket: String = "") -> void:
+func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}, expect_tower: bool = false, p_build: String = "", world_ready: bool = false, p_auth_ticket: String = "", p_appearance: Dictionary = {}) -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -536,6 +539,7 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 		"faction": faction,
 		"class": class_code,
 		"evolutions": SkillData.sanitize_evolutions(class_code, p_evolutions),
+		"appearance": CharacterAppearance.sanitize(p_appearance),
 	}
 	if require_auth:
 		var saved: Dictionary = _account_wallets.get(auth_wallet_addr, {})
@@ -613,6 +617,71 @@ func _sync_players() -> void:
 func sync_players(roster: Dictionary) -> void:
 	players = roster
 	players_changed.emit()
+
+
+## 1-click local helmet / face toggle from the in-game HUD or hotkey H.
+## Works offline in Campo Solo / solo Tower and syncs live over ENet online.
+func toggle_local_helmet() -> bool:
+	my_appearance = CharacterAppearance.sanitize(my_appearance)
+	var next_hidden := not bool(my_appearance["hide_helmet"])
+	my_appearance["hide_helmet"] = next_hidden
+	var my_id := 1 if preview else (multiplayer.get_unique_id() if multiplayer.multiplayer_peer != null else 1)
+	if players.has(my_id):
+		var entry: Dictionary = players[my_id]
+		var app: Dictionary = CharacterAppearance.sanitize(entry.get("appearance", my_appearance))
+		app["hide_helmet"] = next_hidden
+		entry["appearance"] = app
+		players[my_id] = entry
+	_apply_helmet_to_pawns(my_id, next_hidden)
+	if not preview and is_client_connected():
+		request_toggle_helmet.rpc_id(1, next_hidden)
+	appearance_changed.emit(my_id)
+	return next_hidden
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func request_toggle_helmet(hide_helmet: bool) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not is_peer_connected(sender) or not players.has(sender):
+		return
+	var clean_hide := bool(hide_helmet)
+	var entry: Dictionary = players[sender]
+	var app: Dictionary = CharacterAppearance.sanitize(entry.get("appearance", {}))
+	app["hide_helmet"] = clean_hide
+	entry["appearance"] = app
+	players[sender] = entry
+	_apply_helmet_to_pawns(sender, clean_hide)
+	for peer_id in live_peers():
+		sync_player_helmet.rpc_id(peer_id, sender, clean_hide)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_player_helmet(peer_id: int, hide_helmet: bool) -> void:
+	var clean_hide := bool(hide_helmet)
+	if players.has(peer_id):
+		var entry: Dictionary = players[peer_id]
+		var app: Dictionary = CharacterAppearance.sanitize(entry.get("appearance", {}))
+		app["hide_helmet"] = clean_hide
+		entry["appearance"] = app
+		players[peer_id] = entry
+	if not is_server and multiplayer.multiplayer_peer != null and peer_id == multiplayer.get_unique_id():
+		my_appearance = CharacterAppearance.sanitize(my_appearance)
+		my_appearance["hide_helmet"] = clean_hide
+	_apply_helmet_to_pawns(peer_id, clean_hide)
+	appearance_changed.emit(peer_id)
+
+
+func _apply_helmet_to_pawns(peer_id: int, hide_helmet: bool) -> void:
+	for node in get_tree().get_nodes_in_group("players"):
+		if node == null or not is_instance_valid(node):
+			continue
+		var is_owner := (preview and not bool(node.get("is_mob")) and not bool(node.get("is_clone"))) \
+			or (int(node.get("owner_id")) == peer_id) \
+			or (bool(node.get("is_clone")) and int(node.get("clone_owner_id")) == peer_id)
+		if is_owner and node.has_method("set_helmet_hidden"):
+			node.set_helmet_hidden(hide_helmet)
 
 
 ## --- Safe pawn & projectile lifecycle + state RPCs --------------------------

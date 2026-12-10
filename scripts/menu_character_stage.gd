@@ -5,48 +5,14 @@ extends PanelContainer
 ## obsidian-and-gold pedestal with nation-tinted rim lighting, 360-degree drag
 ## rotation, zoom, and live skill animation + 3D VFX previews.
 
-const CLASS_MESHES := {
-	"paladin": {
-		"code": "tripo_paladin",
-		"scene": "res://assets/characters/paladin/Paladin.glb",
-		"clips": "res://assets/characters/paladin/Paladin_clips.tres",
-		"yaw": -PI / 2.0,
-	},
-	"warrior": {
-		"code": "tripo_warrior",
-		"scene": "res://assets/characters/warrior/Warrior.glb",
-		"clips": "res://assets/characters/warrior/Warrior_clips.tres",
-		"yaw": -PI / 2.0,
-	},
-	"assassin": {
-		"code": "tripo_assassin",
-		"scene": "res://assets/characters/assassin/Assassin.glb",
-		"clips": "res://assets/characters/assassin/Assassin_clips.tres",
-		"yaw": -PI / 2.0,
-	},
-	"archer": {
-		"code": "tripo_archer",
-		"scene": "res://assets/characters/archer/Archer.glb",
-		"clips": "res://assets/characters/archer/Archer_clips.tres",
-		"yaw": -PI / 2.0,
-	},
-	"white_mage": {
-		"code": "tripo_white_mage",
-		"scene": "res://assets/characters/white_mage/WhiteMage.glb",
-		"clips": "res://assets/characters/white_mage/WhiteMage_clips.tres",
-		"yaw": -PI / 2.0,
-	},
-	"black_mage": {
-		"code": "tripo_black_mage",
-		"scene": "res://assets/characters/black_mage/BlackMage.glb",
-		"clips": "res://assets/characters/black_mage/BlackMage_clips.tres",
-		"yaw": -PI / 2.0,
-	},
-}
 
-const MIN_ZOOM := 2.55
+
+signal helmet_toggled(hide_helmet: bool)
+
+const MIN_ZOOM := 0.96
 const MAX_ZOOM := 4.65
 const DEFAULT_ZOOM := 3.88
+const FACE_ZOOM := 1.24
 
 var _vp_container: SubViewportContainer
 var _viewport: SubViewport
@@ -56,6 +22,7 @@ var _hero_holder: Node3D
 var _camera: Camera3D
 var _rim_light: OmniLight3D
 var _floor_light: OmniLight3D
+var _face_light: OmniLight3D
 var _vfx_light: OmniLight3D
 var _rune_ring_mat: StandardMaterial3D
 var _inner_ring: MeshInstance3D
@@ -66,6 +33,7 @@ var _vfx_pillar_mat: StandardMaterial3D
 var _motes: Array[Dictionary] = []
 
 var _model: Node3D
+var _rig: CharacterRig
 var _eth_companion: EthCompanion
 var _anim: AnimationPlayer
 var _anim_idle := ""
@@ -74,6 +42,7 @@ var _anim_strikes: Array[String] = []
 var _golpe_idx := 0
 
 var _current_class := ""
+var _appearance: Dictionary = CharacterAppearance.defaults()
 var _nation_color := Color(0.25, 0.5, 1.0)
 var _target_nation_color := Color(0.25, 0.5, 1.0)
 
@@ -81,6 +50,9 @@ var _yaw := 0.22
 var _target_yaw := 0.22
 var _zoom := DEFAULT_ZOOM
 var _target_zoom := DEFAULT_ZOOM
+var _cam_y := 1.36
+var _look_y := 0.98
+var _cam_focus := "full"
 var _dragging := false
 var _last_drag_x := 0.0
 var _idle_resume_at := 0.0
@@ -94,6 +66,7 @@ var _hero_sub_lbl: Label
 var _skill_banner_panel: PanelContainer
 var _skill_banner_lbl: Label
 var _hint_lbl: Label
+var _helmet_btn: Button
 var _replay_btn: Button
 var _nation_crest_slot: Control
 var _nation_badge_lbl: Label
@@ -218,6 +191,13 @@ func _build_ui() -> void:
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	footer.add_child(spacer)
 
+	_helmet_btn = Button.new()
+	_helmet_btn.text = "Elmo: ON"
+	_helmet_btn.add_theme_font_size_override("font_size", 11)
+	MenuTheme.apply_button(_helmet_btn, MenuTheme.GOLD, 6, 10, 4)
+	_helmet_btn.pressed.connect(_on_helmet_btn_pressed)
+	footer.add_child(_helmet_btn)
+
 	_replay_btn = Button.new()
 	_replay_btn.text = "Pose"
 	_replay_btn.add_theme_font_size_override("font_size", 11)
@@ -240,11 +220,11 @@ func _build_3d_scene() -> void:
 	env.background_color = Color(0.032, 0.038, 0.068, 1.0)
 	env.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
 	env.ambient_light_color = Color(0.28, 0.32, 0.48, 1.0)
-	env.ambient_light_energy = 0.72
+	env.ambient_light_energy = 0.52
 	env.tonemap_mode = Environment.TONE_MAPPER_ACES
 	env.glow_enabled = true
-	env.glow_intensity = 0.42
-	env.glow_bloom = 0.14
+	env.glow_intensity = 0.28
+	env.glow_bloom = 0.06
 	env.fog_enabled = true
 	env.fog_light_color = Color(0.04, 0.048, 0.088, 1.0)
 	env.fog_density = 0.045
@@ -259,18 +239,18 @@ func _build_3d_scene() -> void:
 	_camera.look_at_from_position(_camera.position, Vector3(0.0, 1.08, 0.0), Vector3.UP)
 	_stage_root.add_child(_camera)
 
-	# Key directional light (warm gold-white)
+	# Key directional light (warm gold-white) — kept moderate so fair skin never blows out
 	var key := DirectionalLight3D.new()
 	key.light_color = Color(1.0, 0.95, 0.86)
-	key.light_energy = 1.65
+	key.light_energy = 1.28
 	key.shadow_enabled = true
 	key.rotation_degrees = Vector3(-36.0, 32.0, 0.0)
 	_stage_root.add_child(key)
 
-	# Cool arcane front-left fill light
+	# Cool arcane front-left fill light (softened for portrait skin)
 	var fill := OmniLight3D.new()
 	fill.light_color = Color(0.58, 0.72, 1.0)
-	fill.light_energy = 1.15
+	fill.light_energy = 0.72
 	fill.omni_range = 9.0
 	fill.position = Vector3(-2.6, 2.3, 2.2)
 	_stage_root.add_child(fill)
@@ -290,6 +270,14 @@ func _build_3d_scene() -> void:
 	_floor_light.omni_range = 5.5
 	_floor_light.position = Vector3(0.0, 0.35, 1.1)
 	_stage_root.add_child(_floor_light)
+
+	# Soft 3/4 portrait beauty light (fades in during Zoom Rosto; never frontal blow-out)
+	_face_light = OmniLight3D.new()
+	_face_light.light_color = Color(1.0, 0.93, 0.86)
+	_face_light.light_energy = 0.0
+	_face_light.omni_range = 3.6
+	_face_light.position = Vector3(0.72, 2.02, 0.95)
+	_stage_root.add_child(_face_light)
 
 	# Skill VFX transient flash light
 	_vfx_light = OmniLight3D.new()
@@ -471,7 +459,54 @@ func set_language(lang: String) -> void:
 		_hint_lbl.text = Locale.line(_lang, "stage_hint")
 	if _replay_btn != null:
 		_replay_btn.text = Locale.line(_lang, "stage_replay")
+	_refresh_helmet_button()
 	_refresh_hero_labels()
+
+
+func set_appearance(raw: Dictionary) -> void:
+	var next := CharacterAppearance.sanitize(raw)
+	var gender_changed := str(next.get("gender", "male")) != str(_appearance.get("gender", "male"))
+	_appearance = next
+	if gender_changed and not _current_class.is_empty():
+		# Swap to the true male/female class body when gender flips.
+		_mount_class_model(_current_class)
+	elif _model != null and is_instance_valid(_model):
+		_model.scale = CharacterAppearance.body_scale(Vector3(2.2, 2.2, 2.2), _appearance)
+		if _rig != null and is_instance_valid(_rig):
+			_rig.apply_appearance(_appearance)
+	_refresh_helmet_button()
+
+
+func set_camera_focus(mode: String) -> void:
+	_cam_focus = "face" if mode == "face" else "full"
+	if _cam_focus == "face":
+		_target_zoom = FACE_ZOOM
+		_yaw = wrapf(_yaw, -PI, PI)
+		_target_yaw = 0.0
+		_idle_resume_at = _time + 12.0
+	else:
+		_target_zoom = DEFAULT_ZOOM
+		_yaw = wrapf(_yaw, -PI, PI)
+		_target_yaw = 0.22
+		_idle_resume_at = _time + 3.0
+
+
+func _refresh_helmet_button() -> void:
+	if _helmet_btn == null:
+		return
+	var hidden := bool(_appearance.get("hide_helmet", false))
+	_helmet_btn.text = Locale.line(_lang, "stage_helmet_off" if hidden else "stage_helmet_on")
+	MenuTheme.apply_pill(_helmet_btn, hidden, MenuTheme.SUCCESS if hidden else MenuTheme.GOLD)
+
+
+func _on_helmet_btn_pressed() -> void:
+	AudioDirector.play_ui("ui_click")
+	var next_hidden := not bool(_appearance.get("hide_helmet", false))
+	_appearance["hide_helmet"] = next_hidden
+	if _rig != null and is_instance_valid(_rig):
+		_rig.set_helmet_hidden(next_hidden)
+	_refresh_helmet_button()
+	helmet_toggled.emit(next_hidden)
 
 
 func set_nation(faction_code: String) -> void:
@@ -555,9 +590,10 @@ func _mount_class_model(class_code: String) -> void:
 	_anim_strike = ""
 	_anim_strikes = []
 
-	var spec: Dictionary = CLASS_MESHES.get(class_code, CLASS_MESHES["paladin"])
+	var gender := str(_appearance.get("gender", "male"))
+	var spec: Dictionary = ClassBodies.resolve(class_code, gender)
 	var scene_path := str(spec["scene"])
-	if not ResourceLoader.exists(scene_path):
+	if scene_path.is_empty() or not ResourceLoader.exists(scene_path):
 		return
 	var packed: PackedScene = load(scene_path)
 	if packed == null:
@@ -565,11 +601,14 @@ func _mount_class_model(class_code: String) -> void:
 	_model = packed.instantiate()
 	_model.position = Vector3.ZERO
 	_model.rotation.y = float(spec.get("yaw", -PI / 2.0))
-	_model.scale = Vector3(2.2, 2.2, 2.2)
+	_model.scale = CharacterAppearance.body_scale(spec.get("scale", Vector3(2.2, 2.2, 2.2)) as Vector3, _appearance)
 	_hero_holder.add_child(_model)
 
 	# Attach authentic rigid weapons / kite shield onto skeleton bones
 	ClassGear.attach(_model, str(spec["code"]))
+	# Attach modular head, face, hair, height/weight morph, and helmet toggle
+	_rig = CharacterRig.attach(_model, str(spec["code"]), _appearance)
+	_refresh_helmet_button()
 
 	# Resolve AnimationPlayer + sidecar clips fallback (Godot 4.3 / 4.6 parity)
 	_anim = _model.find_child("AnimationPlayer", true, false) as AnimationPlayer
@@ -679,6 +718,7 @@ func _on_stage_input(event: InputEvent) -> void:
 			_last_drag_x = mb.position.x
 			_idle_resume_at = _time + 3.0
 			if mb.double_click:
+				_cam_focus = "full"
 				_target_yaw = 0.22
 				_target_zoom = DEFAULT_ZOOM
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
@@ -686,6 +726,7 @@ func _on_stage_input(event: InputEvent) -> void:
 		elif mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
 			_target_zoom = clampf(_target_zoom + 0.22, MIN_ZOOM, MAX_ZOOM)
 		elif mb.button_index == MOUSE_BUTTON_RIGHT and mb.pressed:
+			_cam_focus = "full"
 			_target_yaw = 0.22
 			_target_zoom = DEFAULT_ZOOM
 	elif event is InputEventMouseMotion and _dragging:
@@ -713,21 +754,27 @@ func _process(delta: float) -> void:
 		_rune_ring_mat.emission = _nation_color
 		_rune_ring_mat.emission_energy_multiplier = pulse
 
-	# Gentle idle turntable drift when not dragging
-	if not _dragging and _time > _idle_resume_at:
+	# Gentle idle turntable drift when not dragging (paused during face close-up)
+	if not _dragging and _cam_focus != "face" and _time > _idle_resume_at:
 		_target_yaw += delta * 0.14
 	_yaw = lerpf(_yaw, _target_yaw, clampf(delta * 10.0, 0.0, 1.0))
 	if _turntable != null:
 		_turntable.rotation.y = _yaw
 
-	# Smooth camera zoom & slight look-target lift when zoomed close
+	# Smooth camera zoom & face/body vertical framing
 	_zoom = lerpf(_zoom, _target_zoom, clampf(delta * 8.0, 0.0, 1.0))
 	if _camera != null:
+		var h_mult := float(_appearance.get("height", 1.0))
 		var close_t := clampf((DEFAULT_ZOOM - _zoom) / (DEFAULT_ZOOM - MIN_ZOOM), 0.0, 1.0)
-		var cam_y := lerpf(1.36, 1.54, close_t)
-		var look_y := lerpf(0.98, 1.36, close_t)
-		_camera.position = Vector3(0.0, cam_y, _zoom)
-		_camera.look_at_from_position(_camera.position, Vector3(0.0, look_y, 0.0), Vector3.UP)
+		var target_cam_y := lerpf(1.36, 1.98 * h_mult, close_t)
+		var target_look_y := lerpf(0.98 * h_mult, 1.93 * h_mult, close_t)
+		_cam_y = lerpf(_cam_y, target_cam_y, clampf(delta * 8.0, 0.0, 1.0))
+		_look_y = lerpf(_look_y, target_look_y, clampf(delta * 8.0, 0.0, 1.0))
+		_camera.position = Vector3(0.0, _cam_y, _zoom)
+		_camera.look_at_from_position(_camera.position, Vector3(0.0, _look_y, 0.0), Vector3.UP)
+		if _face_light != null:
+			_face_light.position = Vector3(0.72, 2.00 * h_mult, 0.95)
+			_face_light.light_energy = close_t * 0.55
 
 	# Orbiting 3D ether motes
 	for m in _motes:
