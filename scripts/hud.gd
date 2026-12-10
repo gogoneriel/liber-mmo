@@ -154,8 +154,17 @@ func _ready() -> void:
 		shop.name = "Shop"
 		add_child(shop)
 	ScreenFx.attach()
+	_mouse_only_buttons(self)
 	resized.connect(_layout_all)
 	call_deferred("_layout_all")
+
+
+## Skill slots, chat tabs and the menu row stay on the mouse. Tab targets.
+func _mouse_only_buttons(node: Node) -> void:
+	if node is BaseButton:
+		(node as BaseButton).focus_mode = Control.FOCUS_NONE
+	for child in node.get_children():
+		_mouse_only_buttons(child)
 
 
 func _exit_tree() -> void:

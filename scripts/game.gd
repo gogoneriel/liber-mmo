@@ -164,8 +164,26 @@ var c_banner_left := 0.0
 
 
 func _ready() -> void:
+	_release_tab_from_menus()
 	_eth_rng.randomize()
 	_load_client_auth_from_env()
+
+
+## Tab and Shift+Tab are battle target keys. The engine's focus walk uses
+## the same keys, which is what lights up menu and HUD buttons.
+func _release_tab_from_menus() -> void:
+	for action in ["ui_focus_next", "ui_focus_prev"]:
+		if not InputMap.has_action(action):
+			continue
+		var drop: Array[InputEvent] = []
+		for event in InputMap.action_get_events(action):
+			if not (event is InputEventKey):
+				continue
+			var key := event as InputEventKey
+			if key.keycode == KEY_TAB or key.physical_keycode == KEY_TAB:
+				drop.append(event)
+		for event in drop:
+			InputMap.action_erase_event(action, event)
 
 
 func _load_client_auth_from_env() -> void:
