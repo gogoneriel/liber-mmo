@@ -8,6 +8,7 @@ extends PanelContainer
 
 
 signal helmet_toggled(hide_helmet: bool)
+signal gender_toggled(gender: String)
 
 const MIN_ZOOM := 0.96
 const MAX_ZOOM := 4.65
@@ -66,6 +67,8 @@ var _hero_sub_lbl: Label
 var _skill_banner_panel: PanelContainer
 var _skill_banner_lbl: Label
 var _hint_lbl: Label
+var _gender_male_btn: Button
+var _gender_female_btn: Button
 var _helmet_btn: Button
 var _replay_btn: Button
 var _nation_crest_slot: Control
@@ -190,6 +193,18 @@ func _build_ui() -> void:
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	spacer.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	footer.add_child(spacer)
+
+	_gender_male_btn = Button.new()
+	_gender_male_btn.text = "Masculino"
+	_gender_male_btn.add_theme_font_size_override("font_size", 11)
+	_gender_male_btn.pressed.connect(_on_gender_btn_pressed.bind("male"))
+	footer.add_child(_gender_male_btn)
+
+	_gender_female_btn = Button.new()
+	_gender_female_btn.text = "Feminino"
+	_gender_female_btn.add_theme_font_size_override("font_size", 11)
+	_gender_female_btn.pressed.connect(_on_gender_btn_pressed.bind("female"))
+	footer.add_child(_gender_female_btn)
 
 	_helmet_btn = Button.new()
 	_helmet_btn.text = "Elmo: ON"
@@ -459,6 +474,7 @@ func set_language(lang: String) -> void:
 		_hint_lbl.text = Locale.line(_lang, "stage_hint")
 	if _replay_btn != null:
 		_replay_btn.text = Locale.line(_lang, "stage_replay")
+	_refresh_gender_buttons()
 	_refresh_helmet_button()
 	_refresh_hero_labels()
 
@@ -474,6 +490,7 @@ func set_appearance(raw: Dictionary) -> void:
 		_model.scale = CharacterAppearance.body_scale(Vector3(2.2, 2.2, 2.2), _appearance)
 		if _rig != null and is_instance_valid(_rig):
 			_rig.apply_appearance(_appearance)
+	_refresh_gender_buttons()
 	_refresh_helmet_button()
 
 
@@ -489,6 +506,33 @@ func set_camera_focus(mode: String) -> void:
 		_yaw = wrapf(_yaw, -PI, PI)
 		_target_yaw = 0.22
 		_idle_resume_at = _time + 3.0
+
+
+func _refresh_gender_buttons() -> void:
+	var is_male := str(_appearance.get("gender", "male")) == "male"
+	var accent := MenuIcons.skill_accent(_current_class, {}) if not _current_class.is_empty() else MenuTheme.GOLD
+	if _gender_male_btn != null:
+		_gender_male_btn.text = Locale.line(_lang, "gender_male")
+		MenuTheme.apply_pill(_gender_male_btn, is_male, accent)
+	if _gender_female_btn != null:
+		_gender_female_btn.text = Locale.line(_lang, "gender_female")
+		MenuTheme.apply_pill(_gender_female_btn, not is_male, accent)
+
+
+func _on_gender_btn_pressed(gender: String) -> void:
+	AudioDirector.play_ui("ui_click")
+	var target := "female" if gender == "female" else "male"
+	if str(_appearance.get("gender", "male")) == target:
+		return
+	_appearance["gender"] = target
+	if target == "female":
+		_appearance["facial_hair"] = 0
+	_appearance = CharacterAppearance.sanitize(_appearance)
+	if not _current_class.is_empty():
+		_mount_class_model(_current_class)
+	_refresh_gender_buttons()
+	_refresh_helmet_button()
+	gender_toggled.emit(target)
 
 
 func _refresh_helmet_button() -> void:
@@ -608,6 +652,7 @@ func _mount_class_model(class_code: String) -> void:
 	ClassGear.attach(_model, str(spec["code"]))
 	# Attach modular head, face, hair, height/weight morph, and helmet toggle
 	_rig = CharacterRig.attach(_model, str(spec["code"]), _appearance)
+	_refresh_gender_buttons()
 	_refresh_helmet_button()
 
 	# Resolve AnimationPlayer + sidecar clips fallback (Godot 4.3 / 4.6 parity)

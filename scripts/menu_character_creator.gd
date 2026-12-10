@@ -392,7 +392,7 @@ func _set_gender(gender: String) -> void:
 	_appearance["gender"] = gender
 	if gender == "female":
 		_appearance["facial_hair"] = 0
-	_commit(true, false)
+	_commit(false, false)
 
 
 func _set_hide_helmet(hidden: bool) -> void:

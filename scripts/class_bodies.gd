@@ -119,12 +119,15 @@ static func has_gender_body(class_or_mesh: String, gender: String) -> bool:
 static func resolve(class_or_mesh: String, gender: String = "male") -> Dictionary:
 	var cls := normalize_class(class_or_mesh)
 	var spec: Dictionary = BODY_SPECS[cls]
-	var g := "female" if gender == "female" else "male"
+	var requested := "female" if gender == "female" else "male"
+	var g := requested
 	var native := native_gender(cls)
 	var scene_path := str(spec.get(g, ""))
 	var clips_path := str(spec.get("clips_" + g, ""))
+	var fell_back := false
 	if scene_path.is_empty() or not ResourceLoader.exists(scene_path):
 		g = native
+		fell_back = (g != requested)
 		scene_path = str(spec.get(g, ""))
 		clips_path = str(spec.get("clips_" + g, ""))
 	if clips_path.is_empty() or not ResourceLoader.exists(clips_path):
@@ -140,5 +143,5 @@ static func resolve(class_or_mesh: String, gender: String = "male") -> Dictionar
 		"y": float(spec.get("y", -0.9)),
 		"scale": spec.get("scale", Vector3(2.2, 2.2, 2.2)) as Vector3,
 		"height": float(spec.get("height", 2.2)),
-		"uses_native_fallback": g == native or not has_gender_body(cls, gender),
+		"uses_native_fallback": fell_back,
 	}

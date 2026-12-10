@@ -1,5 +1,5 @@
 extends Control
-## Opens LiberEther, checks for updates, authenticates via 1-click LiberWallet
+## Opens LiberEther, downloads a newer build before play, authenticates via 1-click LiberWallet
 ## + LiberPass loopback OAuth-style flow, and launches the game with the signed
 ## HMAC ticket passed strictly via environment variable (never CLI args).
 ## This project is outside scripts/ and scenes/, so HTTP/OS calls are allowed.
@@ -139,10 +139,8 @@ func _on_version(result: int, response_code: int, body: PackedByteArray) -> void
 	if _action_for(_local_build, published, true) == "start":
 		_enter_auth_gate()
 		return
-	_status.text = "Há uma atualização. Baixar agora?"
-	_yes.visible = true
-	_no.text = "Não"
-	_no.visible = true
+	# Opening the launcher is the update. A newer build downloads before play.
+	_begin_download()
 
 
 func _on_no() -> void:
@@ -151,6 +149,10 @@ func _on_no() -> void:
 
 
 func _on_yes() -> void:
+	_begin_download()
+
+
+func _begin_download() -> void:
 	_yes.visible = false
 	_no.visible = false
 	var url := _download_url()
@@ -468,7 +470,7 @@ func _redirect_target(response_code: int, headers: PackedStringArray) -> String:
 func _action_for(local_build: String, published: String, request_ok: bool) -> String:
 	if not request_ok or published.is_empty() or published == local_build:
 		return "start"
-	return "ask"
+	return "download"
 
 
 func _install_zip(zip_path: String) -> bool:
@@ -525,9 +527,9 @@ func _extract_allowed(name: String) -> bool:
 func _self_test() -> bool:
 	if _action_for("1", "1", true) != "start":
 		return false
-	if _action_for("1", "2", true) != "ask":
+	if _action_for("1", "2", true) != "download":
 		return false
-	if _action_for("", "1", true) != "ask":
+	if _action_for("", "1", true) != "download":
 		return false
 	if _action_for("1", "2", false) != "start":
 		return false
