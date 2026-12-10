@@ -91,4 +91,20 @@ static func run() -> Dictionary:
 		if not bool(r["hide_helmet"]):
 			failures.append("randomize_appearance did not honor keep_helmet_hidden=true")
 
+	# All 12 (class x gender) body GLBs and clip libraries must ship with no fallback.
+	var all_classes := ["paladin", "warrior", "assassin", "archer", "white_mage", "black_mage"]
+	var all_genders := ["male", "female"]
+	for cls in all_classes:
+		for g in all_genders:
+			if not ClassBodies.has_gender_body(cls, g):
+				failures.append("ClassBodies.has_gender_body missing for %s/%s" % [cls, g])
+			var resolved := ClassBodies.resolve(cls, g)
+			if str(resolved.get("gender", "")) != g:
+				failures.append("ClassBodies.resolve gender mismatch for %s/%s: got %s" % [cls, g, str(resolved.get("gender", ""))])
+			if bool(resolved.get("uses_native_fallback", true)):
+				failures.append("ClassBodies.resolve used native fallback for %s/%s" % [cls, g])
+			var clips_path := str(resolved.get("clips", ""))
+			if clips_path.is_empty() or not ResourceLoader.exists(clips_path):
+				failures.append("ClassBodies.resolve missing clips library for %s/%s: %s" % [cls, g, clips_path])
+
 	return {"pass": failures.is_empty(), "failures": failures}

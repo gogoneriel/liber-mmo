@@ -12,7 +12,8 @@ func _init() -> void:
 
 
 func _run() -> void:
-	await _render_heads_sheet()
+	if not OS.get_cmdline_user_args().has("--only=bodies"):
+		await _render_heads_sheet()
 	await _render_bodies_sheet()
 	quit(0)
 
@@ -110,17 +111,30 @@ func _render_bodies_sheet() -> void:
 
 	var classes := [
 		["paladin", "res://assets/characters/paladin/Paladin.glb", "male"],
+		["paladin", "res://assets/characters/paladin/Paladin_female.glb", "female"],
 		["warrior", "res://assets/characters/warrior/Warrior.glb", "male"],
+		["warrior", "res://assets/characters/warrior/Warrior_female.glb", "female"],
 		["assassin", "res://assets/characters/assassin/Assassin.glb", "female"],
+		["assassin", "res://assets/characters/assassin/Assassin_male.glb", "male"],
 		["archer", "res://assets/characters/archer/Archer.glb", "female"],
+		["archer", "res://assets/characters/archer/Archer_male.glb", "male"],
 		["white_mage", "res://assets/characters/white_mage/WhiteMage.glb", "female"],
+		["white_mage", "res://assets/characters/white_mage/WhiteMage_male.glb", "male"],
 		["black_mage", "res://assets/characters/black_mage/BlackMage.glb", "male"],
+		["black_mage", "res://assets/characters/black_mage/BlackMage_female.glb", "female"],
 	]
-	# 6 columns = classes, 2 rows: row 0 = Helmet hidden (bare Body neck opening), row 1 = Helmet ON
-	var sheet := Image.create(CELL.x * 6, CELL.y * 2, false, Image.FORMAT_RGBA8)
+	# 12 columns = class x gender, 3 rows:
+	#   row 0 = Helmet hidden (bare Body neck opening)
+	#   row 1 = Helmet ON
+	#   row 2 = Helmet hidden + mounted CharacterHead (face 0, matching gender)
+	var sheet := Image.create(CELL.x * classes.size(), CELL.y * 3, false, Image.FORMAT_RGBA8)
 	for ci in range(classes.size()):
+		var cls_name: String = classes[ci][0]
 		var scene_path: String = classes[ci][1]
-		for r in range(2):
+		var gender: String = classes[ci][2]
+		if not ResourceLoader.exists(scene_path):
+			continue
+		for r in range(3):
 			for c in holder.get_children():
 				holder.remove_child(c)
 				c.queue_free()
@@ -130,9 +144,14 @@ func _render_bodies_sheet() -> void:
 				inst.rotation.y = -PI / 2.0
 				inst.scale = Vector3(2.2, 2.2, 2.2)
 				holder.add_child(inst)
-				for mi in inst.find_children("*", "MeshInstance3D", true, false):
-					if str(mi.name) == "Helmet":
-						mi.visible = (r == 1)
+				if r == 2:
+					var app := CharacterAppearance.defaults(gender)
+					app["hide_helmet"] = true
+					CharacterRig.attach(inst, "tripo_" + cls_name, app)
+				else:
+					for mi in inst.find_children("*", "MeshInstance3D", true, false):
+						if str(mi.name) == "Helmet":
+							mi.visible = (r == 1)
 			cam.look_at_from_position(Vector3(0.0, 1.92, 1.05), Vector3(0.0, 1.84, 0.0), Vector3.UP)
 			await process_frame
 			await process_frame

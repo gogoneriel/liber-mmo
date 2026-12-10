@@ -15,7 +15,17 @@ generator faithfully made a slim model), assassin
 (`docs/design/images/white_mage_hero.jpg`) and black mage
 (`docs/design/images/black_mage_hero.jpg`), ids `tripo_paladin`,
 `tripo_warrior`, `tripo_assassin`, `tripo_archer`, `tripo_white_mage` and
-`tripo_black_mage`. All six are empty-handed bodies generated from fresh
+`tripo_black_mage`. Every class also ships an opposite-gender body so all
+12 class × gender combinations have dedicated rigged, helmet-split GLB
+meshes and `*_clips.tres` animation libraries resolved by
+`scripts/class_bodies.gd`:
+`docs/design/images/paladin_hero_female.jpg` (`Paladin_female.glb`),
+`docs/design/images/warrior_hero_female.jpg` (`Warrior_female.glb`),
+`docs/design/images/assassin_hero_male.jpg` (`Assassin_male.glb`),
+`docs/design/images/archer_hero_male.jpg` (`Archer_male.glb`),
+`docs/design/images/white_mage_hero_male.jpg` (`WhiteMage_male.glb`), and
+`docs/design/images/black_mage_hero_female.jpg` (`BlackMage_female.glb`).
+All twelve are empty-handed bodies generated from fresh
 hero art (each approved first), and every weapon is a separate rigid model
 hung on hand or forearm bones by `scripts/class_gear.gd`: the warrior's
 greatsword in both hands, the paladin's longsword with the kite shield

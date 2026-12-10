@@ -27,12 +27,12 @@ const CLASS_ANCHORS := {
 
 ## Optional per-gender overrides (key = "tripo_<class>|<male|female>").
 const CLASS_ANCHORS_GENDER := {
-	"tripo_paladin|female": {"head_y": 0.882, "fwd": 0.006, "scale": 0.96},
-	"tripo_warrior|female": {"head_y": 0.902, "fwd": 0.008, "scale": 0.97},
+	"tripo_paladin|female": {"head_y": 0.866, "fwd": 0.006, "scale": 0.99},
+	"tripo_warrior|female": {"head_y": 0.892, "fwd": 0.008, "scale": 0.99},
 	"tripo_assassin|male": {"head_y": 0.890, "fwd": 0.006, "scale": 0.99},
 	"tripo_archer|male": {"head_y": 0.886, "fwd": 0.006, "scale": 0.99},
 	"tripo_white_mage|male": {"head_y": 0.894, "fwd": 0.010, "scale": 0.99},
-	"tripo_black_mage|female": {"head_y": 0.896, "fwd": 0.008, "scale": 0.96},
+	"tripo_black_mage|female": {"head_y": 0.878, "fwd": 0.008, "scale": 0.99},
 }
 
 static var _shared_pbr_shader_opaque: Shader

@@ -365,6 +365,7 @@ func _build_hero_view(parent: Control) -> void:
 	_stage_3d.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_stage_3d.size_flags_stretch_ratio = 1.25
 	_stage_3d.helmet_toggled.connect(_on_stage_helmet_toggled)
+	_stage_3d.gender_toggled.connect(_on_stage_gender_toggled)
 	split.add_child(_stage_3d)
 
 	# RIGHT COLUMN: Segmented switcher between Skills & Character Creator
@@ -838,6 +839,16 @@ func _on_appearance_changed(appearance: Dictionary) -> void:
 func _on_stage_helmet_toggled(hide_helmet: bool) -> void:
 	Game.my_appearance = CharacterAppearance.sanitize(Game.my_appearance)
 	Game.my_appearance["hide_helmet"] = hide_helmet
+	if _character_creator != null:
+		_character_creator.set_appearance(Game.my_appearance)
+
+
+func _on_stage_gender_toggled(gender: String) -> void:
+	var next := CharacterAppearance.sanitize(Game.my_appearance)
+	next["gender"] = "female" if gender == "female" else "male"
+	if next["gender"] == "female":
+		next["facial_hair"] = 0
+	Game.my_appearance = CharacterAppearance.sanitize(next)
 	if _character_creator != null:
 		_character_creator.set_appearance(Game.my_appearance)
 
