@@ -246,6 +246,8 @@ var eth_relic: Dictionary = {}
 var _eth_companion: EthCompanion
 ## The mesh identity this pawn's body was built from (ClassData.mesh).
 var mesh_code := ""
+var _char_rig: CharacterRig
+var _appearance: Dictionary = CharacterAppearance.defaults()
 ## Clip names on the body's AnimationPlayer: resolved per mesh, because the
 ## knight names its clips "Idle"/"Walking_A" and the paladin "idle"/"walk".
 var _anim_idle := ""
@@ -408,7 +410,30 @@ func _refresh_info() -> void:
 		mesh_code = desired_mesh
 		_mount_body_mesh()
 	else:
-		_apply_gear()
+		if _is_customizable_hero():
+			var next_app := _resolve_appearance()
+			if not CharacterAppearance.equals(_appearance, next_app):
+				var gender_changed := str(next_app.get("gender", "male")) != str(_appearance.get("gender", "male"))
+				_appearance = next_app
+				if gender_changed:
+					# True male/female class bodies: remount the gender-specific GLB.
+					_mount_body_mesh()
+				else:
+					var body_spec: Dictionary = ClassBodies.resolve(mesh_code, str(_appearance.get("gender", "male")))
+					_body_scale = CharacterAppearance.body_scale(body_spec["scale"] as Vector3, _appearance)
+					_body_height = CharacterAppearance.visual_height(float(body_spec.get("height", 1.8)), _appearance)
+					if knight != null and is_instance_valid(knight):
+						knight.scale = _body_scale
+					if _char_rig != null and is_instance_valid(_char_rig):
+						_char_rig.apply_appearance(_appearance)
+						_char_rig.set_all_head_parts_visible_for_cache()
+					_apply_gear()
+					if _char_rig != null and is_instance_valid(_char_rig):
+						_char_rig.set_helmet_hidden(bool(_appearance["hide_helmet"]))
+			else:
+				_apply_gear()
+		else:
+			_apply_gear()
 	if name_tag != null:
 		name_tag.text = str(info.get("name", "?"))
 		name_tag.modulate = Game.nation_color(str(info.get("faction", "aethor")))
@@ -433,6 +458,33 @@ func _exit_tree() -> void:
 
 
 ## ---------------------------------------------------------------- building --
+
+func _is_customizable_hero() -> bool:
+	return (not is_mob) and (not _is_bystander()) and mesh_code in [
+		"tripo_paladin", "tripo_warrior", "tripo_assassin",
+		"tripo_archer", "tripo_white_mage", "tripo_black_mage",
+	]
+
+
+func _resolve_appearance() -> Dictionary:
+	if info.has("appearance") and info["appearance"] is Dictionary:
+		return CharacterAppearance.sanitize(info["appearance"])
+	if Game.preview and not is_mob and not _is_bystander():
+		return CharacterAppearance.sanitize(Game.my_appearance)
+	if not Game.preview and multiplayer.multiplayer_peer != null and owner_id == multiplayer.get_unique_id():
+		return CharacterAppearance.sanitize(Game.my_appearance)
+	return CharacterAppearance.defaults()
+
+
+func set_helmet_hidden(hidden: bool) -> void:
+	_appearance["hide_helmet"] = hidden
+	if info.has("appearance") and info["appearance"] is Dictionary:
+		var app: Dictionary = (info["appearance"] as Dictionary).duplicate(true)
+		app["hide_helmet"] = hidden
+		info["appearance"] = app
+	if _char_rig != null and is_instance_valid(_char_rig):
+		_char_rig.set_helmet_hidden(hidden)
+
 
 func _build_body() -> void:
 	collision_layer = 2
@@ -461,8 +513,14 @@ func _mount_body_mesh() -> void:
 		remove_child(old_trail)
 		old_trail.free()
 	_base_colors.clear()
+	_char_rig = null
 	anim = null
-	var body: Dictionary = MESH_BODIES.get(mesh_code, MESH_BODIES["kaykit_knight"])
+	var body: Dictionary
+	if _is_customizable_hero():
+		_appearance = _resolve_appearance()
+		body = ClassBodies.resolve(mesh_code, str(_appearance.get("gender", "male")))
+	else:
+		body = MESH_BODIES.get(mesh_code, MESH_BODIES["kaykit_knight"])
 	# Lazy load: each pawn pays for its own mesh, not all six (see MESH_BODIES).
 	var body_scene: PackedScene = load(str(body["scene"]))
 	if body_scene == null:
@@ -480,6 +538,9 @@ func _mount_body_mesh() -> void:
 	_body_y = float(body["y"])
 	_body_height = float(body.get("height", 1.8))
 	_body_scale = body["scale"] as Vector3
+	if _is_customizable_hero():
+		_body_scale = CharacterAppearance.body_scale(_body_scale, _appearance)
+		_body_height = CharacterAppearance.visual_height(_body_height, _appearance)
 	knight.position.y = _body_y
 	knight.rotation.y = float(body.get("yaw", 0.0))
 	knight.scale = _body_scale
@@ -497,7 +558,13 @@ func _mount_body_mesh() -> void:
 	# fades and flashes with the body. The shopkeeper stands without one.
 	if not bool(info.get("no_weapon", false)):
 		ClassGear.attach(knight, mesh_code)
+	if _is_customizable_hero():
+		_char_rig = CharacterRig.attach(knight, mesh_code, _appearance)
+		if _char_rig != null:
+			_char_rig.set_all_head_parts_visible_for_cache()
 	_apply_gear()
+	if _char_rig != null:
+		_char_rig.set_helmet_hidden(bool(_appearance["hide_helmet"]))
 	if DisplayServer.get_name() != "headless" and not Game.autotest:
 		var trail := WeaponTrail.new()
 		trail.name = "WeaponTrail"
@@ -4896,6 +4963,11 @@ func _apply_visual_state() -> void:
 			var lost := clampf(1.0 - float(state.get("hp", max_hp)) / float(max_hp), 0.0, 1.0)
 			var stained := base.lerp(Color(0.42, 0.04, 0.04), lost * 0.55)
 			mat.albedo_color = Color(stained.r, stained.g, stained.b, 1.0)
+
+	if _char_rig != null and is_instance_valid(_char_rig):
+		var max_hp_h := maxi(1, int(state.get("max_hp", 100)))
+		var lost_h := clampf(1.0 - float(state.get("hp", max_hp_h)) / float(max_hp_h), 0.0, 1.0)
+		_char_rig.set_combat_visual(alive, ghost, invuln, lost_h, ally_clone_rim)
 
 	if bool(_flag_mirror.get("polymorph", false)) or bool(_flag_mirror.get("shrink", false)):
 		knight.scale = _body_scale * 0.5

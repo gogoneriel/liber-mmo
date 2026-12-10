@@ -88,6 +88,9 @@ static func run() -> Dictionary:
 				"perfect_party", "perfect_party_bonus", "party_title", "downed", "rank_title", "rank_empty", "rank_floor_short",
 				"tab_hero", "tab_map", "tab_rank", "mode_war", "mode_field", "btn_join_war", "btn_view_field",
 				"skills_title", "stage_hint", "map_subtitle", "map_relic_name", "map_lore_rocket", "map_lore_arbone", "map_lore_uni", "map_lore_relic", "map_lore_tower",
+				"map_castle_badge", "map_castle_cycle", "map_castle_disputed", "map_castle_buffs",
+				"map_filter_playable", "map_filter_nations", "map_filter_future", "map_future_locked",
+				"map_future_north_name", "map_future_east_name", "map_future_west_name", "map_future_south_name",
 				"auth_required", "auth_invalid", "auth_expired", "pass_expired", "already_online", "all_towers_full",
 				"tower_room_label", "tower_room_auto", "tower_room_num", "auth_badge_active", "auth_gate_notice"]:
 			if Locale.line(code, mp_key).is_empty():

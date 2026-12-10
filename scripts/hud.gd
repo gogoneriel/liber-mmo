@@ -53,6 +53,7 @@ var hp_text: Label
 var mp_bar: ProgressBar
 var mp_text: Label
 var portrait_name: Label
+var helmet_button: Button
 var status_row: HFlowContainer
 var target_panel: PanelContainer
 var target_name_label: Label
@@ -132,6 +133,8 @@ func _ready() -> void:
 	Game.chat_received.connect(_on_chat)
 	if not Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
 		Game.eth_shard_looted.connect(_on_eth_shard_looted)
+	if not Game.appearance_changed.is_connected(_on_appearance_changed):
+		Game.appearance_changed.connect(_on_appearance_changed)
 	_build_portrait()
 	_build_status_row()
 	_build_target_frame()
@@ -158,6 +161,8 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
 		Game.eth_shard_looted.disconnect(_on_eth_shard_looted)
+	if Game.appearance_changed.is_connected(_on_appearance_changed):
+		Game.appearance_changed.disconnect(_on_appearance_changed)
 
 
 func _process(_delta: float) -> void:
@@ -244,8 +249,22 @@ func _build_portrait() -> void:
 	portrait_panel = _panel()
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 3)
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 8)
+	hdr.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	portrait_name = _label(Game.my_name + "  ·  Lv. 1", 16, Color(1.0, 0.92, 0.6))
-	box.add_child(portrait_name)
+	portrait_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(portrait_name)
+	helmet_button = Button.new()
+	helmet_button.name = "HelmetToggle"
+	helmet_button.focus_mode = Control.FOCUS_NONE
+	helmet_button.custom_minimum_size = Vector2(88, 22)
+	helmet_button.mouse_filter = Control.MOUSE_FILTER_STOP
+	helmet_button.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	helmet_button.add_theme_font_size_override("font_size", 11)
+	helmet_button.pressed.connect(_on_helmet_button_pressed)
+	hdr.add_child(helmet_button)
+	box.add_child(hdr)
 	hp_bar = _bar(Color(0.85, 0.2, 0.2), 240)
 	box.add_child(hp_bar)
 	hp_text = _label("HP  100 / 100", 10, Color(0.85, 0.6, 0.6))
@@ -261,6 +280,41 @@ func _build_portrait() -> void:
 	portrait_panel.add_child(box)
 	self_block.add_child(portrait_panel)
 	add_child(self_block)
+	_refresh_helmet_button()
+
+
+func _refresh_helmet_button() -> void:
+	if helmet_button == null:
+		return
+	var hidden := bool(CharacterAppearance.sanitize(Game.my_appearance).get("hide_helmet", false))
+	helmet_button.text = Locale.line(Game.lang, "stage_helmet_off" if hidden else "stage_helmet_on")
+	helmet_button.tooltip_text = Locale.line(Game.lang, "hud_helmet_show_helm" if hidden else "hud_helmet_show_face")
+	var accent := Color(0.35, 0.88, 0.58) if hidden else GOLD
+	var normal := StyleBoxFlat.new()
+	normal.bg_color = Color(accent.r * 0.22, accent.g * 0.22, accent.b * 0.22, 0.92)
+	normal.border_color = accent
+	normal.set_border_width_all(1)
+	normal.set_corner_radius_all(6)
+	normal.content_margin_left = 8
+	normal.content_margin_right = 8
+	normal.content_margin_top = 2
+	normal.content_margin_bottom = 2
+	var hover := normal.duplicate() as StyleBoxFlat
+	hover.bg_color = Color(accent.r * 0.34, accent.g * 0.34, accent.b * 0.34, 0.98)
+	helmet_button.add_theme_stylebox_override("normal", normal)
+	helmet_button.add_theme_stylebox_override("hover", hover)
+	helmet_button.add_theme_stylebox_override("pressed", hover)
+	helmet_button.add_theme_color_override("font_color", Color(0.95, 0.98, 0.96) if hidden else Color(1.0, 0.94, 0.72))
+
+
+func _on_helmet_button_pressed() -> void:
+	AudioDirector.play_ui("ui_click")
+	Game.toggle_local_helmet()
+	_refresh_helmet_button()
+
+
+func _on_appearance_changed(_peer_id: int) -> void:
+	_refresh_helmet_button()
 
 
 func _refresh_portrait() -> void:
@@ -1839,6 +1893,18 @@ func _on_grip_input(event: InputEvent, rec: Dictionary) -> void:
 	_drag = rec
 	_drag_offset = root.get_global_mouse_position() - origin
 	accept_event()
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if Game.ui_modal_open:
+		return
+	if chat_input != null and chat_input.has_focus():
+		return
+	if event is InputEventKey:
+		var k := event as InputEventKey
+		if k.pressed and not k.echo and k.keycode == KEY_H:
+			_on_helmet_button_pressed()
+			get_viewport().set_input_as_handled()
 
 
 func _input(event: InputEvent) -> void:

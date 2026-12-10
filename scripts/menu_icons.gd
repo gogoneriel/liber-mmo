@@ -106,52 +106,106 @@ class NationCrest:
 		var r := minf(size.x, size.y) * 0.44
 		draw_circle(c, r, Color(nation_color.r * 0.26, nation_color.g * 0.26, nation_color.b * 0.26, 0.95))
 		draw_arc(c, r, 0.0, TAU, 24, nation_color, 1.8, true)
-		var bright := nation_color.lerp(Color.WHITE, 0.55)
-		match nation_code:
-			"drakhar":
-				# Rocket: volcanic flame crown
-				var flame := PackedVector2Array([
-					c + Vector2(0, -r * 0.72),
-					c + Vector2(r * 0.42, 0.0),
-					c + Vector2(r * 0.22, -r * 0.18),
-					c + Vector2(r * 0.55, r * 0.55),
-					c + Vector2(0, r * 0.38),
-					c + Vector2(-r * 0.55, r * 0.55),
-					c + Vector2(-r * 0.22, -r * 0.18),
-					c + Vector2(-r * 0.42, 0.0),
-				])
-				draw_colored_polygon(flame, bright)
-			"aethor":
-				# Arbone: sapphire bastion chevron shield
-				var sh := PackedVector2Array([
-					c + Vector2(0, -r * 0.66),
-					c + Vector2(r * 0.58, -r * 0.30),
-					c + Vector2(r * 0.45, r * 0.35),
-					c + Vector2(0, r * 0.70),
-					c + Vector2(-r * 0.45, r * 0.35),
-					c + Vector2(-r * 0.58, -r * 0.30),
-				])
-				draw_colored_polygon(sh, Color(nation_color.r, nation_color.g, nation_color.b, 0.65))
-				draw_polyline(sh + PackedVector2Array([sh[0]]), bright, 1.7, true)
-				draw_polyline(PackedVector2Array([
-					c + Vector2(-r * 0.30, 0),
-					c + Vector2(0, -r * 0.26),
-					c + Vector2(r * 0.30, 0),
-				]), bright, 1.8, true)
-			"uni":
-				# Uni: crystal rose lotus diamond
-				var gem := PackedVector2Array([
-					c + Vector2(0, -r * 0.72),
-					c + Vector2(r * 0.52, 0),
-					c + Vector2(0, r * 0.72),
-					c + Vector2(-r * 0.52, 0),
-				])
-				draw_colored_polygon(gem, Color(nation_color.r, nation_color.g, nation_color.b, 0.72))
-				draw_polyline(gem + PackedVector2Array([gem[0]]), bright, 1.7, true)
-				draw_circle(c, r * 0.18, Color.WHITE)
+		MenuIcons.draw_nation_glyph(self, nation_code, c, r, nation_color)
 
 
-## Game mode emblem for the persistent Play bar (war / tower / field).
+## Shared procedural glyph helpers for map pins & card crests.
+static func draw_nation_glyph(canvas: CanvasItem, nation_code: String, c: Vector2, r: float, nation_color: Color) -> void:
+	var bright := nation_color.lerp(Color.WHITE, 0.55)
+	match nation_code:
+		"drakhar":
+			# Rocket: forge flame crown
+			var flame := PackedVector2Array([
+				c + Vector2(0, -r * 0.72),
+				c + Vector2(r * 0.42, 0.0),
+				c + Vector2(r * 0.22, -r * 0.18),
+				c + Vector2(r * 0.55, r * 0.55),
+				c + Vector2(0, r * 0.38),
+				c + Vector2(-r * 0.55, r * 0.55),
+				c + Vector2(-r * 0.22, -r * 0.18),
+				c + Vector2(-r * 0.42, 0.0),
+			])
+			canvas.draw_colored_polygon(flame, bright)
+		"aethor":
+			# Arbone: sapphire bastion chevron shield
+			var sh := PackedVector2Array([
+				c + Vector2(0, -r * 0.66),
+				c + Vector2(r * 0.58, -r * 0.30),
+				c + Vector2(r * 0.45, r * 0.35),
+				c + Vector2(0, r * 0.70),
+				c + Vector2(-r * 0.45, r * 0.35),
+				c + Vector2(-r * 0.58, -r * 0.30),
+			])
+			canvas.draw_colored_polygon(sh, Color(nation_color.r, nation_color.g, nation_color.b, 0.65))
+			canvas.draw_polyline(sh + PackedVector2Array([sh[0]]), bright, 1.7, true)
+			canvas.draw_polyline(PackedVector2Array([
+				c + Vector2(-r * 0.30, 0),
+				c + Vector2(0, -r * 0.26),
+				c + Vector2(r * 0.30, 0),
+			]), bright, 1.8, true)
+		"uni":
+			# Uni: sakura lotus diamond
+			var gem := PackedVector2Array([
+				c + Vector2(0, -r * 0.72),
+				c + Vector2(r * 0.52, 0),
+				c + Vector2(0, r * 0.72),
+				c + Vector2(-r * 0.52, 0),
+			])
+			canvas.draw_colored_polygon(gem, Color(nation_color.r, nation_color.g, nation_color.b, 0.72))
+			canvas.draw_polyline(gem + PackedVector2Array([gem[0]]), bright, 1.7, true)
+			canvas.draw_circle(c, r * 0.18, Color.WHITE)
+
+
+static func draw_castle_glyph(canvas: CanvasItem, c: Vector2, s: float, accent: Color) -> void:
+	# Fortified three-tower castle citadel with glowing golden keep gem
+	var wall := PackedVector2Array([
+		c + Vector2(-s * 0.85, s * 0.75),
+		c + Vector2(-s * 0.85, -s * 0.35),
+		c + Vector2(-s * 0.52, -s * 0.35),
+		c + Vector2(-s * 0.52, -s * 0.10),
+		c + Vector2(-s * 0.26, -s * 0.10),
+		c + Vector2(-s * 0.26, -s * 0.78),
+		c + Vector2(0.0, -s * 1.05),
+		c + Vector2(s * 0.26, -s * 0.78),
+		c + Vector2(s * 0.26, -s * 0.10),
+		c + Vector2(s * 0.52, -s * 0.10),
+		c + Vector2(s * 0.52, -s * 0.35),
+		c + Vector2(s * 0.85, -s * 0.35),
+		c + Vector2(s * 0.85, s * 0.75),
+	])
+	canvas.draw_colored_polygon(wall, Color(accent.r, accent.g, accent.b, 0.48))
+	canvas.draw_polyline(wall + PackedVector2Array([wall[0]]), accent.lerp(Color.WHITE, 0.45), 1.8, true)
+	# Arched castle gate
+	canvas.draw_rect(Rect2(c.x - s * 0.20, c.y + s * 0.22, s * 0.40, s * 0.52), Color(0.05, 0.06, 0.10, 0.92))
+	canvas.draw_circle(c + Vector2(0, -s * 0.42), s * 0.18, MenuTheme.GOLD_BRIGHT)
+
+
+static func draw_tower_glyph(canvas: CanvasItem, c: Vector2, s: float, accent: Color) -> void:
+	# Soaring Ether Tower spire with luminous crown ring
+	var spire := PackedVector2Array([
+		c + Vector2(0, -s * 1.12),
+		c + Vector2(s * 0.54, s * 0.82),
+		c + Vector2(-s * 0.54, s * 0.82),
+	])
+	canvas.draw_colored_polygon(spire, Color(accent.r, accent.g, accent.b, 0.45))
+	canvas.draw_polyline(spire + PackedVector2Array([spire[0]]), accent.lerp(Color.WHITE, 0.35), 1.8, true)
+	canvas.draw_arc(c + Vector2(0, -s * 0.16), s * 0.30, 0.0, TAU, 18, MenuTheme.GOLD_BRIGHT, 1.4, true)
+	canvas.draw_circle(c + Vector2(0, -s * 0.16), s * 0.16, Color(1.0, 0.96, 0.86, 0.95))
+
+
+static func draw_lock_glyph(canvas: CanvasItem, c: Vector2, s: float, accent: Color) -> void:
+	# Compact dark-bronze padlock emblem for future open-world regions
+	var shackle_c := c + Vector2(0, -s * 0.22)
+	canvas.draw_arc(shackle_c, s * 0.42, PI, TAU, 16, accent, 1.9, true)
+	canvas.draw_line(shackle_c + Vector2(-s * 0.42, 0), shackle_c + Vector2(-s * 0.42, s * 0.28), accent, 1.9, true)
+	canvas.draw_line(shackle_c + Vector2(s * 0.42, 0), shackle_c + Vector2(s * 0.42, s * 0.28), accent, 1.9, true)
+	var body := Rect2(c.x - s * 0.62, c.y + s * 0.02, s * 1.24, s * 0.86)
+	canvas.draw_rect(body, Color(accent.r * 0.38, accent.g * 0.34, accent.b * 0.28, 0.92))
+	canvas.draw_rect(body, accent, false, 1.6)
+	canvas.draw_circle(c + Vector2(0, s * 0.42), s * 0.16, accent.lerp(Color.WHITE, 0.35))
+
+
+## Game mode emblem for the persistent Play bar (war / castle / tower / locked / field).
 class ModeEmblem:
 	extends Control
 
@@ -179,16 +233,12 @@ class ModeEmblem:
 					c + Vector2(-s * 0.42, 0),
 				])
 				draw_colored_polygon(rel, MenuTheme.GOLD_BRIGHT)
+			"castle":
+				MenuIcons.draw_castle_glyph(self, c, s, accent)
 			"tower":
-				# Soaring Ether Tower spire
-				var spire := PackedVector2Array([
-					c + Vector2(0, -s * 1.1),
-					c + Vector2(s * 0.52, s * 0.85),
-					c + Vector2(-s * 0.52, s * 0.85),
-				])
-				draw_colored_polygon(spire, Color(accent.r, accent.g, accent.b, 0.45))
-				draw_polyline(spire + PackedVector2Array([spire[0]]), accent, 1.9, true)
-				draw_circle(c + Vector2(0, -s * 0.15), s * 0.22, MenuTheme.GOLD_BRIGHT)
+				MenuIcons.draw_tower_glyph(self, c, s, accent)
+			"locked":
+				MenuIcons.draw_lock_glyph(self, c, s, accent)
 			_:
 				# Solo field compass star
 				draw_arc(c, s * 0.92, 0.0, TAU, 24, accent, 1.6, true)
