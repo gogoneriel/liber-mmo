@@ -47,6 +47,9 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_ui_scale_rules.gd",
 	"res://scripts/tests/test_auth_ticket.gd",
 	"res://scripts/tests/test_character_appearance.gd",
+	"res://scripts/tests/test_duel_rules.gd",
+	"res://scripts/tests/test_trade_rules.gd",
+	"res://scripts/tests/test_auction_rules.gd",
 ]
 
 

@@ -1,0 +1,530 @@
+extends Control
+## Unified Castle Main Square NPC interaction controller and lightweight modals
+## for Arauto da Guerra, Guardião da Torre, and Player Inspection.
+## Alquimista delegates to ShopUI; Mestre da Arena delegates to DuelUI;
+## Leiloeiro delegates to AuctionUI.
+
+const GOLD := MenuTheme.GOLD
+const GOLD_BRIGHT := MenuTheme.GOLD_BRIGHT
+
+var _prompt_pill: PanelContainer
+var _prompt_lbl: Label
+var _backdrop: ColorRect
+var _panel: PanelContainer
+var _title_lbl: Label
+var _sub_lbl: Label
+var _body: VBoxContainer
+var _hint_lbl: Label
+
+var _open_kind := ""
+var _inspect_peer_id := 0
+var _nearest_npc: Dictionary = {}
+
+
+func _ready() -> void:
+	add_to_group("castle_npc_ui")
+	set_anchors_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_build_prompt()
+	_build_modal()
+	if not Game.players_changed.is_connected(_refresh_if_open):
+		Game.players_changed.connect(_refresh_if_open)
+	if not Game.tower_rank_changed.is_connected(_refresh_if_open):
+		Game.tower_rank_changed.connect(_refresh_if_open)
+	if Game.has_signal("castle_state_changed") and not Game.castle_state_changed.is_connected(_refresh_if_open):
+		Game.castle_state_changed.connect(_refresh_if_open)
+
+
+func _exit_tree() -> void:
+	if not _open_kind.is_empty():
+		Game.ui_modal_open = false
+
+
+func is_modal_open() -> bool:
+	return not _open_kind.is_empty()
+
+
+func _build_prompt() -> void:
+	_prompt_pill = PanelContainer.new()
+	_prompt_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_prompt_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.06, 0.07, 0.11, 0.92),
+		Color(GOLD.r, GOLD.g, GOLD.b, 0.78),
+		12, 2, 18, 8
+	))
+	_prompt_lbl = Label.new()
+	_prompt_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_prompt_lbl.add_theme_font_size_override("font_size", 15)
+	_prompt_lbl.add_theme_color_override("font_color", GOLD_BRIGHT)
+	_prompt_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_prompt_pill.add_child(_prompt_lbl)
+	_prompt_pill.visible = false
+	add_child(_prompt_pill)
+
+
+func _build_modal() -> void:
+	_backdrop = ColorRect.new()
+	_backdrop.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_backdrop.color = Color(0.02, 0.025, 0.045, 0.62)
+	_backdrop.mouse_filter = Control.MOUSE_FILTER_STOP
+	_backdrop.visible = false
+	add_child(_backdrop)
+
+	_panel = PanelContainer.new()
+	_panel.visible = false
+	_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var frame := MenuTheme.panel_box(
+		Color(0.055, 0.062, 0.098, 0.97),
+		Color(GOLD.r, GOLD.g, GOLD.b, 0.80),
+		14, 2, 22, 18
+	)
+	frame.shadow_color = Color(0.0, 0.0, 0.0, 0.7)
+	frame.shadow_size = 24
+	frame.shadow_offset = Vector2(0, 8)
+	_panel.add_theme_stylebox_override("panel", frame)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 12)
+
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 10)
+	var tcol := VBoxContainer.new()
+	tcol.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	tcol.add_theme_constant_override("separation", 2)
+	_title_lbl = Label.new()
+	_title_lbl.add_theme_font_size_override("font_size", 21)
+	_title_lbl.add_theme_color_override("font_color", GOLD_BRIGHT)
+	tcol.add_child(_title_lbl)
+	_sub_lbl = Label.new()
+	_sub_lbl.add_theme_font_size_override("font_size", 12)
+	_sub_lbl.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
+	tcol.add_child(_sub_lbl)
+	hdr.add_child(tcol)
+
+	var close_x := Button.new()
+	close_x.text = "✕"
+	close_x.custom_minimum_size = Vector2(34, 34)
+	close_x.focus_mode = Control.FOCUS_NONE
+	MenuTheme.apply_button(close_x, MenuTheme.TEXT_MUTED, 8, 6, 4)
+	close_x.pressed.connect(close_modal)
+	hdr.add_child(close_x)
+	col.add_child(hdr)
+
+	var div := ColorRect.new()
+	div.custom_minimum_size = Vector2(0, 1)
+	div.color = Color(GOLD.r, GOLD.g, GOLD.b, 0.25)
+	div.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_child(div)
+
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(0, 320)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_body = VBoxContainer.new()
+	_body.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_body.add_theme_constant_override("separation", 10)
+	scroll.add_child(_body)
+	col.add_child(scroll)
+
+	var foot := HBoxContainer.new()
+	foot.add_theme_constant_override("separation", 8)
+	_hint_lbl = Label.new()
+	_hint_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_hint_lbl.add_theme_font_size_override("font_size", 12)
+	_hint_lbl.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
+	foot.add_child(_hint_lbl)
+	var close_btn := Button.new()
+	close_btn.text = Locale.line(Game.lang, "shop_close") + " (Esc)"
+	close_btn.custom_minimum_size = Vector2(124, 34)
+	close_btn.focus_mode = Control.FOCUS_NONE
+	MenuTheme.apply_button(close_btn, GOLD, 8, 12, 5)
+	close_btn.pressed.connect(close_modal)
+	foot.add_child(close_btn)
+	col.add_child(foot)
+
+	_panel.add_child(col)
+	add_child(_panel)
+
+
+func _process(_delta: float) -> void:
+	if not Game.is_peacetime_castle():
+		_prompt_pill.visible = false
+		if not _open_kind.is_empty():
+			close_modal()
+		return
+	_nearest_npc = _find_nearest_npc()
+	var any_open := Game.ui_modal_open or not _open_kind.is_empty()
+	if not _nearest_npc.is_empty() and not any_open:
+		_prompt_lbl.text = "E  ·  %s" % str(_nearest_npc["name"])
+		_prompt_pill.visible = true
+	else:
+		_prompt_pill.visible = false
+	_layout()
+
+
+func _layout() -> void:
+	var view := get_viewport().get_visible_rect().size
+	if size.x < view.x * 0.9 or size.y < view.y * 0.9:
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		position = Vector2.ZERO
+		size = view
+	var psize := _prompt_pill.get_combined_minimum_size()
+	_prompt_pill.size = Vector2(maxf(230.0, psize.x), psize.y)
+	_prompt_pill.position = Vector2((view.x - _prompt_pill.size.x) * 0.5, view.y - 156.0)
+	if _panel.visible:
+		var pw := minf(640.0, view.x - 40.0)
+		var ph := minf(520.0, view.y - 80.0)
+		var ps := _panel.get_combined_minimum_size()
+		_panel.size = Vector2(maxf(pw, minf(ps.x, view.x - 40.0)), minf(maxf(400.0, ps.y), ph))
+		_panel.position = (view - _panel.size) * 0.5
+
+
+func _unhandled_input(event: InputEvent) -> void:
+	if not Game.is_peacetime_castle():
+		return
+	if not (event is InputEventKey):
+		return
+	var k := event as InputEventKey
+	if not k.pressed or k.echo:
+		return
+	if k.keycode == KEY_ESCAPE and not _open_kind.is_empty():
+		close_modal()
+		get_viewport().set_input_as_handled()
+		return
+	if k.keycode == KEY_E and not Game.ui_modal_open and _open_kind.is_empty():
+		var npc := _find_nearest_npc()
+		if not npc.is_empty():
+			open_npc_by_role(str(npc["role"]))
+			get_viewport().set_input_as_handled()
+
+
+func open_npc_by_id(pawn_id: int) -> bool:
+	var spec := CastleLayout.npc_by_id(pawn_id)
+	if spec.is_empty():
+		return false
+	open_npc_by_role(str(spec["role"]))
+	return true
+
+
+func open_npc_by_role(role: String) -> void:
+	if not Game.is_peacetime_castle():
+		return
+	_close_sibling_modals()
+	match role:
+		"shop":
+			var shop := get_tree().get_first_node_in_group("shop_ui")
+			if shop == null and get_parent() != null:
+				shop = get_parent().get_node_or_null("Shop")
+			if shop != null and shop.has_method("open_shop"):
+				shop.open_shop()
+		"auction":
+			var auc := get_tree().get_first_node_in_group("auction_ui")
+			if auc != null and auc.has_method("open_auction"):
+				auc.open_auction()
+			else:
+				_open_custom("auction")
+		"arena":
+			var duel := get_tree().get_first_node_in_group("duel_ui")
+			if duel != null and duel.has_method("open_arena_board"):
+				duel.open_arena_board()
+			else:
+				_open_custom("arena")
+		"war":
+			_open_custom("war")
+		"tower":
+			_open_custom("tower")
+
+
+func open_inspect(peer_id: int) -> void:
+	if not Game.is_peacetime_castle():
+		return
+	_close_sibling_modals()
+	_inspect_peer_id = peer_id
+	_open_custom("inspect")
+
+
+func _open_custom(kind: String) -> void:
+	_open_kind = kind
+	_backdrop.visible = true
+	_panel.visible = true
+	Game.ui_modal_open = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	_hint_lbl.text = ""
+	_rebuild_body()
+	_layout()
+
+
+func close_modal() -> void:
+	if _open_kind.is_empty():
+		return
+	_open_kind = ""
+	_backdrop.visible = false
+	_panel.visible = false
+	Game.ui_modal_open = false
+
+
+func _close_sibling_modals() -> void:
+	close_modal()
+	for grp in ["shop_ui", "duel_ui", "trade_ui", "auction_ui"]:
+		var node := get_tree().get_first_node_in_group(grp)
+		if node == null:
+			continue
+		if node.has_method("close_shop"):
+			node.close_shop()
+		elif node.has_method("close_modal"):
+			node.close_modal()
+		elif node.has_method("close_auction"):
+			node.close_auction()
+		elif node.has_method("close_trade"):
+			node.close_trade()
+
+
+func _refresh_if_open() -> void:
+	if not _open_kind.is_empty():
+		_rebuild_body()
+
+
+func _rebuild_body() -> void:
+	for child in _body.get_children():
+		child.queue_free()
+	match _open_kind:
+		"war":
+			_fill_war_herald()
+		"tower":
+			_fill_tower_guardian()
+		"inspect":
+			_fill_inspect()
+		_:
+			_title_lbl.text = "Praça do Castelo"
+			_sub_lbl.text = "Santuário de paz entre guerras"
+
+
+func _fill_war_herald() -> void:
+	_title_lbl.text = "Arauto da Guerra"
+	_sub_lbl.text = "Estado das nações · Convocação para o campo de batalha"
+
+	var counts := {"aethor": 0, "drakhar": 0, "uni": 0}
+	if Game.preview:
+		counts[Game.my_faction] = 1
+	else:
+		for pid in Game.players:
+			var f := str((Game.players[pid] as Dictionary).get("faction", "aethor"))
+			if counts.has(f):
+				counts[f] = int(counts[f]) + 1
+
+	var card := _info_card()
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	var status_line := Label.new()
+	if Game.castle_lock:
+		status_line.text = "Modo Praça Permanente: a guerra está suspensa neste servidor."
+	elif Game.c_peacetime_left > 0.0:
+		var secs := int(ceil(Game.c_peacetime_left))
+		status_line.text = "Próxima guerra automática em %02d:%02d (quando Arbone e Rocket estiverem presentes)." % [secs / 60, secs % 60]
+	else:
+		status_line.text = "Aguardando guerreiros de Arbone e Rocket para iniciar a guerra."
+	status_line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	status_line.add_theme_font_size_override("font_size", 14)
+	status_line.add_theme_color_override("font_color", Color.WHITE)
+	v.add_child(status_line)
+
+	var nations_row := HBoxContainer.new()
+	nations_row.add_theme_constant_override("separation", 10)
+	for code in Game.FACTIONS:
+		var badge := PanelContainer.new()
+		badge.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		var col := Game.nation_color(code)
+		badge.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+			Color(col.r * 0.16, col.g * 0.16, col.b * 0.16, 0.9),
+			Color(col.r, col.g, col.b, 0.7), 8, 1, 10, 6
+		))
+		var lbl := Label.new()
+		lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lbl.text = "%s: %d" % [Game.nation_name(code), int(counts[code])]
+		lbl.add_theme_font_size_override("font_size", 14)
+		lbl.add_theme_color_override("font_color", col.lerp(Color.WHITE, 0.3))
+		badge.add_child(lbl)
+		nations_row.add_child(badge)
+	v.add_child(nations_row)
+	card.add_child(v)
+	_body.add_child(card)
+
+	var votes := Game.c_war_ready_count
+	var needed := maxi(2, Game.players.size()) if not Game.preview else 2
+	var vote_info := Label.new()
+	vote_info.text = "Prontidão para Guerra imediata: %d / %d jogadores prontos. Duelos e trocas abertas são reembolsados com segurança ao começar a guerra." % [votes, needed]
+	vote_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	vote_info.add_theme_font_size_override("font_size", 13)
+	vote_info.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
+	_body.add_child(vote_info)
+
+	var ready_btn := Button.new()
+	var is_ready := Game.c_my_war_ready
+	ready_btn.text = "Cancelar Prontidão" if is_ready else "Declarar Prontidão para Guerra"
+	ready_btn.custom_minimum_size = Vector2(0, 42)
+	ready_btn.focus_mode = Control.FOCUS_NONE
+	ready_btn.disabled = Game.preview or Game.castle_lock
+	MenuTheme.apply_button(ready_btn, MenuTheme.DANGER if is_ready else GOLD, 10, 14, 8)
+	ready_btn.pressed.connect(func() -> void:
+		Game.send_war_ready(not Game.c_my_war_ready)
+		_hint_lbl.text = "Voto de prontidão enviado ao servidor."
+	)
+	_body.add_child(ready_btn)
+
+
+func _fill_tower_guardian() -> void:
+	_title_lbl.text = "Guardião da Torre"
+	_sub_lbl.text = "Torre Infinita · Recordes da sessão e acesso rápido"
+
+	var card := _info_card()
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	var intro := Label.new()
+	intro.text = "Desafie os andares da Torre Infinita para coletar Ouro, Fragmentos ETH e forjar Relíquias com o Alquimista."
+	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro.add_theme_font_size_override("font_size", 13)
+	intro.add_theme_color_override("font_color", Color(0.86, 0.90, 0.96))
+	v.add_child(intro)
+
+	var entries := TowerRank.sorted_entries(Game.tower_records)
+	if entries.is_empty():
+		var empty_lbl := Label.new()
+		empty_lbl.text = Locale.line(Game.lang, "rank_empty")
+		empty_lbl.add_theme_font_size_override("font_size", 13)
+		empty_lbl.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
+		v.add_child(empty_lbl)
+	else:
+		for i in mini(8, entries.size()):
+			var row: Dictionary = entries[i]
+			var line := Label.new()
+			line.text = "#%d  %s  ·  %s  ·  Andar %d" % [
+				i + 1,
+				str(row.get("name", "?")),
+				SkillData.display_name(str(row.get("class", "paladin"))),
+				int(row.get("floor", 1)),
+			]
+			line.add_theme_font_size_override("font_size", 13)
+			line.add_theme_color_override("font_color", GOLD_BRIGHT if i == 0 else Color.WHITE)
+			v.add_child(line)
+	card.add_child(v)
+	_body.add_child(card)
+
+	var row_btns := HBoxContainer.new()
+	row_btns.add_theme_constant_override("separation", 10)
+	var solo_btn := Button.new()
+	solo_btn.text = "Entrar na Torre (Solo)"
+	solo_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	solo_btn.custom_minimum_size = Vector2(0, 40)
+	solo_btn.focus_mode = Control.FOCUS_NONE
+	solo_btn.disabled = Game.is_strict_online_build()
+	MenuTheme.apply_button(solo_btn, Color(0.36, 0.86, 0.92), 10, 12, 8)
+	solo_btn.pressed.connect(func() -> void:
+		close_modal()
+		if not Game.preview and multiplayer.multiplayer_peer != null:
+			Game.close_peer()
+		Game.begin_tower()
+		get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
+	)
+	row_btns.add_child(solo_btn)
+
+	var menu_btn := Button.new()
+	menu_btn.text = "Voltar ao Menu Principal"
+	menu_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	menu_btn.custom_minimum_size = Vector2(0, 40)
+	menu_btn.focus_mode = Control.FOCUS_NONE
+	MenuTheme.apply_button(menu_btn, GOLD, 10, 12, 8)
+	menu_btn.pressed.connect(func() -> void:
+		close_modal()
+		Game.close_peer()
+		Game.preview = false
+		Game.castle_preview = false
+		get_tree().call_deferred("change_scene_to_file", "res://scenes/main.tscn")
+	)
+	row_btns.add_child(menu_btn)
+	_body.add_child(row_btns)
+
+
+func _fill_inspect() -> void:
+	var target: CharacterBody3D = null
+	for node in get_tree().get_nodes_in_group("players"):
+		var p := node as CharacterBody3D
+		if p != null and p.owner_id == _inspect_peer_id:
+			target = p
+			break
+	if target == null:
+		_title_lbl.text = "Inspecionar Jogador"
+		_sub_lbl.text = "Jogador não encontrado"
+		return
+	var p_name := str(target.info.get("name", "?"))
+	var faction := str(target.info.get("faction", "aethor"))
+	var cls := SkillData.display_name(str(target.class_code))
+	_title_lbl.text = p_name
+	_sub_lbl.text = "%s  ·  %s" % [Game.nation_name(faction), cls]
+
+	var card := _info_card()
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 6)
+	var hp_lbl := Label.new()
+	hp_lbl.text = "HP: %d / %d   ·   MP: %d / %d" % [
+		int(target.state.get("hp", 0)),
+		int(target.state.get("max_hp", 100)),
+		int(target.state.get("mp", 0)),
+		int(target.state.get("max_mp", 100)),
+	]
+	hp_lbl.add_theme_font_size_override("font_size", 14)
+	hp_lbl.add_theme_color_override("font_color", Color.WHITE)
+	v.add_child(hp_lbl)
+
+	var relic: Dictionary = target.eth_relic if target.get("eth_relic") is Dictionary else {}
+	var r_lbl := Label.new()
+	if EthRelicRules.has_relic(relic):
+		var ref_lv := int(relic.get("refine", 0))
+		var el := str(relic.get("element", ""))
+		var el_txt := "" if el.is_empty() else " · %s" % el.capitalize()
+		r_lbl.text = "Relíquia ETH Equipada: +%d%s" % [ref_lv, el_txt]
+		r_lbl.add_theme_color_override("font_color", Color(0.45, 0.94, 1.0))
+	else:
+		r_lbl.text = "Relíquia ETH Equipada: Nenhuma"
+		r_lbl.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
+	r_lbl.add_theme_font_size_override("font_size", 14)
+	v.add_child(r_lbl)
+	card.add_child(v)
+	_body.add_child(card)
+
+
+func _info_card() -> PanelContainer:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.082, 0.094, 0.142, 0.96),
+		Color(GOLD.r, GOLD.g, GOLD.b, 0.30),
+		10, 1, 14, 12
+	))
+	return card
+
+
+func _find_nearest_npc() -> Dictionary:
+	var me := _local_pawn()
+	if me == null:
+		return {}
+	var best: Dictionary = {}
+	var best_d := CastleLayout.NPC_INTERACT_REACH
+	for node in get_tree().get_nodes_in_group("players"):
+		var p := node as CharacterBody3D
+		if p == null or str(p.info.get("faction", "")) != "npc":
+			continue
+		var spec := CastleLayout.npc_by_id(int(p.owner_id))
+		if spec.is_empty():
+			continue
+		var d := Vector2(me.position.x - p.position.x, me.position.z - p.position.z).length()
+		if d <= best_d:
+			best_d = d
+			best = spec
+	return best
+
+
+func _local_pawn() -> CharacterBody3D:
+	for node in get_tree().get_nodes_in_group("players"):
+		var p := node as CharacterBody3D
+		if p != null and p.get("arm") != null:
+			return p
+	return null

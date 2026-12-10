@@ -189,6 +189,10 @@ var _aim_indicator: AimIndicator
 var _flag_mirror := {"stun": false, "root": false, "polymorph": false, "stealth": false, "sleep": false, "shrink": false}
 var _status_mirror: Dictionary = {}
 var _vitals_mirror := {"hp": -1, "alive": true, "invuln": false}
+## Hundredths of one HP waiting for the next passive tick. Not synced.
+var _hp_regen_bank := 0
+## Sim clock of the next 1% tick. Negative until this pawn has lived one step.
+var _hp_regen_next := -1.0
 var _last_mp_sent := -1
 var _mob_ai: Dictionary = {}
 var _telegraph: AimIndicator.Telegraph
@@ -345,7 +349,10 @@ func _ready() -> void:
 	var local_view := (Game.preview and not is_mob and not is_clone and not _is_bystander()) \
 			or (not Game.preview and not multiplayer.is_server() and not is_clone and owner_id == multiplayer.get_unique_id())
 	if _is_bystander():
-		add_to_group("shopkeeper")
+		if _is_shopkeeper_npc():
+			add_to_group("shopkeeper")
+		if CastleLayout.is_castle_npc_id(owner_id):
+			add_to_group("castle_npcs")
 	if Game.tower and not is_mob and not is_clone:
 		# The camp is due west of the tower entrance. Look at it.
 		_cam_yaw = PI / 2.0
@@ -392,11 +399,15 @@ func _refresh_info() -> void:
 	var prev_mob := is_mob
 	var prev_boss := bool(info.get("boss", false))
 	var prev_no_weapon := bool(info.get("no_weapon", false))
+	var prev_mesh_path := str(info.get("mesh_path", ""))
 	info = fresh
 	evolutions = str((fresh as Dictionary).get("evolutions", ""))
 	is_mob = is_mob or str((fresh as Dictionary).get("faction", "")) == MobData.FACTION
-	if _is_bystander() and not is_in_group("shopkeeper"):
-		add_to_group("shopkeeper")
+	if _is_bystander():
+		if _is_shopkeeper_npc() and not is_in_group("shopkeeper"):
+			add_to_group("shopkeeper")
+		if CastleLayout.is_castle_npc_id(owner_id) and not is_in_group("castle_npcs"):
+			add_to_group("castle_npcs")
 	var new_class := SkillData.normalize_class(str((fresh as Dictionary).get("class", "paladin")))
 	var desired_mesh := ClassData.mesh(new_class)
 	var worn := str((fresh as Dictionary).get("mesh", ""))
@@ -404,7 +415,8 @@ func _refresh_info() -> void:
 		desired_mesh = worn
 	var needs_mesh_swap := desired_mesh != mesh_code or prev_mob != is_mob \
 		or prev_boss != bool(info.get("boss", false)) \
-		or prev_no_weapon != bool(info.get("no_weapon", false))
+		or prev_no_weapon != bool(info.get("no_weapon", false)) \
+		or prev_mesh_path != str(info.get("mesh_path", ""))
 	class_code = new_class
 	if needs_mesh_swap:
 		mesh_code = desired_mesh
@@ -516,7 +528,16 @@ func _mount_body_mesh() -> void:
 	_char_rig = null
 	anim = null
 	var body: Dictionary
-	if _is_customizable_hero():
+	var custom_mesh_path := str(info.get("mesh_path", ""))
+	if DisplayServer.get_name() != "headless" and not custom_mesh_path.is_empty() and ResourceLoader.exists(custom_mesh_path):
+		body = {
+			"scene": custom_mesh_path,
+			"y": -0.9,
+			"scale": Vector3.ONE * 1.85,
+			"height": 1.85,
+			"yaw": 0.0,
+		}
+	elif _is_customizable_hero():
 		_appearance = _resolve_appearance()
 		body = ClassBodies.resolve(mesh_code, str(_appearance.get("gender", "male")))
 	else:
@@ -1507,7 +1528,7 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 			return
 	elif from_auto and swing_target > 0:
 		var auto_foe := _pawn_by_id(swing_target)
-		if auto_foe == null or not auto_foe.alive or Game.are_allies(str(auto_foe.info.get("faction", "")), str(info.get("faction", ""))):
+		if auto_foe == null or not auto_foe.alive or not _is_enemy(auto_foe):
 			return
 		var auto_dist := Vector2(auto_foe.position.x - position.x, auto_foe.position.z - position.z).length()
 		var in_melee := AimRules.in_skill_range(auto_dist, SkillData.ATTACK_RANGE)
@@ -1536,7 +1557,7 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 	# The arc stays frontal. Turn toward the enemy under the crosshair when
 	# that enemy is already inside Golpe reach, so the swing meets them.
 	var faced := _pawn_by_id(swing_target)
-	if faced != null and faced.alive and not Game.are_allies(str(faced.info.get("faction", "")), str(info.get("faction", ""))):
+	if faced != null and faced.alive and _is_enemy(faced):
 		var face := Vector2(faced.position.x - position.x, faced.position.z - position.z)
 		if AimRules.in_skill_range(face.length(), SkillData.ATTACK_RANGE):
 			rotation.y = atan2(face.x, face.y)
@@ -1556,16 +1577,16 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 	var targets: Array = []
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self:
+		if other == self or not _is_enemy(other):
 			continue
 		targets.append({
 			"id": other.owner_id,
 			"pos": other.position,
-			"faction": Game.combat_faction(str(other.info.get("faction", "aethor"))),
+			"faction": "__hostile",
 			"alive": other.alive and not other._is_bystander(),
 			"invuln": now < float(other.state.get("invuln_until", -1.0)),
 		})
-	var hit_ids: Array = CombatRules.resolve(owner_id, position, rotation.y, Game.combat_faction(str(info.get("faction", "aethor"))), targets)
+	var hit_ids: Array = CombatRules.resolve(owner_id, position, rotation.y, "__self", targets)
 	var hps := {}
 	var results: Array = []
 	var lunge_at := Vector3.ZERO
@@ -1684,7 +1705,7 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 		var target_pawn := _pawn_by_id(target_id)
 		if target_pawn == null or not target_pawn.alive:
 			return
-		if Game.are_allies(str(target_pawn.info.get("faction", "")), str(info.get("faction", ""))):
+		if not _is_enemy(target_pawn):
 			return
 		var flat := Vector2(target_pawn.position.x - position.x, target_pawn.position.z - position.z)
 		if not AimRules.in_skill_range(flat.length(), float(skill.get("range", 0.0))):
@@ -1751,9 +1772,7 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 	if key == "provoke":
 		for node in get_tree().get_nodes_in_group("players"):
 			var other := node as CharacterBody3D
-			if other == self or not other.alive or other._is_bystander():
-				continue
-			if Game.are_allies(str(other.info.get("faction", "")), str(info.get("faction", ""))):
+			if other == self or not other.alive or not _is_enemy(other):
 				continue
 			if Vector2(other.position.x - position.x, other.position.z - position.z).length() <= float(skill["radius"]):
 				StatusEffects.apply(other.state["statuses"], "provoke", now, float(skill["provoke"]), {"by": owner_id})
@@ -2124,7 +2143,7 @@ func _mirror_skill_to_clones(slot: int, skill: Dictionary, target_id_in: int, ha
 				clone.state["stealth_exit_stun"] = float(released.get("exit_stun", 0.0))
 			if key == "shadow_blink":
 				var victim := _pawn_by_id(clone_target_id)
-				if victim != null and victim.alive and not Game.are_allies(str(victim.info.get("faction", "")), str(clone.info.get("faction", ""))):
+				if victim != null and victim.alive and clone._is_enemy(victim):
 					clone._step_behind_angled(victim, float(scaled.get("teleport_behind", 1.2)), CloneRules.blink_angle_offset(idx, total))
 					clone._direct_hit(scaled, victim, now)
 			else:
@@ -2176,11 +2195,9 @@ func _step_behind_angled(target_pawn: CharacterBody3D, gap: float, angle_offset:
 
 func _clone_pick_target(now: float) -> CharacterBody3D:
 	var owner_pawn := _pawn_by_id(clone_owner_id)
-	var my_faction := str(info.get("faction", "aethor"))
 	if owner_pawn != null and int(owner_pawn.target_id) > 0:
 		var locked := _pawn_by_id(int(owner_pawn.target_id))
-		if locked != null and locked.alive and not locked._is_bystander() \
-				and not Game.are_allies(str(locked.info.get("faction", "")), my_faction) \
+		if locked != null and locked.alive and _is_enemy(locked) \
 				and not StatusEffects.has(locked.state["statuses"], "stealth", now):
 			var d_locked := Vector2(locked.position.x - position.x, locked.position.z - position.z).length()
 			if d_locked <= CloneRules.ENGAGE_RANGE + 4.0:
@@ -2189,9 +2206,7 @@ func _clone_pick_target(now: float) -> CharacterBody3D:
 	var best_d := CloneRules.ENGAGE_RANGE
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == null or other == self or not other.alive or other._is_bystander():
-			continue
-		if Game.are_allies(str(other.info.get("faction", "")), my_faction):
+		if other == null or other == self or not other.alive or not _is_enemy(other):
 			continue
 		if StatusEffects.has(other.state["statuses"], "stealth", now):
 			continue
@@ -2313,9 +2328,7 @@ func _tag_enemies(skill: Dictionary, status_key: String, duration: float, now: f
 		extra["chance"] = float(skill["blind_chance"])
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive or other._is_bystander():
-			continue
-		if Game.are_allies(str(other.info.get("faction", "")), str(info.get("faction", ""))):
+		if other == self or not other.alive or not _is_enemy(other):
 			continue
 		if Vector2(other.position.x - position.x, other.position.z - position.z).length() > radius:
 			continue
@@ -2334,9 +2347,7 @@ func _cast_shrink(skill: Dictionary, now: float) -> void:
 		var radius := float(skill["shrink_radius"])
 		for node in get_tree().get_nodes_in_group("players"):
 			var other := node as CharacterBody3D
-			if not other.alive:
-				continue
-			if Game.are_allies(str(other.info.get("faction", "")), str(info.get("faction", ""))):
+			if not other.alive or not _is_enemy(other):
 				continue
 			if Vector2(other.position.x - marked.position.x, other.position.z - marked.position.z).length() > radius:
 				continue
@@ -2403,9 +2414,7 @@ func _step_back(distance: float) -> void:
 func _hit_enemies_near(origin: Vector3, skill: Dictionary, radius: float, now: float) -> void:
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive or other._is_bystander():
-			continue
-		if Game.are_allies(str(other.info.get("faction", "")), str(info.get("faction", ""))):
+		if other == self or not other.alive or not _is_enemy(other):
 			continue
 		if Vector2(other.position.x - origin.x, other.position.z - origin.z).length() > radius:
 			continue
@@ -2416,7 +2425,7 @@ func _hit_enemies_near(origin: Vector3, skill: Dictionary, radius: float, now: f
 ## (parry, evasion, invulnerability) lands nothing. An echo in reach dies
 ## instead of the owner.
 func _direct_hit(skill: Dictionary, target_pawn: CharacterBody3D, now: float) -> void:
-	if target_pawn._is_bystander():
+	if not _is_enemy(target_pawn):
 		return
 	var reach := float(skill.get("range", 0.0))
 	if reach <= 0.0:
@@ -2550,9 +2559,7 @@ func _pull_enemy(target_pawn: CharacterBody3D, stop_distance: float) -> void:
 func _hit_enemies_in_radius(skill: Dictionary, radius: float, now: float) -> void:
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive or other._is_bystander():
-			continue
-		if Game.are_allies(str(other.info.get("faction", "")), str(info.get("faction", ""))):
+		if other == self or not other.alive or not _is_enemy(other):
 			continue
 		if Vector2(other.position.x - position.x, other.position.z - position.z).length() > radius:
 			continue
@@ -2570,9 +2577,7 @@ func _blade_storm_pulse(pulse: Dictionary, now: float) -> void:
 		origin = Vector2(float(pulse["origin_x"]), float(pulse["origin_z"]))
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive or other._is_bystander():
-			continue
-		if Game.are_allies(str(other.info.get("faction", "")), str(info.get("faction", ""))):
+		if other == self or not other.alive or not _is_enemy(other):
 			continue
 		if Vector2(other.position.x - origin.x, other.position.z - origin.y).length() > radius:
 			continue
@@ -2652,7 +2657,7 @@ func _spawn_projectile(skill: Dictionary, now: float, aim_target: int) -> void:
 	# it still flies on the camera yaw and can miss.
 	var dir := Vector3(sin(queued_cast_yaw), 0.0, cos(queued_cast_yaw))
 	var aimed := _pawn_by_id(aim_target)
-	if aimed != null and aimed.alive and not Game.are_allies(str(aimed.info.get("faction", "")), str(info.get("faction", ""))):
+	if aimed != null and aimed.alive and _is_enemy(aimed):
 		var to_aim := Vector3(aimed.position.x - position.x, 0.0, aimed.position.z - position.z)
 		if to_aim.length() > 0.05 and to_aim.length() <= float(skill.get("range", 0.0)):
 			dir = to_aim.normalized()
@@ -2698,7 +2703,7 @@ func projectile_ground_blast(skill: Dictionary, impact_pos: Vector3, now: float)
 
 ## Server: a flying projectile reached this pawn. Resolve its payload.
 func projectile_hit(skill: Dictionary, caster_id: int, caster_name: String, caster_faction: String, impact_pos: Vector3, now: float) -> void:
-	if _is_bystander() or Game.are_allies(str(info.get("faction", "aethor")), caster_faction):
+	if _is_bystander() or not Game.can_pawns_harm(caster_id, caster_faction, owner_id, str(info.get("faction", "aethor"))):
 		return
 	if _echo_in_reach(self, impact_pos, 1.6):
 		return
@@ -2815,7 +2820,7 @@ func _splash_from(skill: Dictionary, caster_id: int, caster_name: String, impact
 		var other := node as CharacterBody3D
 		if other == self or not other.alive or other._is_bystander():
 			continue
-		if Game.are_allies(str(other.info.get("faction", "")), caster_faction):
+		if not Game.can_pawns_harm(caster_id, caster_faction, other.owner_id, str(other.info.get("faction", ""))):
 			continue
 		if Vector2(other.position.x - impact_pos.x, other.position.z - impact_pos.z).length() > radius:
 			continue
@@ -2840,7 +2845,7 @@ func _splash_stun(skill: Dictionary, impact_pos: Vector3, now: float, caster_fac
 		var other := node as CharacterBody3D
 		if other == self or not other.alive or other._is_bystander():
 			continue
-		if Game.are_allies(str(other.info.get("faction", "")), caster_faction):
+		if not Game.can_pawns_harm(-1, caster_faction, other.owner_id, str(other.info.get("faction", ""))):
 			continue
 		if Vector2(other.position.x - impact_pos.x, other.position.z - impact_pos.z).length() > radius:
 			continue
@@ -2880,9 +2885,7 @@ func _check_trap(now: float) -> void:
 	var radius := float(entry.get("radius", 0.0))
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive or other._is_bystander():
-			continue
-		if Game.are_allies(str(other.info.get("faction", "")), str(info.get("faction", ""))):
+		if other == self or not other.alive or not _is_enemy(other):
 			continue
 		if Vector2(other.position.x, other.position.z).distance_to(pos) > radius:
 			continue
@@ -2905,9 +2908,7 @@ func _detonate_trap(entry: Dictionary, now: float) -> void:
 	})
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == self or not other.alive or other._is_bystander():
-			continue
-		if Game.are_allies(str(other.info.get("faction", "")), str(info.get("faction", ""))):
+		if other == self or not other.alive or not _is_enemy(other):
 			continue
 		if Vector2(other.position.x - pos.x, other.position.z - pos.z).length() > radius:
 			continue
@@ -3121,9 +3122,38 @@ func _server_respawn_step(now: float) -> void:
 
 func _server_round_reset(now: float) -> void:
 	_server_revive(now + RespawnRules.INVULN_SECONDS)
-	position = _respawn_position()
-	rotation.y = 0.0
+	if Game.is_peacetime_castle() and not is_mob and not _is_bystander():
+		var slot := maxi(0, Game.players.keys().find(owner_id))
+		var pos := CastleLayout.spawn_point(slot)
+		position = pos
+		rotation.y = atan2(-pos.x, -pos.z)
+	else:
+		position = _respawn_position()
+		rotation.y = 0.0
 	_note_position()
+
+
+## Place a duelist cleanly on their Duel Ring starting mark with full HP/MP.
+func _server_duel_prepare(pos: Vector3, yaw: float, now: float) -> void:
+	_server_revive(now + DuelRules.COUNTDOWN_SECONDS)
+	position = pos
+	rotation.y = yaw
+	velocity = Vector3.ZERO
+	intent = Vector2.ZERO
+	_note_position()
+
+
+## Post-duel restoration: cleanse debuffs and restore full HP/MP without killing.
+func _server_duel_restore(now: float) -> void:
+	state["alive"] = true
+	state["hp"] = state["max_hp"]
+	state["mp"] = state["max_mp"]
+	(state["statuses"] as Dictionary).clear()
+	state["invuln_until"] = now + 1.5
+	died_at = -1.0
+	collision_shape.set_deferred("disabled", false)
+	_sync_vitals(now)
+	_sync_status_flags(now)
 
 
 func _server_revive(invuln_until: float) -> void:
@@ -3146,7 +3176,11 @@ func _server_revive(invuln_until: float) -> void:
 
 
 func _server_status_step(capped: float, now: float) -> void:
-	if not alive or _is_bystander():
+	if not alive:
+		return
+	_passive_hp_tick(now)
+	if _is_bystander():
+		_sync_vitals(now)
 		return
 	state["mp"] = minf(float(state["max_mp"]), float(state["mp"]) + ClassData.MP_REGEN * capped)
 	var statuses: Dictionary = state["statuses"]
@@ -3185,6 +3219,23 @@ func _server_status_step(capped: float, now: float) -> void:
 	if not (events["dot"] as Array).is_empty() or not (events["heal"] as Array).is_empty() or pulsed or aided or not expired.is_empty():
 		_sync_status_flags(now)
 	_sync_vitals(now)
+
+
+## One 1% tick when the 3 s clock is due. An overdue clock (death, a hitch)
+## pays a single tick and schedules the next one from now, so a pause cannot
+## dump a burst. A full bar banks the fraction and gains no points.
+func _passive_hp_tick(now: float) -> void:
+	if _hp_regen_next < 0.0:
+		_hp_regen_next = now + ClassData.HP_REGEN_INTERVAL
+		return
+	if now < _hp_regen_next:
+		return
+	var tick: Dictionary = ClassData.passive_hp_grant(int(state.get("max_hp", 1)), _hp_regen_bank)
+	_hp_regen_bank = int(tick["bank"])
+	_hp_regen_next = now + ClassData.HP_REGEN_INTERVAL
+	var healed := SkillEngine.heal(state, int(tick["grant"]))
+	if healed > 0:
+		_emit_hit_event(owner_id, {"heal": healed, "attacker_id": owner_id, "direct": false})
 
 
 ## Server: register the death and its chat line, then sync.
@@ -3259,6 +3310,12 @@ func after_damage(attacker_name: String, result: Dictionary, attacker_id: int = 
 	if bleed and damage_type == "physical" and int(result.get("dealt", 0)) >= 1:
 		_broadcast_blood(attacker_pos, bool(result.get("crit", false)), bool(result.get("killed", false)))
 	if bool(result.get("killed", false)) and alive:
+		if Game.is_server and multiplayer.is_server() and Game.is_active_duel_participant(owner_id):
+			state["hp"] = DuelRules.FINISH_HP
+			state["alive"] = true
+			_sync_vitals(Game.sim_clock)
+			Game.finish_duel_by_ko(owner_id)
+			return
 		_server_die(attacker_name)
 	_sync_vitals(Game.sim_clock)
 
@@ -3700,6 +3757,11 @@ func _on_left_click(double_click: bool = false) -> void:
 	var body := _pawn_under_cursor()
 	var armed := held_slot > 0 and AimShapes.places_on_ground(_skill(held_slot))
 	if body != null:
+		if Game.is_peacetime_castle() and CastleLayout.is_castle_npc_id(body.owner_id):
+			var npc_ui := get_tree().get_first_node_in_group("castle_npc_ui")
+			if npc_ui != null and npc_ui.has_method("open_npc_by_id"):
+				npc_ui.open_npc_by_id(body.owner_id)
+			return
 		_try_lock(body)
 		if double_click and target_id == body.owner_id and _is_enemy(body):
 			auto_attack = true
@@ -4308,6 +4370,14 @@ func _is_bystander() -> bool:
 	return str(info.get("faction", "")) == "npc"
 
 
+func _is_shopkeeper_npc() -> bool:
+	if not _is_bystander():
+		return false
+	if owner_id == 1900000001:
+		return true
+	return str(info.get("npc_role", "alquimista")) == "alquimista"
+
+
 ## A tower creature's name is its whole tag; its class is only its rules.
 func _class_tag_text() -> String:
 	if _is_bystander() or info.has("creature"):
@@ -4316,9 +4386,9 @@ func _class_tag_text() -> String:
 
 
 func _is_enemy(other: CharacterBody3D) -> bool:
-	if _is_bystander() or other._is_bystander():
+	if other == null or other == self or _is_bystander() or other._is_bystander():
 		return false
-	return not Game.are_allies(str(other.info.get("faction", "")), str(info.get("faction", "")))
+	return Game.can_pawns_harm(owner_id, str(info.get("faction", "")), other.owner_id, str(other.info.get("faction", "")))
 
 
 func _flat_to(other: CharacterBody3D) -> float:

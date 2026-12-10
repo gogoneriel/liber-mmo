@@ -29,6 +29,7 @@ exatos. Velocidade continua 8 m/s para todos; Quickstep e Polymorph são os
 | Constante | Valor |
 | --- | --- |
 | Regeneração de MP | 6 MP/s para toda classe, sempre, no relógio da simulação |
+| Regeneração de HP | 1% do HP máximo a cada 3 s, em todo peão vivo, mesmo durante o combate |
 | Alvo de TAB | inimigos vivos e não furtivos na tela, a ≤ 30 m, o mais próximo; o Tab seguinte segue a distância e volta ao primeiro |
 | Alvo de Shift+TAB | aliados vivos na tela, a ≤ 30 m, a mesma ordem |
 | Velocidade de flecha | 30 m/s |
@@ -512,7 +513,8 @@ Milestone 3 adds the six classes and all 30 skills to the same Nation War
 arena. M2 constants, Golpe, and scenarios stay byte-identical; Paladin keeps
 100 HP so the M2 rules hold exactly. Every class picks HP/MP from a fixed
 table (100/60, 130/50, 95/70, 90/70, 80/130, 80/150), MP regenerates 6/s,
-and every skill costs MP with the cooldowns from the brief. Damage and heal
+and every living pawn regains 1% of its max HP every 3 s even while hit.
+Every skill costs MP with the cooldowns from the brief. Damage and heal
 ranges are uniform integer server rolls. A hard target system (TAB enemies,
 Shift+TAB allies, 30 m) drives unit-targeted skills; heals fall back to
 self. Arrows fly 30 m/s and magic 20 m/s, blocked by walls and the plinth.

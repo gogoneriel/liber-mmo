@@ -101,6 +101,9 @@ var chat_panel: PanelContainer
 var skill_block: Control
 var score_center: CenterContainer
 var score_root: VBoxContainer
+var peacetime_war_center: CenterContainer
+var peacetime_war_pill: PanelContainer
+var peacetime_war_label: Label
 var menu_row: HBoxContainer
 var exp_bar: ProgressBar
 var exp_caption: Label
@@ -153,6 +156,22 @@ func _ready() -> void:
 		var shop := preload("res://scripts/shop_ui.gd").new()
 		shop.name = "Shop"
 		add_child(shop)
+	else:
+		var shop := preload("res://scripts/shop_ui.gd").new()
+		shop.name = "Shop"
+		add_child(shop)
+		var castle_npc := preload("res://scripts/castle_npc_ui.gd").new()
+		castle_npc.name = "CastleNpcUI"
+		add_child(castle_npc)
+		var duel_ui := preload("res://scripts/duel_ui.gd").new()
+		duel_ui.name = "DuelUI"
+		add_child(duel_ui)
+		var trade_ui := preload("res://scripts/trade_ui.gd").new()
+		trade_ui.name = "TradeUI"
+		add_child(trade_ui)
+		var auction_ui := preload("res://scripts/auction_ui.gd").new()
+		auction_ui.name = "AuctionUI"
+		add_child(auction_ui)
 	ScreenFx.attach()
 	_mouse_only_buttons(self)
 	resized.connect(_layout_all)
@@ -199,7 +218,7 @@ func _track_local_pawn() -> void:
 		return
 	for node in get_tree().get_nodes_in_group("players"):
 		var pawn := node as CharacterBody3D
-		var mine: bool = (Game.preview and not pawn.is_mob) \
+		var mine: bool = (Game.preview and not pawn.is_mob and not pawn.is_clone and not pawn._is_bystander()) \
 				or (not Game.preview and pawn.owner_id == multiplayer.get_unique_id())
 		if mine:
 			local_pawn = pawn
@@ -506,6 +525,29 @@ func _build_target_frame() -> void:
 	box.add_child(target_mp_text)
 	target_status_label = _label("", 10, Color(0.9, 0.9, 0.95))
 	box.add_child(target_status_label)
+	var actions := HBoxContainer.new()
+	actions.name = "CastleActions"
+	actions.visible = false
+	actions.add_theme_constant_override("separation", 6)
+	var btn_trade := Button.new()
+	btn_trade.text = "Trocar"
+	btn_trade.focus_mode = Control.FOCUS_NONE
+	btn_trade.add_theme_font_size_override("font_size", 11)
+	btn_trade.pressed.connect(_on_target_trade)
+	actions.add_child(btn_trade)
+	var btn_duel := Button.new()
+	btn_duel.text = "Duelo 1x1"
+	btn_duel.focus_mode = Control.FOCUS_NONE
+	btn_duel.add_theme_font_size_override("font_size", 11)
+	btn_duel.pressed.connect(_on_target_duel)
+	actions.add_child(btn_duel)
+	var btn_inspect := Button.new()
+	btn_inspect.text = "Inspecionar"
+	btn_inspect.focus_mode = Control.FOCUS_NONE
+	btn_inspect.add_theme_font_size_override("font_size", 11)
+	btn_inspect.pressed.connect(_on_target_inspect)
+	actions.add_child(btn_inspect)
+	box.add_child(actions)
 	row.add_child(box)
 	target_panel.add_child(row)
 	target_block.add_child(target_panel)
@@ -567,6 +609,45 @@ func _refresh_target_frame() -> void:
 			tags.append("%s %.1fs" % [str(meta["code"]), rem])
 	target_status_label.text = "  ".join(tags)
 	target_status_label.visible = not tags.is_empty()
+	var actions := target_panel.find_child("CastleActions", true, false) as Control
+	if actions != null:
+		actions.visible = Game.is_peacetime_castle() and not target.is_mob and not target.is_clone and not target._is_bystander()
+
+
+func _locked_target_pawn() -> CharacterBody3D:
+	if local_pawn == null or not is_instance_valid(local_pawn) or int(local_pawn.target_id) == 0:
+		return null
+	var tid := int(local_pawn.target_id)
+	for node in get_tree().get_nodes_in_group("players"):
+		var pawn := node as CharacterBody3D
+		if pawn != null and pawn.owner_id == tid:
+			return pawn
+	return null
+
+
+func _on_target_trade() -> void:
+	var target := _locked_target_pawn()
+	if target == null:
+		return
+	Game.send_trade_request(int(target.owner_id))
+
+
+func _on_target_duel() -> void:
+	var target := _locked_target_pawn()
+	if target == null:
+		return
+	var dui := get_tree().get_first_node_in_group("duel_ui")
+	if dui != null and dui.has_method("open_challenge"):
+		dui.open_challenge(int(target.owner_id), str(target.info.get("name", "?")))
+
+
+func _on_target_inspect() -> void:
+	var target := _locked_target_pawn()
+	if target == null:
+		return
+	var npc_ui := get_tree().get_first_node_in_group("castle_npc_ui")
+	if npc_ui != null and npc_ui.has_method("open_inspect"):
+		npc_ui.open_inspect(target)
 
 
 ## --------------------------------------------------------------- scoreboard --
@@ -613,6 +694,21 @@ func _build_scoreboard() -> void:
 	center.add_child(root)
 	score_center = center
 	add_child(center)
+
+	# Compact top-center pill shown during peacetime ONLY when a War countdown is actively ticking.
+	peacetime_war_pill = PanelContainer.new()
+	peacetime_war_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	peacetime_war_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.06, 0.075, 0.115, 0.86), Color(GOLD.r, GOLD.g, GOLD.b, 0.55), 10, 1, 14, 5
+	))
+	peacetime_war_label = _label("", 13, MenuTheme.GOLD_BRIGHT)
+	peacetime_war_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	peacetime_war_pill.add_child(peacetime_war_label)
+	peacetime_war_center = CenterContainer.new()
+	peacetime_war_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	peacetime_war_center.visible = false
+	peacetime_war_center.add_child(peacetime_war_pill)
+	add_child(peacetime_war_center)
 
 
 func _build_tower_header() -> void:
@@ -834,12 +930,30 @@ func _nation_column(columns: HBoxContainer, code: String) -> Label:
 func _refresh_clock_and_scores() -> void:
 	if Game.tower:
 		score_center.visible = false
+		if peacetime_war_center != null:
+			peacetime_war_center.visible = false
 		return
+	if Game.is_peacetime_castle():
+		score_center.visible = false
+		if coords_label != null:
+			coords_label.text = "Praça do Castelo"
+		if peacetime_war_center != null:
+			var show_countdown := Game.c_war_counting and not Game.preview and not Game.castle_lock
+			peacetime_war_center.visible = show_countdown
+			if show_countdown and peacetime_war_label != null:
+				var pt := maxi(0, int(ceil(Game.c_peacetime_left)))
+				peacetime_war_label.text = "Guerra começa em %02d:%02d" % [pt / 60, pt % 60]
+		_refresh_banner()
+		return
+	if peacetime_war_center != null:
+		peacetime_war_center.visible = false
 	score_center.visible = true
 	var seconds := int(Game.c_seconds_left)
 	var minutes := seconds / 60
 	seconds = seconds % 60
 	timer_label.text = "%02d:%02d" % [minutes, seconds]
+	if coords_label != null and coords_label.text == "Praça do Castelo":
+		coords_label.text = "Campos de Varnor"
 	score_blue.text = str(Game.c_score["aethor"])
 	score_red.text = str(Game.c_score["drakhar"])
 	score_uni.text = "0"
@@ -1664,6 +1778,9 @@ func _layout_all() -> void:
 func _layout_fixed() -> void:
 	var content_h := score_root.get_combined_minimum_size().y
 	_pin(score_center, 0.0, 0.0, 1.0, 0.0, 0.0, 8.0, 0.0, 8.0 + content_h)
+	if peacetime_war_center != null and peacetime_war_pill != null:
+		var pill_h := maxf(32.0, peacetime_war_pill.get_combined_minimum_size().y)
+		_pin(peacetime_war_center, 0.0, 0.0, 1.0, 0.0, 0.0, 10.0, 0.0, 10.0 + pill_h)
 	if tower_banner_center != null and tower_banner_root != null:
 		var tower_h := maxf(130.0, tower_banner_root.get_combined_minimum_size().y)
 		_pin(tower_banner_center, 0.0, 0.0, 1.0, 0.0, 0.0, 8.0, 0.0, 8.0 + tower_h)

@@ -38,6 +38,12 @@ const MESH := {
 ## Flat MP regeneration for every class, always, on the simulation clock.
 const MP_REGEN := 6.0
 
+## Passive HP: 1% of max HP every 3 s, on every living pawn, even in a fight.
+## The bank is hundredths of one HP so the percent stays exact (100 → +1,
+## 130 → +1 three times then +2, 95 → +0 then +1).
+const HP_REGEN_INTERVAL := 3.0
+const HP_REGEN_FRACTION := 0.01
+
 ## The weapon identity each class shows. Each string names the rigid model
 ## scripts/class_gear.gd hangs on a bone (documented in the class pass
 ## lines), not a toggleable gear node.
@@ -73,3 +79,11 @@ static func mesh(code: String) -> String:
 
 static func weapon(code: String) -> String:
 	return str(WEAPONS[normalize(code)])
+
+
+## One passive tick. `bank` is leftover hundredths of one HP. Returns the
+## whole points to grant and the hundredths still waiting.
+static func passive_hp_grant(max_hp: int, bank: int) -> Dictionary:
+	var pooled := maxi(0, bank) + maxi(0, max_hp)
+	var grant := int(pooled / 100)
+	return {"grant": grant, "bank": pooled % 100}
