@@ -39,10 +39,32 @@ var wait_left := 0.0
 var finished := false
 var notes := {}
 var observations: Array = []
+var _pending_duel_from := 0
+var _pending_trade_from := 0
+var _saw_duel_active := false
 
 
 func _ready() -> void:
+	if not Game.duel_invite_received.is_connected(_on_duel_invite):
+		Game.duel_invite_received.connect(_on_duel_invite)
+	if not Game.trade_invite_received.is_connected(_on_trade_invite):
+		Game.trade_invite_received.connect(_on_trade_invite)
 	_build_plan()
+
+
+func _exit_tree() -> void:
+	if Game.duel_invite_received.is_connected(_on_duel_invite):
+		Game.duel_invite_received.disconnect(_on_duel_invite)
+	if Game.trade_invite_received.is_connected(_on_trade_invite):
+		Game.trade_invite_received.disconnect(_on_trade_invite)
+
+
+func _on_duel_invite(challenger_id: int, _n: String, _c: String, _w: int) -> void:
+	_pending_duel_from = challenger_id
+
+
+func _on_trade_invite(from_id: int, _n: String) -> void:
+	_pending_trade_from = from_id
 
 
 func _physics_process(delta: float) -> void:
@@ -68,13 +90,17 @@ func _physics_process(delta: float) -> void:
 				_advance()
 		"wait_until":
 			if _cond_met(str(step["cond"])):
-				if "note" in step:
-					notes[step["note"]] = Game.clock()
+				if "note" in step and not notes.has(str(step["note"])):
+					notes[str(step["note"])] = Game.clock()
 				_advance()
 			elif Game.clock() > deadline:
 				_fail()
 		"tap":
-			if tap_released:
+			# A spare Golpe after the kill must not postpone the death clock.
+			if step.has("stop") and _cond_met(str(step["stop"])):
+				_release(int(step["key"]))
+				_advance()
+			elif tap_released:
 				wait_left -= delta
 				if wait_left <= 0.0:
 					_advance()
@@ -112,6 +138,10 @@ func _physics_process(delta: float) -> void:
 
 func me() -> CharacterBody3D:
 	for node in get_tree().get_nodes_in_group("players"):
+		if node.is_mob or node.is_clone or str(node.info.get("faction", "")) == "npc":
+			continue
+		if CastleLayout.is_castle_npc_id(node.owner_id):
+			continue
 		if Game.preview or node.owner_id == multiplayer.get_unique_id():
 			return node
 	return null
@@ -120,6 +150,12 @@ func me() -> CharacterBody3D:
 func other() -> CharacterBody3D:
 	var mine := multiplayer.get_unique_id()
 	for node in get_tree().get_nodes_in_group("players"):
+		if node.is_mob or node.is_clone or str(node.info.get("faction", "")) == "npc":
+			continue
+		if CastleLayout.is_castle_npc_id(node.owner_id):
+			continue
+		if not Game.players.has(node.owner_id):
+			continue
 		if node.owner_id != mine:
 			return node
 	return null
@@ -324,9 +360,9 @@ func _cond_met(cond: String) -> bool:
 		"clock_past_respawn_2_2":
 			return Game.clock() >= float(notes.get("respawn_clock", 0.0)) + 2.2
 		"other_hp_75":
-			return mate != null and int(float(mate.state.get("hp", 100.0))) == 75
+			return mate != null and _golpe_remainder(int(float(mate.state.get("hp", 100.0))))
 		"self_hp_75":
-			return pawn != null and int(float(pawn.state.get("hp", 0.0))) == 75
+			return pawn != null and _golpe_remainder(int(float(pawn.state.get("hp", 0.0))))
 		"self_landed":
 			if pawn == null or not notes.has("ground_y"):
 				return false
@@ -354,25 +390,79 @@ func _cond_met(cond: String) -> bool:
 				and int(float(aim_back.state.get("hp", 0.0))) >= int(float(aim_back.state.get("max_hp", 130.0)))
 		"self_hurt":
 			return pawn != null and int(float(pawn.state.get("hp", 80.0))) < 80
+		"castle_ready":
+			return pawn != null and mate != null and Game.is_peacetime_castle() and Game.gold >= 500
+		"duel_invite_pending":
+			return _pending_duel_from > 0
+		"duel_active":
+			var active_now := str(Game.c_my_duel.get("state", "")) == "active"
+			if active_now:
+				_saw_duel_active = true
+			return active_now
+		"duel_ended":
+			if str(Game.c_my_duel.get("state", "")) == "active":
+				_saw_duel_active = true
+			return _saw_duel_active and Game.c_my_duel.is_empty()
+		"trade_invite_pending":
+			return _pending_trade_from > 0
+		"trade_open":
+			return not Game.c_my_trade.is_empty()
+		"trade_unlocked_by_edit":
+			return not Game.c_my_trade.is_empty() and not bool(Game.c_my_trade.get("my_locked", true)) and int((Game.c_my_trade.get("other_offer", {}) as Dictionary).get("gold", 0)) == 20
+		"trade_both_locked":
+			return not Game.c_my_trade.is_empty() and bool(Game.c_my_trade.get("my_locked", false)) and bool(Game.c_my_trade.get("other_locked", false))
+		"trade_closed":
+			return Game.c_my_trade.is_empty()
+		"auction_has_listing":
+			return Game.c_auction_listings.size() >= 1
+		"auction_has_mail":
+			return Game.c_auction_mail.size() >= 1
+		"auction_mail_claimed":
+			return Game.c_auction_mail.is_empty() and Game.gold == 690
 	return false
+
+
+## A Golpe from a full Paladin bar leaves 75. One passive tick may add 1.
+func _golpe_remainder(hp: int) -> bool:
+	return hp == 75 or hp == 76
+
+
+## Distinct victim HP samples. A full bar may lead. Each later sample is a
+## +1 tick, a Golpe of 25 (drop of 24 when the tick shares the packet), or
+## the killing blow from whatever 25 damage leaves.
+func _combat_ladder_ok() -> bool:
+	var prev := 100
+	var drops := 0
+	var seen_damage := false
+	for raw in observations:
+		var sample := int(raw)
+		if not seen_damage and sample >= 100:
+			prev = 100
+			continue
+		var delta := sample - prev
+		if delta == 1:
+			prev = sample
+		elif delta == -24 or delta == -25:
+			drops += 1
+			prev = sample
+			seen_damage = true
+		elif sample == 0 and prev > 0 and prev <= 26:
+			drops += 1
+			prev = 0
+			seen_damage = true
+		else:
+			return false
+	return drops >= 4 and prev == 0
 
 
 func _check(name: String) -> Dictionary:
 	var mate := other()
 	match name:
 		"combat_final":
-			var expected := [75, 50, 25, 0]
-			var last_index := -1
-			# Skip a leading full-HP sample captured before the first landed Golpe.
-			if not observations.is_empty() and int(observations[0]) >= 100:
-				last_index = 0
-			for value in expected:
-				var found := observations.find(value, last_index + 1)
-				if found < 0:
-					return {"pass": false, "line": "", "done": true}
-				last_index = found
+			# Golpe is still 25. A passive +1 between hits, or in the same
+			# vitals packet, may turn 75 into 76 and a step into a drop of 24.
 			var pawn := me()
-			if int(float(pawn.state.get("hp", 0.0))) != 100 or pawn.accepted_swings < 4:
+			if not _combat_ladder_ok() or int(float(pawn.state.get("hp", 0.0))) != 100 or pawn.accepted_swings < 4:
 				return {"pass": false, "line": "", "done": true}
 			return {"pass": true, "line": "selftest: combat victim_hp=0 attacker_hp=100 swings=4", "done": true}
 		"respawn_death_place":
@@ -408,7 +498,7 @@ func _check(name: String) -> Dictionary:
 				return {"pass": false, "line": "", "done": true}
 			return {"pass": true, "line": "", "done": false}
 		"respawn_final":
-			if int(float(mate.state.get("hp", 0.0))) != 75:
+			if mate == null or not _golpe_remainder(int(float(mate.state.get("hp", 0.0)))):
 				return {"pass": false, "line": "", "done": true}
 			return {"pass": true, "line": "selftest: respawn hp=75 invuln=held", "done": true}
 		"capture_contest_start":
@@ -534,6 +624,71 @@ func _check(name: String) -> Dictionary:
 			if aim_far != aim_expected or not bool(notes.get("aim_near_ok", false)):
 				return {"pass": false, "line": "", "done": true}
 			return {"pass": true, "line": "selftest: aim class=%s far=%d near=1" % [Game.my_class, aim_far], "done": true}
+		"castle_duel_send":
+			if mate == null:
+				return {"pass": false, "line": "", "done": true}
+			Game.send_duel_request(mate.owner_id, 100)
+			return {"pass": true, "line": "", "done": false}
+		"castle_duel_accept":
+			Game.send_duel_response(_pending_duel_from, true)
+			return {"pass": true, "line": "", "done": false}
+		"castle_duel_check_escrow":
+			if Game.gold != 400:
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "", "done": false}
+		"castle_duel_final":
+			var pawn := me()
+			var ok_gold: bool = Game.gold == 600
+			var ok_nonlethal: bool = pawn != null and bool(pawn.alive) and mate != null and bool(mate.alive)
+			if not ok_gold or not ok_nonlethal:
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "selftest: castle-duel ok wager=100 gold=600 nonlethal=1", "done": true}
+		"castle_trade_send":
+			if mate == null:
+				return {"pass": false, "line": "", "done": true}
+			Game.send_trade_request(mate.owner_id)
+			return {"pass": true, "line": "", "done": false}
+		"castle_trade_accept":
+			Game.send_trade_response(_pending_trade_from, true)
+			return {"pass": true, "line": "", "done": false}
+		"castle_trade_offer_a":
+			Game.send_trade_offer({"gold": 120, "potions": {"hp5": 2}, "eth_shards": 0, "safeguards": 0, "spare_indices": []})
+			Game.send_trade_lock(true)
+			return {"pass": true, "line": "", "done": false}
+		"castle_trade_offer_b":
+			Game.send_trade_offer({"gold": 20, "potions": {"mp5": 1}, "eth_shards": 2, "safeguards": 0, "spare_indices": []})
+			Game.send_trade_lock(true)
+			return {"pass": true, "line": "", "done": false}
+		"castle_trade_relock":
+			Game.send_trade_lock(true)
+			return {"pass": true, "line": "", "done": false}
+		"castle_trade_confirm":
+			Game.send_trade_confirm()
+			return {"pass": true, "line": "", "done": false}
+		"castle_trade_final":
+			if Game.gold != 400 or Game.eth_shards != 7 or int(Game.potions.get("hp5", 0)) != 1 or int(Game.potions.get("mp5", 0)) != 3:
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "selftest: castle-trade ok gold=400 shards=7", "done": true}
+		"castle_auction_list":
+			Game.send_auction_list({"kind": "safeguards", "qty": 1}, 100, 200, 60)
+			return {"pass": true, "line": "", "done": false}
+		"castle_auction_check_fee":
+			if Game.gold != 490 or Game.safeguards != 1:
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "", "done": false}
+		"castle_auction_buyout":
+			if Game.c_auction_listings.is_empty():
+				return {"pass": false, "line": "", "done": true}
+			var lid := int((Game.c_auction_listings[0] as Dictionary).get("id", 0))
+			Game.send_auction_buyout(lid)
+			return {"pass": true, "line": "", "done": false}
+		"castle_auction_claim":
+			Game.send_auction_claim()
+			return {"pass": true, "line": "", "done": false}
+		"castle_auction_final":
+			if Game.gold != 690 or not Game.c_auction_mail.is_empty():
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "selftest: castle-auction ok fee=10 gold=690 mail_claimed=1", "done": true}
 		"ok_exit":
 			return {"pass": true, "line": "", "done": true}
 	return {"pass": false, "line": "", "done": true}
@@ -676,6 +831,21 @@ func _build_plan() -> void:
 			_plan_mob()
 		"aim":
 			_plan_aim()
+		"castle-duel":
+			if is_aethor:
+				_plan_castle_duel_verifier()
+			else:
+				_plan_castle_duel_companion()
+		"castle-trade":
+			if is_aethor:
+				_plan_castle_trade_verifier()
+			else:
+				_plan_castle_trade_companion()
+		"castle-auction":
+			if is_aethor:
+				_plan_castle_auction_verifier()
+			else:
+				_plan_castle_auction_companion()
 		_:
 			_fail()
 
@@ -697,11 +867,13 @@ func _plan_combat_verifier() -> void:
 		_hold(KEY_W, "z", "<=", -40.0),
 		_hold(KEY_A, "x", "<=", 1.4),
 		{"type": "wait_until", "cond": "other_close", "timeout": 8.0},
-		{"type": "tap", "key": KEY_1, "after": 1.0},
-		{"type": "tap", "key": KEY_1, "after": 1.0},
-		{"type": "tap", "key": KEY_1, "after": 1.0},
-		{"type": "tap", "key": KEY_1, "after": 1.0},
-		{"type": "tap", "key": KEY_1, "after": 1.0},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "other_dead"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "other_dead"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "other_dead"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "other_dead"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "other_dead"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "other_dead"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "other_dead"},
 		{"type": "wait_until", "cond": "other_dead", "timeout": 8.0},
 		{"type": "check", "check": "combat_final"},
 	]
@@ -727,10 +899,12 @@ func _plan_respawn_verifier() -> void:
 		_hold(KEY_W, "z", "<=", -40.0),
 		_hold(KEY_A, "x", "<=", 1.0),
 		{"type": "wait_until", "cond": "other_close", "timeout": 8.0},
-		{"type": "tap", "key": KEY_1, "after": 1.0},
-		{"type": "tap", "key": KEY_1, "after": 1.0},
-		{"type": "tap", "key": KEY_1, "after": 1.0},
-		{"type": "tap", "key": KEY_1, "after": 1.0},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "other_dead"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "other_dead"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "other_dead"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "other_dead"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "other_dead"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "other_dead"},
 		{"type": "wait_until", "cond": "other_dead", "note": "death_clock", "timeout": 8.0},
 		{"type": "check", "check": "respawn_death_place"},
 		{"type": "wait", "time": 4.0},
@@ -953,4 +1127,107 @@ func _plan_jump() -> void:
 		{"type": "tap", "key": KEY_SPACE, "after": 0.1},
 		{"type": "wait_until", "cond": "self_landed", "timeout": 6.0},
 		{"type": "check", "check": "jump_final"},
+	]
+
+
+## Castle Main Square Phase 2: 1v1 wager duel with escrow, active Duel Ring
+## combat, non-lethal 1 HP KO, full HP restore, and 2x wager payout.
+func _plan_castle_duel_verifier() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait_until", "cond": "castle_ready", "timeout": 15.0},
+		{"type": "wait", "time": 0.4},
+		{"type": "check", "check": "castle_duel_send"},
+		{"type": "wait_until", "cond": "duel_active", "timeout": 15.0},
+		{"type": "check", "check": "castle_duel_check_escrow"},
+		_hold(KEY_D, "x", ">=", 32.0),
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "duel_ended"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "duel_ended"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "duel_ended"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "duel_ended"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "duel_ended"},
+		{"type": "tap", "key": KEY_1, "after": 1.0, "stop": "duel_ended"},
+		{"type": "wait_until", "cond": "duel_ended", "timeout": 10.0},
+		{"type": "wait", "time": 0.4},
+		{"type": "check", "check": "castle_duel_final"},
+	]
+
+
+func _plan_castle_duel_companion() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait_until", "cond": "castle_ready", "timeout": 15.0},
+		{"type": "wait_until", "cond": "duel_invite_pending", "timeout": 15.0},
+		{"type": "check", "check": "castle_duel_accept"},
+		{"type": "wait_until", "cond": "duel_ended", "timeout": 25.0},
+		{"type": "wait", "time": 10.0},
+		{"type": "check", "check": "ok_exit"},
+	]
+
+
+## Castle Main Square Phase 3: 2-step player trade verifying offer edit unlocks
+## both sides, dual lock + dual confirm executes atomic multi-asset swap.
+func _plan_castle_trade_verifier() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait_until", "cond": "castle_ready", "timeout": 15.0},
+		{"type": "wait", "time": 0.4},
+		{"type": "check", "check": "castle_trade_send"},
+		{"type": "wait_until", "cond": "trade_open", "timeout": 15.0},
+		{"type": "check", "check": "castle_trade_offer_a"},
+		{"type": "wait_until", "cond": "trade_unlocked_by_edit", "timeout": 15.0},
+		{"type": "check", "check": "castle_trade_relock"},
+		{"type": "wait_until", "cond": "trade_both_locked", "timeout": 10.0},
+		{"type": "check", "check": "castle_trade_confirm"},
+		{"type": "wait_until", "cond": "trade_closed", "timeout": 10.0},
+		{"type": "wait", "time": 0.3},
+		{"type": "check", "check": "castle_trade_final"},
+	]
+
+
+func _plan_castle_trade_companion() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait_until", "cond": "castle_ready", "timeout": 15.0},
+		{"type": "wait_until", "cond": "trade_invite_pending", "timeout": 15.0},
+		{"type": "check", "check": "castle_trade_accept"},
+		{"type": "wait_until", "cond": "trade_open", "timeout": 15.0},
+		{"type": "wait", "time": 0.6},
+		{"type": "check", "check": "castle_trade_offer_b"},
+		{"type": "wait_until", "cond": "trade_both_locked", "timeout": 10.0},
+		{"type": "check", "check": "castle_trade_confirm"},
+		{"type": "wait_until", "cond": "trade_closed", "timeout": 10.0},
+		{"type": "wait", "time": 10.0},
+		{"type": "check", "check": "ok_exit"},
+	]
+
+
+## Castle Main Square Phase 3: Timed Auction House with 5% upfront fee,
+## instant buyout, and Claim Mailbox payout + item delivery.
+func _plan_castle_auction_verifier() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait_until", "cond": "castle_ready", "timeout": 15.0},
+		{"type": "wait", "time": 0.4},
+		{"type": "check", "check": "castle_auction_list"},
+		{"type": "wait_until", "cond": "auction_has_listing", "timeout": 10.0},
+		{"type": "check", "check": "castle_auction_check_fee"},
+		{"type": "wait_until", "cond": "auction_has_mail", "timeout": 15.0},
+		{"type": "check", "check": "castle_auction_claim"},
+		{"type": "wait_until", "cond": "auction_mail_claimed", "timeout": 10.0},
+		{"type": "check", "check": "castle_auction_final"},
+	]
+
+
+func _plan_castle_auction_companion() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait_until", "cond": "castle_ready", "timeout": 15.0},
+		{"type": "wait_until", "cond": "auction_has_listing", "timeout": 15.0},
+		{"type": "wait", "time": 0.4},
+		{"type": "check", "check": "castle_auction_buyout"},
+		{"type": "wait_until", "cond": "auction_has_mail", "timeout": 10.0},
+		{"type": "check", "check": "castle_auction_claim"},
+		{"type": "wait", "time": 10.0},
+		{"type": "check", "check": "ok_exit"},
 	]

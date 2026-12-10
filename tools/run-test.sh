@@ -205,6 +205,14 @@ run_scenarios() {
       "selftest: aim class=$class far=0 near=1" --mobs || failed=1
   done
 
+  # Castle Main Square peacetime hub scenarios (1v1 wager duel, 2-step trade, Auction House).
+  run_scenario castle-duel 45 "" "" \
+    "selftest: castle-duel ok wager=100 gold=600 nonlethal=1" --castle || failed=1
+  run_scenario castle-trade 35 "" "" \
+    "selftest: castle-trade ok gold=400 shards=7" --castle || failed=1
+  run_scenario castle-auction 35 "" "" \
+    "selftest: castle-auction ok fee=10 gold=690 mail_claimed=1" --castle || failed=1
+
   if [ "$failed" -ne 0 ]; then
     exit 1
   fi

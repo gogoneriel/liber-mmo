@@ -16,6 +16,8 @@ const SPAWNS := {
 const INTENT_INTERVAL := 1.0 / 20.0
 const INTENT_CHANGE_CAP := 0.025
 const TOWER_PIECES := "res://assets/tower/environment/"
+const CASTLE_PIECES := "res://assets/castle/environment/"
+const CASTLE_TEXTURES := "res://assets/castle/textures/"
 const TOWER_SKY := "res://assets/tower/environment/tower_sky_panorama.jpg"
 const TOWER_GROUND_ALBEDO := "res://assets/tower/environment/tower_ground_albedo.jpg"
 const TOWER_GROUND_NORMAL := "res://assets/tower/environment/tower_ground_normal.png"
@@ -75,6 +77,9 @@ var _stairs_light: OmniLight3D
 var _stairs_spin := 0.0
 var _pending_clear_gold := 0
 var _pending_clear_leveled := false
+var _war_arena_root: Node3D
+var _castle_root: Node3D
+var _active_realm := ""
 
 
 func _ready() -> void:
@@ -85,6 +90,8 @@ func _ready() -> void:
 				autotest_expected = int(arg.substr(17))
 	if Game.tower and not Game.tower_state_changed.is_connected(_on_tower_state_changed):
 		Game.tower_state_changed.connect(_on_tower_state_changed)
+	if not Game.tower and not Game.castle_state_changed.is_connected(_on_match_state_changed):
+		Game.castle_state_changed.connect(_on_match_state_changed)
 	# The painting has to be the first frame. Building the camp inside this
 	# function kept the menu frozen, then the card's timer was already spent.
 	if Game.preview and Game.tower:
@@ -104,7 +111,6 @@ func _ready() -> void:
 		Game.notify_world_ready()
 		_maybe_start_scenario()
 		return
-	_spawn_mobs()
 	if Game.preview:
 		_spawn_preview()
 		# An automated choreography can play the solo preview too; only
@@ -122,6 +128,42 @@ func _ready() -> void:
 func _exit_tree() -> void:
 	if Game.tower_state_changed.is_connected(_on_tower_state_changed):
 		Game.tower_state_changed.disconnect(_on_tower_state_changed)
+	if Game.castle_state_changed.is_connected(_on_match_state_changed):
+		Game.castle_state_changed.disconnect(_on_match_state_changed)
+
+
+func _on_match_state_changed() -> void:
+	if Game.tower:
+		return
+	_apply_realm_for_phase()
+
+
+func _apply_realm_for_phase() -> void:
+	if Game.tower or _war_arena_root == null or _castle_root == null:
+		return
+	var want := "castle" if Game.is_peacetime_castle() else "war"
+	if _active_realm == want:
+		return
+	_active_realm = want
+	var is_castle := want == "castle"
+	_set_realm_active(_castle_root, is_castle)
+	_set_realm_active(_war_arena_root, not is_castle)
+	if Game.is_server and multiplayer.is_server():
+		if is_castle:
+			_clear_war_mobs()
+			_sync_castle_npcs(true)
+		else:
+			_sync_castle_npcs(false)
+			_spawn_mobs()
+
+
+func _set_realm_active(root: Node, active: bool) -> void:
+	if root is Node3D:
+		(root as Node3D).visible = active
+	if root is CollisionShape3D:
+		(root as CollisionShape3D).disabled = not active
+	for child in root.get_children():
+		_set_realm_active(child, active)
 
 
 func _on_tower_state_changed() -> void:
@@ -265,15 +307,90 @@ func _open_tower_visit() -> void:
 	_maybe_start_scenario()
 
 
-## Solo view. Ver o campo keeps the Arbone spawn and the three training dummies.
+## Solo view. Ver o campo keeps the Arbone spawn and the three training dummies;
+## --castle --preview opens the 90m x 90m Castle Main Square with all 5 NPCs.
 func _spawn_preview() -> void:
 	var pawn := PLAYER_SCENE.instantiate()
 	pawn.name = "preview"
-	pawn.position = SPAWNS["aethor"]
-	players_root.add_child(pawn)
-	_spawn_mob_instances()
+	if Game.castle_preview:
+		pawn.position = CastleLayout.spawn_point(0)
+		pawn.rotation.y = PI
+		players_root.add_child(pawn)
+		_sync_castle_npcs(true)
+	else:
+		pawn.position = SPAWNS["aethor"]
+		players_root.add_child(pawn)
+		_spawn_mob_instances()
 	var hud := preload("res://scenes/hud.tscn").instantiate()
 	add_child(hud)
+
+
+## Spawn or despawn the 5 Castle Main Square NPCs (peacetime has zero mobs).
+func _sync_castle_npcs(should_exist: bool) -> void:
+	if players_root == null:
+		return
+	var server := Game.is_server and multiplayer.is_server()
+	if not should_exist:
+		var ids: Array[int] = []
+		for npc in CastleLayout.NPCS:
+			ids.append(int(npc["id"]))
+		for nid in ids:
+			var node := players_root.get_node_or_null(str(nid))
+			if node != null:
+				if server:
+					Game.unregister_npc(nid)
+					_remove_pawn_now(node, nid)
+				else:
+					node.remove_from_group("players")
+					players_root.remove_child(node)
+					node.queue_free()
+		return
+	for npc in CastleLayout.NPCS:
+		var nid := int(npc["id"])
+		if players_root.has_node(str(nid)):
+			continue
+		var body := PLAYER_SCENE.instantiate()
+		body.name = str(nid)
+		var extra := {
+			"no_weapon": true,
+			"npc_role": str(npc["role"]),
+			"mesh_path": str(npc.get("mesh_path", "")),
+		}
+		body.custom_info = {
+			"name": str(npc["name"]),
+			"faction": "npc",
+			"class": str(npc["class"]),
+			"no_weapon": true,
+			"npc_role": str(npc["role"]),
+			"mesh_path": str(npc.get("mesh_path", "")),
+		}
+		var npos: Vector3 = npc["pos"]
+		var nlook: Vector3 = npc.get("look_at", Vector3.ZERO)
+		body.position = npos
+		body.rotation.y = atan2(nlook.x - npos.x, nlook.z - npos.z)
+		if server:
+			Game.register_npc(nid, str(npc["name"]), "npc", str(npc["class"]), extra)
+			players_root.add_child(body, true)
+			Game.broadcast_spawn_pawn(body.build_spawn_spec())
+		else:
+			players_root.add_child(body)
+
+
+func _clear_war_mobs() -> void:
+	if players_root == null:
+		return
+	var server := Game.is_server and multiplayer.is_server()
+	for index in MobData.POSTS.size():
+		var mid := MobData.mob_id(index)
+		var node := players_root.get_node_or_null(str(mid))
+		if node != null:
+			if server:
+				Game.unregister_npc(mid)
+				_remove_pawn_now(node, mid)
+			else:
+				node.remove_from_group("players")
+				players_root.remove_child(node)
+				node.queue_free()
 
 
 ## The Alquimista stands beside the entrance, facing the visitor, with no staff.
@@ -686,6 +803,8 @@ func _spawn_mob_instances() -> void:
 	var server := Game.is_server and multiplayer.is_server()
 	for index in MobData.POSTS.size():
 		var id := MobData.mob_id(index)
+		if players_root.has_node(str(id)):
+			continue
 		var dummy := PLAYER_SCENE.instantiate()
 		dummy.name = str(id)
 		dummy.custom_info = {"name": MobData.NAME, "faction": MobData.FACTION, "class": MobData.CLASS}
@@ -706,6 +825,8 @@ func _spawn_mob_instances() -> void:
 ## milestone-2 scenarios stay untouched.
 func _spawn_mobs() -> void:
 	if not (Game.is_server and multiplayer.is_server()):
+		return
+	if Game.is_peacetime_castle():
 		return
 	if Game.autotest and not "--mobs" in OS.get_cmdline_user_args():
 		return
@@ -757,6 +878,11 @@ func spawn_player(id: int) -> void:
 		var slot := maxi(0, Game.players.keys().find(id))
 		pawn.position = TowerData.entrance_position(slot)
 		pawn.rotation.y = -PI / 2.0
+	elif Game.is_peacetime_castle():
+		var slot := maxi(0, Game.players.keys().find(id))
+		var pos := CastleLayout.spawn_point(slot)
+		pawn.position = pos
+		pawn.rotation.y = atan2(-pos.x, -pos.z)
 	else:
 		pawn.position = SPAWNS.get(str(info.get("faction", "aethor")), SPAWNS["aethor"])
 	players_root.add_child(pawn, true)
@@ -965,8 +1091,24 @@ func _build_environment() -> void:
 	sun.shadow_enabled = true
 	add_child(sun)
 
-	# Ground (immediate StaticBody3D collider so pawns never clip on frame 1).
+	# Permanent flat ground collider shared by both War and Castle realms.
 	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, -0.5, 0.0), Vector3(100.0, 1.0, 100.0))
+
+	_war_arena_root = Node3D.new()
+	_war_arena_root.name = "WarArena"
+	add_child(_war_arena_root)
+	_build_war_arena(_war_arena_root)
+
+	_castle_root = Node3D.new()
+	_castle_root.name = "CastleMainSquare"
+	add_child(_castle_root)
+	_build_castle_courtyard(_castle_root)
+
+	_active_realm = ""
+	_apply_realm_for_phase()
+
+
+func _build_war_arena(root: Node3D) -> void:
 	var ground := CSGBox3D.new()
 	ground.size = Vector3(100.0, 1.0, 100.0)
 	ground.position = Vector3(0.0, -0.5, 0.0)
@@ -974,7 +1116,7 @@ func _build_environment() -> void:
 	var grass := StandardMaterial3D.new()
 	grass.albedo_color = Color(0.48, 0.40, 0.22)
 	ground.material = grass
-	add_child(ground)
+	root.add_child(ground)
 
 	# Stone walls ringing the field.
 	var stone := StandardMaterial3D.new()
@@ -986,30 +1128,34 @@ func _build_environment() -> void:
 		[Vector3(50.0, 2.0, 0.0), Vector3(2.0, 4.0, 100.0)],
 	]
 	for spec in wall_specs:
-		_add_tower_collider(BoxShape3D.new(), spec[0], spec[1])
+		_add_tower_collider(BoxShape3D.new(), spec[0], spec[1], root)
 		var wall := CSGBox3D.new()
 		wall.position = spec[0]
 		wall.size = spec[1]
 		wall.use_collision = false
 		wall.material = stone
-		add_child(wall)
+		root.add_child(wall)
 	# Corner towers, for the castle silhouette from the preview.
 	for corner in [Vector3(-48.0, 4.0, -48.0), Vector3(48.0, 4.0, -48.0), Vector3(-48.0, 4.0, 48.0), Vector3(48.0, 4.0, 48.0)]:
+		var cyl_col := CylinderShape3D.new()
+		cyl_col.radius = 4.0
+		cyl_col.height = 10.0
+		_add_tower_collider(cyl_col, corner, Vector3.ZERO, root)
 		var tower := CSGCylinder3D.new()
 		tower.position = corner
 		tower.radius = 4.0
 		tower.height = 10.0
 		tower.sides = 8
-		tower.use_collision = true
+		tower.use_collision = false
 		tower.material = stone
-		add_child(tower)
-	_build_banners()
+		root.add_child(tower)
+	_build_banners(root)
 
 	# The Relíquia Central: a glowing gold crystal on a stone plinth.
 	var war_plinth_shape := CylinderShape3D.new()
 	war_plinth_shape.radius = 3.0
 	war_plinth_shape.height = 1.2
-	_add_tower_collider(war_plinth_shape, Vector3(0.0, 0.6, 0.0), Vector3.ZERO)
+	_add_tower_collider(war_plinth_shape, Vector3(0.0, 0.6, 0.0), Vector3.ZERO, root)
 	var plinth := CSGCylinder3D.new()
 	plinth.position = Vector3(0.0, 0.6, 0.0)
 	plinth.radius = 3.0
@@ -1017,7 +1163,7 @@ func _build_environment() -> void:
 	plinth.sides = 8
 	plinth.use_collision = false
 	plinth.material = stone
-	add_child(plinth)
+	root.add_child(plinth)
 	_crystal = CSGCylinder3D.new()
 	_crystal.position = Vector3(0.0, 3.4, 0.0)
 	_crystal.radius = 1.4
@@ -1030,7 +1176,7 @@ func _build_environment() -> void:
 	_crystal_material.emission = Color(1.0, 0.72, 0.2)
 	_crystal_material.emission_energy_multiplier = 6.0
 	_crystal.material = _crystal_material
-	add_child(_crystal)
+	root.add_child(_crystal)
 
 	# The capture ring: radius 8, flat on the ground, colored by the sync.
 	_ring = CSGCylinder3D.new()
@@ -1043,14 +1189,395 @@ func _build_environment() -> void:
 	_ring_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_ring_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
 	_ring.material = _ring_material
-	add_child(_ring)
+	root.add_child(_ring)
 
 	var glow := OmniLight3D.new()
 	glow.position = Vector3(0.0, 3.5, 0.0)
 	glow.light_color = Color(1.0, 0.78, 0.35)
 	glow.omni_range = 24.0
 	glow.light_energy = 2.5
-	add_child(glow)
+	root.add_child(glow)
+
+
+## 90m x 90m Castle Main Square (docs/design/castle-square.md):
+## shared peacetime sanctuary with Central Fountain, North Keep Terrace,
+## West Market Row, East Courtyard Duel Ring, and South Gate banners.
+func _build_castle_courtyard(root: Node3D) -> void:
+	# Authoritative perimeter & landmark colliders (active on both server & client).
+	var half := CastleLayout.HALF_EXTENT
+	for spec in [
+		[Vector3(0.0, 3.2, -half - 1.0), Vector3(94.0, 6.4, 2.0)],
+		[Vector3(0.0, 3.2, half + 1.0), Vector3(94.0, 6.4, 2.0)],
+		[Vector3(-half - 1.0, 3.2, 0.0), Vector3(2.0, 6.4, 94.0)],
+		[Vector3(half + 1.0, 3.2, 0.0), Vector3(2.0, 6.4, 94.0)],
+	]:
+		_add_tower_collider(BoxShape3D.new(), spec[0], spec[1], root)
+
+	# Fountain center collider.
+	var fountain_col := CylinderShape3D.new()
+	fountain_col.radius = CastleLayout.FOUNTAIN_RADIUS
+	fountain_col.height = 3.6
+	_add_tower_collider(fountain_col, Vector3(0.0, 1.8, 0.0), Vector3.ZERO, root)
+
+	# North Keep Gate backing collider.
+	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, 4.0, -41.5), Vector3(20.0, 8.0, 5.0), root)
+
+	# West Market Stall backing colliders.
+	_add_tower_collider(BoxShape3D.new(), Vector3(-35.5, 2.0, -8.5), Vector3(4.2, 4.0, 7.2), root)
+	_add_tower_collider(BoxShape3D.new(), Vector3(-35.5, 2.0, 8.5), Vector3(4.2, 4.0, 7.2), root)
+
+	# East Duel Ring pillar colliders.
+	for p in CastleLayout.duel_pillar_positions():
+		var pcol := CylinderShape3D.new()
+		pcol.radius = 0.65
+		pcol.height = 3.8
+		_add_tower_collider(pcol, (p as Vector3) + Vector3(0.0, 1.9, 0.0), Vector3.ZERO, root)
+
+	# Courtyard prop & banner pedestal colliders (server + client authoritative).
+	for b in CastleLayout.SOUTH_BANNERS:
+		var bp: Vector3 = b["pos"]
+		var bcol := CylinderShape3D.new()
+		bcol.radius = 0.72
+		bcol.height = 3.2
+		_add_tower_collider(bcol, bp + Vector3(0.0, 1.6, 0.0), Vector3.ZERO, root)
+	for b in CastleLayout.KEEP_BANNERS:
+		var bp: Vector3 = b["pos"]
+		var bcol := CylinderShape3D.new()
+		bcol.radius = 0.68
+		bcol.height = 3.2
+		_add_tower_collider(bcol, bp + Vector3(0.0, 1.6, 0.0), Vector3.ZERO, root)
+	for lp in CastleLayout.LAMP_POSITIONS:
+		var lcol := CylinderShape3D.new()
+		lcol.radius = 0.52
+		lcol.height = 3.4
+		_add_tower_collider(lcol, (lp as Vector3) + Vector3(0.0, 1.7, 0.0), Vector3.ZERO, root)
+	for bp_spec in CastleLayout.PLAZA_BENCHES:
+		var bpos: Vector3 = bp_spec["pos"]
+		var bcol := CylinderShape3D.new()
+		bcol.radius = 1.05
+		bcol.height = 2.4
+		_add_tower_collider(bcol, bpos + Vector3(0.0, 1.2, 0.0), Vector3.ZERO, root)
+	for mc_spec in CastleLayout.MARKET_CRATES:
+		var mpos: Vector3 = mc_spec["pos"]
+		_add_tower_collider(BoxShape3D.new(), mpos + Vector3(0.0, 0.9, 0.0), Vector3(2.4, 1.8, 2.4), root)
+
+	if DisplayServer.get_name() == "headless":
+		return
+
+	# Dedicated seamless PBR materials for every courtyard surface.
+	var plaza_mat := _castle_pbr_material(
+		"castle_plaza_cobble", 0.24, Color(0.78, 0.75, 0.70), 1.25, 0.92, Color(0.56, 0.52, 0.45)
+	)
+	var floor_box := CSGBox3D.new()
+	floor_box.size = Vector3(92.0, 1.0, 92.0)
+	floor_box.position = Vector3(0.0, -0.5, 0.0)
+	floor_box.use_collision = false
+	floor_box.material = plaza_mat
+	root.add_child(floor_box)
+
+	# Darker trimmed stone cross-avenues & central dais.
+	var road_mat := _castle_pbr_material(
+		"castle_avenue_flagstone", 0.22, Color(0.95, 0.96, 1.0), 1.1, 0.88, Color(0.39, 0.36, 0.32)
+	)
+	var ns_road := CSGBox3D.new()
+	ns_road.size = Vector3(9.0, 0.06, 82.0)
+	ns_road.position = Vector3(0.0, 0.03, 0.0)
+	ns_road.material = road_mat
+	root.add_child(ns_road)
+	var ew_road := CSGBox3D.new()
+	ew_road.size = Vector3(72.0, 0.06, 8.0)
+	ew_road.position = Vector3(-4.0, 0.03, 0.0)
+	ew_road.material = road_mat
+	root.add_child(ew_road)
+	var center_dais := CSGCylinder3D.new()
+	center_dais.radius = 9.5
+	center_dais.height = 0.12
+	center_dais.sides = 8
+	center_dais.position = Vector3(0.0, 0.06, 0.0)
+	center_dais.material = road_mat
+	root.add_child(center_dais)
+
+	# Curtain walls, battlements & 4 tall corner watchtowers (Tripo 3D architecture kit,
+	# falling back to PBR masonry boxes if an asset is missing).
+	var castle_stone := _castle_pbr_material(
+		"castle_wall_masonry", 0.20, Color(1.02, 1.0, 0.96), 1.35, 0.90, Color(0.54, 0.50, 0.46)
+	)
+	var trim_stone := _castle_pbr_material(
+		"castle_avenue_flagstone", 0.24, Color(0.84, 0.82, 0.80), 1.1, 0.88, Color(0.38, 0.35, 0.32)
+	)
+	var wall_seg_path := CASTLE_PIECES + "castle_wall_segment.glb"
+	if ResourceLoader.exists(wall_seg_path):
+		var seg_offsets: Array[float] = [-36.4, -26.0, -15.6, -5.2, 5.2, 15.6, 26.0, 36.4]
+		for off in seg_offsets:
+			# North wall (runs East-West along X; wall long axis Z rotated 90 deg).
+			_place_castle_piece("castle_wall_segment", Vector3(off, 0.0, -half - 1.0), 90.0, 11.2, "width", root)
+			# West wall (runs North-South along Z; inward face toward +X).
+			_place_castle_piece("castle_wall_segment", Vector3(-half - 1.0, 0.0, off), 0.0, 11.2, "width", root)
+			# East wall (runs North-South along Z; inward face toward -X).
+			_place_castle_piece("castle_wall_segment", Vector3(half + 1.0, 0.0, off), 180.0, 11.2, "width", root)
+			# South wall leaves center gap for the monumental South Gatehouse.
+			if absf(off) > 10.0:
+				_place_castle_piece("castle_wall_segment", Vector3(off, 0.0, half + 1.0), -90.0, 11.2, "width", root)
+	else:
+		for spec in [
+			[Vector3(0.0, 3.2, -half - 1.0), Vector3(92.0, 6.4, 2.2)],
+			[Vector3(0.0, 3.2, half + 1.0), Vector3(92.0, 6.4, 2.2)],
+			[Vector3(-half - 1.0, 3.2, 0.0), Vector3(2.2, 6.4, 92.0)],
+			[Vector3(half + 1.0, 3.2, 0.0), Vector3(2.2, 6.4, 92.0)],
+		]:
+			var wall := CSGBox3D.new()
+			wall.position = spec[0]
+			wall.size = spec[1]
+			wall.material = castle_stone
+			root.add_child(wall)
+
+	var tower_path := CASTLE_PIECES + "castle_watchtower.glb"
+	var corner_specs := [
+		{"pos": Vector3(-45.2, 0.0, -45.2), "yaw": 45.0},
+		{"pos": Vector3(45.2, 0.0, -45.2), "yaw": -45.0},
+		{"pos": Vector3(-45.2, 0.0, 45.2), "yaw": 135.0},
+		{"pos": Vector3(45.2, 0.0, 45.2), "yaw": -135.0},
+	]
+	if ResourceLoader.exists(tower_path):
+		for cs in corner_specs:
+			_place_castle_piece("castle_watchtower", cs["pos"], float(cs["yaw"]), 16.5, "height", root)
+	else:
+		for cs in corner_specs:
+			var corner: Vector3 = (cs["pos"] as Vector3) + Vector3(0.0, 6.5, 0.0)
+			var ct := CSGCylinder3D.new()
+			ct.position = corner
+			ct.radius = 4.4
+			ct.height = 13.0
+			ct.sides = 10
+			ct.material = castle_stone
+			root.add_child(ct)
+			var cap := CSGCylinder3D.new()
+			cap.position = corner + Vector3(0.0, 7.2, 0.0)
+			cap.radius = 4.9
+			cap.height = 1.4
+			cap.sides = 10
+			cap.material = trim_stone
+			root.add_child(cap)
+
+	# Center Fountain (Tripo bespoke GLB) + shimmering water disc + warm plaza light.
+	_place_castle_piece("castle_fountain", Vector3(0.0, 0.12, 0.0), 0.0, 5.4, "height", root)
+	var water_mat := StandardMaterial3D.new()
+	water_mat.albedo_color = Color(0.26, 0.72, 0.88, 0.78)
+	water_mat.emission_enabled = true
+	water_mat.emission = Color(0.18, 0.62, 0.82)
+	water_mat.emission_energy_multiplier = 0.7
+	water_mat.roughness = 0.12
+	water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	var pool := CSGCylinder3D.new()
+	pool.radius = 2.05
+	pool.height = 0.14
+	pool.sides = 8
+	pool.position = Vector3(0.0, 0.86, 0.0)
+	pool.material = water_mat
+	root.add_child(pool)
+	var fountain_light := OmniLight3D.new()
+	fountain_light.position = Vector3(0.0, 5.5, 0.0)
+	fountain_light.light_color = Color(1.0, 0.88, 0.64)
+	fountain_light.omni_range = 28.0
+	fountain_light.light_energy = 1.8
+	root.add_child(fountain_light)
+
+	# North Keep Terrace + Keep Gatehouse facade (Tripo bespoke GLB).
+	var terrace := CSGBox3D.new()
+	terrace.size = Vector3(24.0, 0.24, 9.0)
+	terrace.position = Vector3(0.0, 0.12, -35.5)
+	terrace.material = trim_stone
+	root.add_child(terrace)
+	_place_castle_piece("castle_keep_gate", Vector3(0.0, 0.0, -40.5), 0.0, 18.0, "width", root)
+	for lx in [-8.5, 8.5]:
+		var kl := OmniLight3D.new()
+		kl.position = Vector3(lx, 5.2, -35.0)
+		kl.light_color = Color(1.0, 0.76, 0.42)
+		kl.omni_range = 18.0
+		kl.light_energy = 1.9
+		root.add_child(kl)
+
+	# West Market Row: Alquimista & Leiloeiro canopies (Tripo bespoke GLB).
+	_place_castle_piece("castle_market_stall", Vector3(-35.2, 0.0, -8.5), 90.0, 7.6, "width", root)
+	_place_castle_piece("castle_market_stall", Vector3(-35.2, 0.0, 8.5), 90.0, 7.6, "width", root)
+	for mz in [-8.5, 8.5]:
+		var ml := OmniLight3D.new()
+		ml.position = Vector3(-31.0, 4.2, mz)
+		ml.light_color = Color(1.0, 0.80, 0.48)
+		ml.omni_range = 16.0
+		ml.light_energy = 1.6
+		root.add_child(ml)
+
+	# East Courtyard Duel Ring: textured arena sand circle, golden boundary torus, 8 Tripo pillars.
+	var sand_mat := _castle_pbr_material(
+		"castle_arena_sand", 0.26, Color(1.04, 1.0, 0.94), 0.95, 0.95, Color(0.68, 0.58, 0.40)
+	)
+	var ring_floor := CSGCylinder3D.new()
+	ring_floor.radius = CastleLayout.DUEL_RING_RADIUS
+	ring_floor.height = 0.08
+	ring_floor.sides = 40
+	ring_floor.position = CastleLayout.DUEL_RING_CENTER + Vector3(0.0, 0.04, 0.0)
+	ring_floor.material = sand_mat
+	root.add_child(ring_floor)
+	var border_mesh := TorusMesh.new()
+	border_mesh.inner_radius = CastleLayout.DUEL_RING_RADIUS - 0.25
+	border_mesh.outer_radius = CastleLayout.DUEL_RING_RADIUS + 0.25
+	border_mesh.rings = 48
+	border_mesh.ring_segments = 10
+	var border_mat := StandardMaterial3D.new()
+	border_mat.albedo_color = Color(0.95, 0.78, 0.30, 0.9)
+	border_mat.emission_enabled = true
+	border_mat.emission = Color(1.0, 0.72, 0.22)
+	border_mat.emission_energy_multiplier = 1.6
+	var border_inst := MeshInstance3D.new()
+	border_inst.mesh = border_mesh
+	border_inst.material_override = border_mat
+	border_inst.position = CastleLayout.DUEL_RING_CENTER + Vector3(0.0, 0.14, 0.0)
+	root.add_child(border_inst)
+	var duel_light := OmniLight3D.new()
+	duel_light.position = CastleLayout.DUEL_RING_CENTER + Vector3(0.0, 7.0, 0.0)
+	duel_light.light_color = Color(1.0, 0.82, 0.52)
+	duel_light.omni_range = 24.0
+	duel_light.light_energy = 1.5
+	root.add_child(duel_light)
+	for p in CastleLayout.duel_pillar_positions():
+		var pv: Vector3 = p
+		var to_center := Vector2(CastleLayout.DUEL_RING_CENTER.x - pv.x, CastleLayout.DUEL_RING_CENTER.z - pv.z)
+		var yaw_deg := rad_to_deg(atan2(to_center.x, to_center.y))
+		_place_castle_piece("castle_duel_pillar", pv, yaw_deg, 3.5, "height", root)
+
+	# South Castle Gatehouse (Tripo 3D GLB) with Rocket, Arbone, and Uni 3D nation banners.
+	if ResourceLoader.exists(CASTLE_PIECES + "castle_south_gate.glb"):
+		_place_castle_piece("castle_south_gate", Vector3(0.0, 0.0, 44.5), 90.0, 21.0, "width", root)
+		for sgx in [-7.5, 7.5]:
+			var sgl := OmniLight3D.new()
+			sgl.position = Vector3(sgx, 5.2, 39.2)
+			sgl.light_color = Color(1.0, 0.78, 0.46)
+			sgl.omni_range = 18.0
+			sgl.light_energy = 1.7
+			root.add_child(sgl)
+	else:
+		for gx in [-7.5, 7.5]:
+			var gp := CSGBox3D.new()
+			gp.size = Vector3(3.0, 9.5, 3.4)
+			gp.position = Vector3(gx, 4.75, 43.2)
+			gp.material = castle_stone
+			root.add_child(gp)
+		var arch := CSGBox3D.new()
+		arch.size = Vector3(18.0, 2.4, 3.6)
+		arch.position = Vector3(0.0, 8.8, 43.2)
+		arch.material = trim_stone
+		root.add_child(arch)
+
+	# 3D heraldic nation banners at the South Gate and North Keep Terrace.
+	for b in CastleLayout.SOUTH_BANNERS:
+		_place_castle_banner(b, 5.8, trim_stone, root)
+	for b in CastleLayout.KEEP_BANNERS:
+		_place_castle_banner(b, 5.4, trim_stone, root)
+
+	# Balanced courtyard dressing: avenue lamp braziers, fountain plaza planters/benches,
+	# and West Market Row supply clusters.
+	for lp in CastleLayout.LAMP_POSITIONS:
+		var lpos: Vector3 = lp
+		_place_castle_piece("castle_lamp_brazier", lpos, 0.0, 3.2, "height", root)
+		var ll := OmniLight3D.new()
+		ll.position = lpos + Vector3(0.0, 3.55, 0.0)
+		ll.light_color = Color(1.0, 0.78, 0.42)
+		ll.omni_range = 14.0
+		ll.light_energy = 1.25
+		root.add_child(ll)
+	for bp_spec in CastleLayout.PLAZA_BENCHES:
+		_place_castle_piece("castle_bench_planter", bp_spec["pos"], float(bp_spec["yaw"]), 2.3, "height", root)
+	for mc_spec in CastleLayout.MARKET_CRATES:
+		_place_castle_piece("castle_market_crates", mc_spec["pos"], float(mc_spec["yaw"]), 2.6, "width", root)
+
+
+func _place_castle_banner(spec: Dictionary, height: float, fallback_mat: Material, root: Node3D) -> void:
+	var bpos: Vector3 = spec["pos"]
+	var byaw := float(spec.get("yaw", 180.0))
+	var piece := str(spec.get("piece", ""))
+	if not piece.is_empty() and ResourceLoader.exists(CASTLE_PIECES + piece + ".glb"):
+		_place_castle_piece(piece, bpos, byaw, height, "height", root)
+		return
+	var pole := CSGCylinder3D.new()
+	pole.radius = 0.14
+	pole.height = 6.8
+	pole.position = Vector3(bpos.x, bpos.y + 3.4, bpos.z + 0.35)
+	pole.material = fallback_mat
+	root.add_child(pole)
+	var cloth := QuadMesh.new()
+	cloth.size = Vector2(2.6, 4.2)
+	var banner := MeshInstance3D.new()
+	banner.mesh = cloth
+	banner.position = Vector3(bpos.x, bpos.y + 4.8, bpos.z)
+	banner.rotation_degrees = Vector3(0.0, byaw, 0.0)
+	var bmat := StandardMaterial3D.new()
+	var nation_code := str(spec.get("faction", "aethor"))
+	bmat.albedo_color = Game.nation_color(nation_code)
+	bmat.emission_enabled = true
+	bmat.emission = Game.nation_color(nation_code) * 0.25
+	bmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	banner.material_override = bmat
+	root.add_child(banner)
+
+
+func _castle_pbr_material(
+	code: String,
+	uv_scale: float,
+	tint: Color,
+	normal_strength: float,
+	rough: float,
+	fallback_color: Color
+) -> StandardMaterial3D:
+	var mat := StandardMaterial3D.new()
+	var albedo_path := CASTLE_TEXTURES + code + "_albedo.jpg"
+	var normal_path := CASTLE_TEXTURES + code + "_normal.png"
+	var rough_path := CASTLE_TEXTURES + code + "_roughness.jpg"
+	if ResourceLoader.exists(albedo_path):
+		mat.albedo_texture = load(albedo_path)
+		mat.albedo_color = tint
+		mat.uv1_triplanar = true
+		mat.uv1_world_triplanar = true
+		mat.uv1_scale = Vector3(uv_scale, uv_scale, uv_scale)
+		if ResourceLoader.exists(normal_path):
+			mat.normal_enabled = true
+			mat.normal_texture = load(normal_path)
+			mat.normal_scale = normal_strength
+		if ResourceLoader.exists(rough_path):
+			mat.roughness_texture = load(rough_path)
+		mat.roughness = rough
+	else:
+		mat.albedo_color = fallback_color
+		mat.roughness = rough
+	return mat
+
+
+func _place_castle_piece(code: String, at: Vector3, yaw_deg: float, size: float, fit: String, parent: Node = null) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var path := CASTLE_PIECES + code + ".glb"
+	if not ResourceLoader.exists(path):
+		return
+	var scene: PackedScene = load(path)
+	if scene == null:
+		return
+	var piece := scene.instantiate() as Node3D
+	var box := _piece_bounds(piece, Transform3D.IDENTITY)
+	if box.size.y <= 0.0:
+		piece.free()
+		return
+	var span := box.size.y if fit == "height" else maxf(box.size.x, box.size.z)
+	var grow := size / span
+	var holder := Node3D.new()
+	holder.position = at
+	holder.rotation_degrees = Vector3(0.0, yaw_deg, 0.0)
+	piece.scale = Vector3.ONE * grow
+	var center := box.get_center() * grow
+	var floor_y := box.position.y * grow
+	piece.position = Vector3(-center.x, -floor_y, -center.z)
+	holder.add_child(piece)
+	var host := parent if parent != null else self
+	host.add_child(holder)
 
 
 ## The crystal keeps its gold while nobody holds; the ring shows who is
@@ -1376,7 +1903,8 @@ func _piece_bounds(node: Node, parent: Transform3D) -> AABB:
 
 
 ## One cloth per nation, hanging on the inside face of a wall.
-func _build_banners() -> void:
+func _build_banners(parent: Node = null) -> void:
+	var host := parent if parent != null else self
 	var cloths := [
 		["drakhar", Vector3(-16.0, 2.5, -48.2), 0.0],
 		["aethor", Vector3(16.0, 2.5, 48.2), 180.0],
@@ -1393,7 +1921,7 @@ func _build_banners() -> void:
 		mat.albedo_color = Game.nation_color(cloth[0])
 		mat.cull_mode = BaseMaterial3D.CULL_DISABLED
 		banner.material_override = mat
-		add_child(banner)
+		host.add_child(banner)
 
 
 func _build_players_root() -> void:
