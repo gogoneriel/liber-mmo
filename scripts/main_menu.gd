@@ -207,7 +207,24 @@ func _build_menu() -> void:
 	_set_right_mode("skills", false)
 	_switch_tab("hero", false)
 	_select_mode("war", false)
+	_mouse_only_focus(self)
 	AudioDirector.open_menu()
+
+
+## Tab is the battle target key. Buttons stay clickable and never take it.
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventKey):
+		return
+	var key := event as InputEventKey
+	if key.pressed and (key.keycode == KEY_TAB or key.keycode == KEY_BACKTAB or key.physical_keycode == KEY_TAB):
+		get_viewport().set_input_as_handled()
+
+
+func _mouse_only_focus(node: Node) -> void:
+	if node is Control and not (node is LineEdit) and not (node is TextEdit):
+		(node as Control).focus_mode = Control.FOCUS_NONE
+	for child in node.get_children():
+		_mouse_only_focus(child)
 
 
 func _build_top_bar(parent: VBoxContainer) -> void:

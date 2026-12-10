@@ -3606,6 +3606,15 @@ func _pawn_by_id(peer_id: int) -> CharacterBody3D:
 ## there, so the look-capture has to be cleared here or the cursor stays hidden
 ## after the pawn is gone and the menu is back.
 func _input(event: InputEvent) -> void:
+	if arm != null and event is InputEventKey:
+		var key_event := event as InputEventKey
+		var key := key_event.keycode
+		if key_event.pressed and not key_event.echo and (key == KEY_TAB or key == KEY_BACKTAB):
+			# Chat and the shop keep the key, but it never walks their buttons.
+			if not _chat_focused() and not Game.ui_modal_open:
+				_cycle_lock(key_event.shift_pressed or key == KEY_BACKTAB)
+			get_viewport().set_input_as_handled()
+			return
 	if arm == null or not (event is InputEventMouseButton):
 		return
 	var button := event as InputEventMouseButton
@@ -3649,9 +3658,6 @@ func _unhandled_input(event: InputEvent) -> void:
 					queued_jump = true
 				else:
 					Game.send_jump()
-			elif key == KEY_TAB or key == KEY_BACKTAB:
-				_cycle_lock(key_event.shift_pressed or key == KEY_BACKTAB)
-				get_viewport().set_input_as_handled()
 			elif key == KEY_ESCAPE:
 				clear_lock()
 				held_slot = 0
