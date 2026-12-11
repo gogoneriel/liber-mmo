@@ -11,6 +11,8 @@ const TICKET_EXCHANGE_URL := "https://wallet.liberether.com/api/game/mmo-ticket"
 const LIBERPASS_URL := "https://wallet.liberether.com/liberpass"
 const LOOPBACK_MIN_PORT := 49152
 const LOOPBACK_MAX_PORT := 60999
+## Same code as Game.UPDATE_EXIT. The game quits with it from "Atualizar agora".
+const UPDATE_EXIT := 86
 
 var _http: HTTPRequest
 var _status: Label
@@ -40,6 +42,9 @@ var _waiting_callback := false
 var _auth_timeout := 0.0
 var _auth_ticket := ""
 var _auth_server_host := ""
+var _game_pid := 0
+var _watching_game := false
+var _one_click_update := false
 
 
 func _ready() -> void:
@@ -115,6 +120,9 @@ func _build_ui() -> void:
 
 
 func _process(delta: float) -> void:
+	if _watching_game:
+		_poll_game()
+		return
 	if _downloading:
 		var got := _http.get_downloaded_bytes()
 		var total := _http.get_body_size()
@@ -139,6 +147,15 @@ func _on_request_completed(result: int, response_code: int, headers: PackedStrin
 
 
 func _on_version(result: int, response_code: int, body: PackedByteArray) -> void:
+	if _one_click_update:
+		var published := ""
+		if result == HTTPRequest.RESULT_SUCCESS and response_code == 200:
+			var parsed_click: Variant = JSON.parse_string(body.get_string_from_utf8())
+			if typeof(parsed_click) == TYPE_DICTIONARY:
+				_remote = parsed_click
+				published = str(_remote.get("build", "")).strip_edges()
+		_apply_one_click(published)
+		return
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
 		_enter_auth_gate()
 		return
@@ -277,7 +294,7 @@ func _finish_file_updates() -> void:
 	_local_build = _read_local_build()
 	_bar.visible = false
 	_status.text = "Atualizado."
-	_enter_auth_gate()
+	_after_install()
 
 
 func _on_download(result: int, response_code: int, headers: PackedStringArray) -> void:
@@ -304,7 +321,7 @@ func _on_download(result: int, response_code: int, headers: PackedStringArray) -
 	_delete_zip()
 	_local_build = _read_local_build()
 	_bar.visible = false
-	_enter_auth_gate()
+	_after_install()
 
 
 func _fail_download() -> void:
@@ -688,13 +705,7 @@ func _start_dev_checkout() -> void:
 	if not FileAccess.file_exists(game_root.path_join("project.godot")):
 		_status.text = "Jogo não encontrado."
 		return
-	# Pass the signed LiberPass ticket via child process environment ONLY (never CLI args).
-	OS.set_environment("LIBER_AUTH_TICKET", _auth_ticket)
-	if not _auth_server_host.is_empty():
-		OS.set_environment("LIBER_MMO_SERVER_HOST", _auth_server_host)
-	OS.create_process(OS.get_executable_path(), _dev_launch_args(game_root))
-	OS.set_environment("LIBER_AUTH_TICKET", "")
-	get_tree().quit()
+	_launch_and_watch(OS.get_executable_path(), _dev_launch_args(game_root))
 
 
 func _start_installed_game() -> void:
@@ -706,20 +717,117 @@ func _start_installed_game() -> void:
 	if not ready:
 		_status.text = "Jogo não encontrado."
 		return
+	if OS.get_name() == "macOS":
+		var mac_bin := game.path_join("Contents/MacOS/LiberEtherGame")
+		if FileAccess.file_exists(mac_bin):
+			_launch_and_watch(mac_bin, PackedStringArray())
+			return
+		# `open` returns at once, so the launcher cannot see the game's exit.
+		_pass_ticket_env()
+		OS.create_process("/usr/bin/open", ["-n", game])
+		OS.set_environment("LIBER_AUTH_TICKET", "")
+		get_tree().quit()
+		return
+	_launch_and_watch(game, PackedStringArray())
+
+
+func _pass_ticket_env() -> void:
 	# Pass the signed LiberPass ticket via child process environment ONLY (never CLI args).
 	OS.set_environment("LIBER_AUTH_TICKET", _auth_ticket)
 	if not _auth_server_host.is_empty():
 		OS.set_environment("LIBER_MMO_SERVER_HOST", _auth_server_host)
-	if OS.get_name() == "macOS":
-		var mac_bin := game.path_join("Contents/MacOS/LiberEtherGame")
-		if FileAccess.file_exists(mac_bin):
-			OS.create_process(mac_bin, [])
-		else:
-			OS.create_process("/usr/bin/open", ["-n", game])
-	else:
-		OS.create_process(game, [])
+
+
+func _launch_and_watch(path: String, args: PackedStringArray) -> void:
+	_pass_ticket_env()
+	var pid := OS.create_process(path, args)
 	OS.set_environment("LIBER_AUTH_TICKET", "")
+	if pid <= 0:
+		visible = true
+		get_window().show()
+		_status.text = "Não foi possível abrir o jogo."
+		_no.text = "Fechar"
+		_no.visible = true
+		return
+	_game_pid = pid
+	_watching_game = true
+	get_window().hide()
+
+
+func _poll_game() -> void:
+	if _game_pid <= 0 or OS.is_process_running(_game_pid):
+		return
+	var code := OS.get_process_exit_code(_game_pid)
+	_watching_game = false
+	_game_pid = 0
+	visible = true
+	var window := get_window()
+	window.show()
+	window.grab_focus()
+	if code == UPDATE_EXIT:
+		_begin_one_click_update()
+		return
 	get_tree().quit()
+
+
+func _begin_one_click_update() -> void:
+	_one_click_update = true
+	_login_btn.visible = false
+	_yes.visible = false
+	_pass_btn.visible = false
+	_no.visible = false
+	_bar.visible = false
+	_status.text = "Atualizando…"
+	_ensure_http()
+	_phase = "version"
+	_http.timeout = 12.0
+	_http.download_file = ""
+	var err := _http.request(VERSION_URL)
+	if err != OK:
+		_apply_one_click("")
+
+
+func _apply_one_click(published: String) -> void:
+	var game_build := _running_build()
+	var action := _one_click_action(_ticket_build(_auth_ticket), game_build, published, _can_download_update())
+	if action == "download":
+		_begin_download()
+		return
+	_one_click_update = false
+	if action == "reauth":
+		_enter_auth_gate("Seu LiberPass é de outro build. Confirme no navegador para atualizar.")
+		_on_login_pressed()
+		return
+	_status.text = "LiberPass verificado! Iniciando LiberEther…"
+	_start_installed_game()
+
+
+func _after_install() -> void:
+	_bar.visible = false
+	if not _one_click_update:
+		_enter_auth_gate()
+		return
+	var game_build := _running_build()
+	var action := _one_click_action(_ticket_build(_auth_ticket), game_build, game_build, false)
+	_one_click_update = false
+	if action == "reauth":
+		_enter_auth_gate("Seu LiberPass é de outro build. Confirme no navegador para atualizar.")
+		_on_login_pressed()
+		return
+	_status.text = "Atualizado. Iniciando LiberEther…"
+	_start_installed_game()
+
+
+func _running_build() -> String:
+	if _running_dev_checkout():
+		return _read_game_build_id(_dev_game_root(ProjectSettings.globalize_path("res://")))
+	return _local_build
+
+
+func _can_download_update() -> bool:
+	if _running_dev_checkout():
+		return false
+	return not _download_url().is_empty()
 
 
 ## A Godot editor run of this repo: launcher lives in tools/launcher, game is two folders up.
@@ -750,6 +858,44 @@ static func _parse_build_id(source: String) -> String:
 	if end < 0:
 		return ""
 	return source.substr(start, end - start).strip_edges()
+
+
+## "download" when the published build is newer and this OS can install it.
+## "reauth" when the LiberPass ticket was stamped for another build.
+## "relaunch" when the files and the ticket already match.
+static func _one_click_action(ticket_build: String, game_build: String, published: String, can_download: bool) -> String:
+	if can_download and not published.is_empty() and published != game_build:
+		return "download"
+	if ticket_build.is_empty() or ticket_build != game_build:
+		return "reauth"
+	return "relaunch"
+
+
+static func _ticket_build(ticket: String) -> String:
+	var parts := ticket.strip_edges().split(".")
+	if parts.size() != 3 or parts[0] != "v1":
+		return ""
+	var raw := _b64url_decode(parts[1])
+	if raw.is_empty():
+		return ""
+	var parsed: Variant = JSON.parse_string(raw.get_string_from_utf8())
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return ""
+	return str((parsed as Dictionary).get("b", "")).strip_edges()
+
+
+static func _b64url_decode(text: String) -> PackedByteArray:
+	if text.is_empty():
+		return PackedByteArray()
+	var b64 := text.replace("-", "+").replace("_", "/")
+	var rem := b64.length() % 4
+	if rem == 1:
+		return PackedByteArray()
+	if rem == 2:
+		b64 += "=="
+	elif rem == 3:
+		b64 += "="
+	return Marshalls.base64_to_raw(b64)
 
 
 func _redirect_target(response_code: int, headers: PackedStringArray) -> String:
@@ -968,6 +1114,22 @@ func _self_test() -> bool:
 	if _parse_build_id(_read_text(root.path_join("checkout/scripts/game.gd"))) != "7":
 		return false
 	if not _parse_build_id("no build here").is_empty():
+		return false
+	if _one_click_action("2", "7", "7", false) != "reauth":
+		return false
+	if _one_click_action("7", "6", "7", true) != "download":
+		return false
+	if _one_click_action("7", "7", "7", true) != "relaunch":
+		return false
+	if _one_click_action("7", "7", "8", false) != "relaunch":
+		return false
+	var sample_payload := JSON.stringify({"b": "2", "n": "Fernando"})
+	var sample_b64 := Marshalls.raw_to_base64(sample_payload.to_utf8_buffer()).replace("+", "-").replace("/", "_")
+	while sample_b64.ends_with("="):
+		sample_b64 = sample_b64.substr(0, sample_b64.length() - 1)
+	if _ticket_build("v1.%s.ab" % sample_b64) != "2":
+		return false
+	if not _ticket_build("nope").is_empty():
 		return false
 	_wipe_dir(root)
 	return true

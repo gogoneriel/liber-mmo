@@ -16,6 +16,8 @@ const TOWER_PORT_COUNT := 12
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
 const BUILD_ID := "7"
+## Exit code the launcher watches. One click on "Atualizar agora" quits with this.
+const UPDATE_EXIT := 86
 ## Batched server pawn-state sync cadence (30 Hz).
 const PAWN_SYNC_INTERVAL := 1.0 / 30.0
 ## Display names and colors live in docs/design/vision.md. These codes stay.
@@ -128,6 +130,8 @@ var auth_wallet := ""
 var auth_display_name := ""
 var auth_pass_exp := 0
 var auth_ticket_exp := 0
+## Build id stamped inside the LiberPass ticket (`b`). Empty until a ticket loads.
+var auth_build := ""
 ## Server-side auth enforcement (--require-auth or LIBER_MMO_AUTH_SECRET set).
 var require_auth := false
 var _auth_secret := ""
@@ -244,6 +248,7 @@ func _load_client_auth_from_env() -> void:
 		auth_display_name = AuthTicket.sanitize_name(str(meta.get("n", "")), w)
 		auth_pass_exp = int(meta.get("pe", 0))
 		auth_ticket_exp = int(meta.get("te", 0))
+		auth_build = str(meta.get("b", "")).strip_edges()
 		my_name = auth_display_name
 
 
@@ -252,6 +257,14 @@ func has_client_auth() -> bool:
 		return false
 	var now := int(Time.get_unix_time_from_system())
 	return auth_pass_exp > now and auth_ticket_exp > now
+
+
+## The ticket was minted for a different build than this client. Joining would
+## only come back as "update the game".
+func ticket_needs_update() -> bool:
+	if not has_client_auth():
+		return false
+	return not auth_build.is_empty() and auth_build != BUILD_ID
 
 
 func is_strict_online_build() -> bool:
