@@ -15,7 +15,7 @@ const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 1
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "10"
+const BUILD_ID := "11"
 ## Exit codes the launcher watches:
 ## 86 = forced update from "Atualizar agora", 87 = user-initiated update check.
 const UPDATE_EXIT := 86
