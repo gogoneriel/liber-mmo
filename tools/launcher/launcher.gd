@@ -49,12 +49,14 @@ func _ready() -> void:
 		print("launcher self-test: %s" % ("ok" if ok else "FAIL"))
 		get_tree().quit(0 if ok else 1)
 		return
+	_ensure_http()
+	# This checkout is the game. Skip the Windows/mac zip and ask for LiberPass.
+	if _running_dev_checkout():
+		_local_build = _read_game_build_id(_dev_game_root(ProjectSettings.globalize_path("res://")))
+		_enter_auth_gate()
+		return
 	_local_build = _read_local_build()
 	_status.text = "Verificando atualizações…"
-	_http = HTTPRequest.new()
-	_http.timeout = 12.0
-	_http.request_completed.connect(_on_request_completed)
-	add_child(_http)
 	_phase = "version"
 	var err := _http.request(VERSION_URL)
 	if err != OK:
@@ -660,7 +662,45 @@ func _delete_path(path: String) -> void:
 		DirAccess.remove_absolute(path)
 
 
+func _ensure_http() -> void:
+	if _http != null:
+		return
+	_http = HTTPRequest.new()
+	_http.timeout = 12.0
+	_http.request_completed.connect(_on_request_completed)
+	add_child(_http)
+
+
+func _running_dev_checkout() -> bool:
+	var game_project := _dev_game_root(ProjectSettings.globalize_path("res://")).path_join("project.godot")
+	return _is_dev_checkout(OS.has_feature("template"), game_project)
+
+
+func _read_game_build_id(game_root: String) -> String:
+	var path := game_root.path_join("scripts/game.gd")
+	if not FileAccess.file_exists(path):
+		return ""
+	return _parse_build_id(FileAccess.get_file_as_string(path))
+
+
+func _start_dev_checkout() -> void:
+	var game_root := _dev_game_root(ProjectSettings.globalize_path("res://"))
+	if not FileAccess.file_exists(game_root.path_join("project.godot")):
+		_status.text = "Jogo não encontrado."
+		return
+	# Pass the signed LiberPass ticket via child process environment ONLY (never CLI args).
+	OS.set_environment("LIBER_AUTH_TICKET", _auth_ticket)
+	if not _auth_server_host.is_empty():
+		OS.set_environment("LIBER_MMO_SERVER_HOST", _auth_server_host)
+	OS.create_process(OS.get_executable_path(), _dev_launch_args(game_root))
+	OS.set_environment("LIBER_AUTH_TICKET", "")
+	get_tree().quit()
+
+
 func _start_installed_game() -> void:
+	if _running_dev_checkout():
+		_start_dev_checkout()
+		return
 	var game := _game_path()
 	var ready := DirAccess.dir_exists_absolute(game) if OS.get_name() == "macOS" else FileAccess.file_exists(game)
 	if not ready:
@@ -680,6 +720,36 @@ func _start_installed_game() -> void:
 		OS.create_process(game, [])
 	OS.set_environment("LIBER_AUTH_TICKET", "")
 	get_tree().quit()
+
+
+## A Godot editor run of this repo: launcher lives in tools/launcher, game is two folders up.
+static func _dev_game_root(launcher_res_dir: String) -> String:
+	var dir := launcher_res_dir
+	if dir.ends_with("/"):
+		dir = dir.substr(0, dir.length() - 1)
+	return dir.get_base_dir().get_base_dir()
+
+
+static func _is_dev_checkout(template_export: bool, game_project_path: String) -> bool:
+	if template_export or game_project_path.is_empty():
+		return false
+	return FileAccess.file_exists(game_project_path)
+
+
+static func _dev_launch_args(game_root: String) -> PackedStringArray:
+	return PackedStringArray(["--path", game_root, "--"])
+
+
+static func _parse_build_id(source: String) -> String:
+	var marker := "const BUILD_ID := \""
+	var idx := source.find(marker)
+	if idx < 0:
+		return ""
+	var start := idx + marker.length()
+	var end := source.find("\"", start)
+	if end < 0:
+		return ""
+	return source.substr(start, end - start).strip_edges()
 
 
 func _redirect_target(response_code: int, headers: PackedStringArray) -> String:
@@ -878,6 +948,26 @@ func _self_test() -> bool:
 	if not _verify_and_install_part(part, game_path, part_sha, part_size):
 		return false
 	if _read_text(game_path) != "NEWGAME":
+		return false
+	# Dev checkout: editor launch of the game two folders above the launcher.
+	var dev_launcher := root.path_join("checkout/tools/launcher")
+	var dev_game := root.path_join("checkout/project.godot")
+	_write_text(dev_game, "; fake\n")
+	_write_text(root.path_join("checkout/scripts/game.gd"), "const BUILD_ID := \"7\"\n")
+	if _dev_game_root(dev_launcher) != root.path_join("checkout"):
+		return false
+	if not _is_dev_checkout(false, dev_game):
+		return false
+	if _is_dev_checkout(true, dev_game):
+		return false
+	if _is_dev_checkout(false, root.path_join("checkout/missing.godot")):
+		return false
+	var launch_args := _dev_launch_args(root.path_join("checkout"))
+	if launch_args.size() != 3 or launch_args[0] != "--path" or launch_args[1] != root.path_join("checkout") or launch_args[2] != "--":
+		return false
+	if _parse_build_id(_read_text(root.path_join("checkout/scripts/game.gd"))) != "7":
+		return false
+	if not _parse_build_id("no build here").is_empty():
 		return false
 	_wipe_dir(root)
 	return true

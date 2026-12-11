@@ -255,7 +255,9 @@ func has_client_auth() -> bool:
 
 
 func is_strict_online_build() -> bool:
-	return OS.has_feature("template") and not autotest
+	# Exported Mac/Windows builds, and any client that already holds a live
+	# LiberPass ticket, join the public host. Editor runs with no ticket stay local.
+	return not autotest and (OS.has_feature("template") or has_client_auth())
 
 
 func get_ping_ms() -> int:
