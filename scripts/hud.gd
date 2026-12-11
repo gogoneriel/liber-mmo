@@ -36,6 +36,8 @@ const GRIP_SIZE := 16.0
 var chat_nation_tab := false
 var chat_guild_tab := false
 var chat_party_tab := false
+var chat_dm_tab := false
+var _chat_dm_target := ""
 var minimap: Minimap
 var score_blue: Label
 var score_red: Label
@@ -52,6 +54,7 @@ var chat_tab_all: Button
 var chat_tab_nation: Button
 var chat_tab_guild: Button
 var chat_tab_party: Button
+var chat_tab_dm: Button
 var hp_bar: ProgressBar
 var hp_text: Label
 var mp_bar: ProgressBar
@@ -139,6 +142,9 @@ var _quest_tracker_title: Label
 var _quest_tracker_toggle: Button
 var _quest_tracker_body: VBoxContainer
 var _quest_tracker_collapsed := false
+var _player_menu: PlayerContextMenu
+var _social_toasts: SocialToastUI
+var _social_badge_lbl: Label
 
 
 func _ready() -> void:
@@ -152,8 +158,10 @@ func _ready() -> void:
 		Game.party_chat_received.connect(_on_party_chat)
 	if not Game.whisper_received.is_connected(_on_whisper):
 		Game.whisper_received.connect(_on_whisper)
-	if not Game.social_changed.is_connected(_refresh_party_panel):
-		Game.social_changed.connect(_refresh_party_panel)
+	if not Game.social_changed.is_connected(_on_social_changed):
+		Game.social_changed.connect(_on_social_changed)
+	if not Game.social_feedback.is_connected(_on_social_feedback):
+		Game.social_feedback.connect(_on_social_feedback)
 	if not Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
 		Game.eth_shard_looted.connect(_on_eth_shard_looted)
 	if not Game.appearance_changed.is_connected(_on_appearance_changed):
@@ -181,6 +189,9 @@ func _ready() -> void:
 		var shop := preload("res://scripts/shop_ui.gd").new()
 		shop.name = "Shop"
 		add_child(shop)
+		var castle_npc := preload("res://scripts/castle_npc_ui.gd").new()
+		castle_npc.name = "CastleNpcUI"
+		add_child(castle_npc)
 	else:
 		var shop := preload("res://scripts/shop_ui.gd").new()
 		shop.name = "Shop"
@@ -198,9 +209,16 @@ func _ready() -> void:
 		auction_ui.name = "AuctionUI"
 		add_child(auction_ui)
 	_build_hud_modals()
+	_social_toasts = SocialToastUI.new()
+	_social_toasts.name = "SocialToastUI"
+	add_child(_social_toasts)
+	_player_menu = PlayerContextMenu.new()
+	_player_menu.name = "PlayerContextMenu"
+	add_child(_player_menu)
 	ScreenFx.attach()
 	_mouse_only_buttons(self)
 	_refresh_menu_buttons()
+	_refresh_social_badge()
 	_refresh_quest_tracker()
 	resized.connect(_layout_all)
 	call_deferred("_layout_all")
@@ -221,8 +239,10 @@ func _exit_tree() -> void:
 		Game.party_chat_received.disconnect(_on_party_chat)
 	if Game.whisper_received.is_connected(_on_whisper):
 		Game.whisper_received.disconnect(_on_whisper)
-	if Game.social_changed.is_connected(_refresh_party_panel):
-		Game.social_changed.disconnect(_refresh_party_panel)
+	if Game.social_changed.is_connected(_on_social_changed):
+		Game.social_changed.disconnect(_on_social_changed)
+	if Game.social_feedback.is_connected(_on_social_feedback):
+		Game.social_feedback.disconnect(_on_social_feedback)
 	if Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
 		Game.eth_shard_looted.disconnect(_on_eth_shard_looted)
 	if Game.appearance_changed.is_connected(_on_appearance_changed):
@@ -590,6 +610,8 @@ func _build_target_frame() -> void:
 	box.add_child(actions)
 	row.add_child(box)
 	target_panel.add_child(row)
+	target_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	target_panel.gui_input.connect(_on_target_panel_input)
 	target_block.add_child(target_panel)
 	target_block.visible = false
 	add_child(target_block)
@@ -687,7 +709,51 @@ func _on_target_inspect() -> void:
 		return
 	var npc_ui := get_tree().get_first_node_in_group("castle_npc_ui")
 	if npc_ui != null and npc_ui.has_method("open_inspect"):
-		npc_ui.open_inspect(target)
+		npc_ui.open_inspect(int(target.owner_id))
+
+
+func _on_target_panel_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var btn := event as InputEventMouseButton
+	if btn.button_index != MOUSE_BUTTON_RIGHT or not btn.pressed:
+		return
+	var target := _locked_target_pawn()
+	if target == null or target.is_mob or target.is_clone or target._is_bystander():
+		return
+	if Game.npcs.has(target.owner_id) or not Game.players.has(target.owner_id):
+		return
+	var pinfo: Dictionary = Game.players.get(target.owner_id, {})
+	var zone := "tower" if Game.tower else ("castle" if Game.match_phase == "aguardando" else "war")
+	var room := PartyRules.room_number(Game.server_port) if Game.tower else 0
+	show_player_context_menu({
+		"peer_id": target.owner_id,
+		"social_key": str(pinfo.get("social_key", "")),
+		"name": str(pinfo.get("name", "?")),
+		"nation": str(pinfo.get("faction", "aethor")),
+		"class": str(pinfo.get("class", "paladin")),
+		"guild_id": str(pinfo.get("guild_id", "")),
+		"guild_tag": str(pinfo.get("guild_tag", "")),
+		"online": true,
+		"in_world": true,
+		"zone": zone,
+		"room": room,
+	}, get_viewport().get_mouse_position())
+	get_viewport().set_input_as_handled()
+
+
+func show_player_context_menu(info: Dictionary, screen_pos: Vector2) -> void:
+	if _player_menu != null:
+		_player_menu.open_for_target(info, screen_pos)
+
+
+func hide_player_context_menu() -> void:
+	if _player_menu != null:
+		_player_menu.close_menu()
+
+
+func is_player_menu_open() -> bool:
+	return _player_menu != null and _player_menu.is_open()
 
 
 ## --------------------------------------------------------------- scoreboard --
@@ -1107,10 +1173,15 @@ func _build_chat() -> void:
 	chat_tab_party.text = Locale.line(Game.lang, "chat_mode_party")
 	chat_tab_party.toggle_mode = true
 	chat_tab_party.pressed.connect(func() -> void: _set_chat_mode("party"))
+	chat_tab_dm = Button.new()
+	chat_tab_dm.text = Locale.line(Game.lang, "chat_mode_dm")
+	chat_tab_dm.toggle_mode = true
+	chat_tab_dm.pressed.connect(func() -> void: _set_chat_mode("dm"))
 	tabs.add_child(chat_tab_all)
 	tabs.add_child(chat_tab_nation)
 	tabs.add_child(chat_tab_guild)
 	tabs.add_child(chat_tab_party)
+	tabs.add_child(chat_tab_dm)
 	box.add_child(tabs)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
@@ -1134,12 +1205,24 @@ func _set_chat_mode(mode: String) -> void:
 	chat_nation_tab = (mode == "nation")
 	chat_guild_tab = (mode == "guild")
 	chat_party_tab = (mode == "party")
+	chat_dm_tab = (mode == "dm")
 	chat_tab_all.button_pressed = (mode == "all")
 	chat_tab_nation.button_pressed = chat_nation_tab
 	if chat_tab_guild != null:
 		chat_tab_guild.button_pressed = chat_guild_tab
 	if chat_tab_party != null:
 		chat_tab_party.button_pressed = chat_party_tab
+	if chat_tab_dm != null:
+		chat_tab_dm.button_pressed = chat_dm_tab
+	if chat_input != null:
+		if chat_dm_tab:
+			var who := _chat_dm_target if not _chat_dm_target.is_empty() else Game.last_whisper_name
+			if not who.is_empty():
+				chat_input.placeholder_text = Locale.line(Game.lang, "chat_dm_placeholder_to") % who
+			else:
+				chat_input.placeholder_text = Locale.line(Game.lang, "chat_dm_placeholder")
+		else:
+			chat_input.placeholder_text = "Diga algo ao reino…"
 
 
 func _on_chat_submit(text: String) -> void:
@@ -1150,6 +1233,12 @@ func _on_chat_submit(text: String) -> void:
 		Game.send_guild_chat(trimmed)
 	elif chat_party_tab and not trimmed.begins_with("/"):
 		Game.send_party_chat(trimmed)
+	elif chat_dm_tab and not trimmed.begins_with("/"):
+		var target := _chat_dm_target if not _chat_dm_target.is_empty() else Game.last_whisper_name
+		if not target.is_empty():
+			Game.send_whisper("%s %s" % [target, trimmed])
+		else:
+			Game.send_whisper(trimmed)
 	else:
 		Game.send_chat(trimmed, chat_nation_tab)
 	chat_input.clear()
@@ -1170,8 +1259,9 @@ func focus_whisper(p_name: String) -> void:
 	if chat_input == null:
 		return
 	close_active_panel()
-	_set_chat_mode("all")
-	chat_input.text = "/w %s " % p_name.strip_edges()
+	_chat_dm_target = p_name.strip_edges()
+	_set_chat_mode("dm")
+	chat_input.text = "/w %s " % _chat_dm_target
 	chat_input.grab_focus()
 	chat_input.caret_column = chat_input.text.length()
 
@@ -1186,9 +1276,29 @@ func _on_party_chat(sender_name: String, text: String) -> void:
 func _on_whisper(who: String, text: String, outgoing: bool) -> void:
 	if chat_log == null:
 		return
+	if not who.strip_edges().is_empty():
+		_chat_dm_target = who.strip_edges()
+	if not outgoing:
+		AudioDirector.play_ui("ui_click")
 	var label := Locale.line(Game.lang, "chat_whisper")
 	var arrow := "→ " if outgoing else ""
 	chat_log.append_text("[color=#f0c8de][%s][/color] %s[color=#f7e4ef]%s[/color]: %s\n" % [label, arrow, who.xml_escape(), text.xml_escape()])
+	if chat_dm_tab:
+		_set_chat_mode("dm")
+
+
+func _on_social_feedback(code: String) -> void:
+	if _active_panel_id == "social" or chat_log == null:
+		return
+	var line := Locale.line(Game.lang, code)
+	if line.is_empty():
+		line = code
+	chat_log.append_text("[color=#ebd287][%s][/color] [color=#d8dce6]%s[/color]\n" % [Locale.line(Game.lang, "social_title"), line.xml_escape()])
+
+
+func _on_social_changed() -> void:
+	_refresh_party_panel()
+	_refresh_social_badge()
 
 
 func _on_guild_chat(sender_name: String, guild_tag: String, text: String) -> void:
@@ -1773,6 +1883,7 @@ func _build_menu_icons() -> void:
 		["hero", "menu_hero", "C"],
 		["quests", "menu_quests", "L"],
 		["guild", "menu_guild", "G"],
+		["social", "menu_social", "F"],
 		["config", "menu_config", "O"],
 	]
 	for spec in specs:
@@ -1785,9 +1896,40 @@ func _build_menu_icons() -> void:
 			AudioDirector.play_ui("ui_click")
 			toggle_hud_panel(pid)
 		)
+		if pid == "social":
+			_social_badge_lbl = Label.new()
+			_social_badge_lbl.visible = false
+			_social_badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			_social_badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			_social_badge_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+			_social_badge_lbl.add_theme_font_size_override("font_size", 10)
+			_social_badge_lbl.add_theme_color_override("font_color", Color(0.06, 0.06, 0.09, 1.0))
+			var badge_bg := StyleBoxFlat.new()
+			badge_bg.bg_color = GOLD
+			badge_bg.set_corner_radius_all(8)
+			badge_bg.content_margin_left = 5
+			badge_bg.content_margin_right = 5
+			badge_bg.content_margin_top = 0
+			badge_bg.content_margin_bottom = 0
+			_social_badge_lbl.add_theme_stylebox_override("normal", badge_bg)
+			_social_badge_lbl.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+			_social_badge_lbl.offset_left = -16
+			_social_badge_lbl.offset_top = -8
+			_social_badge_lbl.offset_right = 6
+			_social_badge_lbl.offset_bottom = 10
+			button.add_child(_social_badge_lbl)
 		menu_row.add_child(button)
 		_menu_buttons[pid] = {"btn": button, "key": spec[1], "hotkey": spec[2]}
 	add_child(menu_row)
+
+
+func _refresh_social_badge() -> void:
+	if _social_badge_lbl == null:
+		return
+	var pending := Game.my_friend_incoming.size() + Game.my_party_invites.size()
+	_social_badge_lbl.visible = pending > 0
+	if pending > 0:
+		_social_badge_lbl.text = str(pending) if pending < 10 else "9+"
 
 
 func _refresh_menu_buttons() -> void:
@@ -1845,6 +1987,7 @@ func blur_chat() -> void:
 func open_hud_panel(panel_id: String) -> void:
 	if not _hud_panels.has(panel_id):
 		return
+	hide_player_context_menu()
 	if _active_panel_id == panel_id:
 		return
 	if not _active_panel_id.is_empty() and _hud_panels.has(_active_panel_id):
@@ -1887,6 +2030,8 @@ func _on_settings_changed() -> void:
 		chat_tab_guild.text = Locale.line(Game.lang, "chat_mode_guild")
 	if chat_tab_party != null:
 		chat_tab_party.text = Locale.line(Game.lang, "chat_mode_party")
+	if chat_tab_dm != null:
+		chat_tab_dm.text = Locale.line(Game.lang, "chat_mode_dm")
 	for pid in _hud_panels.keys():
 		if _hud_panels[pid].has_method("refresh"):
 			_hud_panels[pid].refresh()
@@ -2141,6 +2286,20 @@ func _place_party() -> void:
 		grip.position = Vector2(maxf(0.0, sz.x - GRIP_SIZE - 4.0), 4.0)
 
 
+func _zone_pill_text(zone: String, room: int) -> String:
+	match zone:
+		"castle":
+			return Locale.line(Game.lang, "zone_castle")
+		"war":
+			return Locale.line(Game.lang, "zone_war")
+		"tower":
+			if room > 0:
+				return Locale.line(Game.lang, "zone_tower_room") % room
+			return Locale.line(Game.lang, "zone_tower")
+		_:
+			return Locale.line(Game.lang, "social_online")
+
+
 func _refresh_party_panel() -> void:
 	if party_rows == null or party_header == null or party_block == null:
 		return
@@ -2154,73 +2313,192 @@ func _refresh_party_panel() -> void:
 	if not show:
 		_party_sig = ""
 		return
-	var party_names := {}
-	if in_party:
-		var listed: Array = Game.my_party.get("members", []) if typeof(Game.my_party.get("members", [])) == TYPE_ARRAY else []
-		for entry in listed:
-			if typeof(entry) == TYPE_DICTIONARY:
-				party_names[str((entry as Dictionary).get("name", "")).to_lower()] = true
-	var members: Array = []
+
+	# Index live in-world pawns by social_key (primary) and lowercase name (fallback)
+	var pawns_by_key := {}
+	var pawns_by_name := {}
+	var all_pawns: Array = []
 	for node in get_tree().get_nodes_in_group("players"):
 		var pawn := node as CharacterBody3D
 		if pawn == null or pawn.is_mob:
 			continue
 		if pawn.has_method("_is_bystander") and pawn._is_bystander():
 			continue
-		if in_party and not party_names.has(str(pawn.info.get("name", "")).to_lower()):
-			continue
-		members.append(pawn)
-	members.sort_custom(func(a, b): return int(a.owner_id) < int(b.owner_id))
-	var sig_parts: PackedStringArray = [Game.lang, str(Game.tower_perfect_party), str(members.size())]
-	for pawn in members:
-		sig_parts.append("%d:%s:%s:%d:%d:%s" % [
-			int(pawn.owner_id),
-			str(pawn.info.get("name", "?")),
-			str(pawn.info.get("class", "paladin")),
+		all_pawns.append(pawn)
+		var pinfo: Dictionary = Game.players.get(pawn.owner_id, {})
+		var sk := str(pinfo.get("social_key", ""))
+		if not sk.is_empty():
+			pawns_by_key[sk] = pawn
+		pawns_by_name[str(pawn.info.get("name", "")).to_lower()] = pawn
+
+	var leader_key := str(Game.my_party.get("leader_key", "")) if in_party else ""
+	var rows_data: Array = []
+	if in_party:
+		var listed: Array = Game.my_party.get("members", []) if typeof(Game.my_party.get("members", [])) == TYPE_ARRAY else []
+		for entry in listed:
+			if typeof(entry) != TYPE_DICTIONARY:
+				continue
+			var d: Dictionary = entry
+			var mkey := str(d.get("key", ""))
+			var mname := str(d.get("name", "?"))
+			var pawn: CharacterBody3D = pawns_by_key.get(mkey, pawns_by_name.get(mname.to_lower(), null))
+			rows_data.append({
+				"social_key": mkey,
+				"name": mname,
+				"nation": str(d.get("nation", "aethor")),
+				"class": str(d.get("class", "paladin")),
+				"online": bool(d.get("online", pawn != null)),
+				"zone": str(d.get("zone", "")),
+				"room": int(d.get("room", 0)),
+				"is_leader": mkey == leader_key,
+				"pawn": pawn,
+			})
+	else:
+		all_pawns.sort_custom(func(a, b): return int(a.owner_id) < int(b.owner_id))
+		for pawn in all_pawns:
+			var pinfo: Dictionary = Game.players.get(pawn.owner_id, {})
+			rows_data.append({
+				"social_key": str(pinfo.get("social_key", "")),
+				"name": str(pawn.info.get("name", "?")),
+				"nation": str(pawn.info.get("faction", "aethor")),
+				"class": str(pawn.info.get("class", "paladin")),
+				"online": true,
+				"zone": "tower",
+				"room": PartyRules.room_number(Game.server_port),
+				"is_leader": false,
+				"pawn": pawn,
+			})
+
+	var sig_parts: PackedStringArray = [Game.lang, str(Game.tower_perfect_party), str(rows_data.size()), leader_key]
+	for item in rows_data:
+		var d: Dictionary = item
+		var pawn: CharacterBody3D = d.get("pawn", null)
+		var hp_s := "%d/%d:%d/%d:%s" % [
 			int(pawn.state.get("hp", 0)),
 			int(pawn.state.get("max_hp", 100)),
+			int(pawn.state.get("mp", 0)),
+			int(pawn.state.get("max_mp", 100)),
 			str(pawn.alive),
+		] if pawn != null else "away"
+		sig_parts.append("%s:%s:%s:%s:%s:%d:%s" % [
+			str(d.get("social_key", "")),
+			str(d.get("name", "?")),
+			str(d.get("class", "paladin")),
+			str(d.get("online", false)),
+			str(d.get("zone", "")),
+			int(d.get("room", 0)),
+			hp_s,
 		])
 	var sig := "|".join(sig_parts)
 	if sig == _party_sig:
 		return
 	_party_sig = sig
-	party_header.text = "%s  %d/%d" % [Locale.line(Game.lang, "party_title"), members.size(), TowerData.MAX_PLAYERS]
+
+	party_header.text = "%s  %d/%d" % [Locale.line(Game.lang, "party_title"), rows_data.size(), PartyRules.MAX_MEMBERS]
 	if party_buff_label != null:
 		party_buff_label.visible = Game.tower_perfect_party
 		party_buff_label.text = "★ " + Locale.line(Game.lang, "perfect_party_bonus")
+
 	for child in party_rows.get_children():
 		party_rows.remove_child(child)
 		child.free()
-	for pawn in members:
+
+	for item in rows_data:
+		var d: Dictionary = item
+		var pawn: CharacterBody3D = d.get("pawn", null)
+		var peer_id := int(pawn.owner_id) if pawn != null else 0
+		var online := bool(d.get("online", false))
+		var is_leader := bool(d.get("is_leader", false))
+		var nation := str(d.get("nation", "aethor"))
+		var pname := str(d.get("name", "?"))
+		var cname := SkillData.display_name(str(d.get("class", "paladin")))
+
+		var card := PanelContainer.new()
+		card.mouse_filter = Control.MOUSE_FILTER_STOP
+		card.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+			Color(0.08, 0.095, 0.145, 0.85),
+			Color(1.0, 0.88, 0.45, 0.25) if is_leader else Color(1.0, 1.0, 1.0, 0.08),
+			6, 1, 6, 4
+		))
+		var menu_info := {
+			"peer_id": peer_id,
+			"social_key": str(d.get("social_key", "")),
+			"name": pname,
+			"nation": nation,
+			"class": str(d.get("class", "paladin")),
+			"online": online,
+			"in_world": pawn != null,
+			"zone": str(d.get("zone", "")),
+			"room": int(d.get("room", 0)),
+		}
+		card.gui_input.connect(func(ev: InputEvent) -> void:
+			if not (ev is InputEventMouseButton):
+				return
+			var mb := ev as InputEventMouseButton
+			if not mb.pressed:
+				return
+			if mb.button_index == MOUSE_BUTTON_LEFT and peer_id > 0:
+				if local_pawn != null and is_instance_valid(local_pawn) and local_pawn.has_method("lock_target_by_id"):
+					local_pawn.lock_target_by_id(peer_id)
+				get_viewport().set_input_as_handled()
+			elif mb.button_index == MOUSE_BUTTON_RIGHT:
+				show_player_context_menu(menu_info, get_viewport().get_mouse_position())
+				get_viewport().set_input_as_handled()
+		)
+
 		var row := VBoxContainer.new()
 		row.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		row.add_theme_constant_override("separation", 1)
+		row.add_theme_constant_override("separation", 2)
 		var top := HBoxContainer.new()
 		top.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		top.add_theme_constant_override("separation", 5)
 		var dot := ColorRect.new()
-		dot.custom_minimum_size = Vector2(6, 12)
-		dot.color = Game.nation_color(str(pawn.info.get("faction", "aethor")))
+		dot.custom_minimum_size = Vector2(5, 14)
+		dot.color = Game.nation_color(nation)
 		dot.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		top.add_child(dot)
-		var pname := str(pawn.info.get("name", "?"))
-		var cname := SkillData.display_name(str(pawn.info.get("class", "paladin")))
-		var status_txt := " · " + Locale.line(Game.lang, "downed") if not pawn.alive else ""
-		var label_col := Color(0.65, 0.55, 0.55) if not pawn.alive else Color(0.92, 0.93, 0.97)
-		var line := _label("%s · %s%s" % [pname, cname, status_txt], 11, label_col)
+
+		var crown := "★ " if is_leader else ""
+		var label_col := Color(0.92, 0.94, 0.98)
+		if pawn != null and not pawn.alive:
+			label_col = Color(0.70, 0.55, 0.55)
+		elif not online:
+			label_col = Color(0.55, 0.58, 0.65)
+		var line := _label("%s%s · %s" % [crown, pname, cname], 11, label_col)
 		line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		top.add_child(line)
-		var max_hp := maxf(1.0, float(pawn.state.get("max_hp", 100)))
-		var cur_hp := maxf(0.0, float(pawn.state.get("hp", 0.0)))
-		top.add_child(_label("%d/%d" % [int(cur_hp), int(max_hp)], 10, Color(0.85, 0.65, 0.65)))
+
+		if pawn != null:
+			if not pawn.alive:
+				top.add_child(_label(Locale.line(Game.lang, "downed"), 10, Color(0.95, 0.45, 0.45)))
+			else:
+				var max_hp := maxf(1.0, float(pawn.state.get("max_hp", 100)))
+				var cur_hp := maxf(0.0, float(pawn.state.get("hp", 0.0)))
+				top.add_child(_label("%d/%d" % [int(cur_hp), int(max_hp)], 10, Color(0.88, 0.68, 0.68)))
+		elif online:
+			top.add_child(_label(_zone_pill_text(str(d.get("zone", "")), int(d.get("room", 0))), 10, Color(0.45, 0.90, 0.60)))
+		else:
+			top.add_child(_label(Locale.line(Game.lang, "social_offline"), 10, Color(0.55, 0.58, 0.65)))
 		row.add_child(top)
-		var bar := _bar(Color(0.85, 0.25, 0.25) if pawn.alive else Color(0.35, 0.35, 0.38), 220)
-		bar.custom_minimum_size = Vector2(220, 5)
-		bar.max_value = max_hp
-		bar.value = cur_hp
-		row.add_child(bar)
-		party_rows.add_child(row)
+
+		if pawn != null:
+			var max_hp := maxf(1.0, float(pawn.state.get("max_hp", 100)))
+			var cur_hp := maxf(0.0, float(pawn.state.get("hp", 0.0)))
+			var hp_b := _bar(Color(0.85, 0.25, 0.25) if pawn.alive else Color(0.35, 0.35, 0.38), 220)
+			hp_b.custom_minimum_size = Vector2(220, 5)
+			hp_b.max_value = max_hp
+			hp_b.value = cur_hp
+			row.add_child(hp_b)
+			var max_mp := maxf(1.0, float(pawn.state.get("max_mp", 100)))
+			var cur_mp := maxf(0.0, float(pawn.state.get("mp", 0.0)))
+			var mp_b := _bar(Color(0.30, 0.56, 0.98) if pawn.alive else Color(0.28, 0.32, 0.40), 220)
+			mp_b.custom_minimum_size = Vector2(220, 3)
+			mp_b.max_value = max_mp
+			mp_b.value = cur_mp
+			row.add_child(mp_b)
+
+		card.add_child(row)
+		party_rows.add_child(card)
 	call_deferred("_sync_party_size")
 
 
@@ -2374,6 +2652,10 @@ func _input(event: InputEvent) -> void:
 	if event is InputEventKey:
 		var k := event as InputEventKey
 		if k.pressed and not k.echo and k.keycode == KEY_ESCAPE:
+			if is_player_menu_open():
+				hide_player_context_menu()
+				get_viewport().set_input_as_handled()
+				return
 			if is_chat_focused():
 				blur_chat()
 				get_viewport().set_input_as_handled()

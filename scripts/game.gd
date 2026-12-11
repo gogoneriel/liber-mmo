@@ -67,6 +67,7 @@ signal guild_feedback(message: String)
 signal guild_chat_received(sender_name: String, guild_tag: String, text: String)
 signal social_changed
 signal social_feedback(message: String)
+signal social_toast_received(kind: String, payload: Dictionary)
 signal party_chat_received(sender_name: String, text: String)
 signal whisper_received(sender_name: String, text: String, outgoing: bool)
 
@@ -237,7 +238,8 @@ const SERVER_PARTIES_PATH := "user://server_parties.cfg"
 const SERVER_PRESENCE_PATH := "user://server_presence.cfg"
 const SERVER_WHISPER_PATH := "user://server_whispers.cfg"
 const CLIENT_SOCIAL_PATH := "user://social_client.cfg"
-const SOCIAL_PRESENCE_SEC := 15.0
+const SOCIAL_PRESENCE_SEC := 10.0
+const SOCIAL_POLL_SEC := 2.0
 const LOCAL_ROSTER_PATH := "user://roster_local.cfg"
 var my_char_id := ""
 var my_best_floor := 0
@@ -268,15 +270,21 @@ var _friend_books := {}
 var _parties := {}
 var _presence := {}
 var _social_presence_accum := 0.0
+var _social_poll_accum := 0.0
 var _social_whisper_accum := 0.0
+var _social_snap_hash := {}
+var _social_synced_once := false
 var _leader_follow_tower := false
 var _social_switching := false
 var my_social_key := ""
 var my_friends: Array = []
 var my_friend_incoming: Array = []
 var my_friend_outgoing: Array = []
+var my_blocked: Array = []
+var my_blocked_by: Array = []
 var my_party: Dictionary = {}
 var my_party_invites: Array = []
+var last_whisper_name := ""
 
 
 func _ready() -> void:
@@ -570,6 +578,16 @@ func start_client(address: String, tower_mode: bool = false, port: int = PORT, i
 	c_castle_active = false
 	c_castle_known = false
 	c_war_counting = false
+	my_social_key = ""
+	my_friends.clear()
+	my_friend_incoming.clear()
+	my_friend_outgoing.clear()
+	my_blocked.clear()
+	my_blocked_by.clear()
+	my_party.clear()
+	my_party_invites.clear()
+	last_whisper_name = ""
+	_social_synced_once = false
 	server_address = address
 	server_port = port
 	if not is_reconnect:
@@ -666,6 +684,7 @@ func _on_peer_disconnected(id: int) -> void:
 	_peer_best_floor.erase(id)
 	_peer_duel_stats.erase(id)
 	_guild_invites.erase(id)
+	_social_snap_hash.erase(id)
 	_on_peer_left_castle_systems(id)
 	_pending_kicks.erase(id)
 	_pending_ready_peers.erase(id)
@@ -878,6 +897,7 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 		"appearance": app_dict,
 		"guild_id": gid,
 		"guild_tag": gtag,
+		"social_key": mkey,
 	}
 	_peer_quests[sender] = QuestRules.sanitize_state(saved_slot.get("quests", {}))
 	_peer_pinned[sender] = QuestRules.sanitize_pinned(saved_slot.get("pinned_quests", QuestRules.default_pinned()))
@@ -1491,6 +1511,9 @@ func send_chat(text: String, to_nation: bool) -> void:
 	if trimmed.begins_with("/w ") or trimmed.begins_with("/W "):
 		send_whisper(trimmed.substr(3))
 		return
+	if trimmed.begins_with("/r ") or trimmed.begins_with("/R "):
+		send_reply_whisper(trimmed.substr(3))
+		return
 	if preview:
 		chat_received.emit(my_name, my_faction, trimmed.substr(0, 200), to_nation)
 		return
@@ -1507,8 +1530,11 @@ func submit_chat(text: String, to_nation: bool) -> void:
 	if not players.has(sender) or text.strip_edges().is_empty():
 		return
 	var info: Dictionary = players[sender]
+	var sender_key := _guild_member_key(sender)
 	for id in live_peers():
 		if to_nation and players[id]["faction"] != info["faction"]:
+			continue
+		if int(id) != sender and FriendRules.is_blocked(_friend_books, _guild_member_key(int(id)), sender_key):
 			continue
 		receive_chat.rpc_id(id, str(info["name"]), str(info["faction"]), text.strip_edges(), to_nation)
 
@@ -3126,6 +3152,9 @@ func server_request_duel(target_id: int, raw_wager: int) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if not players.has(sender) or not players.has(target_id):
 		return
+	if FriendRules.either_blocked(_friend_books, _guild_member_key(sender), _guild_member_key(target_id)):
+		_send_duel_feedback(sender, Locale.line(lang, "friend_blocked"))
+		return
 	var wager := DuelRules.clamp_wager(raw_wager, GOLD_CAP)
 	var sw := _server_wallet(sender)
 	var check := DuelRules.validate_invite(
@@ -3419,6 +3448,9 @@ func server_request_trade(target_id: int) -> void:
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if sender == target_id or not players.has(sender) or not players.has(target_id):
+		return
+	if FriendRules.either_blocked(_friend_books, _guild_member_key(sender), _guild_member_key(target_id)):
+		_send_trade_feedback(sender, Locale.line(lang, "friend_blocked"))
 		return
 	if _peer_trade.has(sender) or _peer_duel.has(sender) or _peer_trade.has(target_id) or _peer_duel.has(target_id):
 		_send_trade_feedback(sender, "Jogador ocupado em duelo ou outra troca.")
@@ -4635,6 +4667,10 @@ func server_guild_invite(target_name: String) -> void:
 		if is_peer_live(sender):
 			sync_guild_feedback.rpc_id(sender, "Jogador não encontrado online.")
 		return
+	if FriendRules.either_blocked(_friend_books, mkey, _guild_member_key(target_peer)):
+		if is_peer_live(sender):
+			sync_guild_feedback.rpc_id(sender, Locale.line(lang, "friend_blocked"))
+		return
 	var target_nation := str((players[target_peer] as Dictionary).get("faction", ""))
 	var chk := GuildRules.can_invite(_guilds[gid], mkey, target_nation)
 	if not bool(chk["ok"]):
@@ -4841,8 +4877,11 @@ func submit_guild_chat(text: String) -> void:
 		return
 	var sname := str((players[sender] as Dictionary).get("name", ""))
 	var stag := str((players[sender] as Dictionary).get("guild_tag", ""))
+	var sender_key := _guild_member_key(sender)
 	for pid in live_peers():
 		if str((players.get(pid, {}) as Dictionary).get("guild_id", "")) == gid:
+			if int(pid) != sender and FriendRules.is_blocked(_friend_books, _guild_member_key(int(pid)), sender_key):
+				continue
 			receive_guild_chat.rpc_id(pid, sname, stag, clean)
 
 
@@ -4855,14 +4894,22 @@ func receive_guild_chat(sender_name: String, guild_tag: String, text: String) ->
 ## Friends, parties, presence, whisper, and the shared tower room
 ## ============================================================================
 
+func _social_cache_section() -> String:
+	var cid := my_char_id.strip_edges()
+	return "social_%s" % cid if not cid.is_empty() else "social"
+
+
 func social_client_cache() -> Dictionary:
 	var cfg := ConfigFile.new()
 	if cfg.load(CLIENT_SOCIAL_PATH) != OK:
 		return {"in_party": false, "is_leader": false, "room_port": 0}
+	var sec := _social_cache_section()
+	if not cfg.has_section(sec):
+		return {"in_party": false, "is_leader": false, "room_port": 0}
 	return {
-		"in_party": bool(cfg.get_value("social", "in_party", false)),
-		"is_leader": bool(cfg.get_value("social", "is_leader", false)),
-		"room_port": int(cfg.get_value("social", "room_port", 0)),
+		"in_party": bool(cfg.get_value(sec, "in_party", false)),
+		"is_leader": bool(cfg.get_value(sec, "is_leader", false)),
+		"room_port": int(cfg.get_value(sec, "room_port", 0)),
 	}
 
 
@@ -4870,11 +4917,13 @@ func _save_social_client_cache() -> void:
 	if autotest or is_server:
 		return
 	var cfg := ConfigFile.new()
+	cfg.load(CLIENT_SOCIAL_PATH)
+	var sec := _social_cache_section()
 	var in_party := not my_party.is_empty()
 	var leader := in_party and str(my_party.get("leader_key", "")) == str(my_party.get("my_key", my_social_key))
-	cfg.set_value("social", "in_party", in_party)
-	cfg.set_value("social", "is_leader", leader)
-	cfg.set_value("social", "room_port", int(my_party.get("room_port", 0)))
+	cfg.set_value(sec, "in_party", in_party)
+	cfg.set_value(sec, "is_leader", leader)
+	cfg.set_value(sec, "room_port", int(my_party.get("room_port", 0)))
 	cfg.save(CLIENT_SOCIAL_PATH)
 
 
@@ -4883,6 +4932,27 @@ func compose_whisper(p_name: String) -> void:
 	if clean.is_empty():
 		return
 	get_tree().call_group("hud", "focus_whisper", clean)
+
+
+func open_player_menu(info: Dictionary, screen_pos: Vector2) -> void:
+	get_tree().call_group("hud", "show_player_context_menu", info, screen_pos)
+
+
+func close_player_menu() -> void:
+	get_tree().call_group("hud", "hide_player_context_menu")
+
+
+func is_player_blocked(social_key: String) -> bool:
+	if social_key.is_empty():
+		return false
+	for row in my_blocked:
+		if typeof(row) == TYPE_DICTIONARY and str((row as Dictionary).get("key", "")) == social_key:
+			return true
+	return false
+
+
+func is_blocked_by(social_key: String) -> bool:
+	return not social_key.is_empty() and my_blocked_by.has(social_key)
 
 
 func follow_reserved_tower() -> void:
@@ -4916,13 +4986,20 @@ func _social_tick(capped: float) -> void:
 		_social_whisper_accum = 0.0
 		_srv_drain_whispers()
 	_social_presence_accum += capped
+	var wrote_presence := false
 	if _social_presence_accum >= SOCIAL_PRESENCE_SEC:
 		_social_presence_accum = 0.0
+		_srv_touch_presence()
+		wrote_presence = true
+	_social_poll_accum += capped
+	if _social_poll_accum >= SOCIAL_POLL_SEC:
+		_social_poll_accum = 0.0
 		_srv_reload_friends()
 		_srv_reload_parties()
-		_srv_touch_presence()
+		if not wrote_presence:
+			_srv_reload_presence()
 		for pid in players.keys():
-			_emit_social(int(pid))
+			_emit_social_if_changed(int(pid))
 
 
 func _srv_load_section(path: String, section: String, key: String) -> Variant:
@@ -4982,11 +5059,20 @@ func _srv_save_presence() -> void:
 	cfg.save(SERVER_PRESENCE_PATH)
 
 
+func _current_zone_info() -> Dictionary:
+	if tower:
+		return {"zone": "tower", "room": PartyRules.room_number(server_port)}
+	if match_phase == "aguardando":
+		return {"zone": "castle", "room": 0}
+	return {"zone": "war", "room": 0}
+
+
 func _srv_touch_presence() -> void:
 	if autotest or not is_server:
 		return
 	_srv_reload_presence()
 	var now := int(Time.get_unix_time_from_system())
+	var zone_info := _current_zone_info()
 	var keep := {}
 	for k in _presence.keys():
 		var row: Variant = _presence[k]
@@ -5002,6 +5088,8 @@ func _srv_touch_presence() -> void:
 			"nation": str(info.get("faction", "aethor")),
 			"class": str(info.get("class", "paladin")),
 			"port": server_port,
+			"zone": str(zone_info.get("zone", "castle")),
+			"room": int(zone_info.get("room", 0)),
 			"seen_at": now,
 		}
 	_presence = keep
@@ -5026,29 +5114,59 @@ func _peer_for_key(mkey: String) -> int:
 	return 0
 
 
-func _online_keys() -> Dictionary:
+func _online_meta() -> Dictionary:
 	var now := int(Time.get_unix_time_from_system())
 	var out := {}
 	for k in _presence.keys():
 		var row: Variant = _presence[k]
 		if typeof(row) != TYPE_DICTIONARY:
 			continue
-		if now - int((row as Dictionary).get("seen_at", 0)) <= FriendRules.PRESENCE_TTL:
-			out[str(k)] = true
+		var d: Dictionary = row
+		if now - int(d.get("seen_at", 0)) <= FriendRules.PRESENCE_TTL:
+			out[str(k)] = {
+				"zone": str(d.get("zone", "castle")),
+				"room": int(d.get("room", 0)),
+				"port": int(d.get("port", PORT)),
+				"name": str(d.get("name", "")),
+				"nation": str(d.get("nation", "aethor")),
+				"class": str(d.get("class", "paladin")),
+			}
+	var zone_info := _current_zone_info()
 	for pid in players.keys():
-		out[_guild_member_key(int(pid))] = true
+		var info: Dictionary = players[pid]
+		var mkey := _guild_member_key(int(pid))
+		out[mkey] = {
+			"zone": str(zone_info.get("zone", "castle")),
+			"room": int(zone_info.get("room", 0)),
+			"port": server_port,
+			"name": str(info.get("name", "")),
+			"nation": str(info.get("faction", "aethor")),
+			"class": str(info.get("class", "paladin")),
+		}
 	return out
 
 
-func _social_rows(entries: Dictionary, online: Dictionary) -> Array:
+func _online_keys() -> Dictionary:
+	return _online_meta()
+
+
+func _social_rows(entries: Dictionary, online_meta: Dictionary) -> Array:
 	var rows: Array = []
 	for k in entries.keys():
 		if typeof(entries[k]) != TYPE_DICTIONARY:
 			continue
+		var key := str(k)
 		var row: Dictionary = (entries[k] as Dictionary).duplicate(true)
-		row["online"] = online.has(str(k))
+		var meta: Dictionary = online_meta.get(key, {}) if online_meta.has(key) else {}
+		row["online"] = not meta.is_empty()
+		row["zone"] = str(meta.get("zone", "")) if not meta.is_empty() else ""
+		row["room"] = int(meta.get("room", 0)) if not meta.is_empty() else 0
 		rows.append(row)
 	rows.sort_custom(func(a, b):
+		var oa := 0 if bool(a.get("online", false)) else 1
+		var ob := 0 if bool(b.get("online", false)) else 1
+		if oa != ob:
+			return oa < ob
 		return str(a.get("name", "")).nocasecmp_to(str(b.get("name", ""))) < 0
 	)
 	return rows
@@ -5092,11 +5210,19 @@ func _srv_character_index() -> Array:
 
 func _social_snapshot(peer_id: int) -> Dictionary:
 	var mkey := _guild_member_key(peer_id)
-	var online := _online_keys()
+	var online := _online_meta()
 	var book: Dictionary = _friend_books.get(mkey, {})
 	var friends: Dictionary = book.get("friends", {}) if typeof(book.get("friends", {})) == TYPE_DICTIONARY else {}
 	var incoming: Dictionary = book.get("incoming", {}) if typeof(book.get("incoming", {})) == TYPE_DICTIONARY else {}
 	var outgoing: Dictionary = book.get("outgoing", {}) if typeof(book.get("outgoing", {})) == TYPE_DICTIONARY else {}
+	var blocked: Dictionary = book.get("blocked", {}) if typeof(book.get("blocked", {})) == TYPE_DICTIONARY else {}
+	var blocked_by: Array = []
+	for other_k in _friend_books.keys():
+		if str(other_k) == mkey:
+			continue
+		if FriendRules.is_blocked(_friend_books, str(other_k), mkey):
+			blocked_by.append(str(other_k))
+	blocked_by.sort()
 	var party := {}
 	var pid := PartyRules.find_member_party_id(_parties, mkey)
 	if not pid.is_empty() and _parties.has(pid):
@@ -5127,6 +5253,8 @@ func _social_snapshot(peer_id: int) -> Dictionary:
 		"friends": _social_rows(friends, online),
 		"incoming": _social_rows(incoming, online),
 		"outgoing": _social_rows(outgoing, online),
+		"blocked": _social_rows(blocked, online),
+		"blocked_by": blocked_by,
 		"party": party,
 		"party_invites": invites,
 	}
@@ -5135,7 +5263,20 @@ func _social_snapshot(peer_id: int) -> Dictionary:
 func _emit_social(peer_id: int) -> void:
 	if not is_peer_live(peer_id):
 		return
-	sync_social_rpc.rpc_id(peer_id, _social_snapshot(peer_id))
+	var snap := _social_snapshot(peer_id)
+	_social_snap_hash[peer_id] = var_to_str(snap).hash()
+	sync_social_rpc.rpc_id(peer_id, snap)
+
+
+func _emit_social_if_changed(peer_id: int) -> void:
+	if not is_peer_live(peer_id):
+		return
+	var snap := _social_snapshot(peer_id)
+	var h := var_to_str(snap).hash()
+	if int(_social_snap_hash.get(peer_id, 0)) == h:
+		return
+	_social_snap_hash[peer_id] = h
+	sync_social_rpc.rpc_id(peer_id, snap)
 
 
 func _push_social_to_peer(peer_id: int) -> void:
@@ -5203,19 +5344,49 @@ func _commit_parties(res: Dictionary, sender: int, extra_key: String, ok_code: S
 
 @rpc("authority", "call_remote", "reliable")
 func sync_social_rpc(snap: Dictionary) -> void:
-	var prev := int(my_party.get("room_port", 0))
+	var prev_port := int(my_party.get("room_port", 0))
+	var prev_in_keys := {}
+	for row in my_friend_incoming:
+		if typeof(row) == TYPE_DICTIONARY:
+			prev_in_keys[str((row as Dictionary).get("key", ""))] = true
+	var prev_party_invs := {}
+	for row in my_party_invites:
+		if typeof(row) == TYPE_DICTIONARY:
+			prev_party_invs[str((row as Dictionary).get("party_id", ""))] = true
+
 	my_social_key = str(snap.get("my_key", ""))
 	my_friends = snap.get("friends", []) if typeof(snap.get("friends")) == TYPE_ARRAY else []
 	my_friend_incoming = snap.get("incoming", []) if typeof(snap.get("incoming")) == TYPE_ARRAY else []
 	my_friend_outgoing = snap.get("outgoing", []) if typeof(snap.get("outgoing")) == TYPE_ARRAY else []
+	my_blocked = snap.get("blocked", []) if typeof(snap.get("blocked")) == TYPE_ARRAY else []
+	my_blocked_by = snap.get("blocked_by", []) if typeof(snap.get("blocked_by")) == TYPE_ARRAY else []
 	var party: Variant = snap.get("party", {})
 	my_party = (party as Dictionary).duplicate(true) if typeof(party) == TYPE_DICTIONARY else {}
 	my_party_invites = snap.get("party_invites", []) if typeof(snap.get("party_invites")) == TYPE_ARRAY else []
 	_save_social_client_cache()
 	social_changed.emit()
+
 	var now := int(my_party.get("room_port", 0))
-	if now > 0 and now != prev and not (tower and server_port == now):
+	if _social_synced_once:
+		for row in my_friend_incoming:
+			if typeof(row) != TYPE_DICTIONARY:
+				continue
+			var d: Dictionary = row
+			var fk := str(d.get("key", ""))
+			if not fk.is_empty() and not prev_in_keys.has(fk):
+				social_toast_received.emit("friend_request", d.duplicate(true))
+		for row in my_party_invites:
+			if typeof(row) != TYPE_DICTIONARY:
+				continue
+			var d: Dictionary = row
+			var pid := str(d.get("party_id", ""))
+			if not pid.is_empty() and not prev_party_invs.has(pid):
+				social_toast_received.emit("party_invite", d.duplicate(true))
+	_social_synced_once = true
+
+	if now > 0 and now != prev_port and not (tower and server_port == now):
 		chat_received.emit("", "", Locale.line(lang, "party_tower_ready") % PartyRules.room_number(now), false)
+		social_toast_received.emit("party_tower_ready", {"room_port": now, "room_number": PartyRules.room_number(now)})
 	if _leader_follow_tower and not _social_switching and PartyRules.valid_port(now):
 		_leader_follow_tower = false
 		call_deferred("follow_reserved_tower")
@@ -5347,6 +5518,73 @@ func server_friend_remove(other_key: String) -> void:
 	_commit_friends(res, sender, other_key, "friend_removed", "friend_removed")
 
 
+func request_block(raw_name_or_key: String, by_key: bool = false) -> void:
+	if preview or not is_client_connected():
+		social_feedback.emit("party_preview")
+		return
+	server_block_player.rpc_id(1, raw_name_or_key.strip_edges().substr(0, 64), by_key)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_block_player(raw_target: String, by_key: bool) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_srv_reload_friends()
+	var target := {}
+	if by_key:
+		for row in _srv_character_index():
+			if typeof(row) == TYPE_DICTIONARY and str((row as Dictionary).get("key", "")) == raw_target:
+				target = row
+				break
+		if target.is_empty():
+			var tp := _peer_for_key(raw_target)
+			if tp > 0 and players.has(tp):
+				var pinfo: Dictionary = players[tp]
+				target = FriendRules.profile(raw_target, str(pinfo.get("name", "Hero")), str(pinfo.get("faction", "aethor")), str(pinfo.get("class", "paladin")))
+	else:
+		var found := FriendRules.resolve_name(_srv_character_index(), raw_target)
+		if bool(found.get("ok", false)):
+			target = found["profile"]
+		else:
+			_social_say(sender, str(found.get("error", "friend_unknown")))
+			return
+	if target.is_empty():
+		_social_say(sender, "friend_unknown")
+		return
+	var tk := str(target.get("key", ""))
+	var res := FriendRules.block(
+		_friend_books,
+		_guild_member_key(sender),
+		tk,
+		str(target.get("name", "Hero")),
+		str(target.get("nation", "aethor")),
+		str(target.get("class", "paladin"))
+	)
+	_commit_friends(res, sender, tk, "player_blocked", "")
+
+
+func request_unblock(target_key: String) -> void:
+	if preview or not is_client_connected():
+		social_feedback.emit("party_preview")
+		return
+	server_unblock_player.rpc_id(1, target_key.strip_edges().substr(0, 64))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_unblock_player(target_key: String) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_srv_reload_friends()
+	var res := FriendRules.unblock(_friend_books, _guild_member_key(sender), target_key)
+	_commit_friends(res, sender, target_key, "player_unblocked", "")
+
+
 func request_party_invite(raw_name: String) -> void:
 	if preview or not is_client_connected():
 		social_feedback.emit("party_preview")
@@ -5362,11 +5600,15 @@ func server_party_invite(raw_name: String) -> void:
 	if not players.has(sender):
 		return
 	_srv_reload_parties()
+	_srv_reload_friends()
 	var found := FriendRules.resolve_name(_srv_character_index(), raw_name)
 	if not bool(found.get("ok", false)):
 		_social_say(sender, str(found.get("error", "friend_unknown")))
 		return
 	var target: Dictionary = found["profile"]
+	if FriendRules.either_blocked(_friend_books, _guild_member_key(sender), str(target.get("key", ""))):
+		_social_say(sender, "friend_blocked")
+		return
 	var me: Dictionary = players[sender]
 	var res := PartyRules.invite(
 		_parties,
@@ -5447,6 +5689,54 @@ func server_party_kick(target_key: String) -> void:
 	_srv_reload_parties()
 	var res := PartyRules.kick(_parties, _guild_member_key(sender), target_key)
 	_commit_parties(res, sender, target_key, "party_kicked", "party_kicked")
+
+
+func request_party_promote(target_key: String) -> void:
+	if preview or not is_client_connected():
+		social_feedback.emit("party_preview")
+		return
+	server_party_promote.rpc_id(1, target_key)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_party_promote(target_key: String) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_srv_reload_parties()
+	var res := PartyRules.promote(_parties, _guild_member_key(sender), target_key)
+	_commit_parties(res, sender, target_key, "party_promoted", "party_promoted_you")
+
+
+func request_party_disband() -> void:
+	if preview or not is_client_connected():
+		social_feedback.emit("party_preview")
+		return
+	server_party_disband.rpc_id(1)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_party_disband() -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_srv_reload_parties()
+	var res := PartyRules.disband(_parties, _guild_member_key(sender))
+	if not bool(res.get("ok", false)):
+		_social_say(sender, str(res.get("error", "no_permission")))
+		return
+	_parties = res.get("parties", {})
+	_srv_save_parties()
+	var former: Array = res.get("former_members", [])
+	_emit_keys(former)
+	for mk in former:
+		var p := _peer_for_key(str(mk))
+		if p > 0:
+			_social_say(p, "party_disbanded")
 
 
 func request_party_leave() -> void:
@@ -5534,8 +5824,11 @@ func submit_party_chat(text: String) -> void:
 	if pid.is_empty():
 		return
 	var sname := str((players[sender] as Dictionary).get("name", ""))
+	var sender_key := _guild_member_key(sender)
 	for peer in live_peers():
 		if PartyRules.find_member_party_id(_parties, _guild_member_key(peer)) == pid:
+			if int(peer) != sender and FriendRules.is_blocked(_friend_books, _guild_member_key(int(peer)), sender_key):
+				continue
 			receive_party_chat.rpc_id(peer, sname, clean)
 
 
@@ -5554,6 +5847,16 @@ func send_whisper(rest: String) -> void:
 	submit_whisper.rpc_id(1, clean)
 
 
+func send_reply_whisper(text: String) -> void:
+	var msg := text.strip_edges().substr(0, 200)
+	if msg.is_empty():
+		return
+	if last_whisper_name.strip_edges().is_empty():
+		social_feedback.emit("whisper_no_reply")
+		return
+	send_whisper("%s %s" % [last_whisper_name, msg])
+
+
 @rpc("any_peer", "call_remote", "reliable")
 func submit_whisper(rest: String) -> void:
 	if not (is_server and multiplayer.is_server()):
@@ -5564,37 +5867,56 @@ func submit_whisper(rest: String) -> void:
 	_srv_reload_friends()
 	_srv_reload_presence()
 	var mkey := _guild_member_key(sender)
+	var online_meta := _online_meta()
+	var seen := {}
+	var rows: Array = []
+	# Match against all online players first (open DM across Castle, War, and Tower)
+	for ok in online_meta.keys():
+		var key := str(ok)
+		if key == mkey or seen.has(key):
+			continue
+		var meta: Dictionary = online_meta[key]
+		seen[key] = true
+		rows.append({"key": key, "name": str(meta.get("name", ""))})
+	# Include offline friends too so whispers to offline friends return friend_offline clearly
 	var book: Dictionary = _friend_books.get(mkey, {})
 	var friends: Dictionary = book.get("friends", {}) if typeof(book.get("friends", {})) == TYPE_DICTIONARY else {}
-	var rows: Array = []
 	for fk in friends.keys():
-		if typeof(friends[fk]) == TYPE_DICTIONARY:
-			rows.append(friends[fk])
+		var key := str(fk)
+		if key == mkey or seen.has(key) or typeof(friends[fk]) != TYPE_DICTIONARY:
+			continue
+		seen[key] = true
+		rows.append(friends[fk])
 	var split := FriendRules.split_whisper(rest, rows)
 	if not bool(split.get("ok", false)):
 		_social_say(sender, str(split.get("error", "friend_unknown")))
 		return
 	var target_key := str(split.get("key", ""))
-	if not FriendRules.are_friends(_friend_books, mkey, target_key):
-		_social_say(sender, "friend_whisper_denied")
+	if FriendRules.either_blocked(_friend_books, mkey, target_key):
+		_social_say(sender, "friend_blocked")
+		return
+	var target_peer := _peer_for_key(target_key)
+	var is_local_online := target_peer > 0 and is_peer_live(target_peer)
+	if not is_local_online and not online_meta.has(target_key):
+		_social_say(sender, "friend_offline")
 		return
 	var message := str(split.get("message", ""))
 	var target_name := str(split.get("name", ""))
 	var sender_name := str((players[sender] as Dictionary).get("name", ""))
 	if is_peer_live(sender):
 		receive_whisper.rpc_id(sender, target_name, message, true)
-	var target_peer := _peer_for_key(target_key)
-	if target_peer > 0 and is_peer_live(target_peer):
+	if is_local_online:
 		receive_whisper.rpc_id(target_peer, sender_name, message, false)
-		return
-	if not _online_keys().has(target_key):
-		_social_say(sender, "friend_offline")
 		return
 	_srv_queue_whisper(target_key, sender_name, message)
 
 
 @rpc("authority", "call_remote", "reliable")
 func receive_whisper(who: String, text: String, outgoing: bool) -> void:
+	if not outgoing and not who.strip_edges().is_empty():
+		last_whisper_name = who.strip_edges()
+	elif outgoing and last_whisper_name.is_empty() and not who.strip_edges().is_empty():
+		last_whisper_name = who.strip_edges()
 	whisper_received.emit(who, text, outgoing)
 
 

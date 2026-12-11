@@ -236,8 +236,6 @@ func open_npc_by_role(role: String) -> void:
 
 
 func open_inspect(peer_id: int) -> void:
-	if not Game.is_peacetime_castle():
-		return
 	_close_sibling_modals()
 	_inspect_peer_id = peer_id
 	_open_custom("inspect")

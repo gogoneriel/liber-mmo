@@ -1,19 +1,26 @@
 class_name SocialUI
 extends Control
 ## Friends and party modal. Hotkey F.
-## Friends: any nation, mutual request, whisper, party invite.
-## Party: mixed nations, up to six, leader reserves one tower room.
+## Friends: any nation, mutual request, search, zone pills, whisper, party invite, block list.
+## Party: mixed nations, up to six, leader promote/kick/disband, shared tower room reservation.
 
 signal closed
 
+const ONLINE_COL := Color(0.42, 0.92, 0.56, 1.0)
+const DANGER_COL := Color(0.95, 0.45, 0.42, 1.0)
+
 var _open := false
 var _tab := "friends"
+var _search_query := ""
+var _blocked_expanded := false
+var _confirm_disband := false
 var _title_lbl: Label
 var _feedback_lbl: Label
 var _body_box: VBoxContainer
 var _tab_friends: Button
 var _tab_party: Button
 var _add_edit: LineEdit
+var _search_edit: LineEdit
 var _invite_edit: LineEdit
 
 
@@ -49,8 +56,12 @@ func is_open() -> bool:
 
 func open_panel() -> void:
 	_open = true
+	_confirm_disband = false
+	_search_query = ""
 	visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if get_viewport() != null:
+		get_viewport().gui_release_focus()
 	if _feedback_lbl != null:
 		_feedback_lbl.text = ""
 	refresh()
@@ -60,6 +71,7 @@ func close_panel() -> void:
 	if not _open:
 		return
 	_open = false
+	_confirm_disband = false
 	visible = false
 	closed.emit()
 
@@ -75,7 +87,7 @@ func _build_ui() -> void:
 	add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(720, 540)
+	panel.custom_minimum_size = Vector2(760, 560)
 	panel.add_theme_stylebox_override("panel", MenuTheme.panel_box(MenuTheme.PANEL_BG, MenuTheme.GOLD, 14, 2, 20, 16))
 	center.add_child(panel)
 
@@ -101,16 +113,18 @@ func _build_ui() -> void:
 	tabs.add_theme_constant_override("separation", 8)
 	_tab_friends = Button.new()
 	_tab_friends.focus_mode = Control.FOCUS_NONE
-	_tab_friends.custom_minimum_size = Vector2(140, 32)
+	_tab_friends.custom_minimum_size = Vector2(156, 32)
 	_tab_friends.pressed.connect(func() -> void:
 		_tab = "friends"
+		_confirm_disband = false
 		refresh()
 	)
 	_tab_party = Button.new()
 	_tab_party.focus_mode = Control.FOCUS_NONE
-	_tab_party.custom_minimum_size = Vector2(140, 32)
+	_tab_party.custom_minimum_size = Vector2(156, 32)
 	_tab_party.pressed.connect(func() -> void:
 		_tab = "party"
+		_confirm_disband = false
 		refresh()
 	)
 	tabs.add_child(_tab_friends)
@@ -135,16 +149,29 @@ func refresh() -> void:
 		return
 	var lang := Game.lang
 	_title_lbl.text = "%s  [F]" % Locale.line(lang, "social_title")
-	_tab_friends.text = Locale.line(lang, "social_tab_friends")
-	_tab_party.text = Locale.line(lang, "social_tab_party")
+	var fr_in := Game.my_friend_incoming.size()
+	var pt_in := Game.my_party_invites.size()
+	var fr_label := Locale.line(lang, "social_tab_friends")
+	var pt_label := Locale.line(lang, "social_tab_party")
+	_tab_friends.text = "%s (%d)" % [fr_label, fr_in] if fr_in > 0 else fr_label
+	_tab_party.text = "%s (%d)" % [pt_label, pt_in] if pt_in > 0 else pt_label
 	MenuTheme.apply_pill(_tab_friends, _tab == "friends", MenuTheme.GOLD)
 	MenuTheme.apply_pill(_tab_party, _tab == "party", MenuTheme.GOLD)
+
+	var refocus_search := _search_edit != null and is_instance_valid(_search_edit) and _search_edit.has_focus()
+	var search_caret := _search_edit.caret_column if refocus_search else 0
+
 	for c in _body_box.get_children():
 		c.queue_free()
+	_search_edit = null
+
 	if _tab == "party":
 		_populate_party()
 	else:
 		_populate_friends()
+		if refocus_search and _search_edit != null:
+			_search_edit.grab_focus()
+			_search_edit.caret_column = mini(search_caret, _search_edit.text.length())
 
 
 func _card() -> VBoxContainer:
@@ -162,7 +189,7 @@ func _small_button(text: String, gold: bool) -> Button:
 	var btn := Button.new()
 	btn.text = text
 	btn.focus_mode = Control.FOCUS_NONE
-	btn.custom_minimum_size = Vector2(88, 28)
+	btn.custom_minimum_size = Vector2(84, 28)
 	if gold:
 		MenuTheme.apply_cta(btn, MenuTheme.GOLD)
 	else:
@@ -173,7 +200,18 @@ func _small_button(text: String, gold: bool) -> Button:
 func _populate_friends() -> void:
 	var lang := Game.lang
 	var add_box := _card()
-	add_box.add_child(MenuTheme.make_label(Locale.line(lang, "social_friends_count") % [Game.my_friends.size(), FriendRules.MAX_FRIENDS], 15, MenuTheme.GOLD_BRIGHT))
+	var online_count := 0
+	for e in Game.my_friends:
+		if typeof(e) == TYPE_DICTIONARY and bool((e as Dictionary).get("online", false)):
+			online_count += 1
+	var hdr_row := HBoxContainer.new()
+	hdr_row.add_theme_constant_override("separation", 10)
+	var count_lbl := MenuTheme.make_label(Locale.line(lang, "social_friends_count") % [Game.my_friends.size(), FriendRules.MAX_FRIENDS], 15, MenuTheme.GOLD_BRIGHT)
+	count_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr_row.add_child(count_lbl)
+	hdr_row.add_child(MenuTheme.make_label("● %d %s" % [online_count, Locale.line(lang, "social_online")], 12, ONLINE_COL))
+	add_box.add_child(hdr_row)
+
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	_add_edit = LineEdit.new()
@@ -194,20 +232,47 @@ func _populate_friends() -> void:
 	row.add_child(add_btn)
 	add_box.add_child(row)
 
-	_request_block(Locale.line(lang, "social_incoming"), Game.my_friend_incoming, true)
-	_request_block(Locale.line(lang, "social_outgoing"), Game.my_friend_outgoing, false)
+	if not Game.my_friend_incoming.is_empty():
+		_request_block(Locale.line(lang, "social_incoming"), Game.my_friend_incoming, true)
+	if not Game.my_friend_outgoing.is_empty():
+		_request_block(Locale.line(lang, "social_outgoing"), Game.my_friend_outgoing, false)
 
 	var list := _card()
-	if Game.my_friends.is_empty():
-		list.add_child(MenuTheme.make_label(Locale.line(lang, "social_no_friends"), 12, MenuTheme.TEXT_MUTED))
-		return
+	var search_row := HBoxContainer.new()
+	search_row.add_theme_constant_override("separation", 8)
+	_search_edit = LineEdit.new()
+	_search_edit.placeholder_text = Locale.line(lang, "social_search_placeholder")
+	_search_edit.text = _search_query
+	_search_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_search_edit.custom_minimum_size = Vector2(0, 30)
+	MenuTheme.apply_input(_search_edit)
+	_search_edit.text_changed.connect(func(val: String) -> void:
+		_search_query = val
+		refresh()
+	)
+	search_row.add_child(_search_edit)
+	if not _search_query.is_empty():
+		var clr := _small_button("✕", false)
+		clr.custom_minimum_size = Vector2(32, 30)
+		clr.pressed.connect(func() -> void:
+			_search_query = ""
+			refresh()
+		)
+		search_row.add_child(clr)
+	list.add_child(search_row)
+
+	var needle := _search_query.strip_edges().to_lower()
+	var shown := 0
 	for entry in Game.my_friends:
 		if typeof(entry) != TYPE_DICTIONARY:
 			continue
 		var d: Dictionary = entry
 		var friend_key := str(d.get("key", ""))
 		var friend_name := str(d.get("name", "?"))
-		var line := _person_row(d)
+		if not needle.is_empty() and not friend_name.to_lower().contains(needle):
+			continue
+		shown += 1
+		var line := _person_row(list, d)
 		var whisper := _small_button(Locale.line(lang, "social_whisper"), false)
 		whisper.pressed.connect(func() -> void:
 			AudioDirector.play_ui("ui_click")
@@ -227,22 +292,57 @@ func _populate_friends() -> void:
 			Game.request_friend_remove(friend_key)
 		)
 		line.add_child(remove)
+	if Game.my_friends.is_empty():
+		list.add_child(MenuTheme.make_label(Locale.line(lang, "social_no_friends"), 12, MenuTheme.TEXT_MUTED))
+	elif shown == 0:
+		list.add_child(MenuTheme.make_label(Locale.line(lang, "social_no_matches"), 12, MenuTheme.TEXT_MUTED))
+
+	# Collapsible Blocked list
+	var blk_card := _card()
+	var blk_hdr := HBoxContainer.new()
+	blk_hdr.add_theme_constant_override("separation", 8)
+	var arrow := "▾" if _blocked_expanded else "▸"
+	var blk_toggle := Button.new()
+	blk_toggle.focus_mode = Control.FOCUS_NONE
+	blk_toggle.alignment = HORIZONTAL_ALIGNMENT_LEFT
+	blk_toggle.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	blk_toggle.custom_minimum_size = Vector2(0, 28)
+	blk_toggle.text = "%s  %s (%d)" % [arrow, Locale.line(lang, "social_blocked_title"), Game.my_blocked.size()]
+	MenuTheme.apply_button(blk_toggle)
+	blk_toggle.pressed.connect(func() -> void:
+		_blocked_expanded = not _blocked_expanded
+		refresh()
+	)
+	blk_hdr.add_child(blk_toggle)
+	blk_card.add_child(blk_hdr)
+	if _blocked_expanded:
+		if Game.my_blocked.is_empty():
+			blk_card.add_child(MenuTheme.make_label(Locale.line(lang, "social_no_blocked"), 12, MenuTheme.TEXT_MUTED))
+		else:
+			for entry in Game.my_blocked:
+				if typeof(entry) != TYPE_DICTIONARY:
+					continue
+				var d: Dictionary = entry
+				var bkey := str(d.get("key", ""))
+				var line := _person_row(blk_card, d, false)
+				var unblk := _small_button(Locale.line(lang, "menu_action_unblock"), false)
+				unblk.pressed.connect(func() -> void:
+					AudioDirector.play_ui("ui_click")
+					Game.request_unblock(bkey)
+				)
+				line.add_child(unblk)
 
 
 func _request_block(title: String, rows: Array, incoming: bool) -> void:
 	var lang := Game.lang
 	var box := _card()
-	box.add_child(MenuTheme.make_label(title, 14, MenuTheme.GOLD))
-	if rows.is_empty():
-		var empty_key := "social_no_incoming" if incoming else "social_no_outgoing"
-		box.add_child(MenuTheme.make_label(Locale.line(lang, empty_key), 12, MenuTheme.TEXT_MUTED))
-		return
+	box.add_child(MenuTheme.make_label("%s (%d)" % [title, rows.size()], 14, MenuTheme.GOLD))
 	for entry in rows:
 		if typeof(entry) != TYPE_DICTIONARY:
 			continue
 		var d: Dictionary = entry
 		var other_key := str(d.get("key", ""))
-		var line := _person_row(d)
+		var line := _person_row(box, d)
 		if incoming:
 			var acc := _small_button(Locale.line(lang, "social_accept"), true)
 			acc.pressed.connect(func() -> void:
@@ -270,7 +370,7 @@ func _populate_party() -> void:
 	var box := _card()
 	box.add_child(MenuTheme.make_label(Locale.line(lang, "party_chat_hint"), 11, MenuTheme.TEXT_MUTED))
 	if not Game.my_party_invites.is_empty():
-		box.add_child(MenuTheme.make_label(Locale.line(lang, "social_incoming"), 14, MenuTheme.GOLD))
+		box.add_child(MenuTheme.make_label("%s (%d)" % [Locale.line(lang, "social_incoming"), Game.my_party_invites.size()], 14, MenuTheme.GOLD))
 		for entry in Game.my_party_invites:
 			if typeof(entry) != TYPE_DICTIONARY:
 				continue
@@ -301,30 +401,58 @@ func _populate_party() -> void:
 	else:
 		var leader_key := str(Game.my_party.get("leader_key", ""))
 		var my_key := str(Game.my_party.get("my_key", ""))
+		var am_leader := my_key == leader_key
 		box.add_child(MenuTheme.make_label(Locale.line(lang, "party_members") % [members.size(), PartyRules.MAX_MEMBERS], 15, MenuTheme.GOLD_BRIGHT))
 		for entry in members:
 			if typeof(entry) != TYPE_DICTIONARY:
 				continue
 			var d: Dictionary = entry
 			var member_key := str(d.get("key", ""))
-			var line := _person_row(d)
+			var line := _person_row(box, d)
 			if member_key == leader_key:
-				line.add_child(MenuTheme.make_label(Locale.line(lang, "party_leader"), 11, MenuTheme.GOLD))
-			elif my_key == leader_key:
+				line.add_child(MenuTheme.make_label("★ %s" % Locale.line(lang, "party_leader"), 11, MenuTheme.GOLD))
+			elif am_leader:
+				var promote := _small_button(Locale.line(lang, "party_promote"), true)
+				promote.pressed.connect(func() -> void:
+					AudioDirector.play_ui("ui_confirm")
+					Game.request_party_promote(member_key)
+				)
+				line.add_child(promote)
 				var kick := _small_button(Locale.line(lang, "party_kick"), false)
 				kick.pressed.connect(func() -> void:
 					AudioDirector.play_ui("ui_click")
 					Game.request_party_kick(member_key)
 				)
 				line.add_child(kick)
+
+		var footer := HBoxContainer.new()
+		footer.add_theme_constant_override("separation", 8)
 		var leave := _small_button(Locale.line(lang, "party_leave"), false)
-		leave.custom_minimum_size = Vector2(160, 34)
+		leave.custom_minimum_size = Vector2(150, 34)
 		leave.pressed.connect(func() -> void:
 			AudioDirector.play_ui("ui_click")
 			Game.request_party_leave()
 		)
-		box.add_child(leave)
-		_tower_button(box, my_key == leader_key)
+		footer.add_child(leave)
+		if am_leader:
+			var disband := _small_button(
+				Locale.line(lang, "party_disband_confirm") if _confirm_disband else Locale.line(lang, "party_disband"),
+				false
+			)
+			disband.custom_minimum_size = Vector2(170, 34)
+			disband.add_theme_color_override("font_color", DANGER_COL)
+			disband.pressed.connect(func() -> void:
+				AudioDirector.play_ui("ui_click")
+				if not _confirm_disband:
+					_confirm_disband = true
+					refresh()
+					return
+				_confirm_disband = false
+				Game.request_party_disband()
+			)
+			footer.add_child(disband)
+		box.add_child(footer)
+		_tower_button(box, am_leader)
 
 	if Game.my_party.is_empty() or str(Game.my_party.get("leader_key", "")) == str(Game.my_party.get("my_key", "")):
 		var row := HBoxContainer.new()
@@ -371,7 +499,21 @@ func _tower_button(box: VBoxContainer, is_leader: bool) -> void:
 		box.add_child(go)
 
 
-func _person_row(d: Dictionary) -> HBoxContainer:
+func _zone_label(zone: String, room: int) -> String:
+	match zone:
+		"castle":
+			return Locale.line(Game.lang, "zone_castle")
+		"war":
+			return Locale.line(Game.lang, "zone_war")
+		"tower":
+			if room > 0:
+				return Locale.line(Game.lang, "zone_tower_room") % room
+			return Locale.line(Game.lang, "zone_tower")
+		_:
+			return Locale.line(Game.lang, "social_online")
+
+
+func _person_row(container: VBoxContainer, d: Dictionary, show_presence: bool = true) -> HBoxContainer:
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
 	row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -381,18 +523,14 @@ func _person_row(d: Dictionary) -> HBoxContainer:
 	dot.color = ncol
 	row.add_child(dot)
 	var online := bool(d.get("online", false))
-	var state := Locale.line(Game.lang, "social_online" if online else "social_offline")
-	var text := "%s · %s · %s" % [
-		str(d.get("name", "?")),
-		SkillData.display_name(str(d.get("class", "paladin"))),
-		state,
-	]
-	var lbl := MenuTheme.make_label(text, 12, MenuTheme.TEXT_PRIMARY if online else MenuTheme.TEXT_MUTED)
-	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	row.add_child(lbl)
-	var parent := _body_box.get_child(_body_box.get_child_count() - 1)
-	if parent is PanelContainer:
-		var inner := (parent as PanelContainer).get_child(0)
-		if inner is VBoxContainer:
-			(inner as VBoxContainer).add_child(row)
+	var p_name := str(d.get("name", "?"))
+	var cls := SkillData.display_name(str(d.get("class", "paladin")))
+	var main_lbl := MenuTheme.make_label("%s · %s" % [p_name, cls], 12, MenuTheme.TEXT_PRIMARY if (online or not show_presence) else MenuTheme.TEXT_MUTED)
+	main_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(main_lbl)
+	if show_presence:
+		var badge_txt := ("● %s" % _zone_label(str(d.get("zone", "")), int(d.get("room", 0)))) if online else ("○ %s" % Locale.line(Game.lang, "social_offline"))
+		var badge := MenuTheme.make_label(badge_txt, 11, ONLINE_COL if online else MenuTheme.TEXT_MUTED)
+		row.add_child(badge)
+	container.add_child(row)
 	return row

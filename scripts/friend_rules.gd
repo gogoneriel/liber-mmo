@@ -6,6 +6,7 @@ extends RefCounted
 
 const MAX_FRIENDS := 50
 const MAX_PENDING := 10
+const MAX_BLOCKED := 50
 const PRESENCE_TTL := 45
 const NATIONS := ["aethor", "drakhar", "uni"]
 
@@ -81,6 +82,8 @@ static func request(
 		return _fail(copy, "friend_unknown")
 	if fk == tk:
 		return _fail(copy, "friend_self")
+	if either_blocked(copy, fk, tk):
+		return _fail(copy, "friend_blocked")
 	var from_book := _ensure(copy, fk)
 	var to_book := _ensure(copy, tk)
 	var from_friends: Dictionary = from_book["friends"]
@@ -115,6 +118,8 @@ static func accept(
 	var fk := from_key.strip_edges()
 	if ak.is_empty() or fk.is_empty() or ak == fk:
 		return _fail(copy, "friend_unknown")
+	if either_blocked(copy, ak, fk):
+		return _fail(copy, "friend_blocked")
 	var actor := _ensure(copy, ak)
 	var sender := _ensure(copy, fk)
 	var incoming: Dictionary = actor["incoming"]
@@ -178,6 +183,67 @@ static func are_friends(books: Dictionary, key_a: String, key_b: String) -> bool
 	return friends.has(key_b)
 
 
+static func is_blocked(books: Dictionary, actor_key: String, target_key: String) -> bool:
+	var ak := actor_key.strip_edges()
+	var tk := target_key.strip_edges()
+	if ak.is_empty() or tk.is_empty() or not books.has(ak):
+		return false
+	var book: Variant = books[ak]
+	if typeof(book) != TYPE_DICTIONARY:
+		return false
+	var blocked: Variant = (book as Dictionary).get("blocked", {})
+	return typeof(blocked) == TYPE_DICTIONARY and (blocked as Dictionary).has(tk)
+
+
+static func either_blocked(books: Dictionary, key_a: String, key_b: String) -> bool:
+	return is_blocked(books, key_a, key_b) or is_blocked(books, key_b, key_a)
+
+
+static func block(
+	books: Dictionary,
+	actor_key: String,
+	target_key: String,
+	target_name: String,
+	target_nation: String,
+	target_class: String
+) -> Dictionary:
+	var copy := sanitize(books)
+	var ak := actor_key.strip_edges()
+	var tk := target_key.strip_edges()
+	if ak.is_empty() or tk.is_empty():
+		return _fail(copy, "friend_unknown")
+	if ak == tk:
+		return _fail(copy, "friend_self")
+	var actor := _ensure(copy, ak)
+	var blocked: Dictionary = actor["blocked"]
+	if blocked.has(tk):
+		return {"ok": true, "error": "", "books": copy}
+	if blocked.size() >= MAX_BLOCKED:
+		return _fail(copy, "block_full")
+	(actor["friends"] as Dictionary).erase(tk)
+	(actor["incoming"] as Dictionary).erase(tk)
+	(actor["outgoing"] as Dictionary).erase(tk)
+	if copy.has(tk):
+		var other: Dictionary = copy[tk]
+		(other["friends"] as Dictionary).erase(ak)
+		(other["incoming"] as Dictionary).erase(ak)
+		(other["outgoing"] as Dictionary).erase(ak)
+	blocked[tk] = profile(tk, target_name, target_nation, target_class)
+	_prune(copy)
+	return {"ok": true, "error": "", "books": copy}
+
+
+static func unblock(books: Dictionary, actor_key: String, target_key: String) -> Dictionary:
+	var copy := sanitize(books)
+	var ak := actor_key.strip_edges()
+	var tk := target_key.strip_edges()
+	if copy.has(ak):
+		var actor: Dictionary = copy[ak]
+		(actor["blocked"] as Dictionary).erase(tk)
+	_prune(copy)
+	return {"ok": true, "error": "", "books": copy}
+
+
 ## `rest` is the text after `/w`. Longest friend-name prefix wins.
 static func split_whisper(rest: String, friends: Array) -> Dictionary:
 	var text := rest.strip_edges()
@@ -221,6 +287,7 @@ static func _sanitize_book(raw: Dictionary) -> Dictionary:
 		"friends": _sanitize_entries(raw.get("friends", {}), MAX_FRIENDS),
 		"incoming": _sanitize_entries(raw.get("incoming", {}), MAX_PENDING),
 		"outgoing": _sanitize_entries(raw.get("outgoing", {}), MAX_PENDING),
+		"blocked": _sanitize_entries(raw.get("blocked", {}), MAX_BLOCKED),
 	}
 
 
@@ -242,7 +309,7 @@ static func _sanitize_entries(raw: Variant, cap: int) -> Dictionary:
 
 static func _ensure(books: Dictionary, key: String) -> Dictionary:
 	if not books.has(key):
-		books[key] = {"friends": {}, "incoming": {}, "outgoing": {}}
+		books[key] = {"friends": {}, "incoming": {}, "outgoing": {}, "blocked": {}}
 	return books[key]
 
 
@@ -316,7 +383,8 @@ static func _prune(books: Dictionary) -> void:
 		var friends: Dictionary = book["friends"]
 		var incoming: Dictionary = book["incoming"]
 		var outgoing: Dictionary = book["outgoing"]
-		if friends.is_empty() and incoming.is_empty() and outgoing.is_empty():
+		var blocked: Dictionary = book.get("blocked", {})
+		if friends.is_empty() and incoming.is_empty() and outgoing.is_empty() and blocked.is_empty():
 			drop.append(k)
 	for k in drop:
 		books.erase(k)
