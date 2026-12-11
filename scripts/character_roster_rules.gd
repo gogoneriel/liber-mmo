@@ -1,0 +1,246 @@
+class_name CharacterRosterRules
+extends RefCounted
+## Pure static rules for the 6-character account roster.
+## Enforces slot limit (up to 6 per account), character name validation,
+## per-character progression schema, and exact-name delete confirmation.
+## No scene tree, no disk I/O, no network.
+
+const MAX_SLOTS := 6
+const MIN_NAME_LEN := 3
+const MAX_NAME_LEN := 16
+const VALID_FACTIONS := ["aethor", "drakhar", "uni"]
+
+
+static func account_key(wallet: String, fallback_name: String = "local") -> String:
+	var w := wallet.strip_edges().to_lower()
+	if not w.is_empty():
+		var clean_w := _alnum_only(w)
+		if not clean_w.is_empty():
+			return "w_" + clean_w.substr(0, 42)
+	var fb := _alnum_only(fallback_name.strip_edges().to_lower())
+	if fb.is_empty():
+		fb = "local"
+	return "l_" + fb.substr(0, 24)
+
+
+static func _alnum_only(raw: String) -> String:
+	var out := ""
+	for i in raw.length():
+		var c := raw.unicode_at(i)
+		var ok := (c >= 48 and c <= 57) or (c >= 97 and c <= 122) or (c >= 65 and c <= 90) or c == 95
+		if ok:
+			out += char(c)
+	return out
+
+
+static func sanitize_name(raw: String) -> String:
+	var out := ""
+	for i in raw.length():
+		var c := raw.unicode_at(i)
+		if c >= 32 and c != 127:
+			out += char(c)
+	out = out.strip_edges()
+	if out.length() > MAX_NAME_LEN:
+		out = out.substr(0, MAX_NAME_LEN).strip_edges()
+	return out
+
+
+static func validate_name(raw: String) -> Dictionary:
+	var cleaned := sanitize_name(raw)
+	if cleaned.length() < MIN_NAME_LEN:
+		return {"ok": false, "error": "name_too_short", "name": cleaned}
+	if cleaned.length() > MAX_NAME_LEN:
+		return {"ok": false, "error": "name_too_long", "name": cleaned}
+	return {"ok": true, "error": "", "name": cleaned}
+
+
+static func normalize_faction(raw: String) -> String:
+	if VALID_FACTIONS.has(raw):
+		return raw
+	return "aethor"
+
+
+static func default_slot(
+	slot_id: String,
+	p_name: String,
+	faction: String = "aethor",
+	class_code: String = "paladin",
+	appearance: Dictionary = {},
+	created_at: int = 0
+) -> Dictionary:
+	var clean_name := sanitize_name(p_name)
+	if clean_name.length() < MIN_NAME_LEN:
+		clean_name = "Hero"
+	var clean_id := _alnum_only(slot_id)
+	if clean_id.is_empty():
+		clean_id = "c1"
+	var clean_class := SkillData.normalize_class(class_code)
+	var clean_faction := normalize_faction(faction)
+	return {
+		"id": clean_id,
+		"name": clean_name,
+		"faction": clean_faction,
+		"class": clean_class,
+		"appearance": CharacterAppearance.sanitize(appearance),
+		"evolutions": "",
+		"tower_level": 1,
+		"tower_exp": 0,
+		"best_floor": 0,
+		"gold": 0,
+		"potions": {},
+		"potion_slots": PotionRules.empty_slots(),
+		"eth_shards": 0,
+		"eth_equipped": {},
+		"eth_spares": [],
+		"safeguards": 0,
+		"quests": QuestRules.default_state(),
+		"pinned_quests": QuestRules.default_pinned(),
+		"guild_id": "",
+		"duel_wins": 0,
+		"duel_losses": 0,
+		"created_at": maxi(0, created_at),
+	}
+
+
+static func sanitize_slot(raw: Variant, fallback_id: String = "c1") -> Dictionary:
+	if typeof(raw) != TYPE_DICTIONARY:
+		return default_slot(fallback_id, "Hero")
+	var d: Dictionary = raw
+	var sid := _alnum_only(str(d.get("id", fallback_id)))
+	if sid.is_empty():
+		sid = fallback_id
+	var base := default_slot(
+		sid,
+		str(d.get("name", "Hero")),
+		str(d.get("faction", "aethor")),
+		str(d.get("class", "paladin")),
+		d.get("appearance", {}) if typeof(d.get("appearance")) == TYPE_DICTIONARY else {},
+		int(d.get("created_at", 0))
+	)
+	base["evolutions"] = str(d.get("evolutions", "")).substr(0, 128)
+	base["tower_level"] = clampi(int(d.get("tower_level", 1)), 1, 99)
+	base["tower_exp"] = maxi(0, int(d.get("tower_exp", 0)))
+	base["best_floor"] = clampi(int(d.get("best_floor", 0)), 0, 999)
+	base["gold"] = clampi(int(d.get("gold", 0)), 0, 99999)
+	var clean_potions := {}
+	if typeof(d.get("potions")) == TYPE_DICTIONARY:
+		for k in (d["potions"] as Dictionary).keys():
+			var pid := str(k)
+			if PotionRules.known(pid):
+				var qty := clampi(int((d["potions"] as Dictionary)[k]), 0, 999)
+				if qty > 0:
+					clean_potions[pid] = qty
+	base["potions"] = clean_potions
+	var slots := PotionRules.empty_slots()
+	if typeof(d.get("potion_slots")) == TYPE_ARRAY:
+		var raw_slots: Array = d["potion_slots"]
+		for i in mini(raw_slots.size(), PotionRules.SHORTCUTS):
+			var pid := str(raw_slots[i])
+			slots[i] = pid if PotionRules.known(pid) else ""
+	base["potion_slots"] = slots
+	base["eth_shards"] = clampi(int(d.get("eth_shards", 0)), 0, EthRelicRules.SHARDS_CAP)
+	base["safeguards"] = clampi(int(d.get("safeguards", 0)), 0, EthRelicRules.SAFEGUARD_CAP)
+	base["eth_equipped"] = EthRelicRules.sanitize_relic(d.get("eth_equipped", {}))
+	var spares: Array = []
+	if typeof(d.get("eth_spares")) == TYPE_ARRAY:
+		for item in (d["eth_spares"] as Array):
+			var r := EthRelicRules.sanitize_relic(item)
+			if not r.is_empty() and spares.size() < EthRelicRules.MAX_SPARES:
+				spares.append(r)
+	base["eth_spares"] = spares
+	base["quests"] = QuestRules.sanitize_state(d.get("quests", {}))
+	base["pinned_quests"] = QuestRules.sanitize_pinned(d.get("pinned_quests", []))
+	base["guild_id"] = _alnum_only(str(d.get("guild_id", ""))).substr(0, 32)
+	base["duel_wins"] = maxi(0, int(d.get("duel_wins", 0)))
+	base["duel_losses"] = maxi(0, int(d.get("duel_losses", 0)))
+	return base
+
+
+static func sanitize_roster(raw: Variant) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	var seen_ids := {}
+	var idx := 1
+	for item in (raw as Array):
+		if out.size() >= MAX_SLOTS:
+			break
+		var slot := sanitize_slot(item, "c%d" % idx)
+		idx += 1
+		var sid := str(slot["id"])
+		while seen_ids.has(sid):
+			sid = "c%d" % idx
+			idx += 1
+		slot["id"] = sid
+		seen_ids[sid] = true
+		out.append(slot)
+	return out
+
+
+static func can_create(roster: Array) -> bool:
+	return roster.size() < MAX_SLOTS
+
+
+static func find_index(roster: Array, char_id: String) -> int:
+	for i in roster.size():
+		if typeof(roster[i]) == TYPE_DICTIONARY and str(roster[i].get("id", "")) == char_id:
+			return i
+	return -1
+
+
+static func find_slot(roster: Array, char_id: String) -> Dictionary:
+	var idx := find_index(roster, char_id)
+	if idx < 0:
+		return {}
+	return roster[idx]
+
+
+static func next_slot_id(roster: Array, now_unix: int = 0) -> String:
+	var used := {}
+	for slot in roster:
+		if typeof(slot) == TYPE_DICTIONARY:
+			used[str(slot.get("id", ""))] = true
+	var seq := 1
+	while true:
+		var cand := "c%d_%d" % [maxi(1, now_unix), seq] if now_unix > 0 else "c%d" % seq
+		if not used.has(cand):
+			return cand
+		seq += 1
+	return "c1"
+
+
+static func create_slot(
+	roster: Array,
+	p_name: String,
+	faction: String,
+	class_code: String,
+	appearance: Dictionary = {},
+	now_unix: int = 0
+) -> Dictionary:
+	var copy := sanitize_roster(roster)
+	if not can_create(copy):
+		return {"ok": false, "error": "roster_full", "roster": copy, "slot": {}}
+	var check := validate_name(p_name)
+	if not bool(check.get("ok", false)):
+		return {"ok": false, "error": str(check.get("error", "name_invalid")), "roster": copy, "slot": {}}
+	var clean_name := str(check["name"])
+	var lower := clean_name.to_lower()
+	for existing in copy:
+		if str(existing.get("name", "")).to_lower() == lower:
+			return {"ok": false, "error": "name_duplicate", "roster": copy, "slot": {}}
+	var sid := next_slot_id(copy, now_unix)
+	var slot := default_slot(sid, clean_name, faction, class_code, appearance, now_unix)
+	copy.append(slot)
+	return {"ok": true, "error": "", "roster": copy, "slot": slot}
+
+
+static func delete_slot(roster: Array, char_id: String, confirm_name: String) -> Dictionary:
+	var copy := sanitize_roster(roster)
+	var idx := find_index(copy, char_id)
+	if idx < 0:
+		return {"ok": false, "error": "not_found", "roster": copy}
+	var expected := str(copy[idx].get("name", ""))
+	if confirm_name.strip_edges() != expected:
+		return {"ok": false, "error": "name_mismatch", "roster": copy}
+	copy.remove_at(idx)
+	return {"ok": true, "error": "", "roster": copy, "deleted_id": char_id}

@@ -62,6 +62,26 @@ var _join_attempt_id := 0
 var _tower_auto_scan := false
 var _tower_scan_offset := 0
 var _join_target_host := ""
+## 6-character account roster strip & modals
+var _roster_bar_panel: PanelContainer
+var _roster_title_lbl: Label
+var _roster_slots_row: HBoxContainer
+var _roster_new_btn: Button
+var _roster_del_btn: Button
+var _roster_create_bar: HBoxContainer
+var _roster_create_name: LineEdit
+var _roster_create_ok: Button
+var _roster_create_cancel: Button
+var _roster_creating := false
+var _delete_modal: Control
+var _delete_title_lbl: Label
+var _delete_prompt_lbl: Label
+var _delete_confirm_edit: LineEdit
+var _delete_err_lbl: Label
+var _delete_ok_btn: Button
+var _delete_cancel_btn: Button
+var _delete_target_id := ""
+var _delete_target_name := ""
 
 
 func _ready() -> void:
@@ -191,6 +211,7 @@ func _build_menu() -> void:
 	margin.add_child(shell)
 
 	_build_top_bar(shell)
+	_build_roster_bar(shell)
 
 	# Central stacked view host (Hero 3D / Magnolia Map / Tower Ranking)
 	var content_host := Control.new()
@@ -203,6 +224,7 @@ func _build_menu() -> void:
 	_build_rank_view(content_host)
 
 	_build_play_bar(shell)
+	_build_delete_modal(root)
 
 	if not Game.tower_join_error.is_empty():
 		_set_status(Locale.line(Game.lang, Game.tower_join_error))
@@ -214,8 +236,13 @@ func _build_menu() -> void:
 		Game.join_accepted.connect(_on_join_accepted)
 	if not Game.join_rejected.is_connected(_on_join_rejected):
 		Game.join_rejected.connect(_on_join_rejected)
+	if not Game.roster_changed.is_connected(_on_roster_changed):
+		Game.roster_changed.connect(_on_roster_changed)
+	if not Game.roster_feedback.is_connected(_on_roster_feedback):
+		Game.roster_feedback.connect(_on_roster_feedback)
 
 	_apply_language()
+	_refresh_roster_bar()
 	_select_faction(selected_faction, false)
 	_select_class(selected_class, false)
 	if _stage_3d != null:
@@ -230,6 +257,8 @@ func _build_menu() -> void:
 		Game.last_disconnect_error = ""
 	_mouse_only_focus(self)
 	AudioDirector.open_menu()
+	if not Game.autotest and (Game.has_client_auth() or Game.is_strict_online_build()):
+		call_deferred("_sync_online_roster")
 
 
 ## Tab is the battle target key. Buttons stay clickable and never take it.
@@ -866,6 +895,11 @@ func _on_skill_preview_requested(skill_key: String, skill: Dictionary) -> void:
 
 func _on_evolutions_changed(evo_str: String) -> void:
 	Game.my_evolutions = evo_str
+	if not Game.my_char_id.is_empty():
+		var idx := CharacterRosterRules.find_index(Game.account_roster, Game.my_char_id)
+		if idx >= 0:
+			Game.account_roster[idx]["evolutions"] = evo_str
+			Game.save_local_roster()
 
 
 func _set_right_mode(mode: String, with_sound: bool = true) -> void:
@@ -917,7 +951,7 @@ func _on_camera_focus_requested(mode: String) -> void:
 
 func _select_lang(code: String) -> void:
 	AudioDirector.play_ui("ui_click")
-	Game.lang = Locale.normalize(code)
+	Game.update_settings({"lang": Locale.normalize(code)}, true)
 	_apply_language()
 
 
@@ -995,6 +1029,7 @@ func _apply_language() -> void:
 		_right_tab_creator.text = Locale.line(lang, "panel_creator")
 	if _view_map != null:
 		_view_map.set_language(lang)
+	_refresh_roster_bar()
 	_refresh_rank()
 
 
@@ -1050,13 +1085,34 @@ func _refresh_rank() -> void:
 
 
 func _remember_player() -> void:
-	Game.my_name = _name_edit.text.strip_edges().substr(0, 16)
+	var typed := _name_edit.text.strip_edges().substr(0, 16)
+	if not typed.is_empty():
+		Game.my_name = typed
 	if Game.my_name.is_empty():
 		Game.my_name = "Ralph"
 	Game.my_faction = selected_faction
 	Game.my_class = selected_class
 	var evo := _skill_cards.get_evolution_string() if _skill_cards != null else ""
 	Game.my_evolutions = SkillData.sanitize_evolutions(selected_class, evo)
+	if Game.my_char_id.is_empty() and Game.account_roster.is_empty():
+		var created := CharacterRosterRules.create_slot(
+			Game.account_roster,
+			Game.my_name,
+			Game.my_faction,
+			Game.my_class,
+			Game.my_appearance,
+			int(Time.get_unix_time_from_system())
+		)
+		if bool(created.get("ok", false)):
+			Game.account_roster = created["roster"]
+			Game.my_char_id = str((created["slot"] as Dictionary)["id"])
+			Game.save_local_roster()
+	elif not Game.my_char_id.is_empty():
+		var idx := CharacterRosterRules.find_index(Game.account_roster, Game.my_char_id)
+		if idx >= 0:
+			Game.account_roster[idx]["evolutions"] = Game.my_evolutions
+			Game.account_roster[idx]["appearance"] = CharacterAppearance.sanitize(Game.my_appearance)
+			Game.save_local_roster()
 
 
 func _on_preview_pressed() -> void:
@@ -1248,6 +1304,331 @@ func _exit_tree() -> void:
 		Game.join_accepted.disconnect(_on_join_accepted)
 	if Game.join_rejected.is_connected(_on_join_rejected):
 		Game.join_rejected.disconnect(_on_join_rejected)
+	if Game.roster_changed.is_connected(_on_roster_changed):
+		Game.roster_changed.disconnect(_on_roster_changed)
+	if Game.roster_feedback.is_connected(_on_roster_feedback):
+		Game.roster_feedback.disconnect(_on_roster_feedback)
+
+
+## ============================================================================
+## 6-Character Account Roster Bar, Creation Flow & Type-Name Delete Modal
+## ============================================================================
+
+func _current_roster_host() -> String:
+	if _address_edit != null and not _address_edit.text.strip_edges().is_empty():
+		return _address_edit.text.strip_edges()
+	return Game.server_address if not Game.server_address.is_empty() else Game.DEFAULT_SERVER_HOST
+
+
+func _sync_online_roster() -> void:
+	if join_waiting:
+		return
+	Game.request_roster_sync(_current_roster_host())
+
+
+func _build_roster_bar(parent: VBoxContainer) -> void:
+	_roster_bar_panel = PanelContainer.new()
+	_roster_bar_panel.add_theme_stylebox_override("panel", MenuTheme.panel_box(MenuTheme.PANEL_BG, MenuTheme.GOLD_DIM, 10, 1, 12, 6))
+	parent.add_child(_roster_bar_panel)
+
+	var vbox := VBoxContainer.new()
+	vbox.add_theme_constant_override("separation", 6)
+	_roster_bar_panel.add_child(vbox)
+
+	var top_row := HBoxContainer.new()
+	top_row.add_theme_constant_override("separation", 8)
+	top_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	vbox.add_child(top_row)
+
+	_roster_title_lbl = MenuTheme.make_label("Personagens (0/6)", 12, MenuTheme.GOLD)
+	_roster_title_lbl.custom_minimum_size = Vector2(138, 0)
+	top_row.add_child(_roster_title_lbl)
+
+	_roster_slots_row = HBoxContainer.new()
+	_roster_slots_row.add_theme_constant_override("separation", 6)
+	_roster_slots_row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	top_row.add_child(_roster_slots_row)
+
+	_roster_new_btn = Button.new()
+	_roster_new_btn.custom_minimum_size = Vector2(88, 34)
+	_roster_new_btn.add_theme_font_size_override("font_size", 12)
+	_roster_new_btn.pressed.connect(_begin_create_character)
+	MenuTheme.apply_cta(_roster_new_btn, MenuTheme.GOLD)
+	top_row.add_child(_roster_new_btn)
+
+	_roster_del_btn = Button.new()
+	_roster_del_btn.custom_minimum_size = Vector2(82, 34)
+	_roster_del_btn.add_theme_font_size_override("font_size", 12)
+	_roster_del_btn.pressed.connect(_open_delete_modal)
+	MenuTheme.apply_button(_roster_del_btn, MenuTheme.DANGER, 8, 10, 4)
+	top_row.add_child(_roster_del_btn)
+
+	_roster_create_bar = HBoxContainer.new()
+	_roster_create_bar.add_theme_constant_override("separation", 8)
+	_roster_create_bar.alignment = BoxContainer.ALIGNMENT_CENTER
+	_roster_create_bar.visible = false
+	vbox.add_child(_roster_create_bar)
+
+	var create_hint := MenuTheme.make_label("", 12, MenuTheme.GOLD_BRIGHT)
+	create_hint.name = "CreateHint"
+	_roster_create_bar.add_child(create_hint)
+
+	_roster_create_name = LineEdit.new()
+	_roster_create_name.max_length = CharacterRosterRules.MAX_NAME_LEN
+	_roster_create_name.custom_minimum_size = Vector2(210, 32)
+	_roster_create_name.placeholder_text = "Nome (3–16)…"
+	MenuTheme.apply_input(_roster_create_name)
+	_roster_create_bar.add_child(_roster_create_name)
+
+	_roster_create_ok = Button.new()
+	_roster_create_ok.custom_minimum_size = Vector2(110, 32)
+	_roster_create_ok.add_theme_font_size_override("font_size", 12)
+	_roster_create_ok.pressed.connect(_confirm_create_character)
+	MenuTheme.apply_cta(_roster_create_ok, MenuTheme.GOLD)
+	_roster_create_bar.add_child(_roster_create_ok)
+
+	_roster_create_cancel = Button.new()
+	_roster_create_cancel.custom_minimum_size = Vector2(96, 32)
+	_roster_create_cancel.add_theme_font_size_override("font_size", 12)
+	_roster_create_cancel.pressed.connect(_cancel_create_character)
+	MenuTheme.apply_button(_roster_create_cancel)
+	_roster_create_bar.add_child(_roster_create_cancel)
+
+
+func _refresh_roster_bar() -> void:
+	if _roster_slots_row == null:
+		return
+	var lang := Game.lang
+	var count := Game.account_roster.size()
+	if _roster_title_lbl != null:
+		_roster_title_lbl.text = Locale.line(lang, "roster_title") % count
+	for child in _roster_slots_row.get_children():
+		child.queue_free()
+	for i in CharacterRosterRules.MAX_SLOTS:
+		var btn := Button.new()
+		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		btn.custom_minimum_size = Vector2(110, 36)
+		btn.add_theme_font_size_override("font_size", 11)
+		btn.focus_mode = Control.FOCUS_NONE
+		if i < count:
+			var slot: Dictionary = Game.account_roster[i]
+			var sid := str(slot.get("id", ""))
+			var sname := str(slot.get("name", "Hero"))
+			var scls := SkillData.display_name(str(slot.get("class", "paladin")))
+			var sfaction := str(slot.get("faction", "aethor"))
+			var slvl := int(slot.get("tower_level", 1))
+			var selected := (sid == Game.my_char_id) and not _roster_creating
+			var ncol := Game.nation_color(sfaction)
+			btn.text = "%s · %s Lv%d" % [sname, scls.substr(0, 5), slvl]
+			btn.tooltip_text = "%s — %s (%s) · Lv %d" % [sname, scls, Game.nation_name(sfaction), slvl]
+			MenuTheme.apply_pill(btn, selected, ncol)
+			btn.pressed.connect(_select_roster_slot.bind(sid))
+		else:
+			btn.text = "+ %s" % Locale.line(lang, "roster_empty_slot")
+			MenuTheme.apply_button(btn, MenuTheme.TEXT_SUBTLE, 8, 8, 4)
+			btn.pressed.connect(_begin_create_character)
+		_roster_slots_row.add_child(btn)
+	var can_add := CharacterRosterRules.can_create(Game.account_roster)
+	if _roster_new_btn != null:
+		_roster_new_btn.text = Locale.line(lang, "roster_new")
+		_roster_new_btn.disabled = not can_add
+		_roster_new_btn.tooltip_text = "" if can_add else Locale.line(lang, "roster_full_notice")
+	if _roster_del_btn != null:
+		_roster_del_btn.text = Locale.line(lang, "roster_delete")
+		_roster_del_btn.disabled = Game.my_char_id.is_empty() or count == 0
+	if _roster_create_bar != null:
+		var ch := _roster_create_bar.get_node_or_null("CreateHint") as Label
+		if ch != null:
+			ch.text = Locale.line(lang, "roster_create_title") + ":"
+		_roster_create_ok.text = Locale.line(lang, "roster_create_confirm")
+		_roster_create_cancel.text = Locale.line(lang, "roster_create_cancel")
+		_roster_create_bar.visible = _roster_creating
+	if _delete_modal != null and _delete_modal.visible:
+		_refresh_delete_modal_text()
+
+
+func _select_roster_slot(char_id: String) -> void:
+	AudioDirector.play_ui("ui_click")
+	_roster_creating = false
+	var slot := CharacterRosterRules.find_slot(Game.account_roster, char_id)
+	if slot.is_empty():
+		return
+	Game.apply_character_slot(slot)
+	selected_faction = Game.my_faction
+	selected_class = Game.my_class
+	if _name_edit != null:
+		_name_edit.text = Game.my_name
+	_select_faction(selected_faction, false)
+	_select_class(selected_class, false)
+	if _stage_3d != null:
+		_stage_3d.set_appearance(Game.my_appearance)
+	if _character_creator != null:
+		_character_creator.set_appearance(Game.my_appearance)
+	_refresh_roster_bar()
+
+
+func _begin_create_character() -> void:
+	if not CharacterRosterRules.can_create(Game.account_roster):
+		_set_status(Locale.line(Game.lang, "roster_full_notice"), true)
+		return
+	AudioDirector.play_ui("ui_click")
+	_roster_creating = true
+	if _roster_create_name != null:
+		_roster_create_name.text = ""
+	_set_right_mode("creator", false)
+	_refresh_roster_bar()
+	if _roster_create_name != null:
+		_roster_create_name.grab_focus()
+
+
+func _cancel_create_character() -> void:
+	AudioDirector.play_ui("ui_click")
+	_roster_creating = false
+	_refresh_roster_bar()
+
+
+func _confirm_create_character() -> void:
+	if _roster_create_name == null:
+		return
+	var raw := _roster_create_name.text.strip_edges()
+	var chk := CharacterRosterRules.validate_name(raw)
+	if not bool(chk["ok"]):
+		_set_status(Locale.line(Game.lang, "roster_name_short"), true)
+		return
+	AudioDirector.play_ui("ui_confirm")
+	_roster_creating = false
+	Game.request_roster_create(
+		_current_roster_host(),
+		str(chk["name"]),
+		selected_faction,
+		selected_class,
+		CharacterAppearance.sanitize(Game.my_appearance)
+	)
+	_refresh_roster_bar()
+
+
+func _build_delete_modal(root: Control) -> void:
+	_delete_modal = ColorRect.new()
+	_delete_modal.color = Color(0.02, 0.02, 0.04, 0.78)
+	_delete_modal.visible = false
+	root.add_child(_delete_modal)
+	_delete_modal.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var center := CenterContainer.new()
+	_delete_modal.add_child(center)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(420, 210)
+	panel.add_theme_stylebox_override("panel", MenuTheme.panel_box(MenuTheme.PANEL_BG, Color(0.85, 0.28, 0.28, 0.9), 14, 2, 22, 18))
+	center.add_child(panel)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 10)
+	panel.add_child(box)
+
+	_delete_title_lbl = MenuTheme.make_label("", 18, Color(1.0, 0.45, 0.45), HORIZONTAL_ALIGNMENT_CENTER)
+	box.add_child(_delete_title_lbl)
+
+	_delete_prompt_lbl = MenuTheme.make_label("", 13, MenuTheme.TEXT_PRIMARY, HORIZONTAL_ALIGNMENT_CENTER)
+	_delete_prompt_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box.add_child(_delete_prompt_lbl)
+
+	_delete_confirm_edit = LineEdit.new()
+	_delete_confirm_edit.max_length = CharacterRosterRules.MAX_NAME_LEN
+	_delete_confirm_edit.custom_minimum_size = Vector2(0, 36)
+	MenuTheme.apply_input(_delete_confirm_edit)
+	_delete_confirm_edit.text_changed.connect(_on_delete_text_changed)
+	box.add_child(_delete_confirm_edit)
+
+	_delete_err_lbl = MenuTheme.make_label("", 12, Color(1.0, 0.45, 0.42), HORIZONTAL_ALIGNMENT_CENTER)
+	box.add_child(_delete_err_lbl)
+
+	var btns := HBoxContainer.new()
+	btns.add_theme_constant_override("separation", 10)
+	btns.alignment = BoxContainer.ALIGNMENT_CENTER
+	box.add_child(btns)
+
+	_delete_ok_btn = Button.new()
+	_delete_ok_btn.custom_minimum_size = Vector2(165, 36)
+	_delete_ok_btn.disabled = true
+	_delete_ok_btn.pressed.connect(_confirm_delete_character)
+	MenuTheme.apply_button(_delete_ok_btn, MenuTheme.DANGER, 8, 12, 6)
+	btns.add_child(_delete_ok_btn)
+
+	_delete_cancel_btn = Button.new()
+	_delete_cancel_btn.custom_minimum_size = Vector2(110, 36)
+	_delete_cancel_btn.pressed.connect(func() -> void: _delete_modal.visible = false)
+	MenuTheme.apply_button(_delete_cancel_btn)
+	btns.add_child(_delete_cancel_btn)
+
+
+func _open_delete_modal() -> void:
+	var slot := CharacterRosterRules.find_slot(Game.account_roster, Game.my_char_id)
+	if slot.is_empty():
+		return
+	AudioDirector.play_ui("ui_click")
+	_delete_target_id = str(slot["id"])
+	_delete_target_name = str(slot["name"])
+	_delete_confirm_edit.text = ""
+	_delete_err_lbl.text = ""
+	_delete_ok_btn.disabled = true
+	_refresh_delete_modal_text()
+	_delete_modal.visible = true
+	_delete_confirm_edit.grab_focus()
+
+
+func _refresh_delete_modal_text() -> void:
+	var lang := Game.lang
+	_delete_title_lbl.text = Locale.line(lang, "roster_delete_title")
+	_delete_prompt_lbl.text = Locale.line(lang, "roster_delete_prompt") % ("\"%s\"" % _delete_target_name)
+	_delete_ok_btn.text = Locale.line(lang, "roster_delete_confirm")
+	_delete_cancel_btn.text = Locale.line(lang, "roster_create_cancel")
+
+
+func _on_delete_text_changed(new_text: String) -> void:
+	var matched := new_text.strip_edges() == _delete_target_name
+	_delete_ok_btn.disabled = not matched
+	_delete_err_lbl.text = "" if (new_text.is_empty() or matched) else Locale.line(Game.lang, "roster_delete_mismatch")
+
+
+func _confirm_delete_character() -> void:
+	if _delete_confirm_edit.text.strip_edges() != _delete_target_name:
+		_delete_err_lbl.text = Locale.line(Game.lang, "roster_delete_mismatch")
+		return
+	AudioDirector.play_ui("ui_confirm")
+	_delete_modal.visible = false
+	Game.request_roster_delete(_current_roster_host(), _delete_target_id, _delete_confirm_edit.text.strip_edges())
+
+
+func _on_roster_changed() -> void:
+	if not Game.my_char_id.is_empty():
+		var slot := CharacterRosterRules.find_slot(Game.account_roster, Game.my_char_id)
+		if not slot.is_empty():
+			selected_faction = str(slot.get("faction", selected_faction))
+			selected_class = str(slot.get("class", selected_class))
+			if _name_edit != null:
+				_name_edit.text = str(slot.get("name", Game.my_name))
+			_select_faction(selected_faction, false)
+			_select_class(selected_class, false)
+			if _stage_3d != null:
+				_stage_3d.set_appearance(Game.my_appearance)
+			if _character_creator != null:
+				_character_creator.set_appearance(Game.my_appearance)
+	_refresh_roster_bar()
+
+
+func _on_roster_feedback(err_code: String) -> void:
+	var key := ""
+	if err_code == "roster_full":
+		key = "roster_full_notice"
+	elif err_code == "name_too_short" or err_code == "name_invalid":
+		key = "roster_name_short"
+	elif err_code == "name_duplicate":
+		key = "roster_name_dup"
+	elif err_code == "name_mismatch":
+		key = "roster_delete_mismatch"
+	_set_status(Locale.line(Game.lang, key) if not key.is_empty() else err_code, true)
 
 
 func _on_menu_failed() -> void:

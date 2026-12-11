@@ -255,6 +255,28 @@ func _ensure_buses() -> void:
 	_ensure_bus("Music", -2.0)
 	_ensure_bus("SFX", -2.0)
 	_ensure_bus("UI", -6.0)
+	apply_settings(Game.settings)
+	if not Game.settings_changed.is_connected(apply_settings):
+		Game.settings_changed.connect(apply_settings)
+
+
+func apply_settings(data: Dictionary) -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var clean := SettingsStore.sanitize(data)
+	SettingsStore.apply_audio_to_engine(clean)
+	var m_idx := AudioServer.get_bus_index("Music")
+	if m_idx >= 0:
+		var mv := float(clean["music_volume"])
+		AudioServer.set_bus_volume_db(m_idx, -80.0 if mv <= 0.001 else linear_to_db(mv) - 2.0)
+	var s_idx := AudioServer.get_bus_index("SFX")
+	if s_idx >= 0:
+		var sv := float(clean["sfx_volume"])
+		AudioServer.set_bus_volume_db(s_idx, -80.0 if sv <= 0.001 else linear_to_db(sv) - 2.0)
+	var u_idx := AudioServer.get_bus_index("UI")
+	if u_idx >= 0:
+		var uv := float(clean["sfx_volume"])
+		AudioServer.set_bus_volume_db(u_idx, -80.0 if uv <= 0.001 else linear_to_db(uv) - 6.0)
 
 
 func _ensure_bus(bus_name: String, volume_db: float) -> void:

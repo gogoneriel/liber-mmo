@@ -15,7 +15,7 @@ const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 12
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "8"
+const BUILD_ID := "9"
 ## Exit code the launcher watches. One click on "Atualizar agora" quits with this.
 const UPDATE_EXIT := 86
 ## Batched server pawn-state sync cadence (30 Hz).
@@ -57,6 +57,14 @@ signal trade_invite_received(from_id: int, from_name: String)
 signal trade_feedback(message: String)
 signal auction_state_changed
 signal auction_feedback(message: String)
+signal settings_changed
+signal roster_changed
+signal roster_feedback(message: String)
+signal quests_changed
+signal quest_feedback(message: String)
+signal guild_changed
+signal guild_feedback(message: String)
+signal guild_chat_received(sender_name: String, guild_tag: String, text: String)
 
 var is_server := false
 var autotest := false
@@ -215,16 +223,77 @@ var c_duel_leaderboard: Array = []
 var c_my_trade := {}
 var c_auction_listings: Array = []
 var c_auction_mail: Array = []
+## Persistent user settings (user://settings.cfg)
+var settings: Dictionary = SettingsStore.defaults()
+## 6-character account roster state (synced with server when online, local fallback offline)
+const SERVER_ROSTER_PATH := "user://server_roster.cfg"
+const SERVER_GUILDS_PATH := "user://server_guilds.cfg"
+const LOCAL_ROSTER_PATH := "user://roster_local.cfg"
+var my_char_id := ""
+var my_best_floor := 0
+var my_duel_wins := 0
+var my_duel_losses := 0
+var my_guild_id := ""
+var my_guild_tag := ""
+var account_roster: Array = []
+var roster_synced_online := false
+var _roster_mode := false
+var _roster_pending_op := {}
+## Server-side per-peer account/character bindings, quests, and guilds
+var _peer_account_keys := {}   # peer_id -> account_key
+var _peer_char_ids := {}       # peer_id -> char_id
+var _peer_quests := {}         # peer_id -> quest state dict
+var _peer_pinned := {}         # peer_id -> Array[String]
+var _peer_best_floor := {}     # peer_id -> int
+var _peer_duel_stats := {}     # peer_id -> {wins, losses}
+var _guilds := {}              # guild_id -> guild dict (persisted in SERVER_GUILDS_PATH)
+var _guild_invites := {}       # peer_id -> Array[{guild_id, guild_name, guild_tag, nation, from_name}]
+var _guilds_loaded := false
+## Client mirror of quests & guild
+var my_quests: Dictionary = QuestRules.default_state()
+var my_pinned_quests: Array = QuestRules.default_pinned()
+var my_guild := {}
+var my_guild_invites: Array = []
 
 
 func _ready() -> void:
 	_release_tab_from_menus()
 	_eth_rng.randomize()
 	_load_client_auth_from_env()
+	settings = SettingsStore.load_settings()
+	if not ("--lang=" in " ".join(OS.get_cmdline_user_args())):
+		lang = str(settings.get("lang", Locale.DEFAULT))
 	if DisplayServer.get_name() != "headless":
+		SettingsStore.apply_audio_to_engine(settings)
+		call_deferred("_apply_initial_video_settings")
 		_loading_screen = LoadingScreen.new()
 		_loading_screen.name = "LoadingScreen"
 		add_child(_loading_screen)
+		load_local_roster()
+
+
+func _apply_initial_video_settings() -> void:
+	SettingsStore.apply_video_to_engine(settings, get_viewport())
+
+
+func update_settings(patch: Dictionary, save_disk: bool = true) -> void:
+	var merged := settings.duplicate(true)
+	for k in patch.keys():
+		merged[k] = patch[k]
+	settings = SettingsStore.sanitize(merged)
+	lang = str(settings["lang"])
+	if DisplayServer.get_name() != "headless":
+		SettingsStore.apply_audio_to_engine(settings)
+		SettingsStore.apply_video_to_engine(settings, get_viewport())
+		if AudioDirector != null and AudioDirector.has_method("apply_settings"):
+			AudioDirector.apply_settings(settings)
+	if save_disk and DisplayServer.get_name() != "headless":
+		SettingsStore.save_settings(settings)
+	settings_changed.emit()
+
+
+func reset_settings() -> void:
+	update_settings(SettingsStore.defaults(), true)
 
 
 func show_loading(message: String) -> void:
@@ -562,8 +631,17 @@ func _on_peer_disconnected(id: int) -> void:
 	var age := maxf(0.0, sim_clock - float(_peer_connect_clock.get(id, sim_clock)))
 	var was_ready := ready_peers.has(id)
 	var was_registered := players.has(id)
+	if was_registered:
+		_srv_persist_peer_character(id)
 	_peer_connect_clock.erase(id)
 	_peer_timeout_due.erase(id)
+	_peer_account_keys.erase(id)
+	_peer_char_ids.erase(id)
+	_peer_quests.erase(id)
+	_peer_pinned.erase(id)
+	_peer_best_floor.erase(id)
+	_peer_duel_stats.erase(id)
+	_guild_invites.erase(id)
 	_on_peer_left_castle_systems(id)
 	_pending_kicks.erase(id)
 	_pending_ready_peers.erase(id)
@@ -578,6 +656,7 @@ func _on_peer_disconnected(id: int) -> void:
 	print("[game] peer %d disconnected after %.1fs (registered=%s ready=%s players=%d)" % [id, age, str(was_registered), str(was_ready), players.size()])
 	if had:
 		_sync_players()
+		_broadcast_guild_updates_for_online()
 		_match_dirty = true
 	var world := _world_node()
 	if world != null and world.has_method("despawn_player"):
@@ -594,13 +673,16 @@ func _on_connected_to_server() -> void:
 		var srv_peer := (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(1)
 		if srv_peer != null:
 			srv_peer.set_timeout(64, 30000, 60000)
+	if _roster_mode:
+		_dispatch_pending_roster_op()
+		return
 	if _registered_self:
 		return
 	_registered_self = true
 	var world_in_tree := _world_node() != null
 	if world_in_tree:
 		_world_ready_sent = true
-	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, world_in_tree, auth_ticket, CharacterAppearance.sanitize(my_appearance))
+	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, world_in_tree, auth_ticket, CharacterAppearance.sanitize(my_appearance), my_char_id)
 
 
 ## Called from World._ready() on a connected client once the scene is mounted.
@@ -612,19 +694,27 @@ func notify_world_ready() -> void:
 	if not _registered_self:
 		_registered_self = true
 		_world_ready_sent = true
-		register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, true, auth_ticket, CharacterAppearance.sanitize(my_appearance))
+		register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, true, auth_ticket, CharacterAppearance.sanitize(my_appearance), my_char_id)
 		return
 	_world_ready_sent = true
 	client_world_ready.rpc_id(1)
 
 
 func _on_connection_failed() -> void:
+	if _roster_mode:
+		_finish_roster_offline_fallback()
+		return
 	print("[game] connection failed")
 	close_peer()
 	get_tree().call_group("world", "connection_lost")
 
 
 func _on_server_disconnected() -> void:
+	if _roster_mode:
+		_roster_mode = false
+		_roster_pending_op = {}
+		close_peer()
+		return
 	print("[game] server disconnected")
 	close_peer()
 	players.clear()
@@ -672,7 +762,7 @@ func reject_join(reason: String) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}, expect_tower: bool = false, p_build: String = "", world_ready: bool = false, p_auth_ticket: String = "", p_appearance: Dictionary = {}) -> void:
+func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}, expect_tower: bool = false, p_build: String = "", world_ready: bool = false, p_auth_ticket: String = "", p_appearance: Dictionary = {}, p_char_id: String = "") -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -702,22 +792,65 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 	if tower and players.size() >= TowerData.MAX_PLAYERS and not players.has(sender):
 		_reject_peer(sender, "tower_full")
 		return
-	var clean_name := enforced_name.strip_edges().substr(0, 16)
+	var acc_key := CharacterRosterRules.account_key(auth_wallet_addr, p_name)
+	var saved_slot := {}
+	if not p_char_id.is_empty():
+		var srv_roster := _srv_load_account_roster(acc_key)
+		saved_slot = CharacterRosterRules.find_slot(srv_roster, p_char_id)
+		if saved_slot.is_empty() and srv_roster.size() < CharacterRosterRules.MAX_SLOTS:
+			var auto_name := p_name if not p_name.strip_edges().is_empty() else enforced_name
+			var created := CharacterRosterRules.create_slot(srv_roster, auto_name, p_faction, p_class, p_appearance, int(Time.get_unix_time_from_system()))
+			if bool(created.get("ok", false)):
+				saved_slot = created["slot"]
+				_srv_save_account_roster(acc_key, created["roster"])
+	var clean_name := (str(saved_slot.get("name", "")) if not saved_slot.is_empty() else enforced_name).strip_edges().substr(0, 16)
 	if clean_name.is_empty():
 		clean_name = "Player%d" % sender
-	var faction := p_faction if FACTIONS.has(p_faction) else "aethor"
-	var class_code := SkillData.normalize_class(p_class)
+	var faction := str(saved_slot.get("faction", p_faction)) if not saved_slot.is_empty() else p_faction
+	if not FACTIONS.has(faction):
+		faction = "aethor"
+	var class_code := SkillData.normalize_class(str(saved_slot.get("class", p_class)) if not saved_slot.is_empty() else p_class)
+	var evo_str := SkillData.sanitize_evolutions(class_code, str(saved_slot.get("evolutions", p_evolutions)) if not saved_slot.is_empty() else p_evolutions)
+	var app_dict := CharacterAppearance.sanitize(saved_slot.get("appearance", p_appearance) if not saved_slot.is_empty() else p_appearance)
 	if require_auth and not auth_wallet_addr.is_empty():
 		_peer_wallets[sender] = auth_wallet_addr
 		_wallet_peers[auth_wallet_addr] = sender
+	_peer_account_keys[sender] = acc_key
+	var bound_char_id := str(saved_slot.get("id", p_char_id))
+	_peer_char_ids[sender] = bound_char_id
+	_srv_ensure_guilds_loaded()
+	var mkey := _guild_member_key(sender)
+	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+	var gtag := str((_guilds.get(gid, {}) as Dictionary).get("tag", "")) if not gid.is_empty() else ""
 	players[sender] = {
 		"name": clean_name,
 		"faction": faction,
 		"class": class_code,
-		"evolutions": SkillData.sanitize_evolutions(class_code, p_evolutions),
-		"appearance": CharacterAppearance.sanitize(p_appearance),
+		"evolutions": evo_str,
+		"appearance": app_dict,
+		"guild_id": gid,
+		"guild_tag": gtag,
 	}
-	if require_auth:
+	_peer_quests[sender] = QuestRules.sanitize_state(saved_slot.get("quests", {}))
+	_peer_pinned[sender] = QuestRules.sanitize_pinned(saved_slot.get("pinned_quests", QuestRules.default_pinned()))
+	_peer_best_floor[sender] = int(saved_slot.get("best_floor", 0))
+	_peer_duel_stats[sender] = {
+		"wins": int(saved_slot.get("duel_wins", 0)),
+		"losses": int(saved_slot.get("duel_losses", 0)),
+	}
+	if not saved_slot.is_empty():
+		_wallets[sender] = _sanitize_wallet({
+			"gold": int(saved_slot.get("gold", 0)),
+			"potions": saved_slot.get("potions", {}),
+			"potion_slots": saved_slot.get("potion_slots", PotionRules.empty_slots()),
+			"eth_shards": int(saved_slot.get("eth_shards", 0)),
+			"eth_equipped": saved_slot.get("eth_equipped", {}),
+			"eth_spares": saved_slot.get("eth_spares", []),
+			"safeguards": int(saved_slot.get("safeguards", 0)),
+		})
+		if is_peer_live(sender):
+			_push_wallet(sender)
+	elif require_auth:
 		var saved: Dictionary = _account_wallets.get(auth_wallet_addr, {})
 		_wallets[sender] = _sanitize_wallet(saved)
 		if is_peer_live(sender):
@@ -764,6 +897,9 @@ func _finish_peer_ready(sender: int) -> void:
 		sync_npc.rpc_id(sender, int(npc_id), str(npc["name"]), str(npc["faction"]), str(npc["class"]), npc.get("extra", {}))
 	_server_wallet(sender)
 	_push_wallet(sender)
+	_push_quests(sender)
+	_push_guild_to_peer(sender)
+	_broadcast_guild_updates_for_online()
 	print("[game] peer %d world_ready players=%d" % [sender, players.size()])
 	_peer_timeout_due[sender] = sim_clock + PEER_READY_GRACE_SEC
 	if world.has_method("on_peer_world_ready"):
@@ -834,6 +970,7 @@ func request_toggle_helmet(hide_helmet: bool) -> void:
 	app["hide_helmet"] = clean_hide
 	entry["appearance"] = app
 	players[sender] = entry
+	_srv_persist_peer_character(sender)
 	_apply_helmet_to_pawns(sender, clean_hide)
 	for peer_id in live_peers():
 		sync_player_helmet.rpc_id(peer_id, sender, clean_hide)
@@ -1064,6 +1201,9 @@ func sync_pawn_blood(at: Vector3, direction: Vector3, crit: bool, killed: bool) 
 
 
 func send_pawn_hit_event(peer_id: int, pawn_id: int, ev: Dictionary) -> void:
+	if is_server and multiplayer.is_server() and not tower and not is_peacetime_castle():
+		if players.has(peer_id) and int(ev.get("damage", 0)) > 0 and str(ev.get("kind", "")) != "heal":
+			record_quest_event(peer_id, "war_skill_hit", 1)
 	if is_peer_live(peer_id):
 		sync_pawn_hit_event.rpc_id(peer_id, pawn_id, ev)
 
@@ -1286,11 +1426,20 @@ func client_potion(index: int) -> void:
 		pawn.apply_client_potion(index)
 
 
-## Client side: send a chat line through the server.
+## Client side: send a chat line through the server. Supports "/g <msg>" for Guild chat.
 func send_chat(text: String, to_nation: bool) -> void:
+	var trimmed := text.strip_edges()
+	if trimmed.is_empty():
+		return
+	if trimmed.begins_with("/g ") or trimmed.begins_with("/G "):
+		send_guild_chat(trimmed.substr(3).strip_edges())
+		return
+	if preview:
+		chat_received.emit(my_name, my_faction, trimmed.substr(0, 200), to_nation)
+		return
 	if not is_client_connected():
 		return
-	submit_chat.rpc_id(1, text.substr(0, 200), to_nation)
+	submit_chat.rpc_id(1, trimmed.substr(0, 200), to_nation)
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -1624,6 +1773,10 @@ func _relic_frame(pawns: Array, capped: float) -> void:
 		_match_dirty = true
 		system_chat("Relíquia Central capturada pelo %s." % nation_name(holder))
 		_relic_dirty = true
+		for pawn in pawns:
+			if pawn.alive and not pawn.is_clone and RelicRules.in_radius(pawn.position):
+				if str(pawn.info.get("faction", "")) == holder and players.has(int(pawn.owner_id)):
+					record_quest_event(int(pawn.owner_id), "war_relic", 1)
 	else:
 		var tick := RelicRules.hold_tick(hold_accum, capped, holder != "", contested)
 		if int(tick["points"]) > 0:
@@ -1890,6 +2043,8 @@ func server_forge_eth() -> void:
 	else:
 		sp.append(forged)
 	_push_wallet(sender)
+	record_quest_event(sender, "eth_forge", 1)
+	_srv_persist_peer_character(sender)
 
 
 ## Equip a spare ETH Relic by index, or pass -1 to unequip into spares.
@@ -2045,11 +2200,15 @@ func server_refine_eth(use_safeguard: bool = false) -> void:
 	w["eth_equipped"] = res["relic"]
 	_refresh_server_pawn_eth(sender, w["eth_equipped"])
 	_push_wallet(sender)
+	var new_refine := EthRelicRules.refine_level(w["eth_equipped"])
+	if new_refine > 0:
+		record_quest_event(sender, "eth_refine", new_refine)
+	_srv_persist_peer_character(sender)
 	var outcome := str(res["outcome"])
 	if bool(res["awakened"]):
 		outcome = "awakened"
 	if is_peer_live(sender):
-		sync_eth_refine_result.rpc_id(sender, outcome, cur, EthRelicRules.refine_level(w["eth_equipped"]))
+		sync_eth_refine_result.rpc_id(sender, outcome, cur, new_refine)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -2125,6 +2284,7 @@ func grant_eth_shard(at: Vector3, amount: int, winner_id: int, killer_name: Stri
 			eth_shards = mini(EthRelicRules.SHARDS_CAP, eth_shards + amount)
 			wallet_changed.emit()
 			eth_shard_looted.emit(amount)
+			record_quest_event(1, "eth_shards", amount)
 			var who := killer_name if not killer_name.is_empty() else my_name
 			chat_received.emit("", "", Locale.line(lang, "eth_drop_chat") % who, false)
 		_present_eth_shard_drop(at, amount, winner)
@@ -2134,6 +2294,7 @@ func grant_eth_shard(at: Vector3, amount: int, winner_id: int, killer_name: Stri
 			var w := _server_wallet(winner)
 			w["eth_shards"] = mini(EthRelicRules.SHARDS_CAP, int(w["eth_shards"]) + amount)
 			_push_wallet(winner)
+			record_quest_event(winner, "eth_shards", amount)
 			var who := str((players[winner] as Dictionary).get("name", killer_name))
 			system_chat(Locale.line(lang, "eth_drop_chat") % who)
 		for peer_id in live_peers():
@@ -2450,6 +2611,11 @@ func recompute_perfect_party() -> bool:
 
 ## Record one player's reached floor and broadcast when on a server.
 func record_tower_floor(p_name: String, floor_n: int, class_code: String, party_size: int = 1, perfect: bool = false) -> void:
+	if is_server and multiplayer.is_server():
+		for pid in players.keys():
+			if str((players[pid] as Dictionary).get("name", "")) == p_name:
+				_peer_best_floor[int(pid)] = maxi(int(_peer_best_floor.get(int(pid), 0)), floor_n)
+				record_quest_event(int(pid), "tower_floor", floor_n)
 	if not TowerRank.record(tower_records, p_name, floor_n, class_code, party_size, perfect):
 		return
 	tower_rank_changed.emit()
@@ -2554,6 +2720,11 @@ func report_kill(killer_name: String, victim_name: String) -> void:
 		return
 	if not multiplayer.is_server():
 		return
+	if not tower and not is_peacetime_castle():
+		for pid in players.keys():
+			if str((players[pid] as Dictionary).get("name", "")) == killer_name:
+				record_quest_event(int(pid), "war_kill", 1)
+				break
 	for id in live_peers():
 		receive_chat.rpc_id(id, "", "", "%s abateu %s." % [killer_name, victim_name], false)
 
@@ -3114,6 +3285,7 @@ func _finish_duel(duel_id: int, winner_id: int, reason: String) -> void:
 		_send_duel_feedback(winner_id, "Vitória no Duelo 1x1!%s" % wager_msg)
 		var loser_id := id_b if winner_id == id_a else id_a
 		_send_duel_feedback(loser_id, "Derrota no Duelo 1x1 contra %s." % w_name)
+		_record_duel_outcome(winner_id, loser_id)
 	else:
 		system_chat("Duelo 1x1 entre %s e %s encerrado (%s) — apostas devolvidas." % [na, nb, reason])
 
@@ -3603,3 +3775,1019 @@ func sync_auction_state(listings: Array, mail: Array) -> void:
 @rpc("authority", "call_remote", "reliable")
 func sync_auction_feedback(msg: String) -> void:
 	auction_feedback.emit(msg)
+
+
+## ============================================================================
+## Safe Leave-to-Menu & Activity Detection (ESC Menu)
+## ============================================================================
+
+func is_in_active_activity() -> bool:
+	if not c_my_duel.is_empty():
+		return true
+	if tower:
+		return true
+	if not preview and not is_peacetime_castle() and c_phase == "combate":
+		return true
+	return false
+
+
+func leave_to_menu() -> void:
+	if preview:
+		_save_active_to_local_roster()
+	ui_modal_open = false
+	hide_loading()
+	_roster_mode = false
+	_roster_pending_op = {}
+	close_peer()
+	players.clear()
+	npcs.clear()
+	tower = false
+	preview = false
+	castle_preview = false
+	tower_hold = false
+	tower_perfect_party = false
+	c_castle_known = false
+	c_castle_active = false
+	c_my_duel = {}
+	c_my_trade = {}
+	_tower_closing = true
+	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
+
+
+## ============================================================================
+## 6-Character Account Roster (Server ConfigFile + Local Offline Fallback)
+## ============================================================================
+
+func _client_account_key() -> String:
+	return CharacterRosterRules.account_key(auth_wallet, auth_display_name if not auth_display_name.is_empty() else my_name)
+
+
+func _local_roster_section() -> String:
+	return _client_account_key()
+
+
+func load_local_roster() -> void:
+	var cfg := ConfigFile.new()
+	var loaded: Array = []
+	if cfg.load(LOCAL_ROSTER_PATH) == OK:
+		var sec := _local_roster_section()
+		if cfg.has_section_key(sec, "slots"):
+			loaded = CharacterRosterRules.sanitize_roster(cfg.get_value(sec, "slots", []))
+	account_roster = loaded
+	if not account_roster.is_empty():
+		var idx := CharacterRosterRules.find_index(account_roster, my_char_id)
+		apply_character_slot(account_roster[idx if idx >= 0 else 0])
+	roster_changed.emit()
+
+
+func save_local_roster() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(LOCAL_ROSTER_PATH)
+	cfg.set_value(_local_roster_section(), "slots", CharacterRosterRules.sanitize_roster(account_roster))
+	cfg.save(LOCAL_ROSTER_PATH)
+
+
+func _save_active_to_local_roster() -> void:
+	if my_char_id.is_empty():
+		return
+	var idx := CharacterRosterRules.find_index(account_roster, my_char_id)
+	if idx < 0:
+		return
+	var slot: Dictionary = (account_roster[idx] as Dictionary).duplicate(true)
+	slot["name"] = my_name
+	slot["faction"] = my_faction
+	slot["class"] = my_class
+	slot["appearance"] = CharacterAppearance.sanitize(my_appearance)
+	slot["evolutions"] = my_evolutions
+	slot["tower_level"] = tower_level
+	slot["tower_exp"] = tower_exp
+	slot["best_floor"] = maxi(my_best_floor, int(slot.get("best_floor", 0)))
+	slot["gold"] = gold
+	slot["potions"] = potions.duplicate(true)
+	slot["potion_slots"] = potion_slots.duplicate()
+	slot["eth_shards"] = eth_shards
+	slot["eth_equipped"] = eth_equipped.duplicate(true)
+	slot["eth_spares"] = eth_spares.duplicate(true)
+	slot["safeguards"] = safeguards
+	slot["quests"] = my_quests.duplicate(true)
+	slot["pinned_quests"] = my_pinned_quests.duplicate()
+	slot["guild_id"] = my_guild_id
+	slot["duel_wins"] = my_duel_wins
+	slot["duel_losses"] = my_duel_losses
+	account_roster[idx] = CharacterRosterRules.sanitize_slot(slot, my_char_id)
+	save_local_roster()
+
+
+func apply_character_slot(slot: Dictionary) -> void:
+	var clean := CharacterRosterRules.sanitize_slot(slot)
+	my_char_id = str(clean["id"])
+	my_name = str(clean["name"])
+	my_faction = str(clean["faction"])
+	my_class = str(clean["class"])
+	my_appearance = CharacterAppearance.sanitize(clean["appearance"])
+	my_evolutions = str(clean["evolutions"])
+	tower_level = int(clean["tower_level"])
+	tower_exp = int(clean["tower_exp"])
+	my_best_floor = int(clean["best_floor"])
+	gold = int(clean["gold"])
+	potions = (clean["potions"] as Dictionary).duplicate(true)
+	potion_slots = (clean["potion_slots"] as Array).duplicate()
+	eth_shards = int(clean["eth_shards"])
+	eth_equipped = (clean["eth_equipped"] as Dictionary).duplicate(true)
+	eth_spares = (clean["eth_spares"] as Array).duplicate(true)
+	safeguards = int(clean["safeguards"])
+	my_quests = QuestRules.sanitize_state(clean["quests"])
+	my_pinned_quests = QuestRules.sanitize_pinned(clean["pinned_quests"])
+	my_guild_id = str(clean["guild_id"])
+	my_duel_wins = int(clean["duel_wins"])
+	my_duel_losses = int(clean["duel_losses"])
+	wallet_changed.emit()
+	quests_changed.emit()
+
+
+## Server-side ConfigFile persistence (shared across War + 12 Tower rooms as User=liber).
+func _srv_load_account_roster(acc_key: String) -> Array:
+	var cfg := ConfigFile.new()
+	if cfg.load(SERVER_ROSTER_PATH) != OK:
+		return []
+	if not cfg.has_section_key(acc_key, "slots"):
+		return []
+	return CharacterRosterRules.sanitize_roster(cfg.get_value(acc_key, "slots", []))
+
+
+func _srv_save_account_roster(acc_key: String, roster: Array) -> void:
+	if autotest:
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(SERVER_ROSTER_PATH)
+	cfg.set_value(acc_key, "slots", CharacterRosterRules.sanitize_roster(roster))
+	cfg.save(SERVER_ROSTER_PATH)
+
+
+func _srv_resolve_roster_account(p_auth_ticket: String, p_fallback_name: String) -> Dictionary:
+	if require_auth:
+		var auth_res := AuthTicket.verify(p_auth_ticket, _auth_secret)
+		if not bool(auth_res.get("ok", false)):
+			return {"ok": false, "error": str(auth_res.get("error", "auth_invalid")), "key": ""}
+		var wallet := str(auth_res.get("wallet", ""))
+		return {"ok": true, "error": "", "key": CharacterRosterRules.account_key(wallet, str(auth_res.get("name", "")))}
+	return {"ok": true, "error": "", "key": CharacterRosterRules.account_key("", p_fallback_name)}
+
+
+func _srv_persist_peer_character(peer_id: int) -> void:
+	if not (is_server and multiplayer.is_server()) or autotest:
+		return
+	var acc_key := str(_peer_account_keys.get(peer_id, ""))
+	var cid := str(_peer_char_ids.get(peer_id, ""))
+	if acc_key.is_empty() or cid.is_empty() or not players.has(peer_id):
+		return
+	var roster := _srv_load_account_roster(acc_key)
+	var idx := CharacterRosterRules.find_index(roster, cid)
+	if idx < 0:
+		return
+	var slot: Dictionary = (roster[idx] as Dictionary).duplicate(true)
+	var pinfo: Dictionary = players[peer_id]
+	slot["name"] = str(pinfo.get("name", slot.get("name", "Hero")))
+	slot["faction"] = str(pinfo.get("faction", slot.get("faction", "aethor")))
+	slot["class"] = str(pinfo.get("class", slot.get("class", "paladin")))
+	slot["evolutions"] = str(pinfo.get("evolutions", slot.get("evolutions", "")))
+	slot["appearance"] = CharacterAppearance.sanitize(pinfo.get("appearance", slot.get("appearance", {})))
+	slot["guild_id"] = str(pinfo.get("guild_id", slot.get("guild_id", "")))
+	if _wallets.has(peer_id):
+		var w: Dictionary = _wallets[peer_id]
+		slot["gold"] = int(w.get("gold", 0))
+		slot["potions"] = (w.get("potions", {}) as Dictionary).duplicate(true)
+		slot["potion_slots"] = (w.get("potion_slots", PotionRules.empty_slots()) as Array).duplicate()
+		slot["eth_shards"] = int(w.get("eth_shards", 0))
+		slot["eth_equipped"] = (w.get("eth_equipped", {}) as Dictionary).duplicate(true)
+		slot["eth_spares"] = (w.get("eth_spares", []) as Array).duplicate(true)
+		slot["safeguards"] = int(w.get("safeguards", 0))
+	if _peer_quests.has(peer_id):
+		slot["quests"] = QuestRules.sanitize_state(_peer_quests[peer_id])
+	if _peer_pinned.has(peer_id):
+		slot["pinned_quests"] = QuestRules.sanitize_pinned(_peer_pinned[peer_id])
+	slot["best_floor"] = maxi(int(slot.get("best_floor", 0)), int(_peer_best_floor.get(peer_id, 0)))
+	if tower:
+		slot["tower_level"] = maxi(int(slot.get("tower_level", 1)), tower_level)
+		slot["tower_exp"] = maxi(0, tower_exp)
+	var ds: Dictionary = _peer_duel_stats.get(peer_id, {})
+	if not ds.is_empty():
+		slot["duel_wins"] = int(ds.get("wins", slot.get("duel_wins", 0)))
+		slot["duel_losses"] = int(ds.get("losses", slot.get("duel_losses", 0)))
+	roster[idx] = CharacterRosterRules.sanitize_slot(slot, cid)
+	_srv_save_account_roster(acc_key, roster)
+
+
+## Client-side pre-join ENet roster operations (talks to port 7777; falls back offline).
+func _start_roster_op(host: String, op: Dictionary) -> void:
+	_roster_pending_op = op
+	if is_client_connected() and _roster_mode:
+		_dispatch_pending_roster_op()
+		return
+	close_peer()
+	_roster_mode = true
+	var err := start_client(host if not host.is_empty() else DEFAULT_SERVER_HOST, PORT)
+	if err != OK:
+		_finish_roster_offline_fallback()
+
+
+func request_roster_sync(host: String) -> void:
+	_start_roster_op(host, {"kind": "sync"})
+
+
+func request_roster_create(host: String, p_name: String, p_faction: String, p_class: String, p_appearance: Dictionary) -> void:
+	_start_roster_op(host, {
+		"kind": "create",
+		"name": p_name,
+		"faction": p_faction,
+		"class": p_class,
+		"appearance": CharacterAppearance.sanitize(p_appearance),
+	})
+
+
+func request_roster_delete(host: String, char_id: String, confirm_name: String) -> void:
+	_start_roster_op(host, {
+		"kind": "delete",
+		"char_id": char_id,
+		"confirm_name": confirm_name,
+	})
+
+
+func request_roster_save_slot(host: String, char_id: String, p_evolutions: String, p_appearance: Dictionary) -> void:
+	var idx := CharacterRosterRules.find_index(account_roster, char_id)
+	if idx >= 0:
+		account_roster[idx]["evolutions"] = p_evolutions
+		account_roster[idx]["appearance"] = CharacterAppearance.sanitize(p_appearance)
+		save_local_roster()
+	if not roster_synced_online:
+		return
+	_start_roster_op(host, {
+		"kind": "update",
+		"char_id": char_id,
+		"evolutions": p_evolutions,
+		"appearance": CharacterAppearance.sanitize(p_appearance),
+	})
+
+
+func _dispatch_pending_roster_op() -> void:
+	if _roster_pending_op.is_empty() or not is_client_connected():
+		return
+	var kind := str(_roster_pending_op.get("kind", ""))
+	var fb := auth_display_name if not auth_display_name.is_empty() else my_name
+	if kind == "sync":
+		roster_sync_request.rpc_id(1, auth_ticket, fb)
+	elif kind == "create":
+		roster_create_request.rpc_id(
+			1,
+			auth_ticket,
+			fb,
+			str(_roster_pending_op.get("name", "")),
+			str(_roster_pending_op.get("faction", "aethor")),
+			str(_roster_pending_op.get("class", "paladin")),
+			_roster_pending_op.get("appearance", {})
+		)
+	elif kind == "delete":
+		roster_delete_request.rpc_id(
+			1,
+			auth_ticket,
+			fb,
+			str(_roster_pending_op.get("char_id", "")),
+			str(_roster_pending_op.get("confirm_name", ""))
+		)
+	elif kind == "update":
+		roster_update_request.rpc_id(
+			1,
+			auth_ticket,
+			fb,
+			str(_roster_pending_op.get("char_id", "")),
+			str(_roster_pending_op.get("evolutions", "")),
+			_roster_pending_op.get("appearance", {})
+		)
+
+
+func _finish_roster_offline_fallback() -> void:
+	var op := _roster_pending_op.duplicate(true)
+	_roster_mode = false
+	_roster_pending_op = {}
+	close_peer()
+	var kind := str(op.get("kind", ""))
+	if kind == "create":
+		var res := CharacterRosterRules.create_slot(
+			account_roster,
+			str(op.get("name", "")),
+			str(op.get("faction", "aethor")),
+			str(op.get("class", "paladin")),
+			op.get("appearance", {}),
+			int(Time.get_unix_time_from_system())
+		)
+		if bool(res["ok"]):
+			account_roster = res["roster"]
+			apply_character_slot(res["slot"])
+			save_local_roster()
+			roster_changed.emit()
+		else:
+			roster_feedback.emit(str(res["error"]))
+	elif kind == "delete":
+		var res := CharacterRosterRules.delete_slot(
+			account_roster,
+			str(op.get("char_id", "")),
+			str(op.get("confirm_name", ""))
+		)
+		if bool(res["ok"]):
+			account_roster = res["roster"]
+			if account_roster.is_empty():
+				my_char_id = ""
+			else:
+				apply_character_slot(account_roster[0])
+			save_local_roster()
+			roster_changed.emit()
+		else:
+			roster_feedback.emit(str(res["error"]))
+	else:
+		load_local_roster()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func roster_sync_request(p_auth_ticket: String, p_fallback_name: String) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	var acc := _srv_resolve_roster_account(p_auth_ticket, p_fallback_name)
+	if not bool(acc["ok"]):
+		roster_op_reply.rpc_id(sender, false, str(acc["error"]), [], "")
+		return
+	var roster := _srv_load_account_roster(str(acc["key"]))
+	roster_op_reply.rpc_id(sender, true, "", roster, "")
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func roster_create_request(p_auth_ticket: String, p_fallback_name: String, p_name: String, p_faction: String, p_class: String, p_appearance: Dictionary) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	var acc := _srv_resolve_roster_account(p_auth_ticket, p_fallback_name)
+	if not bool(acc["ok"]):
+		roster_op_reply.rpc_id(sender, false, str(acc["error"]), [], "")
+		return
+	var key := str(acc["key"])
+	var roster := _srv_load_account_roster(key)
+	var res := CharacterRosterRules.create_slot(roster, p_name, p_faction, p_class, p_appearance, int(Time.get_unix_time_from_system()))
+	if not bool(res["ok"]):
+		roster_op_reply.rpc_id(sender, false, str(res["error"]), roster, "")
+		return
+	_srv_save_account_roster(key, res["roster"])
+	roster_op_reply.rpc_id(sender, true, "", res["roster"], str((res["slot"] as Dictionary)["id"]))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func roster_delete_request(p_auth_ticket: String, p_fallback_name: String, char_id: String, confirm_name: String) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	var acc := _srv_resolve_roster_account(p_auth_ticket, p_fallback_name)
+	if not bool(acc["ok"]):
+		roster_op_reply.rpc_id(sender, false, str(acc["error"]), [], "")
+		return
+	var key := str(acc["key"])
+	var roster := _srv_load_account_roster(key)
+	var res := CharacterRosterRules.delete_slot(roster, char_id, confirm_name)
+	if not bool(res["ok"]):
+		roster_op_reply.rpc_id(sender, false, str(res["error"]), roster, "")
+		return
+	_srv_save_account_roster(key, res["roster"])
+	roster_op_reply.rpc_id(sender, true, "", res["roster"], "")
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func roster_update_request(p_auth_ticket: String, p_fallback_name: String, char_id: String, p_evolutions: String, p_appearance: Dictionary) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	var acc := _srv_resolve_roster_account(p_auth_ticket, p_fallback_name)
+	if not bool(acc["ok"]):
+		roster_op_reply.rpc_id(sender, false, str(acc["error"]), [], "")
+		return
+	var key := str(acc["key"])
+	var roster := _srv_load_account_roster(key)
+	var idx := CharacterRosterRules.find_index(roster, char_id)
+	if idx >= 0:
+		var cls := str((roster[idx] as Dictionary).get("class", "paladin"))
+		roster[idx]["evolutions"] = SkillData.sanitize_evolutions(cls, p_evolutions)
+		roster[idx]["appearance"] = CharacterAppearance.sanitize(p_appearance)
+		_srv_save_account_roster(key, roster)
+	roster_op_reply.rpc_id(sender, true, "", roster, char_id)
+
+
+@rpc("authority", "call_remote", "reliable")
+func roster_op_reply(ok: bool, err_code: String, roster: Array, selected_id: String) -> void:
+	_roster_mode = false
+	_roster_pending_op = {}
+	close_peer()
+	if ok:
+		roster_synced_online = true
+		account_roster = CharacterRosterRules.sanitize_roster(roster)
+		save_local_roster()
+		if not selected_id.is_empty():
+			var found := CharacterRosterRules.find_slot(account_roster, selected_id)
+			if not found.is_empty():
+				apply_character_slot(found)
+		elif not account_roster.is_empty():
+			var existing := CharacterRosterRules.find_slot(account_roster, my_char_id)
+			apply_character_slot(existing if not existing.is_empty() else account_roster[0])
+		else:
+			my_char_id = ""
+		roster_changed.emit()
+	else:
+		if not roster.is_empty():
+			account_roster = CharacterRosterRules.sanitize_roster(roster)
+			roster_changed.emit()
+		roster_feedback.emit(err_code)
+
+
+## ============================================================================
+## Bag: Discard Spare ETH Relic & Live Peacetime Evolution Switching
+## ============================================================================
+
+func discard_eth_relic(spare_index: int) -> String:
+	if spare_index < 0 or spare_index >= eth_spares.size():
+		return "index"
+	if preview:
+		eth_spares.remove_at(spare_index)
+		_save_active_to_local_roster()
+		wallet_changed.emit()
+		return ""
+	if is_client_connected():
+		server_discard_eth.rpc_id(1, spare_index)
+		return ""
+	return "closed"
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_discard_eth(spare_index: int) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var w := _server_wallet(sender)
+	var sp: Array = w.get("eth_spares", [])
+	if spare_index < 0 or spare_index >= sp.size():
+		_push_wallet(sender)
+		return
+	sp.remove_at(spare_index)
+	w["eth_spares"] = sp
+	_push_wallet(sender)
+	_srv_persist_peer_character(sender)
+
+
+func can_switch_evolutions_live() -> bool:
+	return preview or is_peacetime_castle()
+
+
+func set_my_evolutions(evo_str: String) -> bool:
+	if not can_switch_evolutions_live():
+		return false
+	var clean := SkillData.sanitize_evolutions(my_class, evo_str)
+	my_evolutions = clean
+	if preview:
+		if players.has(1):
+			players[1]["evolutions"] = clean
+		_save_active_to_local_roster()
+		players_changed.emit()
+		return true
+	if is_client_connected():
+		server_set_evolutions.rpc_id(1, clean)
+		return true
+	return false
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_set_evolutions(evo_str: String) -> void:
+	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var cls := str((players[sender] as Dictionary).get("class", "paladin"))
+	players[sender]["evolutions"] = SkillData.sanitize_evolutions(cls, evo_str)
+	_sync_players()
+	_srv_persist_peer_character(sender)
+
+
+## ============================================================================
+## Quests (Server-Authoritative Progress, Claim Rewards, and Pinned Tracker)
+## ============================================================================
+
+func _record_duel_outcome(winner_id: int, loser_id: int) -> void:
+	if players.has(winner_id):
+		var ws: Dictionary = _peer_duel_stats.get(winner_id, {"wins": 0, "losses": 0})
+		ws["wins"] = int(ws.get("wins", 0)) + 1
+		_peer_duel_stats[winner_id] = ws
+		record_quest_event(winner_id, "duel_complete", 1)
+		record_quest_event(winner_id, "duel_win", 1)
+		_srv_persist_peer_character(winner_id)
+	if players.has(loser_id):
+		var ls: Dictionary = _peer_duel_stats.get(loser_id, {"wins": 0, "losses": 0})
+		ls["losses"] = int(ls.get("losses", 0)) + 1
+		_peer_duel_stats[loser_id] = ls
+		record_quest_event(loser_id, "duel_complete", 1)
+		_srv_persist_peer_character(loser_id)
+
+
+func record_quest_event(peer_id: int, event_kind: String, amount: int = 1) -> void:
+	if preview:
+		var res := QuestRules.record_event(my_quests, event_kind, amount)
+		if bool(res["changed"]):
+			my_quests = res["state"]
+			_save_active_to_local_roster()
+			quests_changed.emit()
+		return
+	if not (is_server and multiplayer.is_server()) or not players.has(peer_id):
+		return
+	var cur: Dictionary = _peer_quests.get(peer_id, QuestRules.default_state())
+	var res := QuestRules.record_event(cur, event_kind, amount)
+	if not bool(res["changed"]):
+		return
+	_peer_quests[peer_id] = res["state"]
+	_push_quests(peer_id)
+	_srv_persist_peer_character(peer_id)
+
+
+func _push_quests(peer_id: int) -> void:
+	if not is_peer_live(peer_id):
+		return
+	var q: Dictionary = _peer_quests.get(peer_id, QuestRules.default_state())
+	var pinned: Array = _peer_pinned.get(peer_id, QuestRules.default_pinned())
+	var bf := int(_peer_best_floor.get(peer_id, 0))
+	var ds: Dictionary = _peer_duel_stats.get(peer_id, {"wins": 0, "losses": 0})
+	sync_quests_rpc.rpc_id(peer_id, q, pinned, bf, int(ds.get("wins", 0)), int(ds.get("losses", 0)))
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_quests_rpc(q_state: Dictionary, pinned: Array, best_floor: int, duel_wins: int, duel_losses: int) -> void:
+	my_quests = QuestRules.sanitize_state(q_state)
+	my_pinned_quests = QuestRules.sanitize_pinned(pinned)
+	my_best_floor = best_floor
+	my_duel_wins = duel_wins
+	my_duel_losses = duel_losses
+	quests_changed.emit()
+
+
+func claim_quest(qid: String) -> void:
+	if preview:
+		var res := QuestRules.claim(my_quests, qid)
+		if bool(res["ok"]):
+			my_quests = res["state"]
+			var rw: Dictionary = res["reward"]
+			gold = mini(GOLD_CAP, gold + int(rw.get("gold", 0)))
+			eth_shards = mini(EthRelicRules.SHARDS_CAP, eth_shards + int(rw.get("shards", 0)))
+			tower_exp += int(rw.get("exp", 0))
+			_save_active_to_local_roster()
+			wallet_changed.emit()
+			quests_changed.emit()
+			quest_feedback.emit("+%d Ouro  +%d ETH  +%d EXP" % [int(rw["gold"]), int(rw["shards"]), int(rw["exp"])])
+		return
+	if is_client_connected():
+		server_claim_quest.rpc_id(1, qid)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_claim_quest(qid: String) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var cur: Dictionary = _peer_quests.get(sender, QuestRules.default_state())
+	var res := QuestRules.claim(cur, qid)
+	if not bool(res["ok"]):
+		return
+	_peer_quests[sender] = res["state"]
+	var rw: Dictionary = res["reward"]
+	var w := _server_wallet(sender)
+	w["gold"] = mini(GOLD_CAP, int(w["gold"]) + int(rw.get("gold", 0)))
+	w["eth_shards"] = mini(EthRelicRules.SHARDS_CAP, int(w["eth_shards"]) + int(rw.get("shards", 0)))
+	_push_wallet(sender)
+	_push_quests(sender)
+	_srv_persist_peer_character(sender)
+	if is_peer_live(sender):
+		sync_quest_feedback.rpc_id(sender, "+%d Ouro  +%d ETH  +%d EXP" % [int(rw["gold"]), int(rw["shards"]), int(rw["exp"])])
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_quest_feedback(msg: String) -> void:
+	quest_feedback.emit(msg)
+
+
+func toggle_pin_quest(qid: String) -> void:
+	my_pinned_quests = QuestRules.toggle_pin(my_pinned_quests, qid)
+	quests_changed.emit()
+	if preview:
+		_save_active_to_local_roster()
+		return
+	if is_client_connected():
+		server_set_pinned_quests.rpc_id(1, my_pinned_quests)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_set_pinned_quests(pinned: Array) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_peer_pinned[sender] = QuestRules.sanitize_pinned(pinned)
+	_push_quests(sender)
+	_srv_persist_peer_character(sender)
+
+
+## ============================================================================
+## Single-Nation Guilds & /g Guild Chat
+## ============================================================================
+
+func _srv_ensure_guilds_loaded() -> void:
+	if _guilds_loaded:
+		return
+	_guilds_loaded = true
+	var cfg := ConfigFile.new()
+	if cfg.load(SERVER_GUILDS_PATH) == OK and cfg.has_section_key("guilds", "data"):
+		_guilds = GuildRules.sanitize_guilds(cfg.get_value("guilds", "data", {}))
+
+
+func _srv_save_guilds() -> void:
+	if autotest:
+		return
+	var cfg := ConfigFile.new()
+	cfg.set_value("guilds", "data", GuildRules.sanitize_guilds(_guilds))
+	cfg.save(SERVER_GUILDS_PATH)
+
+
+func _guild_member_key(peer_id: int) -> String:
+	var acc := str(_peer_account_keys.get(peer_id, "p_%d" % peer_id))
+	var cid := str(_peer_char_ids.get(peer_id, ""))
+	return "%s:%s" % [acc, cid] if not cid.is_empty() else acc
+
+
+func _guild_snapshot_for_peer(peer_id: int) -> Dictionary:
+	_srv_ensure_guilds_loaded()
+	var mkey := _guild_member_key(peer_id)
+	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+	if gid.is_empty() or not _guilds.has(gid):
+		return {}
+	var g: Dictionary = (_guilds[gid] as Dictionary).duplicate(true)
+	var online_keys := {}
+	for pid in players.keys():
+		online_keys[_guild_member_key(int(pid))] = true
+	var enriched := {}
+	for mk in (g["members"] as Dictionary).keys():
+		var m: Dictionary = ((g["members"] as Dictionary)[mk] as Dictionary).duplicate(true)
+		m["online"] = online_keys.has(str(mk))
+		enriched[mk] = m
+	g["members"] = enriched
+	g["my_key"] = mkey
+	return g
+
+
+func _push_guild_to_peer(peer_id: int) -> void:
+	if not is_peer_live(peer_id):
+		return
+	var snap := _guild_snapshot_for_peer(peer_id)
+	var invs: Array = _guild_invites.get(peer_id, [])
+	sync_guild_rpc.rpc_id(peer_id, snap, invs)
+
+
+func _broadcast_guild_updates_for_online() -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	_srv_ensure_guilds_loaded()
+	var tag_changed := false
+	for pid in players.keys():
+		var p := int(pid)
+		var mkey := _guild_member_key(p)
+		var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+		var gtag := str((_guilds.get(gid, {}) as Dictionary).get("tag", "")) if not gid.is_empty() else ""
+		if str(players[p].get("guild_id", "")) != gid or str(players[p].get("guild_tag", "")) != gtag:
+			players[p]["guild_id"] = gid
+			players[p]["guild_tag"] = gtag
+			tag_changed = true
+		_push_guild_to_peer(p)
+	if tag_changed:
+		_sync_players()
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_guild_rpc(guild_snap: Dictionary, invites: Array) -> void:
+	my_guild = guild_snap.duplicate(true)
+	my_guild_invites = invites.duplicate(true)
+	my_guild_id = str(my_guild.get("id", ""))
+	my_guild_tag = str(my_guild.get("tag", ""))
+	guild_changed.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_guild_feedback(msg: String) -> void:
+	guild_feedback.emit(msg)
+
+
+func request_guild_create(gname: String, gtag: String) -> void:
+	if preview:
+		var local_guilds := {}
+		if not my_guild.is_empty():
+			local_guilds[str(my_guild["id"])] = my_guild
+		var res := GuildRules.create_guild(local_guilds, gname, gtag, my_faction, "local", my_name, my_class, gold, int(Time.get_unix_time_from_system()))
+		if bool(res["ok"]):
+			gold = maxi(0, gold - GuildRules.CREATE_FEE)
+			my_guild = (res["guild"] as Dictionary).duplicate(true)
+			my_guild["my_key"] = "local"
+			(my_guild["members"]["local"] as Dictionary)["online"] = true
+			my_guild_id = str(my_guild["id"])
+			my_guild_tag = str(my_guild["tag"])
+			wallet_changed.emit()
+			guild_changed.emit()
+			guild_feedback.emit("Guilda criada!")
+		else:
+			guild_feedback.emit(str(res["error"]))
+		return
+	if is_client_connected():
+		server_guild_create.rpc_id(1, gname, gtag)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_guild_create(gname: String, gtag: String) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_srv_ensure_guilds_loaded()
+	var w := _server_wallet(sender)
+	var pinfo: Dictionary = players[sender]
+	var res := GuildRules.create_guild(
+		_guilds,
+		gname,
+		gtag,
+		str(pinfo.get("faction", "aethor")),
+		_guild_member_key(sender),
+		str(pinfo.get("name", "Hero")),
+		str(pinfo.get("class", "paladin")),
+		int(w.get("gold", 0)),
+		int(Time.get_unix_time_from_system())
+	)
+	if not bool(res["ok"]):
+		if is_peer_live(sender):
+			sync_guild_feedback.rpc_id(sender, str(res["error"]))
+		return
+	w["gold"] = maxi(0, int(w["gold"]) - GuildRules.CREATE_FEE)
+	_guilds = res["guilds"]
+	_srv_save_guilds()
+	_push_wallet(sender)
+	_broadcast_guild_updates_for_online()
+	_srv_persist_peer_character(sender)
+	if is_peer_live(sender):
+		sync_guild_feedback.rpc_id(sender, "Guilda [%s] criada!" % str((res["guild"] as Dictionary)["tag"]))
+
+
+func request_guild_invite(target_name: String) -> void:
+	if is_client_connected():
+		server_guild_invite.rpc_id(1, target_name.strip_edges().substr(0, 16))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_guild_invite(target_name: String) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_srv_ensure_guilds_loaded()
+	var mkey := _guild_member_key(sender)
+	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+	if gid.is_empty():
+		return
+	var target_peer := 0
+	var want := target_name.strip_edges().to_lower()
+	for pid in players.keys():
+		if int(pid) != sender and str((players[pid] as Dictionary).get("name", "")).to_lower() == want:
+			target_peer = int(pid)
+			break
+	if target_peer == 0:
+		if is_peer_live(sender):
+			sync_guild_feedback.rpc_id(sender, "Jogador não encontrado online.")
+		return
+	var target_nation := str((players[target_peer] as Dictionary).get("faction", ""))
+	var chk := GuildRules.can_invite(_guilds[gid], mkey, target_nation)
+	if not bool(chk["ok"]):
+		if is_peer_live(sender):
+			sync_guild_feedback.rpc_id(sender, str(chk["error"]))
+		return
+	if not GuildRules.find_member_guild_id(_guilds, _guild_member_key(target_peer)).is_empty():
+		if is_peer_live(sender):
+			sync_guild_feedback.rpc_id(sender, "already_in_guild")
+		return
+	var invs: Array = _guild_invites.get(target_peer, [])
+	for existing in invs:
+		if str((existing as Dictionary).get("guild_id", "")) == gid:
+			return
+	var g: Dictionary = _guilds[gid]
+	invs.append({
+		"guild_id": gid,
+		"guild_name": str(g["name"]),
+		"guild_tag": str(g["tag"]),
+		"nation": str(g["nation"]),
+		"from_name": str((players[sender] as Dictionary).get("name", "")),
+	})
+	_guild_invites[target_peer] = invs
+	_push_guild_to_peer(target_peer)
+	if is_peer_live(sender):
+		sync_guild_feedback.rpc_id(sender, "Convite enviado para %s." % str((players[target_peer] as Dictionary).get("name", "")))
+	if is_peer_live(target_peer):
+		sync_guild_feedback.rpc_id(target_peer, "Convite de guilda recebido: [%s] %s" % [str(g["tag"]), str(g["name"])])
+
+
+func request_guild_respond(guild_id: String, accept: bool) -> void:
+	if is_client_connected():
+		server_guild_respond.rpc_id(1, guild_id, accept)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_guild_respond(guild_id: String, accept: bool) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var invs: Array = _guild_invites.get(sender, [])
+	var found := false
+	for i in range(invs.size() - 1, -1, -1):
+		if str((invs[i] as Dictionary).get("guild_id", "")) == guild_id:
+			invs.remove_at(i)
+			found = true
+	_guild_invites[sender] = invs
+	if not found or not accept:
+		_push_guild_to_peer(sender)
+		return
+	_srv_ensure_guilds_loaded()
+	var pinfo: Dictionary = players[sender]
+	var res := GuildRules.add_member(
+		_guilds,
+		guild_id,
+		_guild_member_key(sender),
+		str(pinfo.get("name", "Hero")),
+		str(pinfo.get("class", "paladin")),
+		str(pinfo.get("faction", "aethor")),
+		int(Time.get_unix_time_from_system())
+	)
+	if bool(res["ok"]):
+		_guilds = res["guilds"]
+		_srv_save_guilds()
+		_broadcast_guild_updates_for_online()
+		_srv_persist_peer_character(sender)
+	elif is_peer_live(sender):
+		sync_guild_feedback.rpc_id(sender, str(res["error"]))
+		_push_guild_to_peer(sender)
+
+
+func request_guild_set_role(target_key: String, new_role: String) -> void:
+	if is_client_connected():
+		server_guild_set_role.rpc_id(1, target_key, new_role)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_guild_set_role(target_key: String, new_role: String) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_srv_ensure_guilds_loaded()
+	var mkey := _guild_member_key(sender)
+	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+	var res := GuildRules.set_role(_guilds, gid, mkey, target_key, new_role)
+	if bool(res["ok"]):
+		_guilds = res["guilds"]
+		_srv_save_guilds()
+		_broadcast_guild_updates_for_online()
+	elif is_peer_live(sender):
+		sync_guild_feedback.rpc_id(sender, str(res["error"]))
+
+
+func request_guild_kick(target_key: String) -> void:
+	if is_client_connected():
+		server_guild_kick.rpc_id(1, target_key)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_guild_kick(target_key: String) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_srv_ensure_guilds_loaded()
+	var mkey := _guild_member_key(sender)
+	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+	var res := GuildRules.kick_member(_guilds, gid, mkey, target_key)
+	if bool(res["ok"]):
+		_guilds = res["guilds"]
+		_srv_save_guilds()
+		_broadcast_guild_updates_for_online()
+	elif is_peer_live(sender):
+		sync_guild_feedback.rpc_id(sender, str(res["error"]))
+
+
+func request_guild_leave() -> void:
+	if preview:
+		my_guild = {}
+		my_guild_id = ""
+		my_guild_tag = ""
+		guild_changed.emit()
+		return
+	if is_client_connected():
+		server_guild_leave.rpc_id(1)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_guild_leave() -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_srv_ensure_guilds_loaded()
+	var mkey := _guild_member_key(sender)
+	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+	var res := GuildRules.leave_guild(_guilds, gid, mkey)
+	if bool(res["ok"]):
+		_guilds = res["guilds"]
+		_srv_save_guilds()
+		_broadcast_guild_updates_for_online()
+		_srv_persist_peer_character(sender)
+
+
+func request_guild_disband() -> void:
+	if preview:
+		my_guild = {}
+		my_guild_id = ""
+		my_guild_tag = ""
+		guild_changed.emit()
+		return
+	if is_client_connected():
+		server_guild_disband.rpc_id(1)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_guild_disband() -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_srv_ensure_guilds_loaded()
+	var mkey := _guild_member_key(sender)
+	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+	var res := GuildRules.disband_guild(_guilds, gid, mkey)
+	if bool(res["ok"]):
+		_guilds = res["guilds"]
+		_srv_save_guilds()
+		_broadcast_guild_updates_for_online()
+		_srv_persist_peer_character(sender)
+
+
+func send_guild_chat(text: String) -> void:
+	var clean := text.strip_edges().substr(0, 200)
+	if clean.is_empty():
+		return
+	if preview:
+		if not my_guild.is_empty():
+			guild_chat_received.emit(my_name, str(my_guild.get("tag", "")), clean)
+		return
+	if is_client_connected():
+		submit_guild_chat.rpc_id(1, clean)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func submit_guild_chat(text: String) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var clean := text.strip_edges().substr(0, 200)
+	if clean.is_empty():
+		return
+	var gid := str((players[sender] as Dictionary).get("guild_id", ""))
+	if gid.is_empty():
+		return
+	var sname := str((players[sender] as Dictionary).get("name", ""))
+	var stag := str((players[sender] as Dictionary).get("guild_tag", ""))
+	for pid in live_peers():
+		if str((players.get(pid, {}) as Dictionary).get("guild_id", "")) == gid:
+			receive_guild_chat.rpc_id(pid, sname, stag, clean)
+
+
+@rpc("authority", "call_remote", "reliable")
+func receive_guild_chat(sender_name: String, guild_tag: String, text: String) -> void:
+	guild_chat_received.emit(sender_name, guild_tag, text)

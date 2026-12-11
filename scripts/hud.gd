@@ -34,6 +34,7 @@ const SKILL_BOTTOM := 22.0
 const GRIP_SIZE := 16.0
 
 var chat_nation_tab := false
+var chat_guild_tab := false
 var minimap: Minimap
 var score_blue: Label
 var score_red: Label
@@ -48,6 +49,7 @@ var chat_log: RichTextLabel
 var chat_input: LineEdit
 var chat_tab_all: Button
 var chat_tab_nation: Button
+var chat_tab_guild: Button
 var hp_bar: ProgressBar
 var hp_text: Label
 var mp_bar: ProgressBar
@@ -127,6 +129,14 @@ var _eth_toast_timer := 0.0
 var _blocks: Array = []
 var _drag: Dictionary = {}
 var _drag_offset := Vector2.ZERO
+var _menu_buttons := {}
+var _hud_panels := {}
+var _active_panel_id := ""
+var _quest_tracker_panel: PanelContainer
+var _quest_tracker_title: Label
+var _quest_tracker_toggle: Button
+var _quest_tracker_body: VBoxContainer
+var _quest_tracker_collapsed := false
 
 
 func _ready() -> void:
@@ -134,16 +144,23 @@ func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	Game.chat_received.connect(_on_chat)
+	if not Game.guild_chat_received.is_connected(_on_guild_chat):
+		Game.guild_chat_received.connect(_on_guild_chat)
 	if not Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
 		Game.eth_shard_looted.connect(_on_eth_shard_looted)
 	if not Game.appearance_changed.is_connected(_on_appearance_changed):
 		Game.appearance_changed.connect(_on_appearance_changed)
+	if not Game.quests_changed.is_connected(_refresh_quest_tracker):
+		Game.quests_changed.connect(_refresh_quest_tracker)
+	if not Game.settings_changed.is_connected(_on_settings_changed):
+		Game.settings_changed.connect(_on_settings_changed)
 	_build_portrait()
 	_build_status_row()
 	_build_target_frame()
 	_build_scoreboard()
 	_build_tower_header()
 	_build_minimap()
+	_build_quest_tracker()
 	_build_chat()
 	_build_skill_bar()
 	_build_menu_icons()
@@ -172,8 +189,11 @@ func _ready() -> void:
 		var auction_ui := preload("res://scripts/auction_ui.gd").new()
 		auction_ui.name = "AuctionUI"
 		add_child(auction_ui)
+	_build_hud_modals()
 	ScreenFx.attach()
 	_mouse_only_buttons(self)
+	_refresh_menu_buttons()
+	_refresh_quest_tracker()
 	resized.connect(_layout_all)
 	call_deferred("_layout_all")
 
@@ -187,10 +207,16 @@ func _mouse_only_buttons(node: Node) -> void:
 
 
 func _exit_tree() -> void:
+	if Game.guild_chat_received.is_connected(_on_guild_chat):
+		Game.guild_chat_received.disconnect(_on_guild_chat)
 	if Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
 		Game.eth_shard_looted.disconnect(_on_eth_shard_looted)
 	if Game.appearance_changed.is_connected(_on_appearance_changed):
 		Game.appearance_changed.disconnect(_on_appearance_changed)
+	if Game.quests_changed.is_connected(_refresh_quest_tracker):
+		Game.quests_changed.disconnect(_refresh_quest_tracker)
+	if Game.settings_changed.is_connected(_on_settings_changed):
+		Game.settings_changed.disconnect(_on_settings_changed)
 
 
 func _process(_delta: float) -> void:
@@ -1010,16 +1036,21 @@ func _build_minimap() -> void:
 func _refresh_ping(delta: float) -> void:
 	if ping_label == null:
 		return
+	if not bool(Game.settings.get("show_perf", true)):
+		ping_label.visible = false
+		return
 	_ping_accum += delta
 	if _ping_accum < 0.5:
 		return
 	_ping_accum = 0.0
+	var fps := int(round(Engine.get_frames_per_second()))
 	var rtt := Game.get_ping_ms()
-	if rtt < 0:
-		ping_label.visible = false
-		return
 	ping_label.visible = true
-	ping_label.text = "%d ms" % rtt
+	if rtt < 0:
+		ping_label.text = "%d FPS" % fps
+		ping_label.add_theme_color_override("font_color", Color(0.75, 0.85, 0.96))
+		return
+	ping_label.text = "%d FPS · %d ms" % [fps, rtt]
 	if rtt <= 60:
 		ping_label.add_theme_color_override("font_color", Color(0.45, 0.92, 0.58))
 	elif rtt <= 120:
@@ -1049,13 +1080,18 @@ func _build_chat() -> void:
 	chat_tab_all.text = "Geral"
 	chat_tab_all.toggle_mode = true
 	chat_tab_all.button_pressed = true
-	chat_tab_all.pressed.connect(func() -> void: _set_chat_tab(true))
+	chat_tab_all.pressed.connect(func() -> void: _set_chat_mode("all"))
 	chat_tab_nation = Button.new()
 	chat_tab_nation.text = "Nação"
 	chat_tab_nation.toggle_mode = true
-	chat_tab_nation.pressed.connect(func() -> void: _set_chat_tab(false))
+	chat_tab_nation.pressed.connect(func() -> void: _set_chat_mode("nation"))
+	chat_tab_guild = Button.new()
+	chat_tab_guild.text = Locale.line(Game.lang, "chat_mode_guild")
+	chat_tab_guild.toggle_mode = true
+	chat_tab_guild.pressed.connect(func() -> void: _set_chat_mode("guild"))
 	tabs.add_child(chat_tab_all)
 	tabs.add_child(chat_tab_nation)
+	tabs.add_child(chat_tab_guild)
 	box.add_child(tabs)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
@@ -1075,16 +1111,23 @@ func _build_chat() -> void:
 	_bind_block(chat_block, _place_chat, Vector2(CHAT_SIZE.x - GRIP_SIZE - 4.0, 4.0))
 
 
-func _set_chat_tab(all_tab: bool) -> void:
-	chat_nation_tab = not all_tab
-	chat_tab_all.button_pressed = all_tab
-	chat_tab_nation.button_pressed = not all_tab
+func _set_chat_mode(mode: String) -> void:
+	chat_nation_tab = (mode == "nation")
+	chat_guild_tab = (mode == "guild")
+	chat_tab_all.button_pressed = (mode == "all")
+	chat_tab_nation.button_pressed = chat_nation_tab
+	if chat_tab_guild != null:
+		chat_tab_guild.button_pressed = chat_guild_tab
 
 
 func _on_chat_submit(text: String) -> void:
-	if text.strip_edges().is_empty():
+	var trimmed := text.strip_edges()
+	if trimmed.is_empty():
 		return
-	Game.send_chat(text, chat_nation_tab)
+	if chat_guild_tab and not trimmed.begins_with("/"):
+		Game.send_guild_chat(trimmed)
+	else:
+		Game.send_chat(trimmed, chat_nation_tab)
 	chat_input.clear()
 
 
@@ -1097,6 +1140,15 @@ func _on_chat(sender_name: String, faction: String, text: String, to_nation: boo
 	chat_log.append_text(
 		"%s[color=#%s]%s[/color]: %s\n" % [channel, color.to_html(false), sender_name, text.xml_escape()]
 	)
+
+
+func _on_guild_chat(sender_name: String, guild_tag: String, text: String) -> void:
+	if chat_log == null:
+		return
+	var tag := GuildRules.format_tag(guild_tag)
+	var prefix := "[color=#58e69a][%s][/color] " % Locale.line(Game.lang, "chat_mode_guild")
+	var who := ("%s %s" % [tag, sender_name]).strip_edges()
+	chat_log.append_text("%s[color=#9ef5c0]%s[/color]: %s\n" % [prefix, who.xml_escape(), text.xml_escape()])
 
 
 ## ---------------------------------------------------------------- skill bar --
@@ -1666,13 +1718,191 @@ func _slot_active(index: int) -> bool:
 
 func _build_menu_icons() -> void:
 	menu_row = HBoxContainer.new()
-	menu_row.add_theme_constant_override("separation", 8)
-	for icon_text in ["Bolsa", "Herói", "Missões", "Guilda", "Config"]:
+	menu_row.add_theme_constant_override("separation", 6)
+	var specs := [
+		["bag", "menu_bag", "B"],
+		["hero", "menu_hero", "C"],
+		["quests", "menu_quests", "L"],
+		["guild", "menu_guild", "G"],
+		["config", "menu_config", "O"],
+	]
+	for spec in specs:
+		var pid: String = spec[0]
 		var button := Button.new()
-		button.text = icon_text
-		button.disabled = true
+		button.focus_mode = Control.FOCUS_NONE
+		button.custom_minimum_size = Vector2(72, 30)
+		button.add_theme_font_size_override("font_size", 12)
+		button.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_click")
+			toggle_hud_panel(pid)
+		)
 		menu_row.add_child(button)
+		_menu_buttons[pid] = {"btn": button, "key": spec[1], "hotkey": spec[2]}
 	add_child(menu_row)
+
+
+func _refresh_menu_buttons() -> void:
+	var lang := Game.lang
+	var show_hints := bool(Game.settings.get("hud_hints", true))
+	for pid in _menu_buttons.keys():
+		var info: Dictionary = _menu_buttons[pid]
+		var btn := info["btn"] as Button
+		var lbl := Locale.line(lang, str(info["key"]))
+		var hk := str(info["hotkey"])
+		btn.text = "%s (%s)" % [lbl, hk] if show_hints else lbl
+		btn.tooltip_text = "%s [%s]" % [lbl, hk]
+		MenuTheme.apply_pill(btn, str(pid) == _active_panel_id, MenuTheme.GOLD)
+	_layout_fixed()
+
+
+func _build_hud_modals() -> void:
+	var panels := {
+		"bag": BagUI.new(),
+		"hero": HeroUI.new(),
+		"quests": QuestUI.new(),
+		"guild": GuildUI.new(),
+		"config": ConfigUI.new(),
+		"esc": EscMenuUI.new(),
+	}
+	for pid in panels.keys():
+		var p: Control = panels[pid]
+		p.name = "HudPanel_" + str(pid)
+		p.closed.connect(_on_hud_panel_closed.bind(str(pid)))
+		add_child(p)
+		p.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+		_hud_panels[str(pid)] = p
+	var esc := _hud_panels["esc"] as EscMenuUI
+	esc.open_config_requested.connect(func() -> void:
+		open_hud_panel("config")
+	)
+
+
+func has_open_panel() -> bool:
+	return not _active_panel_id.is_empty()
+
+
+func is_chat_focused() -> bool:
+	var owner := get_viewport().gui_get_focus_owner() if get_viewport() != null else null
+	return owner is LineEdit or owner is TextEdit
+
+
+func blur_chat() -> void:
+	var owner := get_viewport().gui_get_focus_owner() if get_viewport() != null else null
+	if owner is Control:
+		(owner as Control).release_focus()
+
+
+func open_hud_panel(panel_id: String) -> void:
+	if not _hud_panels.has(panel_id):
+		return
+	if _active_panel_id == panel_id:
+		return
+	if not _active_panel_id.is_empty() and _hud_panels.has(_active_panel_id):
+		_hud_panels[_active_panel_id].close_panel()
+	_active_panel_id = panel_id
+	Game.ui_modal_open = true
+	_hud_panels[panel_id].open_panel()
+	_refresh_menu_buttons()
+
+
+func close_active_panel() -> void:
+	if _active_panel_id.is_empty():
+		return
+	var prev := _active_panel_id
+	_active_panel_id = ""
+	if _hud_panels.has(prev):
+		_hud_panels[prev].close_panel()
+	Game.ui_modal_open = false
+	_refresh_menu_buttons()
+
+
+func toggle_hud_panel(panel_id: String) -> void:
+	if _active_panel_id == panel_id:
+		close_active_panel()
+	else:
+		open_hud_panel(panel_id)
+
+
+func _on_hud_panel_closed(panel_id: String) -> void:
+	if _active_panel_id == panel_id:
+		_active_panel_id = ""
+		Game.ui_modal_open = false
+		_refresh_menu_buttons()
+
+
+func _on_settings_changed() -> void:
+	_refresh_menu_buttons()
+	_refresh_quest_tracker()
+	if chat_tab_guild != null:
+		chat_tab_guild.text = Locale.line(Game.lang, "chat_mode_guild")
+	for pid in _hud_panels.keys():
+		if _hud_panels[pid].has_method("refresh"):
+			_hud_panels[pid].refresh()
+
+
+func _build_quest_tracker() -> void:
+	_quest_tracker_panel = _panel()
+	_quest_tracker_panel.custom_minimum_size = Vector2(224, 0)
+	_quest_tracker_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 4)
+	_quest_tracker_panel.add_child(col)
+
+	var hdr := HBoxContainer.new()
+	hdr.alignment = BoxContainer.ALIGNMENT_CENTER
+	_quest_tracker_title = _label("Missões", 12, GOLD)
+	_quest_tracker_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr.add_child(_quest_tracker_title)
+
+	_quest_tracker_toggle = Button.new()
+	_quest_tracker_toggle.text = "−"
+	_quest_tracker_toggle.custom_minimum_size = Vector2(24, 20)
+	_quest_tracker_toggle.focus_mode = Control.FOCUS_NONE
+	_quest_tracker_toggle.pressed.connect(func() -> void:
+		_quest_tracker_collapsed = not _quest_tracker_collapsed
+		_refresh_quest_tracker()
+	)
+	hdr.add_child(_quest_tracker_toggle)
+	col.add_child(hdr)
+
+	_quest_tracker_body = VBoxContainer.new()
+	_quest_tracker_body.add_theme_constant_override("separation", 3)
+	col.add_child(_quest_tracker_body)
+	add_child(_quest_tracker_panel)
+
+
+func _refresh_quest_tracker() -> void:
+	if _quest_tracker_panel == null or _quest_tracker_body == null:
+		return
+	var lang := Game.lang
+	_quest_tracker_title.text = Locale.line(lang, "quests_tracker_title")
+	_quest_tracker_toggle.text = "+" if _quest_tracker_collapsed else "−"
+	for c in _quest_tracker_body.get_children():
+		c.queue_free()
+	var active_pins: Array = []
+	for qid in Game.my_pinned_quests:
+		if QuestRules.CATALOG.has(qid) and not QuestRules.is_claimed(Game.my_quests, qid):
+			active_pins.append(qid)
+	_quest_tracker_panel.visible = not active_pins.is_empty() and not Game.autotest
+	_quest_tracker_body.visible = not _quest_tracker_collapsed
+	if _quest_tracker_collapsed:
+		_layout_fixed()
+		return
+	for qid in active_pins:
+		var def: Dictionary = QuestRules.CATALOG[qid]
+		var prog := QuestRules.progress_of(Game.my_quests, qid)
+		var target := QuestRules.target_of(qid)
+		var ready := prog >= target
+		var txt := "%s (%d/%d)%s" % [
+			Locale.line(lang, str(def["title_key"])),
+			prog,
+			target,
+			" ✓" if ready else "",
+		]
+		var lbl := _label(txt, 11, Color(0.45, 0.94, 0.60) if ready else Color(0.88, 0.90, 0.96))
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_quest_tracker_body.add_child(lbl)
+	_layout_fixed()
 
 
 func _build_exp_bar() -> void:
@@ -1788,6 +2018,9 @@ func _layout_fixed() -> void:
 	_pin(coords_label, 1.0, 0.0, 1.0, 0.0, -180.0, 176.0, -16.0, 196.0)
 	if ping_label != null:
 		_pin(ping_label, 1.0, 0.0, 1.0, 0.0, -180.0, 196.0, -16.0, 214.0)
+	if _quest_tracker_panel != null:
+		var qt_h := maxf(32.0, _quest_tracker_panel.get_combined_minimum_size().y)
+		_pin(_quest_tracker_panel, 1.0, 0.0, 1.0, 0.0, -240.0, 222.0, -16.0, 222.0 + qt_h)
 	var menu_sz := menu_row.get_combined_minimum_size()
 	_pin(menu_row, 1.0, 1.0, 1.0, 1.0, -EDGE - menu_sz.x, -28.0 - menu_sz.y, -EDGE, -28.0)
 	exp_bar.custom_minimum_size = Vector2(0, 10)
@@ -2022,18 +2255,59 @@ func _on_grip_input(event: InputEvent, rec: Dictionary) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if Game.ui_modal_open:
+	if not (event is InputEventKey):
 		return
-	if chat_input != null and chat_input.has_focus():
+	var k := event as InputEventKey
+	if not k.pressed or k.echo:
 		return
-	if event is InputEventKey:
-		var k := event as InputEventKey
-		if k.pressed and not k.echo and k.keycode == KEY_H:
-			_on_helmet_button_pressed()
+	if is_chat_focused():
+		if k.keycode == KEY_ESCAPE:
+			blur_chat()
 			get_viewport().set_input_as_handled()
+		return
+	if k.keycode == KEY_ESCAPE and has_open_panel():
+		close_active_panel()
+		get_viewport().set_input_as_handled()
+		return
+	if Game.ui_modal_open and not has_open_panel():
+		return
+	if k.keycode == KEY_B:
+		AudioDirector.play_ui("ui_click")
+		toggle_hud_panel("bag")
+		get_viewport().set_input_as_handled()
+	elif k.keycode == KEY_C:
+		AudioDirector.play_ui("ui_click")
+		toggle_hud_panel("hero")
+		get_viewport().set_input_as_handled()
+	elif k.keycode == KEY_L:
+		AudioDirector.play_ui("ui_click")
+		toggle_hud_panel("quests")
+		get_viewport().set_input_as_handled()
+	elif k.keycode == KEY_G:
+		AudioDirector.play_ui("ui_click")
+		toggle_hud_panel("guild")
+		get_viewport().set_input_as_handled()
+	elif k.keycode == KEY_O:
+		AudioDirector.play_ui("ui_click")
+		toggle_hud_panel("config")
+		get_viewport().set_input_as_handled()
+	elif not Game.ui_modal_open and k.keycode == KEY_H:
+		_on_helmet_button_pressed()
+		get_viewport().set_input_as_handled()
 
 
 func _input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var k := event as InputEventKey
+		if k.pressed and not k.echo and k.keycode == KEY_ESCAPE:
+			if is_chat_focused():
+				blur_chat()
+				get_viewport().set_input_as_handled()
+				return
+			if has_open_panel():
+				close_active_panel()
+				get_viewport().set_input_as_handled()
+				return
 	if _drag.is_empty():
 		return
 	var root: Control = _drag["root"]
