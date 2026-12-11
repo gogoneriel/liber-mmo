@@ -221,8 +221,6 @@ func _build_menu() -> void:
 	_set_right_mode("skills", false)
 	_switch_tab("hero", false)
 	_select_mode("castle" if Game.is_strict_online_build() else "war", false)
-	if Game.ticket_needs_update():
-		_offer_update()
 	_mouse_only_focus(self)
 	AudioDirector.open_menu()
 

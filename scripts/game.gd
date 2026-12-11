@@ -130,8 +130,6 @@ var auth_wallet := ""
 var auth_display_name := ""
 var auth_pass_exp := 0
 var auth_ticket_exp := 0
-## Build id stamped inside the LiberPass ticket (`b`). Empty until a ticket loads.
-var auth_build := ""
 ## Server-side auth enforcement (--require-auth or LIBER_MMO_AUTH_SECRET set).
 var require_auth := false
 var _auth_secret := ""
@@ -248,7 +246,6 @@ func _load_client_auth_from_env() -> void:
 		auth_display_name = AuthTicket.sanitize_name(str(meta.get("n", "")), w)
 		auth_pass_exp = int(meta.get("pe", 0))
 		auth_ticket_exp = int(meta.get("te", 0))
-		auth_build = str(meta.get("b", "")).strip_edges()
 		my_name = auth_display_name
 
 
@@ -257,14 +254,6 @@ func has_client_auth() -> bool:
 		return false
 	var now := int(Time.get_unix_time_from_system())
 	return auth_pass_exp > now and auth_ticket_exp > now
-
-
-## The ticket was minted for a different build than this client. Joining would
-## only come back as "update the game".
-func ticket_needs_update() -> bool:
-	if not has_client_auth():
-		return false
-	return not auth_build.is_empty() and auth_build != BUILD_ID
 
 
 func is_strict_online_build() -> bool:
@@ -622,7 +611,9 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 	var auth_wallet_addr := ""
 	var enforced_name := p_name
 	if require_auth:
-		var auth_res := AuthTicket.verify(p_auth_ticket, _auth_secret, BUILD_ID)
+		# LiberPass proves the wallet. The build check above is what blocks an old client.
+		# The ticket's own build stamp comes from the wallet and can lag this server.
+		var auth_res := AuthTicket.verify(p_auth_ticket, _auth_secret)
 		if not bool(auth_res.get("ok", false)):
 			_reject_peer(sender, str(auth_res.get("error", "auth_invalid")))
 			return

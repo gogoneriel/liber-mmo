@@ -789,15 +789,11 @@ func _begin_one_click_update() -> void:
 
 func _apply_one_click(published: String) -> void:
 	var game_build := _running_build()
-	var action := _one_click_action(_ticket_build(_auth_ticket), game_build, published, _can_download_update())
+	var action := _one_click_action(game_build, published, _can_download_update())
 	if action == "download":
 		_begin_download()
 		return
 	_one_click_update = false
-	if action == "reauth":
-		_enter_auth_gate("Seu LiberPass é de outro build. Confirme no navegador para atualizar.")
-		_on_login_pressed()
-		return
 	_status.text = "LiberPass verificado! Iniciando LiberEther…"
 	_start_installed_game()
 
@@ -807,13 +803,7 @@ func _after_install() -> void:
 	if not _one_click_update:
 		_enter_auth_gate()
 		return
-	var game_build := _running_build()
-	var action := _one_click_action(_ticket_build(_auth_ticket), game_build, game_build, false)
 	_one_click_update = false
-	if action == "reauth":
-		_enter_auth_gate("Seu LiberPass é de outro build. Confirme no navegador para atualizar.")
-		_on_login_pressed()
-		return
 	_status.text = "Atualizado. Iniciando LiberEther…"
 	_start_installed_game()
 
@@ -861,13 +851,11 @@ static func _parse_build_id(source: String) -> String:
 
 
 ## "download" when the published build is newer and this OS can install it.
-## "reauth" when the LiberPass ticket was stamped for another build.
-## "relaunch" when the files and the ticket already match.
-static func _one_click_action(ticket_build: String, game_build: String, published: String, can_download: bool) -> String:
+## "relaunch" when this copy is already that build. Never send the player back
+## through LiberPass: a new login stamps the same wallet build and loops.
+static func _one_click_action(game_build: String, published: String, can_download: bool) -> String:
 	if can_download and not published.is_empty() and published != game_build:
 		return "download"
-	if ticket_build.is_empty() or ticket_build != game_build:
-		return "reauth"
 	return "relaunch"
 
 
@@ -1115,13 +1103,13 @@ func _self_test() -> bool:
 		return false
 	if not _parse_build_id("no build here").is_empty():
 		return false
-	if _one_click_action("2", "7", "7", false) != "reauth":
+	if _one_click_action("7", "7", false) != "relaunch":
 		return false
-	if _one_click_action("7", "6", "7", true) != "download":
+	if _one_click_action("6", "7", true) != "download":
 		return false
-	if _one_click_action("7", "7", "7", true) != "relaunch":
+	if _one_click_action("7", "7", true) != "relaunch":
 		return false
-	if _one_click_action("7", "7", "8", false) != "relaunch":
+	if _one_click_action("7", "8", false) != "relaunch":
 		return false
 	var sample_payload := JSON.stringify({"b": "2", "n": "Fernando"})
 	var sample_b64 := Marshalls.raw_to_base64(sample_payload.to_utf8_buffer()).replace("+", "-").replace("/", "_")
