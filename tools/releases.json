@@ -1,5 +1,33 @@
 [
   {
+    "build": "11",
+    "date": "2026-12-11",
+    "title": {
+      "pt-BR": "Torre Infinita Aberta & Compartilhada",
+      "en": "Open Shared Infinity Tower"
+    },
+    "summary": {
+      "pt-BR": "A Torre Infinita virou um mundo compartilhado: entre com seu grupo e suba andares com outras parties no mesmo servidor.",
+      "en": "Infinity Tower is now one shared climb: party up, enter together, and ascend floors alongside other groups."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Uma Torre compartilhada no porto 7778 (até ~40 jogadores) — sem salas privadas",
+        "Entrada exige grupo (mín. 2); andares isolados; cada jogador sobe pelo portal do chefe",
+        "8 inimigos + 1 chefe por andar; portal do chefe e respawn em 2 minutos",
+        "Vanish / Fade / Predator removem aggro; sem PvP na Torre; respawn na entrada do andar",
+        "Recompensas de clear para quem deu dano e membros do grupo no mesmo andar"
+      ],
+      "en": [
+        "One shared Tower on port 7778 (~40 player soft cap) — private rooms retired",
+        "Party required to enter (min 2); floor zones; personal ascent through the boss portal",
+        "8 trash + 1 boss per floor; boss portal and mob respawns last 2 minutes",
+        "Vanish / Fade / Predator clear aggro; no Tower PvP; respawn at that floor's entrance",
+        "Clear rewards for taggers and their party mates on the same floor"
+      ]
+    }
+  },
+  {
     "build": "10",
     "date": "2026-12-11",
     "title": {
