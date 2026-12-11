@@ -9,7 +9,7 @@ User=liber
 Group=liber
 WorkingDirectory=/opt/liber-mmo
 EnvironmentFile=/etc/liber-mmo/auth.env
-ExecStart=/usr/local/bin/godot46 --headless --path /opt/liber-mmo -- --server --require-auth --port=7777
+ExecStart=/usr/local/bin/godot46 --headless --path /opt/liber-mmo -- --server --castle --require-auth --port=7777
 Restart=always
 RestartSec=2
 Nice=-10
