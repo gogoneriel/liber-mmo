@@ -1037,8 +1037,10 @@ func _on_preview_pressed() -> void:
 func _on_castle_pressed() -> void:
 	AudioDirector.play_ui("ui_confirm")
 	_remember_player()
-	Game.castle_preview = true
-	_start_preview()
+	# Online: join the War server peacetime hub (Praça do Castelo).
+	# Solo inspection stays on --castle --preview.
+	Game.castle_preview = false
+	_begin_menu_join(false)
 
 
 func _on_serve_pressed() -> void:

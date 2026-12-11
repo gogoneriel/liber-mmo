@@ -122,6 +122,8 @@ func _ready() -> void:
 	elif not Game.is_server:
 		var hud := preload("res://scenes/hud.tscn").instantiate()
 		add_child(hud)
+		# War / Castle Square join: hold a temporary camera until spawn RPC.
+		_mount_lobby_camera()
 		Game.notify_world_ready()
 		_maybe_start_scenario()
 	elif Game.is_server and multiplayer.is_server():
@@ -541,8 +543,12 @@ func _mount_lobby_camera() -> void:
 	_lobby_cam = Camera3D.new()
 	_lobby_cam.name = "LobbyCamera"
 	add_child(_lobby_cam)
-	var look := TowerData.entrance_position(0)
-	_lobby_cam.position = look + Vector3(-8.0, 6.0, 0.0)
+	var look := TowerData.entrance_position(0) if Game.tower else Vector3.ZERO
+	if Game.tower:
+		_lobby_cam.position = look + Vector3(-8.0, 6.0, 0.0)
+	else:
+		# Castle Main Square fountain plaza (or war arena center while waiting).
+		_lobby_cam.position = look + Vector3(-10.0, 8.0, 12.0)
 	_lobby_cam.look_at(look + Vector3(0.0, 1.2, 0.0))
 	_lobby_cam.current = true
 
