@@ -111,4 +111,28 @@ static func run() -> Dictionary:
 	if bool(empty["ok"]) or str(empty["error"]) != "whisper_empty":
 		failures.append("a whisper with no message must be whisper_empty")
 
+	# Block list: clears mutual friendship & pending requests, blocks future requests, persists after sanitize
+	books = {}
+	var r_blk := FriendRules.request(books, "a", "b", "Ana", "aethor", "paladin", "Bia", "uni", "archer")
+	books = r_blk["books"]
+	books = FriendRules.accept(books, "b", "a", "Bia", "uni", "archer")["books"]
+	var blocked := FriendRules.block(books, "a", "b", "Bia", "uni", "archer")
+	if not bool(blocked["ok"]):
+		failures.append("block should succeed")
+	books = blocked["books"]
+	if FriendRules.are_friends(books, "a", "b") or FriendRules.are_friends(books, "b", "a"):
+		failures.append("block must remove mutual friendship")
+	if not FriendRules.is_blocked(books, "a", "b") or not FriendRules.either_blocked(books, "b", "a"):
+		failures.append("block status must be detected symmetrically via either_blocked")
+	var req_blocked := FriendRules.request(books, "b", "a", "Bia", "uni", "archer", "Ana", "aethor", "paladin")
+	if bool(req_blocked["ok"]) or str(req_blocked["error"]) != "friend_blocked":
+		failures.append("a blocked player cannot send a friend request")
+	var unblk := FriendRules.unblock(books, "a", "b")
+	books = unblk["books"]
+	if FriendRules.either_blocked(books, "a", "b"):
+		failures.append("unblock must clear the block entry")
+	var after_unblk := FriendRules.request(books, "b", "a", "Bia", "uni", "archer", "Ana", "aethor", "paladin")
+	if not bool(after_unblk["ok"]):
+		failures.append("after unblock, friend requests should work again")
+
 	return {"pass": failures.is_empty(), "failures": failures}

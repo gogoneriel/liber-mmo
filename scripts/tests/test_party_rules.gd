@@ -120,4 +120,29 @@ static func run() -> Dictionary:
 	if PartyRules.frames_visible(false, "em_jogo") or PartyRules.frames_visible(false, "encerrada"):
 		failures.append("war frames hide while the nations are fighting")
 
+	# Promote & Disband (including releasing reserved tower port)
+	var pd := {}
+	var pd_inv := PartyRules.invite(pd, "l1", "Leo", "aethor", "paladin", "m1", "Mia", "uni", "archer", 50)
+	pd = pd_inv["parties"]
+	var pd_id := str((pd_inv["party"] as Dictionary)["id"])
+	pd = PartyRules.accept(pd, "m1", pd_id, "Mia", "uni", "archer", 55)["parties"]
+	pd = PartyRules.reserve_room(pd, "l1")["parties"]
+	var promo_no := PartyRules.promote(pd, "m1", "l1")
+	if bool(promo_no["ok"]) or str(promo_no["error"]) != "no_permission":
+		failures.append("non-leader cannot promote")
+	var promo_ok := PartyRules.promote(pd, "l1", "m1")
+	if not bool(promo_ok["ok"]):
+		failures.append("leader should promote an existing member")
+	pd = promo_ok["parties"]
+	if str((pd[pd_id] as Dictionary).get("leader_key", "")) != "m1":
+		failures.append("promoted member must become leader")
+	var disband_no := PartyRules.disband(pd, "l1")
+	if bool(disband_no["ok"]) or str(disband_no["error"]) != "no_permission":
+		failures.append("former leader cannot disband after transferring leadership")
+	var disband_ok := PartyRules.disband(pd, "m1")
+	if not bool(disband_ok["ok"]) or not (disband_ok["parties"] as Dictionary).is_empty():
+		failures.append("new leader should disband the whole party and release its room")
+	if PartyRules.find_port_party_id(disband_ok["parties"], PartyRules.PORT_START) != "":
+		failures.append("disband must release the reserved tower port")
+
 	return {"pass": failures.is_empty(), "failures": failures}

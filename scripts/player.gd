@@ -19,6 +19,7 @@ const CAM_SENS := 0.003
 const CAM_PITCH_MIN := -1.05
 const CAM_PITCH_MAX := 0.45
 const CAM_PITCH := -0.35
+const RMB_DRAG_THRESHOLD := 6.0
 const CAM_DIST_MIN := 4.0
 const CAM_DIST_MAX := 14.0
 const CAM_DIST := 9.0
@@ -125,6 +126,9 @@ var _foot_dist := 0.0
 var arm: SpringArm3D
 var _cam_yaw := 0.0
 var _cam_pitch := CAM_PITCH
+var _rmb_down := false
+var _rmb_dragging := false
+var _rmb_press_pos := Vector2.ZERO
 
 ## The authoritative engine state (server mutates, clients mirror syncs).
 var state := {}
@@ -3676,25 +3680,53 @@ func _input(event: InputEvent) -> void:
 				_cycle_lock(key_event.shift_pressed or key == KEY_BACKTAB)
 			get_viewport().set_input_as_handled()
 			return
-	if arm == null or not (event is InputEventMouseButton):
+	if arm == null:
 		return
-	var button := event as InputEventMouseButton
-	if button.button_index != MOUSE_BUTTON_RIGHT:
+	if event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.button_index == MOUSE_BUTTON_RIGHT and not button.pressed:
+			var was_down := _rmb_down
+			var was_dragging := _rmb_dragging
+			_rmb_down = false
+			_rmb_dragging = false
+			if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			if was_down and not was_dragging and not _chat_focused() and not Game.ui_modal_open:
+				_on_right_click_release(button.position)
 		return
-	if _chat_focused():
-		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-		return
-	Input.mouse_mode = Input.MOUSE_MODE_CAPTURED if button.pressed else Input.MOUSE_MODE_VISIBLE
+	if event is InputEventMouseMotion and _rmb_down:
+		if _chat_focused() or Game.ui_modal_open:
+			_rmb_down = false
+			_rmb_dragging = false
+			if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+				Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+			return
+		var motion := event as InputEventMouseMotion
+		if not _rmb_dragging:
+			if motion.position.distance_to(_rmb_press_pos) < RMB_DRAG_THRESHOLD:
+				return
+			_rmb_dragging = true
+			Game.close_player_menu()
+			Input.mouse_mode = Input.MOUSE_MODE_CAPTURED
+		var sens := CAM_SENS * float(Game.settings.get("cam_sensitivity", 1.0))
+		var y_sign := -1.0 if bool(Game.settings.get("invert_y", false)) else 1.0
+		_cam_yaw -= motion.relative.x * sens
+		_cam_pitch = clampf(_cam_pitch - motion.relative.y * sens * y_sign, CAM_PITCH_MIN, CAM_PITCH_MAX)
+		_apply_camera_rig()
 
 
 func _unhandled_input(event: InputEvent) -> void:
 	if arm == null:
 		return
 	if Game.ui_modal_open:
+		_rmb_down = false
+		_rmb_dragging = false
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		return
 	if _chat_focused():
+		_rmb_down = false
+		_rmb_dragging = false
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 		return
@@ -3705,15 +3737,14 @@ func _unhandled_input(event: InputEvent) -> void:
 		elif button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
 			arm.spring_length = clampf(arm.spring_length + 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
 		elif button.pressed and button.button_index == MOUSE_BUTTON_LEFT:
+			Game.close_player_menu()
 			_on_left_click(button.double_click)
 			get_viewport().set_input_as_handled()
-	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
-		var motion := event as InputEventMouseMotion
-		var sens := CAM_SENS * float(Game.settings.get("cam_sensitivity", 1.0))
-		var y_sign := -1.0 if bool(Game.settings.get("invert_y", false)) else 1.0
-		_cam_yaw -= motion.relative.x * sens
-		_cam_pitch = clampf(_cam_pitch - motion.relative.y * sens * y_sign, CAM_PITCH_MIN, CAM_PITCH_MAX)
-		_apply_camera_rig()
+		elif button.pressed and button.button_index == MOUSE_BUTTON_RIGHT:
+			_rmb_down = true
+			_rmb_dragging = false
+			_rmb_press_pos = button.position
+			Game.close_player_menu()
 	elif event is InputEventKey and not event.echo:
 		var key_event := event as InputEventKey
 		var key := key_event.keycode
@@ -3726,6 +3757,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				else:
 					Game.send_jump()
 			elif key == KEY_ESCAPE:
+				var hud_check := get_tree().get_first_node_in_group("hud")
+				if hud_check != null and hud_check.has_method("is_player_menu_open") and hud_check.is_player_menu_open():
+					Game.close_player_menu()
+					get_viewport().set_input_as_handled()
+					return
 				var had_target_or_aim := target_id > 0 or held_slot > 0 or _buffered_slot >= 0
 				if had_target_or_aim:
 					clear_lock()
@@ -4425,6 +4461,39 @@ func _try_lock(body: CharacterBody3D) -> void:
 	if _is_enemy(body) and body.stealthed():
 		return
 	target_id = body.owner_id
+
+
+func lock_target_by_id(peer_id: int) -> void:
+	if peer_id <= 0 or peer_id == owner_id:
+		return
+	var body := _pawn_by_id(peer_id)
+	if body != null:
+		_try_lock(body)
+
+
+func _on_right_click_release(screen_pos: Vector2) -> void:
+	var body := _pawn_on_ray(screen_pos)
+	if body == null or body == self:
+		return
+	if Game.npcs.has(body.owner_id) or not Game.players.has(body.owner_id):
+		return
+	_try_lock(body)
+	var pinfo: Dictionary = Game.players.get(body.owner_id, {})
+	var zone := "tower" if Game.tower else ("castle" if Game.match_phase == "aguardando" else "war")
+	var room := PartyRules.room_number(Game.server_port) if Game.tower else 0
+	Game.open_player_menu({
+		"peer_id": body.owner_id,
+		"social_key": str(pinfo.get("social_key", "")),
+		"name": str(pinfo.get("name", "?")),
+		"nation": str(pinfo.get("faction", "aethor")),
+		"class": str(pinfo.get("class", "paladin")),
+		"guild_id": str(pinfo.get("guild_id", "")),
+		"guild_tag": str(pinfo.get("guild_tag", "")),
+		"online": true,
+		"in_world": true,
+		"zone": zone,
+		"room": room,
+	}, screen_pos)
 
 
 ## Closest on-screen pawn of the asked side, then the next by distance, wrapping.

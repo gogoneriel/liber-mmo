@@ -185,6 +185,39 @@ static func leave(parties: Dictionary, actor_key: String) -> Dictionary:
 	return {"ok": true, "error": "", "parties": copy, "disbanded": false, "party": party}
 
 
+static func promote(parties: Dictionary, actor_key: String, target_key: String) -> Dictionary:
+	var copy := sanitize(parties)
+	var ak := actor_key.strip_edges()
+	var tk := target_key.strip_edges()
+	var pid := find_member_party_id(copy, ak)
+	if pid.is_empty():
+		return {"ok": false, "error": "no_party", "parties": copy}
+	var party: Dictionary = copy[pid]
+	if str(party.get("leader_key", "")) != ak:
+		return {"ok": false, "error": "no_permission", "parties": copy}
+	var members: Dictionary = party["members"]
+	if ak == tk or not members.has(tk):
+		return {"ok": false, "error": "invalid_target", "parties": copy}
+	party["leader_key"] = tk
+	return {"ok": true, "error": "", "parties": copy, "party": party}
+
+
+static func disband(parties: Dictionary, actor_key: String) -> Dictionary:
+	var copy := sanitize(parties)
+	var ak := actor_key.strip_edges()
+	var pid := find_member_party_id(copy, ak)
+	if pid.is_empty():
+		return {"ok": false, "error": "no_party", "parties": copy}
+	var party: Dictionary = copy[pid]
+	if str(party.get("leader_key", "")) != ak:
+		return {"ok": false, "error": "no_permission", "parties": copy}
+	var former_members: Array = []
+	for mk in (party["members"] as Dictionary).keys():
+		former_members.append(str(mk))
+	copy.erase(pid)
+	return {"ok": true, "error": "", "parties": copy, "former_members": former_members}
+
+
 static func reserve_room(parties: Dictionary, actor_key: String) -> Dictionary:
 	var copy := sanitize(parties)
 	var ak := actor_key.strip_edges()
