@@ -13,7 +13,7 @@ extends Node
 var selected_faction := "aethor"
 var selected_class := "paladin"
 var active_tab := "hero"
-var active_mode := "war"
+var active_mode := "castle"
 var join_waiting := false
 
 var _backdrop: MenuTheme.EtherBackdrop
@@ -218,7 +218,7 @@ func _build_menu() -> void:
 		_character_creator.set_appearance(Game.my_appearance)
 	_set_right_mode("skills", false)
 	_switch_tab("hero", false)
-	_select_mode("war", false)
+	_select_mode("castle" if Game.is_strict_online_build() else "war", false)
 	_mouse_only_focus(self)
 	AudioDirector.open_menu()
 
@@ -562,7 +562,8 @@ func _build_play_bar(parent: VBoxContainer) -> void:
 	# Mode selector cards (strict online builds hide offline Solo Field)
 	var modes_row := HBoxContainer.new()
 	modes_row.add_theme_constant_override("separation", 8)
-	var visible_modes := ["war", "tower"] if Game.is_strict_online_build() else ["war", "tower", "field", "castle"]
+	# Online builds: Praça (hub), Campo Solo (offline training), Torre.
+	var visible_modes := ["castle", "field", "tower"] if Game.is_strict_online_build() else ["war", "tower", "field", "castle"]
 	for mode_id in visible_modes:
 		var mbtn := Button.new()
 		mbtn.custom_minimum_size = Vector2(148, 54)
@@ -742,8 +743,8 @@ func _select_mode(mode_id: String, with_sound: bool = true) -> void:
 	var locked := strict_online and not Game.has_client_auth()
 	var is_war := mode_id == "war"
 	var is_tower := mode_id == "tower"
-	var is_field := mode_id == "field" and not strict_online
-	var is_castle := mode_id == "castle" and not strict_online
+	var is_field := mode_id == "field"
+	var is_castle := mode_id == "castle"
 	_server_box.visible = (is_war or is_tower) and not strict_online
 	_tower_room_box.visible = is_tower
 	_war_host_btn.visible = is_war and not strict_online
@@ -756,13 +757,12 @@ func _select_mode(mode_id: String, with_sound: bool = true) -> void:
 	_field_desc_lbl.visible = is_field
 	_field_launch_btn.visible = is_field
 	_castle_launch_btn.visible = is_castle
-	if locked:
+	_castle_launch_btn.disabled = locked
+	if locked and (is_war or is_tower or is_castle):
 		_set_status(Locale.line(Game.lang, "auth_gate_notice"), true)
 
 
 func _on_map_mode_selected(mode_id: String, launch_now: bool) -> void:
-	if Game.is_strict_online_build() and mode_id == "field":
-		return
 	_select_mode(mode_id, false)
 	if not launch_now:
 		return
@@ -772,6 +772,8 @@ func _on_map_mode_selected(mode_id: String, launch_now: bool) -> void:
 		_on_tower_join_pressed()
 	elif mode_id == "field":
 		_on_preview_pressed()
+	elif mode_id == "castle":
+		_on_castle_pressed()
 
 
 func _select_faction(faction: String, with_sound: bool = true) -> void:

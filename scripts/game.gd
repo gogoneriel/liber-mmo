@@ -15,7 +15,7 @@ const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 12
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "2"
+const BUILD_ID := "7"
 ## Batched server pawn-state sync cadence (30 Hz).
 const PAWN_SYNC_INTERVAL := 1.0 / 30.0
 ## Display names and colors live in docs/design/vision.md. These codes stay.
