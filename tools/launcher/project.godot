@@ -6,17 +6,18 @@ config_version=5
 [application]
 
 config/name="LiberEther"
-config/description="LiberEther launcher. Checks for a newer build, then starts the game."
+config/description="LiberEther launcher. Checks for updates, shows community patch notes, signs in with LiberPass, and starts the game."
 run/main_scene="res://launcher.tscn"
 config/features=PackedStringArray("4.6", "GL Compatibility")
 
 [display]
 
-window/size/viewport_width=520
-window/size/viewport_height=200
+window/size/viewport_width=780
+window/size/viewport_height=500
 window/size/resizable=false
 
 [rendering]
 
 renderer/rendering_method="gl_compatibility"
+environment/defaults/default_clear_color=Color(0.035, 0.042, 0.072, 1)
 textures/vram_compression/import_etc2_astc=true

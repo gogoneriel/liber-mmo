@@ -15,9 +15,11 @@ const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 12
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "9"
-## Exit code the launcher watches. One click on "Atualizar agora" quits with this.
+const BUILD_ID := "10"
+## Exit codes the launcher watches:
+## 86 = forced update from "Atualizar agora", 87 = user-initiated update check.
 const UPDATE_EXIT := 86
+const CHECK_UPDATE_EXIT := 87
 ## Batched server pawn-state sync cadence (30 Hz).
 const PAWN_SYNC_INTERVAL := 1.0 / 30.0
 ## Display names and colors live in docs/design/vision.md. These codes stay.
@@ -143,6 +145,12 @@ var auth_wallet := ""
 var auth_display_name := ""
 var auth_pass_exp := 0
 var auth_ticket_exp := 0
+## Launcher-provided update metadata (LIBER_LAUNCHER_ACTIVE / LIBER_UPDATE_STATE).
+var launched_via_launcher := false
+var remote_build_id := ""
+var remote_update_available := false
+var remote_releases: Array = []
+var remote_checked_at := 0
 ## Server-side auth enforcement (--require-auth or LIBER_MMO_AUTH_SECRET set).
 var require_auth := false
 var _auth_secret := ""
@@ -287,6 +295,26 @@ var my_party_invites: Array = []
 var last_whisper_name := ""
 
 
+func _init() -> void:
+	_mount_assets_pack()
+
+
+func _mount_assets_pack() -> void:
+	if not OS.has_feature("template"):
+		return
+	var assets_pck := OS.get_environment("LIBER_ASSETS_PCK").strip_edges()
+	if assets_pck.is_empty():
+		var exe_dir := OS.get_executable_path().get_base_dir()
+		if OS.get_name() == "macOS":
+			# LiberEtherGame.app/Contents/MacOS -> ../Resources/liber-mmo_assets.pck
+			assets_pck = exe_dir.get_base_dir().path_join("Resources/liber-mmo_assets.pck")
+		else:
+			assets_pck = exe_dir.path_join("liber-mmo_assets.pck")
+	if not assets_pck.is_empty():
+		# replace_files=false ensures small code/UI overrides in the main .pck win.
+		ProjectSettings.load_resource_pack(assets_pck, false)
+
+
 func _ready() -> void:
 	_release_tab_from_menus()
 	_eth_rng.randomize()
@@ -367,6 +395,13 @@ func _load_client_auth_from_env() -> void:
 	var host_override := OS.get_environment("LIBER_MMO_SERVER_HOST").strip_edges()
 	if not host_override.is_empty():
 		server_address = host_override
+	var launcher_flag := OS.get_environment("LIBER_LAUNCHER_ACTIVE").strip_edges()
+	if launcher_flag == "1" or launcher_flag.to_lower() == "true":
+		launched_via_launcher = true
+	var raw_update := OS.get_environment("LIBER_UPDATE_STATE").strip_edges()
+	if not raw_update.is_empty():
+		OS.set_environment("LIBER_UPDATE_STATE", "")
+		_apply_update_state_json(raw_update)
 	var raw_ticket := OS.get_environment("LIBER_AUTH_TICKET").strip_edges()
 	if raw_ticket.is_empty():
 		return
@@ -382,6 +417,29 @@ func _load_client_auth_from_env() -> void:
 		auth_pass_exp = int(meta.get("pe", 0))
 		auth_ticket_exp = int(meta.get("te", 0))
 		my_name = auth_display_name
+
+
+func _apply_update_state_json(raw_json: String) -> void:
+	var parsed: Variant = JSON.parse_string(raw_json)
+	if typeof(parsed) != TYPE_DICTIONARY:
+		return
+	var data: Dictionary = parsed
+	remote_build_id = str(data.get("remote_build", "")).strip_edges()
+	remote_update_available = bool(data.get("update_available", false))
+	if not remote_build_id.is_empty() and remote_build_id != BUILD_ID:
+		remote_update_available = true
+	remote_checked_at = int(data.get("checked_at", 0))
+	var rels: Variant = data.get("releases", [])
+	if typeof(rels) == TYPE_ARRAY:
+		remote_releases = (rels as Array).duplicate(true)
+
+
+func request_check_updates() -> bool:
+	if not launched_via_launcher:
+		return false
+	close_peer()
+	get_tree().quit(CHECK_UPDATE_EXIT)
+	return true
 
 
 func has_client_auth() -> bool:
@@ -441,6 +499,8 @@ func close_peer() -> void:
 	_world_ready_sent = false
 	_net_clock_has = false
 	c_castle_known = false
+	_roster_mode = false
+	_roster_pending_op = {}
 
 
 func is_peer_connected(peer_id: int) -> bool:
@@ -555,8 +615,9 @@ func start_tower_server(port: int = PORT, force_auth: bool = false) -> Error:
 	return start_server(true, port, force_auth)
 
 
-func start_client(address: String, tower_mode: bool = false, port: int = PORT, is_reconnect: bool = false) -> Error:
+func start_client(address: String, tower_mode: bool = false, port: int = PORT, is_reconnect: bool = false, roster_mode: bool = false) -> Error:
 	close_peer()
+	_roster_mode = roster_mode
 	preview = false
 	tower = tower_mode
 	is_server = false
@@ -4073,15 +4134,17 @@ func _srv_persist_peer_character(peer_id: int) -> void:
 
 ## Client-side pre-join ENet roster operations (talks to port 7777; falls back offline).
 func _start_roster_op(host: String, op: Dictionary) -> void:
-	_roster_pending_op = op
 	if is_client_connected() and _roster_mode:
+		_roster_pending_op = op
 		_dispatch_pending_roster_op()
 		return
-	close_peer()
-	_roster_mode = true
-	var err := start_client(host if not host.is_empty() else DEFAULT_SERVER_HOST, PORT)
+	var target := host if not host.is_empty() else DEFAULT_SERVER_HOST
+	var err := start_client(target, false, PORT, false, true)
 	if err != OK:
+		_roster_pending_op = op
 		_finish_roster_offline_fallback()
+		return
+	_roster_pending_op = op
 
 
 func request_roster_sync(host: String) -> void:
