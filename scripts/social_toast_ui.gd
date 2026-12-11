@@ -188,7 +188,7 @@ func _build_card(item: Dictionary) -> PanelContainer:
 	elif kind == "party_invite":
 		body.text = Locale.line(lang, "toast_party_body") % str(p.get("from_name", "?"))
 	else:
-		body.text = Locale.line(lang, "party_tower_ready") % int(p.get("room_number", 1))
+		body.text = Locale.line(lang, "party_tower_ready")
 	box.add_child(body)
 
 	var btns := HBoxContainer.new()

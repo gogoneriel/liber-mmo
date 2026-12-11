@@ -4,7 +4,7 @@ Contract for the Infinity Tower: eight original creature meshes, a stone
 arena dress, and an **open shared** multi-floor climb (not private dungeon
 rooms). [`vision.md`](vision.md) wins for nations, colors and classes;
 [`classes.md`](classes.md) is the mesh pipeline precedent; [`social.md`](social.md)
-covers party-gated entry. This file is the tower contract.
+covers open entry and optional parties. This file is the tower contract.
 
 Owner decision, 2026-12-08: this pack enters scope by operator override while
 the wallet feed lists no building item for it — the same override pattern as
@@ -19,8 +19,9 @@ meshes stay player-only, untouched under `assets/characters/`.
 
 Open shared rules (owner, 2026-12-11):
 
-- One Tower process on UDP 7778; soft cap ~40. Party required to enter.
-  All parties share the same world and see each other on the same floor.
+- One Tower process on UDP 7778; soft cap ~40. Solo entry allowed;
+  parties are optional and formable inside. All climbers share the same
+  world and see each other on the same floor.
 - Floors are separate zones in that process (Y isolation). Ascend is
   personal: walking the portal moves that player to floor N+1 without
   wiping others still on N.

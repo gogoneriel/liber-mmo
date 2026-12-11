@@ -681,7 +681,7 @@ func _build_play_bar(parent: VBoxContainer) -> void:
 	_server_box.add_child(_address_edit)
 	_mode_actions_host.add_child(_server_box)
 
-	# Shared Tower joins UDP 7778 only (party-gated open climb).
+	# Shared Tower joins UDP 7778 only (open climb; no private rooms).
 	_tower_room_box = HBoxContainer.new()
 	_tower_room_box.add_theme_constant_override("separation", 6)
 	_lbl_tower_room_hdr = MenuTheme.make_label("Torre", 11, MenuTheme.TEXT_MUTED)
@@ -690,6 +690,7 @@ func _build_play_bar(parent: VBoxContainer) -> void:
 	_tower_room_opt.custom_minimum_size = Vector2(128, 36)
 	_tower_room_opt.add_item("Compartilhada", 0)
 	_tower_room_opt.selected = 0
+	_tower_room_opt.disabled = true
 	MenuTheme.apply_button(_tower_room_opt, Color(0.76, 0.56, 1.0), 8, 10, 6)
 	_tower_room_box.add_child(_tower_room_opt)
 	_mode_actions_host.add_child(_tower_room_box)
@@ -802,7 +803,8 @@ func _select_mode(mode_id: String, with_sound: bool = true) -> void:
 	var is_field := mode_id == "field"
 	var is_castle := mode_id == "castle"
 	_server_box.visible = (is_war or is_tower) and not strict_online
-	_tower_room_box.visible = is_tower
+	# One shared world — no room picker in the live menu.
+	_tower_room_box.visible = false
 	_war_host_btn.visible = is_war and not strict_online
 	_war_join_btn.visible = is_war
 	_war_join_btn.disabled = locked
@@ -1186,12 +1188,6 @@ func _begin_menu_join(tower_mode: bool) -> void:
 	_tower_auto_scan = false
 	_tower_scan_offset = 0
 	if tower_mode:
-		var social := Game.social_client_cache()
-		if bool(social.get("in_party", false)) and not bool(social.get("is_leader", false)):
-			var reserved := int(social.get("room_port", 0))
-			if not PartyRules.valid_port(reserved):
-				_set_status(Locale.line(Game.lang, "party_wait_leader"), true)
-				return
 		port = TowerData.SHARED_PORT
 		_tower_auto_scan = false
 	_start_menu_connect(address, tower_mode, port)

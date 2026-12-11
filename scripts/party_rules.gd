@@ -1,7 +1,7 @@
 class_name PartyRules
 extends RefCounted
 ## Pure static rules for a mixed-nation party of up to six.
-## War frames hide. Tower entry is party-gated into one shared process.
+## War frames hide. Shared Tower is open entry; parties are optional inside.
 ## No scene tree, no disk I/O, no network.
 
 const MAX_MEMBERS := 6
@@ -220,7 +220,7 @@ static func disband(parties: Dictionary, actor_key: String) -> Dictionary:
 	return {"ok": true, "error": "", "parties": copy, "former_members": former_members}
 
 
-## Leader marks the party ready for the shared Tower (UDP 7778).
+## Leader marks the party ready for the shared Tower (UDP 7778). Solo leaders OK.
 static func reserve_room(parties: Dictionary, actor_key: String) -> Dictionary:
 	var copy := sanitize(parties)
 	var ak := actor_key.strip_edges()
@@ -230,9 +230,6 @@ static func reserve_room(parties: Dictionary, actor_key: String) -> Dictionary:
 	var party: Dictionary = copy[pid]
 	if str(party.get("leader_key", "")) != ak:
 		return {"ok": false, "error": "no_permission", "parties": copy, "port": 0}
-	var members: Dictionary = party.get("members", {})
-	if members.size() < 2:
-		return {"ok": false, "error": "tower_need_party", "parties": copy, "port": 0}
 	party["room_port"] = SHARED_PORT
 	return {"ok": true, "error": "", "parties": copy, "port": SHARED_PORT, "party": party}
 
@@ -248,24 +245,19 @@ static func release_port(parties: Dictionary, port: int) -> Dictionary:
 	return copy
 
 
-## Shared Tower register gate: must be in a party; leader opens the climb.
+## Shared Tower register gate: open entry on UDP 7778 (party optional).
 static func admission(parties: Dictionary, port: int, member_key: String) -> Dictionary:
 	var copy := sanitize(parties)
 	if not valid_port(port):
-		return {"ok": false, "error": "tower_need_party", "parties": copy, "claim": false}
+		return {"ok": false, "error": "tower_closed", "parties": copy, "claim": false}
 	var key := member_key.strip_edges()
 	var pid := find_member_party_id(copy, key)
 	if pid.is_empty():
-		return {"ok": false, "error": "tower_need_party", "parties": copy, "claim": false}
+		return {"ok": true, "error": "", "parties": copy, "claim": false}
 	var party: Dictionary = copy[pid]
-	var members: Dictionary = party.get("members", {})
-	if members.size() < 2:
-		return {"ok": false, "error": "tower_need_party", "parties": copy, "claim": false}
 	var reserved := int(party.get("room_port", 0))
 	var is_leader := str(party.get("leader_key", "")) == key
-	if not valid_port(reserved):
-		if not is_leader:
-			return {"ok": false, "error": "party_wait_leader", "parties": copy, "claim": false}
+	if not valid_port(reserved) and is_leader:
 		party["room_port"] = SHARED_PORT
 		return {"ok": true, "error": "", "parties": copy, "claim": true}
 	return {"ok": true, "error": "", "parties": copy, "claim": false}
