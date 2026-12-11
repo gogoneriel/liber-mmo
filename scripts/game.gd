@@ -16,6 +16,8 @@ const TOWER_PORT_COUNT := 12
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
 const BUILD_ID := "7"
+## Exit code the launcher watches. One click on "Atualizar agora" quits with this.
+const UPDATE_EXIT := 86
 ## Batched server pawn-state sync cadence (30 Hz).
 const PAWN_SYNC_INTERVAL := 1.0 / 30.0
 ## Display names and colors live in docs/design/vision.md. These codes stay.
@@ -255,7 +257,9 @@ func has_client_auth() -> bool:
 
 
 func is_strict_online_build() -> bool:
-	return OS.has_feature("template") and not autotest
+	# Exported Mac/Windows builds, and any client that already holds a live
+	# LiberPass ticket, join the public host. Editor runs with no ticket stay local.
+	return not autotest and (OS.has_feature("template") or has_client_auth())
 
 
 func get_ping_ms() -> int:
@@ -607,7 +611,9 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 	var auth_wallet_addr := ""
 	var enforced_name := p_name
 	if require_auth:
-		var auth_res := AuthTicket.verify(p_auth_ticket, _auth_secret, BUILD_ID)
+		# LiberPass proves the wallet. The build check above is what blocks an old client.
+		# The ticket's own build stamp comes from the wallet and can lag this server.
+		var auth_res := AuthTicket.verify(p_auth_ticket, _auth_secret)
 		if not bool(auth_res.get("ok", false)):
 			_reject_peer(sender, str(auth_res.get("error", "auth_invalid")))
 			return

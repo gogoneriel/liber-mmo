@@ -55,6 +55,8 @@ var _tower_room_opt: OptionButton
 var _field_launch_btn: Button
 var _field_desc_lbl: Label
 var _castle_launch_btn: Button
+var _update_btn: Button
+var _update_pending := false
 var _server_box: HBoxContainer
 var _join_attempt_id := 0
 var _tower_auto_scan := false
@@ -699,6 +701,14 @@ func _build_play_bar(parent: VBoxContainer) -> void:
 	_castle_launch_btn.pressed.connect(_on_castle_pressed)
 	_mode_actions_host.add_child(_castle_launch_btn)
 
+	_update_btn = Button.new()
+	_update_btn.custom_minimum_size = Vector2(174, 42)
+	_update_btn.add_theme_font_size_override("font_size", 15)
+	_update_btn.visible = false
+	MenuTheme.apply_cta(_update_btn, MenuTheme.GOLD)
+	_update_btn.pressed.connect(_on_update_pressed)
+	_mode_actions_host.add_child(_update_btn)
+
 	_status_label = MenuTheme.make_label("", 12, MenuTheme.DANGER, HORIZONTAL_ALIGNMENT_RIGHT)
 	right_col.add_child(_status_label)
 
@@ -758,7 +768,18 @@ func _select_mode(mode_id: String, with_sound: bool = true) -> void:
 	_field_launch_btn.visible = is_field
 	_castle_launch_btn.visible = is_castle
 	_castle_launch_btn.disabled = locked
-	if locked and (is_war or is_tower or is_castle):
+	if _update_btn != null:
+		_update_btn.visible = false
+	if _update_pending:
+		_war_join_btn.visible = false
+		_war_host_btn.visible = false
+		_tower_join_btn.visible = false
+		_tower_host_btn.visible = false
+		_tower_solo_btn.visible = false
+		_field_launch_btn.visible = false
+		_castle_launch_btn.visible = false
+		_update_btn.visible = true
+	elif locked and (is_war or is_tower or is_castle):
 		_set_status(Locale.line(Game.lang, "auth_gate_notice"), true)
 
 
@@ -949,6 +970,8 @@ func _apply_language() -> void:
 		_field_launch_btn.text = Locale.line(lang, "btn_view_field")
 	if _castle_launch_btn != null:
 		_castle_launch_btn.text = Locale.line(lang, "btn_enter_castle")
+	if _update_btn != null:
+		_update_btn.text = Locale.line(lang, "btn_update")
 	if _field_desc_lbl != null:
 		_field_desc_lbl.text = Locale.line(lang, "field_desc")
 	if _rank_title_label != null:
@@ -1126,8 +1149,23 @@ func _on_join_rejected(reason: String) -> void:
 		return
 	_tower_auto_scan = false
 	join_waiting = false
+	if reason == "update_required":
+		_offer_update()
+		return
 	_set_status(Locale.line(Game.lang, reason), true)
 	Game.tower_join_error = ""
+
+
+func _offer_update() -> void:
+	_update_pending = true
+	Game.tower_join_error = ""
+	_set_status(Locale.line(Game.lang, "update_required"), true)
+	_select_mode(active_mode, false)
+
+
+func _on_update_pressed() -> void:
+	AudioDirector.play_ui("ui_confirm")
+	get_tree().quit(Game.UPDATE_EXIT)
 
 
 func _start_preview() -> void:
