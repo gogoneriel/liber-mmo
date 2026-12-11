@@ -31,7 +31,21 @@ static func run() -> Dictionary:
 	if str(ai["mode"]) != "wander":
 		failures.append("aggroed on stealthed player")
 
+	# 2b. Mid-chase vanish: locked target going stealthed drops chase and returns home.
+	var visible := [{"id": 2, "pos": post + Vector3(5.0, 0.0, 0.0), "alive": true, "stealthed": false, "same_faction": false}]
+	MobAI.step(ai, post, post, 6.15, 0.0, true, visible, rng)
+	if str(ai["mode"]) != "chase":
+		failures.append("setup chase before stealth drop failed")
+	var vanished := [{"id": 2, "pos": post + Vector3(5.0, 0.0, 0.0), "alive": true, "stealthed": true, "same_faction": false}]
+	var cmd_drop := MobAI.step(ai, post + Vector3(2.0, 0.0, 0.0), post, 6.2, 0.0, true, vanished, rng)
+	if str(ai["mode"]) != "return" and str(ai["mode"]) != "wander":
+		failures.append("chase did not drop when the target vanished")
+	if int(ai.get("target_id", -1)) != 0:
+		failures.append("vanished target stayed locked after stealth drop")
+	var _drop_intent: Vector2 = cmd_drop.get("intent", Vector2.ZERO)
+
 	# 3. Sight inside 10 m starts chase at CHASE_SPEED.
+	ai = MobAI.new_state(post)
 	var near_player := [{"id": 2, "pos": post + Vector3(6.0, 0.0, 0.0), "alive": true, "stealthed": false, "same_faction": false}]
 	var cmd_chase := MobAI.step(ai, post, post, 6.2, 0.0, true, near_player, rng)
 	if str(ai["mode"]) != "chase" or int(ai["target_id"]) != 2:

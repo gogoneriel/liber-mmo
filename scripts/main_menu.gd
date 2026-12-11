@@ -681,16 +681,14 @@ func _build_play_bar(parent: VBoxContainer) -> void:
 	_server_box.add_child(_address_edit)
 	_mode_actions_host.add_child(_server_box)
 
-	# Tower room selector (Auto 7778-7789 or Sala 1..12 for party co-op)
+	# Shared Tower joins UDP 7778 only (party-gated open climb).
 	_tower_room_box = HBoxContainer.new()
 	_tower_room_box.add_theme_constant_override("separation", 6)
-	_lbl_tower_room_hdr = MenuTheme.make_label("Sala", 11, MenuTheme.TEXT_MUTED)
+	_lbl_tower_room_hdr = MenuTheme.make_label("Torre", 11, MenuTheme.TEXT_MUTED)
 	_tower_room_box.add_child(_lbl_tower_room_hdr)
 	_tower_room_opt = OptionButton.new()
 	_tower_room_opt.custom_minimum_size = Vector2(128, 36)
-	_tower_room_opt.add_item("Automático", 0)
-	for room_idx in range(1, Game.TOWER_PORT_COUNT + 1):
-		_tower_room_opt.add_item("Sala %d" % room_idx, room_idx)
+	_tower_room_opt.add_item("Compartilhada", 0)
 	_tower_room_opt.selected = 0
 	MenuTheme.apply_button(_tower_room_opt, Color(0.76, 0.56, 1.0), 8, 10, 6)
 	_tower_room_box.add_child(_tower_room_opt)
@@ -1191,18 +1189,11 @@ func _begin_menu_join(tower_mode: bool) -> void:
 		var social := Game.social_client_cache()
 		if bool(social.get("in_party", false)) and not bool(social.get("is_leader", false)):
 			var reserved := int(social.get("room_port", 0))
-			if PartyRules.valid_port(reserved):
-				port = reserved
-			else:
+			if not PartyRules.valid_port(reserved):
 				_set_status(Locale.line(Game.lang, "party_wait_leader"), true)
 				return
-		else:
-			var sel := _tower_room_opt.selected if _tower_room_opt != null else 0
-			if sel <= 0:
-				_tower_auto_scan = true
-				port = Game.TOWER_PORT_START
-			else:
-				port = Game.TOWER_PORT_START + (sel - 1)
+		port = TowerData.SHARED_PORT
+		_tower_auto_scan = false
 	_start_menu_connect(address, tower_mode, port)
 
 
@@ -1233,25 +1224,16 @@ func _on_join_accepted() -> void:
 
 
 func _on_join_rejected(reason: String) -> void:
-	if (reason == "tower_full" or reason == "tower_party_reserved") and _tower_auto_scan:
-		_tower_scan_offset += 1
-		if _tower_scan_offset < Game.TOWER_PORT_COUNT:
-			Game.tower_join_error = ""
-			_start_menu_connect(_join_target_host, true, Game.TOWER_PORT_START + _tower_scan_offset)
-			return
-		_tower_auto_scan = false
-		join_waiting = false
-		Game.hide_loading()
-		_set_status(Locale.line(Game.lang, "all_towers_full"), true)
-		Game.tower_join_error = ""
-		return
 	_tower_auto_scan = false
 	join_waiting = false
 	Game.hide_loading()
 	if reason == "update_required":
 		_offer_update()
 		return
-	_set_status(Locale.line(Game.lang, reason), true)
+	var line := Locale.line(Game.lang, reason)
+	if line.is_empty():
+		line = reason
+	_set_status(line, true)
 	Game.tower_join_error = ""
 
 

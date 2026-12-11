@@ -105,6 +105,7 @@ var clone_slot_index := 0
 var _clone_echo_key := ""
 ## Peer id of the last pawn whose hit actually landed. Gold pays this id.
 var last_hitter_id := 0
+var tower_hitters := {}
 var spawn_override := Vector3.ZERO
 var has_spawn_override := false
 var intent := Vector2.ZERO
@@ -2992,10 +2993,15 @@ func _mob_ai_step(now: float, phase_running: bool) -> void:
 	var players: Array = []
 	var allies: Array = []
 	var my_faction := str(info.get("faction", MobData.FACTION))
+	var my_floor := int(info.get("floor", info.get("tower_floor", Game.tower_floor))) if Game.tower else 0
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
 		if other == null or other == self:
 			continue
+		if Game.tower:
+			var ofloor := int(other.info.get("tower_floor", other.info.get("floor", Game.tower_floor)))
+			if ofloor != my_floor:
+				continue
 		if other.is_mob:
 			if Game.tower and Game.are_allies(str(other.info.get("faction", "")), my_faction):
 				var omax := maxf(1.0, float(other.state.get("max_hp", 100.0)))
@@ -3117,8 +3123,22 @@ func _set_telegraph(active: bool, yaw: float, kind: String = "sector", radius: f
 func _server_respawn_step(now: float) -> void:
 	if alive:
 		return
-	# Tower bodies stay down. The player's death already left for the menu.
 	if Game.tower:
+		var delay := TowerData.MOB_RESPAWN_SECONDS if is_mob else RespawnRules.RESPAWN_DELAY
+		if now - died_at < delay:
+			return
+		_server_revive(now + RespawnRules.INVULN_SECONDS)
+		if is_mob:
+			position = _respawn_position()
+			tower_hitters.clear()
+			rotation.y = 0.0
+		else:
+			var fn := maxi(1, int(info.get("tower_floor", Game.tower_floor)))
+			var slot := 0
+			if Game.is_server and multiplayer.is_server():
+				slot = maxi(0, Game.players.keys().find(owner_id))
+			stand_at_tower_entrance(slot, fn)
+		_note_position()
 		return
 	if not RespawnRules.respawn_due(died_at, now):
 		return
@@ -3286,16 +3306,14 @@ func _server_die(killer_name: String) -> void:
 				Game.grant_eth_shard(global_position, shard_count, killer_id, killer_name)
 		last_hitter_id = 0
 	if Game.tower and is_mob:
-		Game.add_tower_exp(TowerData.kill_exp(bool(info.get("boss", false))))
-	elif Game.tower:
-		var field := get_tree().get_first_node_in_group("world")
-		if Game.preview:
-			if field != null and field.has_method("show_tower_death"):
-				field.show_tower_death()
-			else:
-				Game.end_tower()
-		elif field != null and field.has_method("on_tower_player_died"):
-			field.on_tower_player_died()
+		var kill_xp := TowerData.kill_exp(bool(info.get("boss", false)))
+		if kill_xp > 0 and last_hitter_id > 0 and Game.is_server and multiplayer.is_server():
+			Game.add_tower_exp_for_peer(last_hitter_id, kill_xp)
+		elif kill_xp > 0:
+			Game.add_tower_exp(kill_xp)
+	elif Game.tower and Game.preview:
+		# Shared Tower: players respawn at the floor entrance; preview no longer soft-locks.
+		pass
 	_sync_vitals(Game.sim_clock)
 	_sync_status_flags(Game.sim_clock)
 
@@ -3309,6 +3327,8 @@ func after_damage(attacker_name: String, result: Dictionary, attacker_id: int = 
 	if is_mob and attacker_id > 0 and int(result.get("dealt", 0)) > 0:
 		var attacker_pawn := _pawn_by_id(attacker_id)
 		last_hitter_id = attacker_pawn.clone_owner_id if (attacker_pawn != null and attacker_pawn.is_clone and attacker_pawn.clone_owner_id > 0) else attacker_id
+		if Game.tower and last_hitter_id > 0:
+			tower_hitters[last_hitter_id] = true
 	if is_mob and attacker_id > 0:
 		MobAI.on_damaged(_mob_ai, attacker_id)
 	if Game.preview and int(result.get("dealt", 0)) > 0:
@@ -3586,20 +3606,22 @@ func rescale_tower_mob(party_size: int) -> void:
 
 
 ## Each floor starts at the entrance, west-facing, not where the last fight ended.
-func stand_at_tower_entrance(slot: int = 0) -> void:
-	position = TowerData.entrance_position(slot)
+func stand_at_tower_entrance(slot: int = 0, floor_n: int = -1) -> void:
+	var fn := floor_n if floor_n > 0 else maxi(1, int(info.get("tower_floor", Game.tower_floor)))
+	info["tower_floor"] = fn
+	position = TowerData.entrance_on_floor(slot, fn)
 	rotation.y = -PI / 2.0
 	velocity = Vector3.ZERO
 	intent = Vector2.ZERO
 	_cam_yaw = PI / 2.0
 
 
-## Server: revive downed teammates on floor clear and line up everyone at the entrance.
-func revive_for_tower_floor(slot: int = 0) -> void:
+## Server: revive downed teammates and line them at that floor's entrance.
+func revive_for_tower_floor(slot: int = 0, floor_n: int = -1) -> void:
 	if not alive:
 		_server_revive(Game.sim_clock + RespawnRules.INVULN_SECONDS)
 	apply_tower_growth()
-	stand_at_tower_entrance(slot)
+	stand_at_tower_entrance(slot, floor_n)
 	_note_position()
 	if Game.is_server and multiplayer.is_server() and owner_id > 0:
 		Game.send_pawn_tower_entrance(owner_id)
@@ -5080,6 +5102,12 @@ func _apply_visual_state() -> void:
 	# The second clause is not evaluated while Game.preview is true.
 	var is_local := (Game.preview and not is_mob and not is_clone) \
 			or (not Game.preview and not Game.is_server and not is_clone and multiplayer.multiplayer_peer != null and owner_id == multiplayer.get_unique_id())
+	if Game.tower and not is_local and not Game.is_server:
+		var my_floor := maxi(1, int(info.get("tower_floor", info.get("floor", 1))))
+		if my_floor != Game.tower_floor:
+			visible = false
+			return
+		visible = true
 	var same_faction := Game.are_allies(str(info.get("faction", "aethor")), str(Game.my_faction))
 	# You and your allies see a ghost. Enemies lose the body, the name and the bar.
 	var ghost := stealthed() and (is_local or same_faction)

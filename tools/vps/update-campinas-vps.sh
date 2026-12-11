@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Fast idempotent update for the dedicated Campinas VPS (play.liberether.com).
 # Pulls latest origin/main into /opt/liber-mmo, re-imports Godot class cache,
-# restarts War (UDP 7777) + 12 Infinity Tower rooms (UDP 7778..7789), and
+# restarts War (UDP 7777) + the shared Infinity Tower (UDP 7778), and
 # prints live unit status + active BUILD_ID.
 #
 # Usage (as root on VPS):
@@ -23,18 +23,22 @@ echo "Synced HEAD=${HEAD_SHA} (${BUILD_ID})"
 echo "[2/4] Refreshing Godot headless import & class cache..."
 su -s /bin/bash liber -c "${GODOT_BIN} --headless --path '${APP_DIR}' --import"
 
-echo "[3/4] Updating systemd unit files & restarting War + 12 Tower servers..."
+echo "[3/4] Updating systemd unit files & restarting War + shared Tower..."
 install -m 0644 "${APP_DIR}/tools/vps/liber-war.service" /etc/systemd/system/liber-war.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-tower@.service" /etc/systemd/system/liber-tower@.service
 systemctl daemon-reload
 systemctl restart liber-war.service
-for p in $(seq 7778 7789); do
-  systemctl restart "liber-tower@${p}.service"
+# Retire legacy private tower rooms 7779..7789 if still enabled.
+for p in $(seq 7779 7789); do
+  systemctl disable --now "liber-tower@${p}.service" 2>/dev/null || true
 done
+systemctl enable --now "liber-tower@7778.service"
+systemctl restart "liber-tower@7778.service"
 
 echo "[4/4] Verifying active services & UDP ports..."
 sleep 2
 systemctl is-active --quiet liber-war.service
+systemctl is-active --quiet liber-tower@7778.service
 ss -ulnp | grep -E ':(7777|7778)\b' || true
 systemctl list-units 'liber-*' --no-pager
 echo "VPS update complete: ${HEAD_SHA} (${BUILD_ID})"

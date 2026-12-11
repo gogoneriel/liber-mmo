@@ -1,5 +1,5 @@
 extends RefCounted
-## Mixed-nation party: invite, kick, leave, promotion, tower reserve, war frames.
+## Mixed-nation party: invite, kick, leave, promotion, shared tower gate, war frames.
 
 
 static func run() -> Dictionary:
@@ -18,9 +18,9 @@ static func run() -> Dictionary:
 	if not bool(acc2["ok"]):
 		failures.append("accept should add the invited member")
 	parties = acc2["parties"]
-	var early := PartyRules.admission(parties, 7778, "p2")
+	var early := PartyRules.admission(parties, PartyRules.SHARED_PORT, "p2")
 	if bool(early["ok"]) or str(early["error"]) != "party_wait_leader":
-		failures.append("a member cannot open a tower room before the leader reserves one")
+		failures.append("a member cannot open the shared Tower before the leader")
 
 	var inv3 := PartyRules.invite(parties, "p1", "Ana", "aethor", "paladin", "p3", "Cai", "drakhar", "warrior", 12)
 	parties = inv3["parties"]
@@ -62,7 +62,6 @@ static func run() -> Dictionary:
 	var leader := "L0"
 	var first := PartyRules.invite(parties, leader, "Lead", "aethor", "paladin", "M0", "Mem", "uni", "archer", 1)
 	parties = first["parties"]
-	PartyRules.accept(parties, "M0", str((first["party"] as Dictionary)["id"]), "Mem", "uni", "archer", 2)
 	parties = PartyRules.accept(parties, "M0", str((first["party"] as Dictionary)["id"]), "Mem", "uni", "archer", 2)["parties"]
 	for n in range(1, 5):
 		var add := PartyRules.invite(parties, leader, "Lead", "aethor", "paladin", "M%d" % n, "Mem%d" % n, "drakhar", "warrior", 10 + n)
@@ -73,45 +72,49 @@ static func run() -> Dictionary:
 	if bool(seventh["ok"]) or str(seventh["error"]) != "party_full":
 		failures.append("the seventh member must be party_full, got %s" % str(seventh["error"]))
 
+	# Shared Tower: many parties all mark the same port.
 	parties = {}
-	for i in PartyRules.PORT_COUNT:
+	for i in 3:
 		var lk := "L%d" % i
 		var made := PartyRules.invite(parties, lk, "Lead%d" % i, "aethor", "paladin", "T%d" % i, "T", "uni", "archer", 100 + i)
 		if not bool(made["ok"]):
-			failures.append("reserve setup invite %d failed" % i)
+			failures.append("shared tower invite %d failed" % i)
 			break
 		parties = made["parties"]
+		parties = PartyRules.accept(parties, "T%d" % i, str((made["party"] as Dictionary)["id"]), "T", "uni", "archer", 110 + i)["parties"]
 		var reserved := PartyRules.reserve_room(parties, lk)
-		if not bool(reserved["ok"]) or int(reserved["port"]) != PartyRules.PORT_START + i:
-			failures.append("party %d should reserve port %d, got %s" % [i, PartyRules.PORT_START + i, str(reserved.get("port", 0))])
+		if not bool(reserved["ok"]) or int(reserved["port"]) != PartyRules.SHARED_PORT:
+			failures.append("party %d should open shared port %d" % [i, PartyRules.SHARED_PORT])
 			break
 		parties = reserved["parties"]
-	var extra := PartyRules.invite(parties, "Lx", "Extra", "drakhar", "warrior", "Tx", "T", "uni", "archer", 200)
-	parties = extra["parties"]
-	var none := PartyRules.reserve_room(parties, "Lx")
-	if bool(none["ok"]) or str(none["error"]) != "no_tower_room":
-		failures.append("a 13th reservation must be no_tower_room")
 
-	var stranger := PartyRules.can_join_room(parties, PartyRules.PORT_START, "nobody")
-	if bool(stranger["ok"]) or str(stranger["error"]) != "tower_party_reserved":
-		failures.append("a stranger must be rejected from a reserved port")
-	var member := PartyRules.can_join_room(parties, PartyRules.PORT_START, "L0")
+	var solo_party := PartyRules.invite({}, "solo", "Solo", "uni", "assassin", "ghost", "Ghost", "aethor", "archer", 1)
+	# Invite creates a 1-member party with a pending invite; drop invitee path:
+	var alone := {}
+	var alone_inv := PartyRules.invite(alone, "s1", "Solo", "uni", "assassin", "s2", "Pal", "aethor", "paladin", 1)
+	alone = alone_inv["parties"]
+	# Force single-member by accepting then kicking — or leave invite pending and try reserve:
+	var need := PartyRules.reserve_room(alone, "s1")
+	if bool(need["ok"]) or str(need["error"]) != "tower_need_party":
+		failures.append("a leader alone (invite pending) must be tower_need_party, got %s" % str(need.get("error", "")))
+
+	var stranger := PartyRules.can_join_room(parties, PartyRules.SHARED_PORT, "nobody")
+	if bool(stranger["ok"]) or str(stranger["error"]) != "tower_need_party":
+		failures.append("a stranger must be tower_need_party on the shared Tower")
+	var member := PartyRules.can_join_room(parties, PartyRules.SHARED_PORT, "L0")
 	if not bool(member["ok"]):
-		failures.append("the leader of the reserved party can join that port")
+		failures.append("a ready party leader can join the shared Tower")
 
 	var claim_parties := {}
 	var claim_inv := PartyRules.invite(claim_parties, "c1", "Cara", "uni", "white_mage", "c2", "Dan", "aethor", "assassin", 3)
 	claim_parties = claim_inv["parties"]
 	var claim_id := str((claim_inv["party"] as Dictionary)["id"])
 	claim_parties = PartyRules.accept(claim_parties, "c2", claim_id, "Dan", "aethor", "assassin", 4)["parties"]
-	var claimed := PartyRules.admission(claim_parties, 7780, "c1")
+	var claimed := PartyRules.admission(claim_parties, PartyRules.SHARED_PORT, "c1")
 	if not bool(claimed["ok"]) or not bool(claimed["claim"]):
-		failures.append("a leader joining a free port should claim it")
-	if int((claimed["parties"][claim_id] as Dictionary).get("room_port", 0)) != 7780:
-		failures.append("the claimed port is stored on the party")
-	var wrong := PartyRules.admission(claimed["parties"], 7781, "c2")
-	if bool(wrong["ok"]) or str(wrong["error"]) != "party_wrong_room":
-		failures.append("a member joining a different port must be party_wrong_room")
+		failures.append("a leader joining the shared Tower should mark it ready")
+	if int((claimed["parties"][claim_id] as Dictionary).get("room_port", 0)) != PartyRules.SHARED_PORT:
+		failures.append("the shared port is stored on the party")
 
 	if not PartyRules.frames_visible(true, "em_jogo"):
 		failures.append("tower frames stay visible during the tower run")
@@ -120,7 +123,6 @@ static func run() -> Dictionary:
 	if PartyRules.frames_visible(false, "em_jogo") or PartyRules.frames_visible(false, "encerrada"):
 		failures.append("war frames hide while the nations are fighting")
 
-	# Promote & Disband (including releasing reserved tower port)
 	var pd := {}
 	var pd_inv := PartyRules.invite(pd, "l1", "Leo", "aethor", "paladin", "m1", "Mia", "uni", "archer", 50)
 	pd = pd_inv["parties"]
@@ -141,8 +143,6 @@ static func run() -> Dictionary:
 		failures.append("former leader cannot disband after transferring leadership")
 	var disband_ok := PartyRules.disband(pd, "m1")
 	if not bool(disband_ok["ok"]) or not (disband_ok["parties"] as Dictionary).is_empty():
-		failures.append("new leader should disband the whole party and release its room")
-	if PartyRules.find_port_party_id(disband_ok["parties"], PartyRules.PORT_START) != "":
-		failures.append("disband must release the reserved tower port")
+		failures.append("new leader should disband the whole party")
 
 	return {"pass": failures.is_empty(), "failures": failures}

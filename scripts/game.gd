@@ -12,7 +12,7 @@ extends Node
 const PORT := 7777
 const DEFAULT_SERVER_HOST := "play.liberether.com"
 const TOWER_PORT_START := 7778
-const TOWER_PORT_COUNT := 12
+const TOWER_PORT_COUNT := 1
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
 const BUILD_ID := "10"
@@ -105,11 +105,13 @@ var tower_level := 1
 var tower_exp := 0
 var tower_perfect_party := false
 var tower_stairs_open := false
+var tower_portal_until := 0.0
 ## Highest-floor leaderboard kept in memory across visits and synced over ENet.
 var tower_records := {}
 var tower_join_error := ""
 var _tower_sync_accum := 0.0
 var _tower_sync_dirty := false
+var _peer_tower_floors := {}
 ## Session Ouro & ETH Relic bag. Kept across menu, tower death, and war joins.
 ## The server copy for a match lives in _wallets; this is the local mirror.
 signal wallet_changed
@@ -598,7 +600,8 @@ func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool =
 	var peer := ENetMultiplayerPeer.new()
 	# Leave a couple of handshake slots above MAX_PLAYERS in Tower mode so a
 	# 7th player receives an explicit "tower_full" message instead of a timeout.
-	var cap := (TowerData.MAX_PLAYERS + 2) if tower_mode else MAX_PLAYERS
+	# Shared Tower soft-caps around SERVER_CAP; War keeps MAX_PLAYERS.
+	var cap := TowerData.SERVER_CAP if tower_mode else MAX_PLAYERS
 	var err := peer.create_server(port, cap)
 	if err != OK:
 		return err
@@ -908,7 +911,7 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 		if existing_peer > 0 and existing_peer != sender and is_peer_connected(existing_peer):
 			_reject_peer(sender, "already_online")
 			return
-	if tower and players.size() >= TowerData.MAX_PLAYERS and not players.has(sender):
+	if tower and players.size() >= TowerData.SERVER_CAP and not players.has(sender):
 		_reject_peer(sender, "tower_full")
 		return
 	var acc_key := CharacterRosterRules.account_key(auth_wallet_addr, p_name)
@@ -2690,6 +2693,102 @@ func sync_tower_clear_gold(at: Vector3, amount: int) -> void:
 	AudioDirector.play_at("coin_pickup", at)
 
 
+func player_tower_floor(peer_id: int) -> int:
+	return maxi(1, int(_peer_tower_floors.get(peer_id, tower_floor)))
+
+
+func set_player_tower_floor(peer_id: int, floor_n: int) -> void:
+	_peer_tower_floors[peer_id] = maxi(1, floor_n)
+
+
+func clear_player_tower_floor(peer_id: int) -> void:
+	_peer_tower_floors.erase(peer_id)
+
+
+func peer_party_size(peer_id: int) -> int:
+	_srv_reload_parties()
+	var key := _guild_member_key(peer_id)
+	var pid := PartyRules.find_member_party_id(_parties, key)
+	if pid.is_empty():
+		return 1
+	var members: Dictionary = (_parties[pid] as Dictionary).get("members", {})
+	return clampi(members.size(), 1, TowerData.MAX_PLAYERS)
+
+
+## Clear EXP/gold to damagers on that floor and their party mates on the floor.
+func grant_tower_clear_to_floor(floor_n: int, exp_amount: int, gold_amount: int) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var rewarded := {}
+	var world := _world_node()
+	if world != null and world.get("players_root") != null:
+		for child in world.players_root.get_children():
+			if child.is_queued_for_deletion() or not child.is_mob:
+				continue
+			if int(child.info.get("floor", 0)) != floor_n or not bool(child.info.get("boss", false)):
+				continue
+			var hitters: Dictionary = child.tower_hitters if child.get("tower_hitters") != null else {}
+			if typeof(hitters) != TYPE_DICTIONARY:
+				hitters = {}
+			for hid in hitters.keys():
+				rewarded[int(hid)] = true
+			var last := int(child.last_hitter_id) if child.get("last_hitter_id") != null else 0
+			if last > 0:
+				rewarded[last] = true
+	if rewarded.is_empty():
+		for id in players:
+			if player_tower_floor(int(id)) == floor_n:
+				rewarded[int(id)] = true
+	var party_expand := rewarded.keys()
+	for hid in party_expand:
+		var key := _guild_member_key(int(hid))
+		var pid := PartyRules.find_member_party_id(_parties, key)
+		if pid.is_empty():
+			continue
+		for mk in ((_parties[pid] as Dictionary).get("members", {}) as Dictionary).keys():
+			for peer in players:
+				if _guild_member_key(int(peer)) == str(mk) and player_tower_floor(int(peer)) == floor_n:
+					rewarded[int(peer)] = true
+	for peer in rewarded.keys():
+		var pid := int(peer)
+		if not players.has(pid):
+			continue
+		add_tower_exp_for_peer(pid, exp_amount)
+		if gold_amount > 0:
+			var wallet := _server_wallet(pid)
+			wallet["gold"] = mini(GOLD_CAP, int(wallet["gold"]) + gold_amount)
+			_push_wallet(pid)
+			sync_tower_clear_gold.rpc_id(pid, TowerData.entrance_on_floor(0, floor_n), gold_amount)
+
+
+func add_tower_exp_for_peer(peer_id: int, amount: int) -> void:
+	if amount <= 0 or not players.has(peer_id):
+		return
+	add_tower_exp(amount)
+
+
+func record_peer_tower_floor(peer_id: int, floor_n: int) -> void:
+	if not players.has(peer_id):
+		return
+	var entry: Dictionary = players[peer_id]
+	record_tower_floor(str(entry.get("name", "")), floor_n, str(entry.get("class", "paladin")), peer_party_size(peer_id), tower_perfect_party)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_peer_tower_floor(p_floor: int, portal_until: float = 0.0) -> void:
+	tower_floor = maxi(1, p_floor)
+	tower_portal_until = portal_until
+	tower_stairs_open = sim_clock < portal_until
+	tower_state_changed.emit()
+	var world := _world_node()
+	if world != null and world.has_method("_rebuild_tower_floor_arena"):
+		world._rebuild_tower_floor_arena(tower_floor)
+		if world.has_method("_ensure_floor_ground"):
+			world._ensure_floor_ground(tower_floor)
+		if world.has_method("_sync_stairs_portal_visual"):
+			world._sync_stairs_portal_visual()
+
+
 ## Kill credit: the chat line for a death, by name.
 ## A fresh solo tower visit: floor 1, level 1, empty EXP.
 func begin_tower() -> void:
@@ -2699,10 +2798,12 @@ func begin_tower() -> void:
 	_tower_closing = false
 	tower_hold = true
 	tower_stairs_open = false
+	tower_portal_until = 0.0
 	tower_floor = 1
 	tower_level = 1
 	tower_exp = 0
 	tower_perfect_party = false
+	_peer_tower_floors.clear()
 	record_party_floor()
 
 
@@ -2721,10 +2822,12 @@ func end_tower() -> void:
 	preview = false
 	tower_hold = false
 	tower_stairs_open = false
+	tower_portal_until = 0.0
 	tower_floor = 1
 	tower_level = 1
 	tower_exp = 0
 	tower_perfect_party = false
+	_peer_tower_floors.clear()
 	var tree := get_tree()
 	if tree != null:
 		tree.call_deferred("change_scene_to_file", "res://scenes/main.tscn")
@@ -5021,8 +5124,8 @@ func is_blocked_by(social_key: String) -> bool:
 func follow_reserved_tower() -> void:
 	var port := int(my_party.get("room_port", 0))
 	if not PartyRules.valid_port(port):
-		return
-	if tower and server_port == port:
+		port = TowerData.SHARED_PORT
+	if tower and server_port == TowerData.SHARED_PORT:
 		return
 	var host := server_address.strip_edges()
 	if host.is_empty():
@@ -5032,7 +5135,7 @@ func follow_reserved_tower() -> void:
 		world._leaving = true
 	_social_switching = true
 	show_loading(Locale.line(lang, "loading_tower"))
-	var err := start_tower_client(host, port)
+	var err := start_tower_client(host, TowerData.SHARED_PORT)
 	if err != OK:
 		_social_switching = false
 		hide_loading()

@@ -1,4 +1,4 @@
-# Friends, Parties, and Player Interaction UX
+# Friends, Parties, Chat Messenger, and Voice
 
 Owner override, 2026-12-11: this pack enters scope while the wallet roadmap lists no `building` item, the same precedent as the castle square. [`vision.md`](vision.md) wins for nation names, colors, and classes. Guilds stay single-nation. War score, damage, and spawns do not change.
 
@@ -6,24 +6,41 @@ Owner override, 2026-12-11: this pack enters scope while the wallet roadmap list
 
 Any nation. A request is mutual and waits while the other character is offline. Identity is the guild key `account:char_id` (synced as `social_key` on live players). The name must match exactly one character on the server roster (`friend_unknown`, `friend_ambiguous`). You cannot add yourself.
 
-Caps, per character: 50 friends, 10 incoming requests, 10 outgoing requests, 50 blocked players. Remove drops both sides at once. Blocking removes mutual friendship and clears pending requests on both sides; blocked players cannot send whispers, friend requests, party invites, guild invites, trade requests, or duel challenges, and their chat lines are filtered out for the blocker. State is saved in `user://server_friends.cfg` and shared by the war server and the twelve tower processes.
+Caps, per character: 50 friends, 10 incoming requests, 10 outgoing requests, 50 blocked players. Remove drops both sides at once. Blocking removes mutual friendship and clears pending requests on both sides; blocked players cannot send whispers, friend requests, party invites, guild invites, trade requests, or duel challenges, and their chat lines are filtered out for the blocker. State is saved in `user://server_friends.cfg` and shared by the war server and the single shared Infinity Tower process.
 
-Online presence (`user://server_presence.cfg`) refreshes on join, leave, and every 10 s with zone metadata (`castle`, `war`, `tower`, `room`). Cross-port snapshots poll every 2 s and push `sync_social_rpc` only when a peer's snapshot hash changes.
+Online presence (`user://server_presence.cfg`) refreshes on join, leave, and every 10 s with zone metadata (`castle`, `war`, `tower`). Cross-port snapshots poll every 2 s and push `sync_social_rpc` only when a peer's snapshot hash changes.
 
-## Open Direct Messages & Chat
+### LiberWallet friends bridge
 
-Whisper (`/w Name message`) works for any online player across Castle, War, and Tower unless either side has blocked the other. Offline status and block checks run before echoing back to the sender. `/r message` replies to the last whisper partner. A dedicated **DM** chat tab sits beside `Geral | Nação | Guilda | Grupo`, and incoming DMs play a subtle UI cue.
+LiberWallet mutual friends are account-level. The launcher receives a signed HMAC claim (`LIBER_WALLET_FRIENDS`, same `v1.` wire format as the LiberPass ticket) from `POST /api/game/mmo-ticket` and passes it into the game. The client sends the claim on `register`. The game server verifies it with `LIBER_MMO_AUTH_SECRET` (no `HTTPClient` in `scripts/`).
+
+When a claimed friend wallet already has one or more MMO roster characters, those characters appear in **Social → Friends** with a LiberWallet badge and an auto-mutual `origin: wallet` link (no in-game request). If they have no character yet, they stay off the list until one exists; the next login/sync seeds them. In-game Add/Remove still works for `origin: game` friends. LiberWallet rows show Remove greyed with a tooltip to manage friendship in LiberWallet. Optional `blocks` in the same claim seed the block list the same way chat/whisper filters already use blocks.
+
+## Messenger chat & voice notes
+
+Bottom-left chat keeps MenuTheme chrome and the tabs `Geral | Nação | Guilda | Grupo | DM`, but messages render as bubbles (hybrid messenger look). DM keeps a thread target; unread counts show on tabs.
+
+**Voice notes** (async): hold the mic control in **DM** or **Grupo** to record up to **15 s**. Clips are session-only (memory + ENet payload, not persisted). Geral / Nação / Guilda do not accept voice notes.
+
+Whisper (`/w Name message`) and `/r` keep working across Castle, War, and Tower unless blocked.
 
 ## Parties
 
-A party may mix Rocket, Arbone, and Uni. Maximum 6. The inviter becomes leader of a new party when alone. The leader invites, kicks, promotes another member to leader, or disbands the entire party (two-click confirm in the modal, releasing any reserved Tower room). Leave promotes the oldest remaining member; the last leave disbands the party. Friendship is not required.
+A party may mix Rocket, Arbone, and Uni. Maximum 6. The inviter becomes leader of a new party when alone. The leader invites, kicks, promotes another member to leader, or disbands the entire party (two-click confirm in the modal). Leave promotes the oldest remaining member; the last leave disbands the party. Friendship is not required.
 
 In Castle peacetime (`aguardando`) and Tower, clickable MMO party frames display Leader crown (`★`), Nation color stripe, Class, live HP + MP bars (matched by `social_key`), downed/offline/zone pills, left-click target locking for heals/buffs, and right-click context menu. During War (`em_jogo` and `encerrada`) frames hide while party chat (`/p`) stays available; damage, score, and spawns remain nation versus nation.
 
-The leader presses **Entrar na Torre** during peacetime. The war server reserves the lowest free tower port (7778–7789) on the party record. Members receive a chat notice, a live **Sala da Torre pronta** toast card, and **Entrar na Sala**. That room accepts only party members (`tower_party_reserved` for strangers, skipped by menu auto-scan). Per-character client cache sections in `user://social_client.cfg` prevent party state from leaking across alts.
+**Infinity Tower is one shared open world** on UDP **7778** (soft cap ~40). A party is required to enter (`tower_need_party`); solo travelers are rejected. The leader presses **Entrar na Torre** during peacetime; members get a live **Torre pronta** toast and **Entrar na Torre**. Every party joins the same Tower process and sees other climbers on the same floor. There are no private room ports. Per-character client cache sections in `user://social_client.cfg` prevent party state from leaking across alts.
+
+## Party voice & friend voice (WebRTC)
+
+Live voice uses **WebRTC** for audio. ENet stays authoritative for gameplay, text chat, social state, and **signaling only** (SDP / ICE relay RPCs). `tools/check-gates.sh` allows `WebRTC*` in `scripts/voice_peer.gd` only; HTTP / WebSocket / TCP peers stay forbidden in game code.
+
+- **Party voice**: join from **Social (F) → Party** and from a compact mic/speaker strip on party frames. Available in War even when frames hide (same spirit as `/p`). Open-mic toggle plus push-to-talk (**V**).
+- **1:1 friend voice**: from the Friends tab when both are online mutual friends. A **Call** action on a friend row that shares your current party joins/focuses party voice instead of opening a second room.
 
 ## Smart Right-Click Player Menu & Live Toasts
 
 - **6 px Right-Click vs Drag**: Holding and dragging right-click `>= 6 px` captures the cursor and orbits the camera smoothly as before. A quick right-click release (`< 6 px`) on another player pawn locks that target and opens `PlayerContextMenu` at the cursor. Right-clicking the Target Frame or any Party Frame row opens the same menu.
 - **Full Context Menu (`PlayerMenuRules`)**: Header shows Nation stripe, Name, `[GuildTag]`, Class, and Online/Zone pill. Actions include Send DM, Friend (Add/Accept/Cancel/Remove), Party (Invite/Promote/Kick), Trade, 1v1 Duel, Inspect, Guild Invite, and Block/Unblock. Unavailable actions stay visible, greyed out, with a reason tooltip.
-- **Live Toasts & HUD Badge**: `SocialToastUI` displays non-blocking bottom-right Accept/Decline cards for incoming Friend Requests, Party Invites, and Party Tower Room Ready above the bottom-right menu bar (clear of TradeUI/DuelUI invite cards). **Social (F)** sits in the bottom-right HUD menu bar with a live gold badge count of pending requests and invites.
+- **Live Toasts & HUD Badge**: `SocialToastUI` displays non-blocking bottom-right Accept/Decline cards for incoming Friend Requests, Party Invites, and Party Tower Ready above the bottom-right menu bar (clear of TradeUI/DuelUI invite cards). **Social (F)** sits in the bottom-right HUD menu bar with a live gold badge count of pending requests and invites.

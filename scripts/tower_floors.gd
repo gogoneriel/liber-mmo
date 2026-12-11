@@ -529,6 +529,7 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("black_mage", true, Vector3(-39.0, 1.5, 6.5)),
 			]
 
+	enemies = _pad_trash(enemies, TowerData.TRASH_PER_FLOOR)
 	return {
 		"floor": clamped,
 		"number": number,
@@ -547,6 +548,51 @@ static func spec(floor_n: int) -> Dictionary:
 		"altar_lights": altar_lights,
 		"enemies": enemies,
 	}
+
+
+## Ensure every floor has at least `want` non-boss posts far from the entrance.
+static func _pad_trash(enemies: Array, want: int) -> Array:
+	var trash: Array = []
+	var bosses: Array = []
+	var used: Dictionary = {}
+	for e in enemies:
+		var d: Dictionary = e
+		var pos: Vector3 = d.get("pos", Vector3.ZERO)
+		used["%d,%d" % [int(round(pos.x)), int(round(pos.z))]] = true
+		if bool(d.get("boss", false)):
+			bosses.append(d)
+		else:
+			trash.append(d)
+	var extras: Array[Vector3] = [
+		Vector3(-22.0, 1.5, -16.0), Vector3(-22.0, 1.5, 16.0),
+		Vector3(-28.0, 1.5, -14.0), Vector3(-28.0, 1.5, 14.0),
+		Vector3(-16.0, 1.5, -12.0), Vector3(-16.0, 1.5, 12.0),
+		Vector3(-34.0, 1.5, -8.0), Vector3(-34.0, 1.5, 8.0),
+		Vector3(-30.0, 1.5, -16.0), Vector3(-30.0, 1.5, 16.0),
+		Vector3(-18.0, 1.5, -15.0), Vector3(-18.0, 1.5, 15.0),
+		Vector3(-36.0, 1.5, -12.0), Vector3(-36.0, 1.5, 12.0),
+		Vector3(-24.0, 1.5, -18.0), Vector3(-24.0, 1.5, 18.0),
+	]
+	var classes := ["warrior", "archer", "assassin", "paladin", "white_mage", "black_mage"]
+	var i := 0
+	var guard := 0
+	while trash.size() < want and guard < 64:
+		guard += 1
+		var pos: Vector3 = extras[i % extras.size()]
+		if i >= extras.size():
+			pos = Vector3(pos.x - float(i / extras.size()) * 1.5, pos.y, pos.z)
+		var key := "%d,%d" % [int(round(pos.x)), int(round(pos.z))]
+		i += 1
+		if used.has(key):
+			continue
+		if Vector2(pos.x - TowerData.PLAYER_SPAWN.x, pos.z - TowerData.PLAYER_SPAWN.z).length() < 11.0:
+			continue
+		used[key] = true
+		trash.append(_mob(classes[(trash.size()) % classes.size()], false, pos))
+	var out: Array = []
+	out.append_array(trash)
+	out.append_array(bosses)
+	return out
 
 
 static func _mob(class_code: String, is_boss: bool, pos: Vector3) -> Dictionary:

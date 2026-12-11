@@ -79,11 +79,10 @@ static func run() -> Dictionary:
 			sig_parts.append("%d,%d" % [int(round(pos.x)), int(round(pos.z))])
 		seen_layouts[";".join(sig_parts)] = true
 
-		# Enemies: safe distance from player spawn, valid class & creature, boss checks
+		# Enemies: 8 trash + boss(es), safe distance, valid class & creature
 		var enemies: Array = spec.get("enemies", [])
-		if enemies.size() < 3:
-			failures.append("floor %d has fewer than 3 enemies" % floor_n)
 		var boss_count := 0
+		var trash_count := 0
 		for e in enemies:
 			var md := e as Dictionary
 			var cls := str(md.get("class", ""))
@@ -99,6 +98,10 @@ static func run() -> Dictionary:
 				failures.append("floor %d enemy at %s is too close to player spawn" % [floor_n, str(mpos)])
 			if bool(md.get("boss", false)):
 				boss_count += 1
+			else:
+				trash_count += 1
+		if trash_count < TowerData.TRASH_PER_FLOOR:
+			failures.append("floor %d has %d trash, need %d" % [floor_n, trash_count, TowerData.TRASH_PER_FLOOR])
 		if floor_n in [5, 10, 15] and boss_count < 1:
 			failures.append("milestone floor %d has no boss" % floor_n)
 		if floor_n == 20 and boss_count < 2:
