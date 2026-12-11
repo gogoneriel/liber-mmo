@@ -31,10 +31,18 @@ static func run() -> Dictionary:
 
 	if TowerData.KILL_EXP != 8 or TowerData.CLEAR_EXP != 16:
 		failures.append("the floor split is not 8 per enemy and 16 on the clear")
-	if TowerData.KILL_EXP * 3 + TowerData.CLEAR_EXP != 40:
-		failures.append("a floor does not pay 40 EXP")
+	if TowerData.KILL_EXP * TowerData.TRASH_PER_FLOOR + TowerData.CLEAR_EXP != 80:
+		failures.append("an 8-trash floor does not pay 80 EXP")
 	if TowerData.kill_exp(false) != 8 or TowerData.kill_exp(true) != 0:
 		failures.append("the boss pays kill EXP")
+	if TowerData.SERVER_CAP != 40 or TowerData.SHARED_PORT != 7778:
+		failures.append("shared Tower host constants drifted")
+	if not is_equal_approx(TowerData.PORTAL_SECONDS, 120.0) or not is_equal_approx(TowerData.MOB_RESPAWN_SECONDS, 120.0):
+		failures.append("portal/mob respawn is not 120 s")
+	if TowerData.tower_mob_id(1, 0) == TowerData.tower_mob_id(2, 0):
+		failures.append("tower mob ids collide across floors")
+	if TowerData.floor_y(1) != 0.0 or not is_equal_approx(TowerData.floor_y(2), TowerData.FLOOR_Y_GAP):
+		failures.append("floor Y isolation gap drifted")
 
 	if TowerData.xp_to_next(1) != 50 or TowerData.xp_to_next(2) != 100 or TowerData.xp_to_next(3) != 150:
 		failures.append("level cost is not 50 times the current level")

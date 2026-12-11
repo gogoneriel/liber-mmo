@@ -1,12 +1,14 @@
 class_name PartyRules
 extends RefCounted
 ## Pure static rules for a mixed-nation party of up to six.
-## War frames hide. Tower room reservation does not change combat.
+## War frames hide. Tower entry is party-gated into one shared process.
 ## No scene tree, no disk I/O, no network.
 
 const MAX_MEMBERS := 6
-const PORT_START := 7778
-const PORT_COUNT := 12
+const SHARED_PORT := 7778
+## Legacy aliases so older callers and tests still compile.
+const PORT_START := SHARED_PORT
+const PORT_COUNT := 1
 const NATIONS := ["aethor", "drakhar", "uni"]
 
 
@@ -17,11 +19,11 @@ static func frames_visible(in_tower: bool, phase: String) -> bool:
 
 
 static func room_number(port: int) -> int:
-	return port - PORT_START + 1
+	return 1 if port == SHARED_PORT else 0
 
 
 static func valid_port(port: int) -> bool:
-	return port >= PORT_START and port < PORT_START + PORT_COUNT
+	return port == SHARED_PORT
 
 
 static func sanitize(raw: Variant) -> Dictionary:
@@ -218,6 +220,7 @@ static func disband(parties: Dictionary, actor_key: String) -> Dictionary:
 	return {"ok": true, "error": "", "parties": copy, "former_members": former_members}
 
 
+## Leader marks the party ready for the shared Tower (UDP 7778).
 static func reserve_room(parties: Dictionary, actor_key: String) -> Dictionary:
 	var copy := sanitize(parties)
 	var ak := actor_key.strip_edges()
@@ -227,14 +230,11 @@ static func reserve_room(parties: Dictionary, actor_key: String) -> Dictionary:
 	var party: Dictionary = copy[pid]
 	if str(party.get("leader_key", "")) != ak:
 		return {"ok": false, "error": "no_permission", "parties": copy, "port": 0}
-	var held := int(party.get("room_port", 0))
-	if valid_port(held):
-		return {"ok": true, "error": "", "parties": copy, "port": held, "party": party}
-	var port := _lowest_free_port(copy)
-	if port == 0:
-		return {"ok": false, "error": "no_tower_room", "parties": copy, "port": 0}
-	party["room_port"] = port
-	return {"ok": true, "error": "", "parties": copy, "port": port, "party": party}
+	var members: Dictionary = party.get("members", {})
+	if members.size() < 2:
+		return {"ok": false, "error": "tower_need_party", "parties": copy, "port": 0}
+	party["room_port"] = SHARED_PORT
+	return {"ok": true, "error": "", "parties": copy, "port": SHARED_PORT, "party": party}
 
 
 static func release_port(parties: Dictionary, port: int) -> Dictionary:
@@ -248,30 +248,26 @@ static func release_port(parties: Dictionary, port: int) -> Dictionary:
 	return copy
 
 
-## Tower register gate. A leader stepping onto a free port claims it.
+## Shared Tower register gate: must be in a party; leader opens the climb.
 static func admission(parties: Dictionary, port: int, member_key: String) -> Dictionary:
 	var copy := sanitize(parties)
 	if not valid_port(port):
-		return {"ok": false, "error": "tower_party_reserved", "parties": copy, "claim": false}
+		return {"ok": false, "error": "tower_need_party", "parties": copy, "claim": false}
 	var key := member_key.strip_edges()
-	var holder := find_port_party_id(copy, port)
 	var pid := find_member_party_id(copy, key)
 	if pid.is_empty():
-		if holder.is_empty():
-			return {"ok": true, "error": "", "parties": copy, "claim": false}
-		return {"ok": false, "error": "tower_party_reserved", "parties": copy, "claim": false}
+		return {"ok": false, "error": "tower_need_party", "parties": copy, "claim": false}
 	var party: Dictionary = copy[pid]
+	var members: Dictionary = party.get("members", {})
+	if members.size() < 2:
+		return {"ok": false, "error": "tower_need_party", "parties": copy, "claim": false}
 	var reserved := int(party.get("room_port", 0))
 	var is_leader := str(party.get("leader_key", "")) == key
 	if not valid_port(reserved):
 		if not is_leader:
 			return {"ok": false, "error": "party_wait_leader", "parties": copy, "claim": false}
-		if not holder.is_empty():
-			return {"ok": false, "error": "tower_party_reserved", "parties": copy, "claim": false}
-		party["room_port"] = port
+		party["room_port"] = SHARED_PORT
 		return {"ok": true, "error": "", "parties": copy, "claim": true}
-	if reserved != port:
-		return {"ok": false, "error": "party_wrong_room", "parties": copy, "claim": false}
 	return {"ok": true, "error": "", "parties": copy, "claim": false}
 
 
@@ -352,19 +348,6 @@ static func _clear_invites_for(parties: Dictionary, target_key: String) -> void:
 	for pid in parties.keys():
 		var invites: Dictionary = (parties[pid] as Dictionary)["invites"]
 		invites.erase(target_key)
-
-
-static func _lowest_free_port(parties: Dictionary) -> int:
-	var taken := {}
-	for pid in parties.keys():
-		var port := int((parties[pid] as Dictionary).get("room_port", 0))
-		if valid_port(port):
-			taken[port] = true
-	for i in PORT_COUNT:
-		var port := PORT_START + i
-		if not taken.has(port):
-			return port
-	return 0
 
 
 static func _oldest_key(members: Dictionary) -> String:

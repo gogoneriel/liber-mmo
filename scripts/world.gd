@@ -79,6 +79,11 @@ var _stairs_light: OmniLight3D
 var _stairs_spin := 0.0
 var _pending_clear_gold := 0
 var _pending_clear_leveled := false
+## Shared open Tower: per-floor portal deadlines and which floors have mobs.
+var _floor_portal_until := {}
+var _spawned_floors := {}
+var _floor_start_levels := {}
+var _floor_grounds := {}
 var _war_arena_root: Node3D
 var _castle_root: Node3D
 var _castle_piece_bounds := {}
@@ -251,8 +256,23 @@ func is_near_stairs() -> bool:
 	var me := _local_tower_pawn()
 	if me == null or not me.alive:
 		return false
-	var d := Vector2(me.position.x - TowerFloors.STAIRS_POS.x, me.position.z - TowerFloors.STAIRS_POS.z).length()
+	var floor_n := _pawn_floor(me)
+	var stairs := TowerFloors.STAIRS_POS + TowerData.floor_offset(floor_n)
+	var d := Vector2(me.position.x - stairs.x, me.position.z - stairs.z).length()
 	return d <= TowerFloors.STAIRS_REACH + 1.5
+
+
+func _pawn_floor(pawn: Node) -> int:
+	if pawn == null:
+		return maxi(1, Game.tower_floor)
+	if pawn.get("info") != null and typeof(pawn.info) == TYPE_DICTIONARY:
+		return maxi(1, int(pawn.info.get("tower_floor", Game.tower_floor)))
+	return maxi(1, Game.tower_floor)
+
+
+func floor_portal_open(floor_n: int, now: float = -1.0) -> bool:
+	var clock := now if now >= 0.0 else Game.sim_clock
+	return clock < float(_floor_portal_until.get(floor_n, 0.0))
 
 
 func _local_tower_pawn() -> Node:
@@ -286,22 +306,21 @@ func _physics_process(delta: float) -> void:
 	if Game.tower and _stairs_portal_root != null:
 		_step_stairs_portal_fx(delta)
 	if Game.preview and Game.tower and not Game.tower_hold:
+		_watch_tower_floor()
+		_sync_local_portal_flag()
 		if Game.tower_stairs_open:
 			var me := _local_tower_pawn()
-			if me != null and me.alive:
-				var d := Vector2(me.position.x - TowerFloors.STAIRS_POS.x, me.position.z - TowerFloors.STAIRS_POS.z).length()
+			if me != null and me.alive and is_near_stairs():
+				var stairs := TowerFloors.STAIRS_POS + TowerData.floor_offset(_pawn_floor(me))
+				var d := Vector2(me.position.x - stairs.x, me.position.z - stairs.z).length()
 				if d <= TowerFloors.STAIRS_REACH * 0.72:
 					_begin_tower_ascent()
-		else:
-			_watch_tower_floor()
 	elif Game.is_server and multiplayer.is_server() and Game.tower:
 		_server_tower_step(delta)
 	elif Game.tower and not Game.is_server and Game.tower_stairs_open and not Game.tower_hold:
 		var me_c := _local_tower_pawn()
-		if me_c != null and me_c.alive:
-			var dc := Vector2(me_c.position.x - TowerFloors.STAIRS_POS.x, me_c.position.z - TowerFloors.STAIRS_POS.z).length()
-			if dc <= TowerFloors.STAIRS_REACH * 0.72:
-				Game.request_tower_ascend()
+		if me_c != null and me_c.alive and is_near_stairs():
+			Game.request_tower_ascend()
 	# The local client reads its own input and sends the intent to the server
 	# at 20 Hz (plus immediately on input change, capped) via Game.
 	if not Game.is_client_connected():
@@ -365,10 +384,12 @@ func _open_tower_visit() -> void:
 	add_child(hud)
 	var pawn := PLAYER_SCENE.instantiate()
 	pawn.name = "preview"
-	pawn.position = TowerData.PLAYER_SPAWN
+	pawn.position = TowerData.entrance_on_floor(0, 1)
 	players_root.add_child(pawn)
+	if typeof(pawn.info) == TYPE_DICTIONARY:
+		pawn.info["tower_floor"] = 1
 	_spawn_shopkeeper()
-	_spawn_tower_floor()
+	_spawn_tower_floor(1, false)
 	if _tower_card != null:
 		_tower_card.arm()
 	_maybe_start_scenario()
@@ -464,7 +485,7 @@ func _clear_war_mobs() -> void:
 func _spawn_shopkeeper() -> void:
 	if players_root.has_node("1900000001"):
 		return
-	var post := Vector3(13.5, 1.5, 2.5)
+	var post := Vector3(13.5, 1.5, 2.5) + TowerData.floor_offset(1)
 	var body := PLAYER_SCENE.instantiate()
 	body.name = "1900000001"
 	body.custom_info = {
@@ -472,6 +493,7 @@ func _spawn_shopkeeper() -> void:
 		"faction": "npc",
 		"class": "black_mage",
 		"no_weapon": true,
+		"tower_floor": 1,
 	}
 	body.position = post
 	var toward := Vector2(TowerData.PLAYER_SPAWN.x - post.x, TowerData.PLAYER_SPAWN.z - post.z)
@@ -485,29 +507,86 @@ func _spawn_shopkeeper() -> void:
 		players_root.add_child(body)
 
 
-## The current floor: hand-crafted creatures and bosses from TowerFloors.spec().
-## Visitors stand at the entrance again, so the new bodies are not on them.
-func _spawn_tower_floor() -> void:
-	_clear_tower_mobs()
-	_return_tower_player()
-	var floor_n := Game.tower_floor
-	if _tower_floor_root != null and _tower_rendered_floor != floor_n:
-		_rebuild_tower_floor_arena(floor_n)
-	var party_n := 1 if Game.preview else maxi(1, Game.players.size())
-	var floor_spec := TowerFloors.spec(floor_n)
+## Spawn (or ensure) one floor's creatures without wiping other floors.
+func _spawn_tower_floor(floor_n: int = -1, return_players: bool = true) -> void:
+	var n := floor_n if floor_n > 0 else Game.tower_floor
+	n = maxi(1, n)
+	_ensure_floor_ground(n)
+	if return_players:
+		_return_tower_players_on_floor(n)
+	if _tower_floor_root != null and _tower_rendered_floor != Game.tower_floor:
+		_rebuild_tower_floor_arena(Game.tower_floor)
+	if bool(_spawned_floors.get(n, false)) and _floor_has_mobs(n):
+		return
+	_clear_tower_mobs_on_floor(n)
+	var party_n := 1 if Game.preview else _party_size_for_floor(n)
+	var floor_spec := TowerFloors.spec(n)
 	var enemies: Array = floor_spec["enemies"]
+	var offset := TowerData.floor_offset(n)
 	for index in enemies.size():
 		var e: Dictionary = enemies[index]
-		_add_tower_body(str(e["class"]), e["pos"], bool(e["boss"]), floor_n, index, party_n)
+		var post: Vector3 = e["pos"] + offset
+		_add_tower_body(str(e["class"]), post, bool(e["boss"]), n, index, party_n)
+	_spawned_floors[n] = true
+	_floor_start_levels[n] = Game.tower_level
+	_floor_start_level = Game.tower_level
+
+
+func _ensure_floor_ground(floor_n: int) -> void:
+	var n := maxi(1, floor_n)
+	if _floor_grounds.has(n):
+		return
+	var body := StaticBody3D.new()
+	body.name = "TowerFloorGround_%d" % n
+	body.position = Vector3(0.0, TowerData.floor_y(n) - 0.5, 0.0)
+	var shape := CollisionShape3D.new()
+	var box := BoxShape3D.new()
+	box.size = Vector3(120.0, 1.0, 120.0)
+	shape.shape = box
+	body.add_child(shape)
+	add_child(body)
+	_floor_grounds[n] = body
+
+
+func _floor_has_mobs(floor_n: int) -> bool:
+	if players_root == null:
+		return false
+	for child in players_root.get_children():
+		if child.is_queued_for_deletion() or not child.is_mob:
+			continue
+		if int(child.info.get("floor", 0)) == floor_n:
+			return true
+	return false
+
+
+func _party_size_for_floor(floor_n: int) -> int:
+	var best := 1
+	if Game.preview:
+		return 1
+	for id in Game.players:
+		var peer := int(id)
+		if Game.player_tower_floor(peer) != floor_n:
+			continue
+		best = maxi(best, Game.peer_party_size(peer))
+	return clampi(best, 1, TowerData.MAX_PLAYERS)
 
 
 func _clear_tower_mobs() -> void:
+	_spawned_floors.clear()
+	_floor_portal_until.clear()
+	_clear_tower_mobs_on_floor(-1)
+
+
+func _clear_tower_mobs_on_floor(floor_n: int) -> void:
 	if players_root == null:
 		return
 	var doomed: Array = []
 	for child in players_root.get_children():
-		if child.is_mob or child.is_clone:
-			doomed.append(child)
+		if not (child.is_mob or child.is_clone):
+			continue
+		if floor_n > 0 and int(child.info.get("floor", 0)) != floor_n:
+			continue
+		doomed.append(child)
 	for child in doomed:
 		var mid := int(child.owner_id)
 		if Game.is_server and multiplayer.is_server():
@@ -521,7 +600,7 @@ func _clear_tower_mobs() -> void:
 
 
 func _add_tower_body(class_code: String, post: Vector3, boss: bool, floor_n: int, index: int, party_n: int = 1) -> void:
-	var id := MobData.mob_id(index)
+	var id := TowerData.tower_mob_id(floor_n, index)
 	var old := players_root.get_node_or_null(str(id))
 	if old != null:
 		_remove_pawn_now(old, id)
@@ -536,6 +615,7 @@ func _add_tower_body(class_code: String, post: Vector3, boss: bool, floor_n: int
 		"mesh": TowerData.creature_mesh(creature),
 		"boss": boss,
 		"floor": floor_n,
+		"tower_floor": floor_n,
 		"party_size": party_n,
 	}
 	body.custom_info = {
@@ -546,6 +626,7 @@ func _add_tower_body(class_code: String, post: Vector3, boss: bool, floor_n: int
 		"mesh": TowerData.creature_mesh(creature),
 		"boss": boss,
 		"floor": floor_n,
+		"tower_floor": floor_n,
 		"party_size": party_n,
 	}
 	body.is_mob = true
@@ -560,8 +641,12 @@ func _add_tower_body(class_code: String, post: Vector3, boss: bool, floor_n: int
 		players_root.add_child(body)
 
 
-## Back to the entrance, looking west at the camp, with the last fight's velocity gone.
+## Line players on a floor back at that floor's entrance.
 func _return_tower_player() -> void:
+	_return_tower_players_on_floor(Game.tower_floor)
+
+
+func _return_tower_players_on_floor(floor_n: int) -> void:
 	if players_root == null:
 		return
 	var slot := 0
@@ -570,12 +655,14 @@ func _return_tower_player() -> void:
 			continue
 		if child.has_method("_is_bystander") and child._is_bystander():
 			continue
+		if _pawn_floor(child) != floor_n and not Game.preview:
+			continue
 		if Game.is_server and multiplayer.is_server() and child.has_method("revive_for_tower_floor"):
-			child.revive_for_tower_floor(slot)
+			child.revive_for_tower_floor(slot, floor_n)
 		elif child.has_method("stand_at_tower_entrance"):
-			child.stand_at_tower_entrance(slot)
+			child.stand_at_tower_entrance(slot, floor_n)
 		else:
-			child.position = TowerData.entrance_position(slot)
+			child.position = TowerData.entrance_on_floor(slot, floor_n)
 		slot += 1
 
 
@@ -646,97 +733,96 @@ func _server_tower_step(delta: float) -> void:
 			var finished_mode := _server_card_mode
 			_server_card_mode = ""
 			_server_card_left = 0.0
-			if finished_mode == "death":
-				_reset_multiplayer_tower(false)
-			elif finished_mode == "clear":
-				_floor_start_level = Game.tower_level
-				_rebuild_tower_floor_arena(Game.tower_floor)
-				_spawn_tower_floor()
+			if finished_mode == "clear":
 				Game.tower_hold = false
 				Game.push_tower_state()
 			else:
 				Game.tower_hold = false
 				Game.push_tower_state()
-		return
+		# Fall through so portals and floors keep ticking.
 	if Game.players.is_empty():
 		return
-	if not Game.tower_stairs_open:
-		_watch_tower_floor()
+	_tick_floor_portals()
+	_watch_tower_floor()
+	_sync_local_portal_flag()
+
+
+func _tick_floor_portals() -> void:
+	var now := Game.sim_clock
+	var changed := false
+	for floor_n in _floor_portal_until.keys():
+		var until := float(_floor_portal_until[floor_n])
+		if until > 0.0 and now >= until:
+			_floor_portal_until[floor_n] = 0.0
+			changed = true
+	if changed:
+		_sync_local_portal_flag()
+		Game.push_tower_state()
+
+
+func _sync_local_portal_flag() -> void:
+	var open := floor_portal_open(Game.tower_floor)
+	if Game.tower_stairs_open != open:
+		Game.tower_stairs_open = open
+		Game.tower_portal_until = float(_floor_portal_until.get(Game.tower_floor, 0.0))
+		_sync_stairs_portal_visual()
+		Game.tower_state_changed.emit()
 
 
 func server_try_ascend_tower(peer_id: int) -> void:
 	if not (Game.is_server and multiplayer.is_server() and Game.tower):
 		return
-	if not Game.tower_stairs_open or Game.tower_hold or _server_card_mode != "":
+	if Game.tower_hold:
 		return
 	var pawn := players_root.get_node_or_null(str(peer_id))
 	if pawn == null or not pawn.alive:
 		return
-	var d := Vector2(pawn.position.x - TowerFloors.STAIRS_POS.x, pawn.position.z - TowerFloors.STAIRS_POS.z).length()
+	var floor_n := Game.player_tower_floor(peer_id)
+	if not floor_portal_open(floor_n):
+		return
+	var stairs := TowerFloors.STAIRS_POS + TowerData.floor_offset(floor_n)
+	var d := Vector2(pawn.position.x - stairs.x, pawn.position.z - stairs.z).length()
 	if d > TowerFloors.STAIRS_REACH + 2.5:
 		return
-	_begin_tower_ascent()
+	_ascend_player(peer_id, floor_n)
 
 
 func on_tower_player_joined(peer_id: int) -> void:
 	if not (Game.is_server and multiplayer.is_server() and Game.tower):
 		return
-	var has_mobs := false
+	Game.set_player_tower_floor(peer_id, 1)
+	_spawn_tower_floor(1, false)
+	var pawn := players_root.get_node_or_null(str(peer_id))
+	if pawn != null and pawn.has_method("stand_at_tower_entrance"):
+		var slot := maxi(0, Game.players.keys().find(peer_id))
+		pawn.stand_at_tower_entrance(slot, 1)
+		if "info" in pawn and typeof(pawn.info) == TYPE_DICTIONARY:
+			pawn.info["tower_floor"] = 1
+	var party_n := _party_size_for_floor(1)
 	for child in players_root.get_children():
-		if not child.is_queued_for_deletion() and child.is_mob:
-			has_mobs = true
-			break
-	if not has_mobs and _server_card_mode == "":
-		_floor_start_level = Game.tower_level
-		_spawn_tower_floor()
+		if not child.is_queued_for_deletion() and child.is_mob and int(child.info.get("floor", 0)) == 1 and child.has_method("rescale_tower_mob"):
+			child.rescale_tower_mob(party_n)
+	if _server_card_mode == "":
 		Game.tower_hold = true
 		_server_card_mode = "enter"
 		_server_card_left = TowerCard.HOLD
 		Game.push_tower_state()
-		Game.broadcast_tower_card("enter", Game.tower_floor, false, Game.tower_level, 0, Game.tower_perfect_party, TowerCard.HOLD)
-		return
-	var party_n := maxi(1, Game.players.size())
-	for child in players_root.get_children():
-		if not child.is_queued_for_deletion() and child.is_mob and child.has_method("rescale_tower_mob"):
-			child.rescale_tower_mob(party_n)
-	if _server_card_left > 0.25 and _server_card_mode != "":
+		Game.broadcast_tower_card("enter", 1, false, Game.tower_level, 0, Game.tower_perfect_party, TowerCard.HOLD, peer_id)
+	elif _server_card_left > 0.25:
 		Game.broadcast_tower_card(_server_card_mode, Game.tower_floor, false, Game.tower_level, 0, Game.tower_perfect_party, _server_card_left, peer_id)
 
 
 func on_tower_player_left(peer_id: int) -> void:
 	if not (Game.is_server and multiplayer.is_server() and Game.tower):
 		return
+	Game.clear_player_tower_floor(peer_id)
 	if Game.players.is_empty():
 		_reset_multiplayer_tower(false)
-		return
-	on_tower_player_died(peer_id)
 
 
-func on_tower_player_died(exclude_id: int = 0) -> void:
-	if not (Game.is_server and multiplayer.is_server() and Game.tower):
-		return
-	if Game.players.is_empty() or _server_card_mode == "death":
-		return
-	var living := 0
-	for child in players_root.get_children():
-		if child.is_queued_for_deletion() or child.is_mob or child.is_clone:
-			continue
-		if exclude_id > 0 and int(child.owner_id) == exclude_id:
-			continue
-		if child.has_method("_is_bystander") and child._is_bystander():
-			continue
-		if child.alive:
-			living += 1
-	if living > 0:
-		return
-	Game.record_party_floor()
-	_tower_clearing = false
-	Game.tower_stairs_open = false
-	Game.tower_hold = true
-	_server_card_mode = "death"
-	_server_card_left = TowerCard.HOLD
-	Game.push_tower_state()
-	Game.broadcast_tower_card("death", Game.tower_floor, false, Game.tower_level, 0, Game.tower_perfect_party, TowerCard.HOLD)
+## Open shared Tower: individual death does not wipe the floor for everyone.
+func on_tower_player_died(_exclude_id: int = 0) -> void:
+	return
 
 
 func _reset_multiplayer_tower(respawn_if_present: bool = true) -> void:
@@ -744,16 +830,19 @@ func _reset_multiplayer_tower(respawn_if_present: bool = true) -> void:
 	_server_card_mode = ""
 	_server_card_left = 0.0
 	_clear_tower_mobs()
+	_floor_portal_until.clear()
+	_spawned_floors.clear()
 	Game.tower_floor = 1
 	Game.tower_level = 1
 	Game.tower_exp = 0
 	Game.tower_hold = false
 	Game.tower_stairs_open = false
+	Game.tower_portal_until = 0.0
 	_floor_start_level = 1
 	if _tower_floor_root != null:
 		_rebuild_tower_floor_arena(1)
 	if respawn_if_present and not Game.players.is_empty():
-		_spawn_tower_floor()
+		_spawn_tower_floor(1, true)
 		Game.record_party_floor()
 		Game.push_tower_state()
 
@@ -811,41 +900,59 @@ func show_tower_death() -> void:
 	_tower_card.arm()
 
 
-## All floor enemies defeated: pay clear reward immediately and unlock the Stairs Portal.
+## Bosses down on a floor → open that floor's portal for PORTAL_SECONDS.
 func _watch_tower_floor() -> void:
-	if _tower_clearing or not Game.tower or Game.tower_stairs_open:
+	if _tower_clearing or not Game.tower:
 		return
 	if Game.preview and _card_mode != "":
 		return
-	if not Game.preview and _server_card_mode != "":
+	if players_root == null:
 		return
-	var found := false
+	var floors := {}
 	for child in players_root.get_children():
 		if child.is_queued_for_deletion() or not child.is_mob:
 			continue
-		found = true
-		if child.alive:
-			return
-	if not found:
+		var fn := int(child.info.get("floor", 0))
+		if fn <= 0:
+			continue
+		if not floors.has(fn):
+			floors[fn] = {"bosses": 0, "alive_bosses": 0}
+		if bool(child.info.get("boss", false)):
+			floors[fn]["bosses"] = int(floors[fn]["bosses"]) + 1
+			if child.alive:
+				floors[fn]["alive_bosses"] = int(floors[fn]["alive_bosses"]) + 1
+	for fn in floors.keys():
+		var row: Dictionary = floors[fn]
+		if int(row.get("bosses", 0)) <= 0:
+			continue
+		if int(row.get("alive_bosses", 0)) > 0:
+			continue
+		if floor_portal_open(int(fn)):
+			continue
+		_unlock_tower_stairs(int(fn))
+
+
+func _unlock_tower_stairs(floor_n: int = -1) -> void:
+	var cleared := floor_n if floor_n > 0 else Game.tower_floor
+	if floor_portal_open(cleared):
 		return
-	_unlock_tower_stairs()
-
-
-func _unlock_tower_stairs() -> void:
 	_tower_clearing = true
-	var started := _floor_start_level
-	var cleared := Game.tower_floor
+	var started := int(_floor_start_levels.get(cleared, _floor_start_level))
 	var bonus := GoldRules.clear_gold(cleared)
-	Game.add_tower_exp(TowerData.CLEAR_EXP)
-	Game.grant_tower_clear_gold(TowerData.PLAYER_SPAWN, bonus)
+	_floor_portal_until[cleared] = Game.sim_clock + TowerData.PORTAL_SECONDS
+	if cleared == Game.tower_floor or Game.preview:
+		Game.tower_portal_until = float(_floor_portal_until[cleared])
+	if not Game.preview:
+		Game.grant_tower_clear_to_floor(cleared, TowerData.CLEAR_EXP, bonus)
 	_pending_clear_gold = bonus
 	_pending_clear_leveled = Game.tower_level > started
-	Game.tower_stairs_open = true
-	_sync_stairs_portal_visual()
+	_sync_local_portal_flag()
 	var msg := Locale.line(Game.lang, "stairs_clear_chat") % cleared
 	if Game.preview:
 		AudioDirector.play_ui("floor_reward")
 		Game.chat_received.emit("", "", msg, false)
+		Game.add_tower_exp(TowerData.CLEAR_EXP)
+		Game.grant_tower_clear_gold(TowerData.PLAYER_SPAWN + TowerData.floor_offset(cleared), bonus)
 	elif Game.is_server and multiplayer.is_server():
 		Game.system_chat(msg)
 		Game.push_tower_state()
@@ -853,40 +960,58 @@ func _unlock_tower_stairs() -> void:
 	_tower_clearing = false
 
 
-## Ascend through the unlocked Stairs Portal to the next floor.
+## Preview / local path: walk the portal on the current floor.
 func _begin_tower_ascent() -> void:
-	if not Game.tower_stairs_open:
+	if not floor_portal_open(Game.tower_floor) and not Game.tower_stairs_open:
 		return
-	Game.tower_stairs_open = false
-	_sync_stairs_portal_visual()
+	if Game.is_server and multiplayer.is_server():
+		return
+	_ascend_local_preview()
+
+
+func _ascend_local_preview() -> void:
+	var from_floor := Game.tower_floor
 	Game.tower_floor += 1
 	Game.record_party_floor()
 	var bonus := _pending_clear_gold
 	var leveled := _pending_clear_leveled
 	_pending_clear_gold = 0
 	_pending_clear_leveled = false
-	_clear_tower_mobs()
-	if Game.is_server and multiplayer.is_server():
-		_return_tower_player()
-		Game.tower_hold = true
-		_server_card_mode = "clear"
-		_server_card_left = TowerCard.HOLD
-		Game.push_tower_state()
-		Game.broadcast_tower_card("clear", Game.tower_floor, leveled, Game.tower_level, bonus, Game.tower_perfect_party, TowerCard.HOLD)
-		return
 	AudioDirector.play_ui("floor_reward")
-	_spawn_after_card = true
-	_card_mode = "clear"
+	_rebuild_tower_floor_arena(Game.tower_floor)
+	_spawn_tower_floor(Game.tower_floor, true)
+	_floor_start_level = Game.tower_level
+	_floor_start_levels[Game.tower_floor] = Game.tower_level
+	Game.tower_hold = false
+	_sync_local_portal_flag()
 	if _tower_card != null:
+		_card_mode = "clear"
 		_tower_card.open_clear(Game.tower_floor, leveled, Game.tower_level, bonus, Game.tower_perfect_party)
 		_tower_card.arm()
-	else:
-		_rebuild_tower_floor_arena(Game.tower_floor)
-		_spawn_tower_floor()
-		_floor_start_level = Game.tower_level
-		_spawn_after_card = false
-		_card_mode = ""
-		Game.tower_hold = false
+	var _unused := from_floor
+
+
+## Server: one climber walks up; other floors keep their mobs.
+func _ascend_player(peer_id: int, from_floor: int) -> void:
+	var next_floor := from_floor + 1
+	Game.set_player_tower_floor(peer_id, next_floor)
+	Game.record_peer_tower_floor(peer_id, next_floor)
+	_spawn_tower_floor(next_floor, false)
+	var pawn := players_root.get_node_or_null(str(peer_id))
+	if pawn != null:
+		if "info" in pawn and typeof(pawn.info) == TYPE_DICTIONARY:
+			pawn.info["tower_floor"] = next_floor
+		var slot := maxi(0, Game.players.keys().find(peer_id))
+		if pawn.has_method("stand_at_tower_entrance"):
+			pawn.stand_at_tower_entrance(slot, next_floor)
+		else:
+			pawn.position = TowerData.entrance_on_floor(slot, next_floor)
+		if pawn.has_method("apply_tower_growth"):
+			pawn.apply_tower_growth()
+	Game.sync_peer_tower_floor.rpc_id(peer_id, next_floor, float(_floor_portal_until.get(next_floor, 0.0)))
+	var bonus := GoldRules.clear_gold(from_floor)
+	Game.broadcast_tower_card("clear", next_floor, false, Game.tower_level, bonus, Game.tower_perfect_party, TowerCard.HOLD * 0.55, peer_id)
+	Game.push_tower_state()
 
 
 ## Build the three dummies as plain pawns with a fixed identity and post.
@@ -967,7 +1092,8 @@ func spawn_player(id: int) -> void:
 	pawn.name = str(id)
 	if Game.tower:
 		var slot := maxi(0, Game.players.keys().find(id))
-		pawn.position = TowerData.entrance_position(slot)
+		Game.set_player_tower_floor(id, 1)
+		pawn.position = TowerData.entrance_on_floor(slot, 1)
 		pawn.rotation.y = -PI / 2.0
 	elif Game.is_peacetime_castle():
 		var slot := maxi(0, Game.players.keys().find(id))
@@ -977,6 +1103,8 @@ func spawn_player(id: int) -> void:
 	else:
 		pawn.position = SPAWNS.get(str(info.get("faction", "aethor")), SPAWNS["aethor"])
 	players_root.add_child(pawn, true)
+	if Game.tower and typeof(pawn.info) == TYPE_DICTIONARY:
+		pawn.info["tower_floor"] = Game.player_tower_floor(id)
 	Game.broadcast_spawn_pawn(pawn.build_spawn_spec())
 
 
@@ -1930,6 +2058,10 @@ func _build_tower_hall(sliced: bool = false) -> void:
 func _rebuild_tower_floor_arena(floor_n: int) -> void:
 	if _tower_floor_root == null:
 		return
+	_ensure_floor_ground(floor_n)
+	_tower_floor_root.position = TowerData.floor_offset(floor_n)
+	if _stairs_portal_root != null:
+		_stairs_portal_root.position = TowerFloors.STAIRS_POS + TowerData.floor_offset(floor_n)
 	for child in _tower_floor_root.get_children():
 		_tower_floor_root.remove_child(child)
 		child.queue_free()

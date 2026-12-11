@@ -917,17 +917,27 @@ func _refresh_tower_header() -> void:
 		tower_floor_sub.add_theme_color_override("font_color", Color(0.8, 0.86, 0.96))
 
 	if Game.tower_stairs_open:
-		tower_portal_label.text = "✦  " + Locale.line(Game.lang, "stairs_open")
+		var left := maxf(0.0, Game.tower_portal_until - Game.sim_clock)
+		if left <= 0.0 and Game.tower_portal_until <= 0.0:
+			left = TowerData.PORTAL_SECONDS
+		tower_portal_label.text = "✦  %s · %ds" % [Locale.line(Game.lang, "stairs_open"), int(ceil(left))]
 		tower_portal_label.add_theme_color_override("font_color", Color(0.55, 1.0, 0.85))
 		tower_portal_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
 			Color(0.05, 0.16, 0.16, 0.92), Color(0.45, 0.98, 0.82, 0.85), 8, 1, 10, 3
 		))
 	else:
-		var alive_foes := 0
+		var alive_bosses := 0
 		for node in get_tree().get_nodes_in_group("players"):
-			if is_instance_valid(node) and bool(node.get("is_mob")) and bool(node.get("alive")):
-				alive_foes += 1
-		tower_portal_label.text = "%s (%d)" % [Locale.line(Game.lang, "stairs_locked"), alive_foes]
+			if not is_instance_valid(node) or not bool(node.get("is_mob")) or not bool(node.get("alive")):
+				continue
+			var inf = node.get("info")
+			if typeof(inf) != TYPE_DICTIONARY:
+				continue
+			if int(inf.get("floor", Game.tower_floor)) != Game.tower_floor:
+				continue
+			if bool(inf.get("boss", false)):
+				alive_bosses += 1
+		tower_portal_label.text = "%s (%d)" % [Locale.line(Game.lang, "stairs_locked"), alive_bosses]
 		tower_portal_label.add_theme_color_override("font_color", Color(0.95, 0.85, 0.62))
 		tower_portal_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
 			Color(0.08, 0.08, 0.13, 0.88), Color(GOLD.r, GOLD.g, GOLD.b, 0.32), 8, 1, 10, 3

@@ -1,12 +1,19 @@
 class_name TowerData
 extends RefCounted
-## Torre Infinita (solo or up to 6-player co-op). A floor is three creatures
-## on the war camp posts plus one bigger elite boss, each fighting with the
-## rules of its class. EXP, rising level cost, party scaling, and the 6-class
-## Perfect Party bonus live here so war MobData stays untouched.
+## Torre Infinita — one shared open climb. Party size still caps at 6 for
+## invites and Perfect Party; the Tower server soft-caps around 40 climbers.
+## A floor fields eight trash plus a boss. EXP, rising level cost, party
+## scaling, and the 6-class Perfect Party bonus live here so war MobData
+## stays untouched.
 
 
 const MAX_PLAYERS := 6
+const SERVER_CAP := 40
+const SHARED_PORT := 7778
+const PORTAL_SECONDS := 120.0
+const MOB_RESPAWN_SECONDS := 120.0
+const FLOOR_Y_GAP := 200.0
+const TRASH_PER_FLOOR := 8
 const KILL_EXP := 8
 const CLEAR_EXP := 16
 const LEVEL_STEP := 50
@@ -140,9 +147,27 @@ static func scale_outgoing(amount: int, level: int) -> int:
 	return maxi(1, int(round(float(amount) * stat_multiplier(level))))
 
 
-## Three kills and the clear are the whole floor. The boss pays nothing here.
+## Trash pays kill EXP. The boss pays nothing here (clear EXP on portal open).
 static func kill_exp(boss: bool) -> int:
 	return 0 if boss else KILL_EXP
+
+
+## World Y for floor N so multiple floors coexist in one process.
+static func floor_y(floor_n: int) -> float:
+	return float(maxi(floor_n, 1) - 1) * FLOOR_Y_GAP
+
+
+static func floor_offset(floor_n: int) -> Vector3:
+	return Vector3(0.0, floor_y(floor_n), 0.0)
+
+
+## Mob ids stay far from ENet peers; floor bands avoid collisions across zones.
+static func tower_mob_id(floor_n: int, index: int) -> int:
+	return MobData.MOB_ID_BASE + maxi(floor_n, 1) * 100 + index
+
+
+static func entrance_on_floor(slot: int, floor_n: int) -> Vector3:
+	return entrance_position(slot) + floor_offset(floor_n)
 
 
 static func enemy_hp(class_code: String, floor: int, party_size: int = 1) -> int:

@@ -4,7 +4,7 @@
 #
 # Runs:
 #   - 1x War server on UDP 7777 (up to 32 players)
-#   - 12x Infinity Tower co-op rooms on UDP 7778..7789 (6 players each = 72 slots)
+#   - 1x shared Infinity Tower on UDP 7778 (soft cap ~40)
 #
 # Usage (as root on the VPS):
 #   LIBER_MMO_AUTH_SECRET=<64-hex> bash setup-campinas-vps.sh
@@ -60,21 +60,20 @@ elif [ ! -f /etc/liber-mmo/auth.env ]; then
   echo "Generated new /etc/liber-mmo/auth.env — copy its LIBER_MMO_AUTH_SECRET into Vercel (Liberview)."
 fi
 
-echo "[6/7] Applying UDP kernel tuning & UFW firewall (22/tcp, 7777:7789/udp)..."
+echo "[6/7] Applying UDP kernel tuning & UFW firewall (22/tcp, 7777/udp, 7778/udp)..."
 install -m 0644 "${APP_DIR}/tools/vps/99-liber-mmo.conf" /etc/sysctl.d/99-liber-mmo.conf
 sysctl --system >/dev/null
 ufw allow 22/tcp
-ufw allow 7777:7789/udp
+ufw allow 7777/udp
+ufw allow 7778/udp
 ufw --force enable
 
-echo "[7/7] Installing & starting systemd services (War 7777 + Tower 7778..7789)..."
+echo "[7/7] Installing & starting systemd services (War 7777 + shared Tower 7778)..."
 install -m 0644 "${APP_DIR}/tools/vps/liber-war.service" /etc/systemd/system/liber-war.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-tower@.service" /etc/systemd/system/liber-tower@.service
 systemctl daemon-reload
 systemctl enable --now liber-war.service
-for p in $(seq 7778 7789); do
-  systemctl enable --now "liber-tower@${p}.service"
-done
+systemctl enable --now "liber-tower@7778.service"
 
 echo "Done. Active LiberEther MMO units:"
 systemctl list-units 'liber-*' --no-pager

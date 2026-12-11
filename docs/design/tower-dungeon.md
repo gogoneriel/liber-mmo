@@ -1,10 +1,10 @@
-# Torre Infinita — dungeon pack
+# Torre Infinita — open shared climb
 
-Contract for turning the solo Torre Infinita into a true dungeon: eight
-original creature meshes and an enclosed stone arena, both produced through
-the class mesh pipeline. [`vision.md`](vision.md) wins for nations, colors
-and classes; [`classes.md`](classes.md) is the pipeline precedent. This file
-is the tower contract.
+Contract for the Infinity Tower: eight original creature meshes, a stone
+arena dress, and an **open shared** multi-floor climb (not private dungeon
+rooms). [`vision.md`](vision.md) wins for nations, colors and classes;
+[`classes.md`](classes.md) is the mesh pipeline precedent; [`social.md`](social.md)
+covers party-gated entry. This file is the tower contract.
 
 Owner decision, 2026-12-08: this pack enters scope by operator override while
 the wallet feed lists no building item for it — the same override pattern as
@@ -17,20 +17,29 @@ Replaces: the tower enemies stop being the six class meshes. Every tower
 body, trio and boss, becomes one of the eight creatures below. The six class
 meshes stay player-only, untouched under `assets/characters/`.
 
-Never changes in this pass:
+Open shared rules (owner, 2026-12-11):
 
-- `MobAI` behavior (wander, chase, windup, return). Creatures differ by
-  stats only.
-- `TowerData` math: `KILL_EXP`, `CLEAR_EXP`, `LEVEL_STEP`, `STAT_BONUS`,
-  `BOSS_HP_MULT`, `BOSS_STRIKE_MULT`, `BOSS_VISUAL`, `PLAYER_SPAWN`,
-  `BOSS_POST`, and the war-camp posts.
-- `tools/run-test.sh` rows and every scenario pass line. No new rows in
-  this pass; a tower scenario row arrives only if tower rules change in a
-  later pass.
-- Gameplay capsules: radius 0.4, height 1.8 for every pawn. Ranges,
-  hitboxes and scenarios read capsules, never mesh size.
-- vision.md names, colors and classes. Creature names are new and none of
-  them reads as a nation or a class.
+- One Tower process on UDP 7778; soft cap ~40. Party required to enter.
+  All parties share the same world and see each other on the same floor.
+- Floors are separate zones in that process (Y isolation). Ascend is
+  personal: walking the portal moves that player to floor N+1 without
+  wiping others still on N.
+- A floor fields **8 trash + boss** (milestone twin-boss floors keep their
+  extra elite). Trash and boss respawn in **120 s**. Boss death opens a
+  **floor-wide portal for 120 s**; expiry does not kick climbers.
+- Aggro on proximity (`MobData.SIGHT_RANGE`) or damage. Vanish / Fade /
+  Predator clear aggro immediately. No PvP in Tower. Player death respawns
+  at that floor’s entrance. Ranking stays personal best floor.
+- Clear EXP/gold: damagers and their party members on that floor.
+
+Never changes:
+
+- `MobAI` core states (wander, chase, windup, return). Creatures differ by
+  stats and tower posts.
+- Gameplay capsules: radius 0.4, height 1.8. Milestone-2 `tools/run-test.sh`
+  rows stay named `combat`, `respawn`, `capture`, `match-time`,
+  `match-tiebreak`, `match-points`.
+- vision.md names, colors and classes.
 
 ## Roster
 
@@ -52,15 +61,12 @@ purple, never the nation colors. Mesh ids follow the class pattern
 
 ## Floors
 
-A floor is still three regular enemies on the war camp posts plus one boss,
-three kills and the clear, EXP banked and the level cost rising — the whole
-`TowerData` contract, unchanged. The trios keep today's rotation with the
-class codes swapped one-for-one by the echo column above. The boss becomes
-the elite of its role, at the existing `BOSS_VISUAL` 1.5x with the existing
-boss multipliers: `floor_warden` when the boss class fights in melee
-(warrior, paladin, assassin), `tower_eye` when it fights at range (archer,
-white mage, black mage). Across the six-floor rotation that is the Floor
-Wraith on floors 1, 2, 3 and 5 and the Tower Eye on floors 4 and 6.
+A floor fields eight regular enemies plus one boss (or twin elites on
+milestone floors). Kill EXP and clear EXP still follow `TowerData`; level
+cost rises the same way. Creature class echoes stay one-for-one with the
+roster above. The boss is the elite of its role at `BOSS_VISUAL` 1.5x with
+boss multipliers: `floor_warden` for melee boss classes, `tower_eye` for
+ranged. Hand-crafted layouts live in `TowerFloors.spec`.
 
 A creature keeps its class code underneath: HP, strike, skills and MobAI
 read the class. Only the mesh, the overhead name (no class line) and the
