@@ -1171,7 +1171,7 @@ func despawn_player(id: int) -> void:
 
 
 func connection_lost() -> void:
-	if _leaving:
+	if _leaving or Game._social_switching:
 		return
 	if not Game._join_was_rejected and not Game.autotest and not Game.preview and not Game.is_server and not Game._join_reconnect_used and not Game._join_last_host.is_empty():
 		_attempt_single_reconnect()

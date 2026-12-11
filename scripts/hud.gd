@@ -35,6 +35,7 @@ const GRIP_SIZE := 16.0
 
 var chat_nation_tab := false
 var chat_guild_tab := false
+var chat_party_tab := false
 var minimap: Minimap
 var score_blue: Label
 var score_red: Label
@@ -50,6 +51,7 @@ var chat_input: LineEdit
 var chat_tab_all: Button
 var chat_tab_nation: Button
 var chat_tab_guild: Button
+var chat_tab_party: Button
 var hp_bar: ProgressBar
 var hp_text: Label
 var mp_bar: ProgressBar
@@ -146,6 +148,12 @@ func _ready() -> void:
 	Game.chat_received.connect(_on_chat)
 	if not Game.guild_chat_received.is_connected(_on_guild_chat):
 		Game.guild_chat_received.connect(_on_guild_chat)
+	if not Game.party_chat_received.is_connected(_on_party_chat):
+		Game.party_chat_received.connect(_on_party_chat)
+	if not Game.whisper_received.is_connected(_on_whisper):
+		Game.whisper_received.connect(_on_whisper)
+	if not Game.social_changed.is_connected(_refresh_party_panel):
+		Game.social_changed.connect(_refresh_party_panel)
 	if not Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
 		Game.eth_shard_looted.connect(_on_eth_shard_looted)
 	if not Game.appearance_changed.is_connected(_on_appearance_changed):
@@ -167,8 +175,8 @@ func _ready() -> void:
 	_build_exp_bar()
 	_build_banner()
 	_build_eth_toast()
+	_build_party_panel()
 	if Game.tower:
-		_build_party_panel()
 		_build_stairs_prompt()
 		var shop := preload("res://scripts/shop_ui.gd").new()
 		shop.name = "Shop"
@@ -209,6 +217,12 @@ func _mouse_only_buttons(node: Node) -> void:
 func _exit_tree() -> void:
 	if Game.guild_chat_received.is_connected(_on_guild_chat):
 		Game.guild_chat_received.disconnect(_on_guild_chat)
+	if Game.party_chat_received.is_connected(_on_party_chat):
+		Game.party_chat_received.disconnect(_on_party_chat)
+	if Game.whisper_received.is_connected(_on_whisper):
+		Game.whisper_received.disconnect(_on_whisper)
+	if Game.social_changed.is_connected(_refresh_party_panel):
+		Game.social_changed.disconnect(_refresh_party_panel)
 	if Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
 		Game.eth_shard_looted.disconnect(_on_eth_shard_looted)
 	if Game.appearance_changed.is_connected(_on_appearance_changed):
@@ -1089,9 +1103,14 @@ func _build_chat() -> void:
 	chat_tab_guild.text = Locale.line(Game.lang, "chat_mode_guild")
 	chat_tab_guild.toggle_mode = true
 	chat_tab_guild.pressed.connect(func() -> void: _set_chat_mode("guild"))
+	chat_tab_party = Button.new()
+	chat_tab_party.text = Locale.line(Game.lang, "chat_mode_party")
+	chat_tab_party.toggle_mode = true
+	chat_tab_party.pressed.connect(func() -> void: _set_chat_mode("party"))
 	tabs.add_child(chat_tab_all)
 	tabs.add_child(chat_tab_nation)
 	tabs.add_child(chat_tab_guild)
+	tabs.add_child(chat_tab_party)
 	box.add_child(tabs)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
@@ -1114,10 +1133,13 @@ func _build_chat() -> void:
 func _set_chat_mode(mode: String) -> void:
 	chat_nation_tab = (mode == "nation")
 	chat_guild_tab = (mode == "guild")
+	chat_party_tab = (mode == "party")
 	chat_tab_all.button_pressed = (mode == "all")
 	chat_tab_nation.button_pressed = chat_nation_tab
 	if chat_tab_guild != null:
 		chat_tab_guild.button_pressed = chat_guild_tab
+	if chat_tab_party != null:
+		chat_tab_party.button_pressed = chat_party_tab
 
 
 func _on_chat_submit(text: String) -> void:
@@ -1126,6 +1148,8 @@ func _on_chat_submit(text: String) -> void:
 		return
 	if chat_guild_tab and not trimmed.begins_with("/"):
 		Game.send_guild_chat(trimmed)
+	elif chat_party_tab and not trimmed.begins_with("/"):
+		Game.send_party_chat(trimmed)
 	else:
 		Game.send_chat(trimmed, chat_nation_tab)
 	chat_input.clear()
@@ -1140,6 +1164,31 @@ func _on_chat(sender_name: String, faction: String, text: String, to_nation: boo
 	chat_log.append_text(
 		"%s[color=#%s]%s[/color]: %s\n" % [channel, color.to_html(false), sender_name, text.xml_escape()]
 	)
+
+
+func focus_whisper(p_name: String) -> void:
+	if chat_input == null:
+		return
+	close_active_panel()
+	_set_chat_mode("all")
+	chat_input.text = "/w %s " % p_name.strip_edges()
+	chat_input.grab_focus()
+	chat_input.caret_column = chat_input.text.length()
+
+
+func _on_party_chat(sender_name: String, text: String) -> void:
+	if chat_log == null:
+		return
+	var prefix := "[color=#d2b4ff][%s][/color] " % Locale.line(Game.lang, "chat_mode_party")
+	chat_log.append_text("%s[color=#ead8ff]%s[/color]: %s\n" % [prefix, sender_name.xml_escape(), text.xml_escape()])
+
+
+func _on_whisper(who: String, text: String, outgoing: bool) -> void:
+	if chat_log == null:
+		return
+	var label := Locale.line(Game.lang, "chat_whisper")
+	var arrow := "→ " if outgoing else ""
+	chat_log.append_text("[color=#f0c8de][%s][/color] %s[color=#f7e4ef]%s[/color]: %s\n" % [label, arrow, who.xml_escape(), text.xml_escape()])
 
 
 func _on_guild_chat(sender_name: String, guild_tag: String, text: String) -> void:
@@ -1761,6 +1810,7 @@ func _build_hud_modals() -> void:
 		"hero": HeroUI.new(),
 		"quests": QuestUI.new(),
 		"guild": GuildUI.new(),
+		"social": SocialUI.new(),
 		"config": ConfigUI.new(),
 		"esc": EscMenuUI.new(),
 	}
@@ -1835,6 +1885,8 @@ func _on_settings_changed() -> void:
 	_refresh_quest_tracker()
 	if chat_tab_guild != null:
 		chat_tab_guild.text = Locale.line(Game.lang, "chat_mode_guild")
+	if chat_tab_party != null:
+		chat_tab_party.text = Locale.line(Game.lang, "chat_mode_party")
 	for pid in _hud_panels.keys():
 		if _hud_panels[pid].has_method("refresh"):
 			_hud_panels[pid].refresh()
@@ -2090,14 +2142,32 @@ func _place_party() -> void:
 
 
 func _refresh_party_panel() -> void:
-	if not Game.tower or party_rows == null or party_header == null:
+	if party_rows == null or party_header == null or party_block == null:
 		return
+	var in_party := not Game.my_party.is_empty()
+	var show := false
+	if in_party:
+		show = PartyRules.frames_visible(Game.tower, Game.match_phase)
+	elif Game.tower:
+		show = true
+	party_block.visible = show
+	if not show:
+		_party_sig = ""
+		return
+	var party_names := {}
+	if in_party:
+		var listed: Array = Game.my_party.get("members", []) if typeof(Game.my_party.get("members", [])) == TYPE_ARRAY else []
+		for entry in listed:
+			if typeof(entry) == TYPE_DICTIONARY:
+				party_names[str((entry as Dictionary).get("name", "")).to_lower()] = true
 	var members: Array = []
 	for node in get_tree().get_nodes_in_group("players"):
 		var pawn := node as CharacterBody3D
 		if pawn == null or pawn.is_mob:
 			continue
 		if pawn.has_method("_is_bystander") and pawn._is_bystander():
+			continue
+		if in_party and not party_names.has(str(pawn.info.get("name", "")).to_lower()):
 			continue
 		members.append(pawn)
 	members.sort_custom(func(a, b): return int(a.owner_id) < int(b.owner_id))
@@ -2286,6 +2356,10 @@ func _unhandled_input(event: InputEvent) -> void:
 	elif k.keycode == KEY_G:
 		AudioDirector.play_ui("ui_click")
 		toggle_hud_panel("guild")
+		get_viewport().set_input_as_handled()
+	elif k.keycode == KEY_F:
+		AudioDirector.play_ui("ui_click")
+		toggle_hud_panel("social")
 		get_viewport().set_input_as_handled()
 	elif k.keycode == KEY_O:
 		AudioDirector.play_ui("ui_click")

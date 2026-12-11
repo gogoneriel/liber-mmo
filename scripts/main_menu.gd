@@ -1166,12 +1166,21 @@ func _begin_menu_join(tower_mode: bool) -> void:
 	_tower_auto_scan = false
 	_tower_scan_offset = 0
 	if tower_mode:
-		var sel := _tower_room_opt.selected if _tower_room_opt != null else 0
-		if sel <= 0:
-			_tower_auto_scan = true
-			port = Game.TOWER_PORT_START
+		var social := Game.social_client_cache()
+		if bool(social.get("in_party", false)) and not bool(social.get("is_leader", false)):
+			var reserved := int(social.get("room_port", 0))
+			if PartyRules.valid_port(reserved):
+				port = reserved
+			else:
+				_set_status(Locale.line(Game.lang, "party_wait_leader"), true)
+				return
 		else:
-			port = Game.TOWER_PORT_START + (sel - 1)
+			var sel := _tower_room_opt.selected if _tower_room_opt != null else 0
+			if sel <= 0:
+				_tower_auto_scan = true
+				port = Game.TOWER_PORT_START
+			else:
+				port = Game.TOWER_PORT_START + (sel - 1)
 	_start_menu_connect(address, tower_mode, port)
 
 
@@ -1202,7 +1211,7 @@ func _on_join_accepted() -> void:
 
 
 func _on_join_rejected(reason: String) -> void:
-	if reason == "tower_full" and _tower_auto_scan:
+	if (reason == "tower_full" or reason == "tower_party_reserved") and _tower_auto_scan:
 		_tower_scan_offset += 1
 		if _tower_scan_offset < Game.TOWER_PORT_COUNT:
 			Game.tower_join_error = ""

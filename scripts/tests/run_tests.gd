@@ -53,6 +53,8 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_character_roster_rules.gd",
 	"res://scripts/tests/test_quest_rules.gd",
 	"res://scripts/tests/test_guild_rules.gd",
+	"res://scripts/tests/test_friend_rules.gd",
+	"res://scripts/tests/test_party_rules.gd",
 ]
 
 
