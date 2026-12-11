@@ -1,0 +1,78 @@
+[
+  {
+    "build": "10",
+    "date": "2026-12-11",
+    "title": {
+      "pt-BR": "Social, Grupos na Torre & Atualizações Rápidas",
+      "en": "Social System, Tower Parties & Fast Patch Updates"
+    },
+    "summary": {
+      "pt-BR": "Jogue com amigos de qualquer nação, gerencie até 6 heróis na conta e receba atualizações em poucos segundos.",
+      "en": "Team up with friends across nations, manage up to 6 heroes per account, and receive updates in seconds."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Amigos, grupos multi-nação na mesma sala da Torre Infinita, sussurros e menu de clique direito no jogador",
+        "Menu ESC completo, 6 slots de personagem por conta e janelas de Herói, Mochila, Missões e Guilda",
+        "Launcher atualizado: verifica novidades antes do LiberPass e baixa apenas o pacote leve de código (~poucos MB)",
+        "Novo botão Atualizações no menu principal com histórico do que construímos juntos e verificação em 1 clique",
+        "Correção na sincronização de personagens e detecção clara de versão ao entrar na Praça do Castelo"
+      ],
+      "en": [
+        "Friends list, mixed-nation parties sharing one Infinity Tower room, whispers, and right-click player menu",
+        "Full ESC menu, 6-character account roster, and Hero, Bag, Quests & Guild windows",
+        "Upgraded Launcher: checks updates first before LiberPass and downloads only the lightweight code pack",
+        "New Updates button in the main menu with community patch notes and 1-click update checks",
+        "Fixed character roster sync race and clear version mismatch detection when entering the Castle Square"
+      ]
+    }
+  },
+  {
+    "build": "9",
+    "date": "2026-12-11",
+    "title": {
+      "pt-BR": "Praça do Castelo, Duelos 1v1, Trocas & Casa de Leilões",
+      "en": "Castle Square, 1v1 Duels, Trading & Auction House"
+    },
+    "summary": {
+      "pt-BR": "A Praça do Castelo ganhou vida com economia de jogadores, NPCs interativos e melhor desempenho.",
+      "en": "The Castle Main Square came alive with player-to-player economy, interactive NPCs, and smoother FPS."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Duelos 1v1 com aposta de Ouro, trocas seguras em 2 etapas e Casa de Leilões cronometrada",
+        "Otimização de entrada na Praça e menor tempo de quadro em todas as plataformas (Windows, macOS e Linux)",
+        "Suporte a atualizações parciais verificadas por SHA-256 no Launcher"
+      ],
+      "en": [
+        "1v1 PvP duels with Gold wagers, safe 2-step player trades, and timed Auction House",
+        "Faster first entry into the Castle Square and smoother frame times on Windows, macOS, and Linux",
+        "SHA-256 verified partial file updates in the desktop Launcher"
+      ]
+    }
+  },
+  {
+    "build": "8",
+    "date": "2026-12-10",
+    "title": {
+      "pt-BR": "Criador de Personagens, LiberPass & Torre Cooperativa",
+      "en": "Character Creator, LiberPass & Co-op Infinity Tower"
+    },
+    "summary": {
+      "pt-BR": "Personalize o visual do seu herói e desafie as 12 salas dedicadas da Torre Infinita com seu grupo.",
+      "en": "Customize your hero's look and challenge 12 dedicated Infinity Tower rooms with your squad."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Criador de personagem em 3D com gênero, rosto, cabelo, cores, altura e opção de elmo",
+        "Login em 1 clique via LiberWallet + LiberPass no Launcher com servidor dedicado em Campinas",
+        "12 salas cooperativas da Torre Infinita com placar de andares e refinamento de Relíquias ETH"
+      ],
+      "en": [
+        "3D character creator with gender, face, hair, palettes, proportions, and helmet toggle",
+        "1-click LiberWallet + LiberPass sign-in in the Launcher with dedicated Campinas server",
+        "12 co-op Infinity Tower rooms with floor rankings and ETH Relic refinement"
+      ]
+    }
+  }
+]

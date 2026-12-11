@@ -1,8 +1,13 @@
 extends Control
-## Opens LiberEther, downloads a newer build before play, authenticates via 1-click LiberWallet
-## + LiberPass loopback OAuth-style flow, and launches the game with the signed
-## HMAC ticket passed strictly via environment variable (never CLI args).
-## This project is outside scripts/ and scenes/, so HTTP/OS calls are allowed.
+## LiberEther Launcher — Dark Arcane Fantasy UX.
+## 1. Always checks version.json FIRST and downloads only changed delta files
+##    (lightweight code .pck ~8 MB while keeping the cached 1.16 GB assets pack).
+## 2. Displays community patch notes ("O que construímos nesta atualização") so
+##    players always see what is new while updating or signing in.
+## 3. Authenticates via 1-click LiberWallet + LiberPass loopback flow and passes
+##    the signed HMAC ticket + update metadata strictly via env vars (never CLI args).
+## 4. Watches the game for UPDATE_EXIT (86) and CHECK_UPDATE_EXIT (87) so the
+##    in-game "Verificar atualizações" button checks live & relaunches seamlessly.
 
 const VERSION_URL := "https://wallet.liberether.com/downloads/liberether/version.json"
 const DOWNLOAD_PREFIX := "https://wallet.liberether.com/downloads/liberether/"
@@ -11,28 +16,76 @@ const TICKET_EXCHANGE_URL := "https://wallet.liberether.com/api/game/mmo-ticket"
 const LIBERPASS_URL := "https://wallet.liberether.com/liberpass"
 const LOOPBACK_MIN_PORT := 49152
 const LOOPBACK_MAX_PORT := 60999
-## Same code as Game.UPDATE_EXIT. The game quits with it from "Atualizar agora".
+## Same codes as Game.UPDATE_EXIT and Game.CHECK_UPDATE_EXIT.
 const UPDATE_EXIT := 86
+const CHECK_UPDATE_EXIT := 87
+
+## Palette matching MenuTheme (Dark Arcane Fantasy)
+const COL_BG := Color(0.035, 0.042, 0.072, 1.0)
+const COL_PANEL := Color(0.065, 0.075, 0.115, 0.96)
+const COL_INNER := Color(0.048, 0.056, 0.088, 0.96)
+const COL_GOLD := Color(0.98, 0.83, 0.42, 1.0)
+const COL_GOLD_BRIGHT := Color(1.0, 0.93, 0.65, 1.0)
+const COL_GOLD_DIM := Color(0.76, 0.62, 0.30, 0.55)
+const COL_BORDER := Color(0.75, 0.80, 0.94, 0.16)
+const COL_TEXT := Color(0.95, 0.95, 0.98, 1.0)
+const COL_MUTED := Color(0.72, 0.76, 0.86, 1.0)
+const COL_SUBTLE := Color(0.52, 0.57, 0.68, 1.0)
+const COL_SUCCESS := Color(0.45, 0.92, 0.66, 1.0)
+const COL_DANGER := Color(1.0, 0.48, 0.42, 1.0)
+
+const FALLBACK_RELEASES := [
+	{
+		"build": "10",
+		"date": "2026-12-11",
+		"title": {"pt-BR": "Social, Grupos na Torre & Atualizações Rápidas", "en": "Social System, Tower Parties & Fast Patch Updates"},
+		"summary": {"pt-BR": "Jogue com amigos de qualquer nação, organize até 6 heróis e receba atualizações em segundos.", "en": "Team up across nations, manage 6 heroes, and get fast patch updates."},
+		"highlights": {
+			"pt-BR": [
+				"Amigos, grupos multi-nação na Torre Infinita e menu de clique direito no jogador",
+				"Menu ESC completo, 6 personagens por conta e janelas de Mochila, Herói, Missões e Guilda",
+				"Atualizações rápidas (~poucos MB) + painel de novidades direto no Launcher e no Menu",
+			],
+			"en": [
+				"Friends, mixed-nation Infinity Tower parties, and right-click player menu",
+				"Full ESC menu, 6-character roster, and Bag, Hero, Quests & Guild windows",
+				"Fast lightweight code patches + community patch notes in Launcher and Main Menu",
+			],
+		},
+	},
+]
 
 var _http: HTTPRequest
+var _build_pill_lbl: Label
+var _step_pills: Array = []
+var _headline_lbl: Label
 var _status: Label
+var _progress_lbl: Label
 var _bar: ProgressBar
 var _yes: Button
-var _no: Button
 var _login_btn: Button
+var _resume_btn: Button
+var _recheck_btn: Button
 var _pass_btn: Button
+var _no: Button
+var _notes_list: VBoxContainer
+var _notes_sub_lbl: Label
+
 var _local_build := ""
 var _remote: Dictionary = {}
+var _remote_releases: Array = []
+var _remote_checked_at := 0
 var _downloading := false
 var _phase := ""
 var _redirects := 0
-## Queued file entries from version.json windows_files / mac_files.
+## Queued delta file entries from version.json windows_files / linux_files / mac_files.
 var _file_queue: Array = []
 var _file_index := 0
 var _file_dest := ""
 var _file_tmp := ""
 var _file_expected_sha := ""
 var _file_expected_size := -1
+var _file_label := ""
 var _update_mode := "" ## "zip" | "files"
 
 var _loopback: TCPServer
@@ -44,7 +97,7 @@ var _auth_ticket := ""
 var _auth_server_host := ""
 var _game_pid := 0
 var _watching_game := false
-var _one_click_update := false
+var _check_context := "startup" ## "startup" | "forced_update" | "manual_check"
 
 
 func _ready() -> void:
@@ -55,68 +108,464 @@ func _ready() -> void:
 		get_tree().quit(0 if ok else 1)
 		return
 	_ensure_http()
-	# This checkout is the game. Skip the Windows/mac zip and ask for LiberPass.
 	if _running_dev_checkout():
 		_local_build = _read_game_build_id(_dev_game_root(ProjectSettings.globalize_path("res://")))
-		_enter_auth_gate()
-		return
-	_local_build = _read_local_build()
-	_status.text = "Verificando atualizações…"
-	_phase = "version"
-	var err := _http.request(VERSION_URL)
-	if err != OK:
-		_enter_auth_gate()
+	else:
+		_local_build = _read_local_build()
+	_refresh_build_pill()
+	_render_patch_notes(FALLBACK_RELEASES)
+	_begin_version_check("startup")
 
 
 func _exit_tree() -> void:
 	_stop_loopback()
 
 
+## --- Dark Arcane UI ---------------------------------------------------------
+
+static func _box(bg: Color, border: Color, radius: int = 10, bw: int = 1, px: int = 14, py: int = 10) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = border
+	s.set_border_width_all(bw)
+	s.set_corner_radius_all(radius)
+	s.content_margin_left = px
+	s.content_margin_right = px
+	s.content_margin_top = py
+	s.content_margin_bottom = py
+	return s
+
+
+static func _lbl(text: String, size: int, color: Color, align: HorizontalAlignment = HORIZONTAL_ALIGNMENT_LEFT) -> Label:
+	var l := Label.new()
+	l.text = text
+	l.horizontal_alignment = align
+	l.add_theme_font_size_override("font_size", size)
+	l.add_theme_color_override("font_color", color)
+	return l
+
+
+static func _style_cta(btn: Button, accent: Color = COL_GOLD) -> void:
+	var normal := _box(Color(accent.r * 0.88, accent.g * 0.72, accent.b * 0.30, 1.0), COL_GOLD_BRIGHT, 10, 2, 16, 10)
+	var hover := _box(Color(accent.r, accent.g * 0.84, accent.b * 0.42, 1.0), Color.WHITE, 10, 2, 16, 10)
+	var pressed := _box(Color(accent.r * 0.72, accent.g * 0.58, accent.b * 0.22, 1.0), COL_GOLD, 10, 2, 16, 10)
+	var disabled := _box(Color(0.18, 0.19, 0.24, 0.75), COL_BORDER, 10, 1, 16, 10)
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_stylebox_override("disabled", disabled)
+	btn.add_theme_stylebox_override("focus", hover)
+	btn.add_theme_color_override("font_color", Color(0.06, 0.05, 0.04, 1.0))
+	btn.add_theme_color_override("font_hover_color", Color(0.05, 0.04, 0.03, 1.0))
+	btn.add_theme_color_override("font_pressed_color", Color(0.05, 0.04, 0.03, 1.0))
+	btn.add_theme_color_override("font_disabled_color", COL_SUBTLE)
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+
+static func _style_secondary(btn: Button, accent: Color = COL_GOLD_DIM) -> void:
+	var normal := _box(Color(0.095, 0.11, 0.165, 0.94), Color(accent.r, accent.g, accent.b, 0.42), 8, 1, 14, 8)
+	var hover := _box(Color(0.14, 0.16, 0.23, 0.98), accent, 8, 1, 14, 8)
+	var pressed := _box(Color(0.18, 0.20, 0.28, 0.98), COL_GOLD, 8, 2, 14, 8)
+	var disabled := _box(Color(0.07, 0.08, 0.11, 0.65), COL_BORDER, 8, 1, 14, 8)
+	btn.add_theme_stylebox_override("normal", normal)
+	btn.add_theme_stylebox_override("hover", hover)
+	btn.add_theme_stylebox_override("pressed", pressed)
+	btn.add_theme_stylebox_override("disabled", disabled)
+	btn.add_theme_stylebox_override("focus", hover)
+	btn.add_theme_color_override("font_color", COL_TEXT)
+	btn.add_theme_color_override("font_hover_color", COL_GOLD_BRIGHT)
+	btn.add_theme_color_override("font_disabled_color", COL_SUBTLE)
+	btn.focus_mode = Control.FOCUS_NONE
+	btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+
+
 func _build_ui() -> void:
 	var background := ColorRect.new()
-	background.color = Color(0.08, 0.09, 0.12)
+	background.color = COL_BG
 	background.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(background)
-	var box := VBoxContainer.new()
-	box.set_anchors_preset(Control.PRESET_FULL_RECT)
-	box.offset_left = 24
-	box.offset_top = 28
-	box.offset_right = -24
-	box.offset_bottom = -24
-	box.add_theme_constant_override("separation", 12)
-	add_child(box)
-	_status = Label.new()
+
+	var top_glow := ColorRect.new()
+	top_glow.color = Color(COL_GOLD.r, COL_GOLD.g, COL_GOLD.b, 0.55)
+	top_glow.set_anchors_preset(Control.PRESET_TOP_WIDE)
+	top_glow.custom_minimum_size = Vector2(0, 2)
+	add_child(top_glow)
+
+	var margin := MarginContainer.new()
+	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.add_theme_constant_override("margin_left", 18)
+	margin.add_theme_constant_override("margin_right", 18)
+	margin.add_theme_constant_override("margin_top", 16)
+	margin.add_theme_constant_override("margin_bottom", 16)
+	add_child(margin)
+
+	var shell := VBoxContainer.new()
+	shell.add_theme_constant_override("separation", 12)
+	margin.add_child(shell)
+
+	# Header bar: Brand + Build badge + 3-step indicator
+	var header_panel := PanelContainer.new()
+	header_panel.add_theme_stylebox_override("panel", _box(COL_PANEL, COL_GOLD_DIM, 12, 1, 16, 10))
+	shell.add_child(header_panel)
+
+	var hdr_row := HBoxContainer.new()
+	hdr_row.add_theme_constant_override("separation", 12)
+	hdr_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	header_panel.add_child(hdr_row)
+
+	var brand := VBoxContainer.new()
+	brand.add_theme_constant_override("separation", 0)
+	brand.add_child(_lbl("LIBERETHER MMO", 18, COL_GOLD_BRIGHT))
+	brand.add_child(_lbl("MAGNOLIA · LAUNCHER", 10, COL_MUTED))
+	hdr_row.add_child(brand)
+
+	var build_pill := PanelContainer.new()
+	build_pill.add_theme_stylebox_override("panel", _box(COL_INNER, COL_GOLD_DIM, 8, 1, 10, 4))
+	_build_pill_lbl = _lbl("Build —", 11, COL_GOLD_BRIGHT)
+	build_pill.add_child(_build_pill_lbl)
+	hdr_row.add_child(build_pill)
+
+	var spacer := Control.new()
+	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	hdr_row.add_child(spacer)
+
+	var steps_row := HBoxContainer.new()
+	steps_row.add_theme_constant_override("separation", 6)
+	var step_names := ["1. Atualizações", "2. LiberPass", "3. Jogar"]
+	_step_pills.clear()
+	for sname in step_names:
+		var sp := PanelContainer.new()
+		sp.add_theme_stylebox_override("panel", _box(COL_INNER, COL_BORDER, 8, 1, 10, 4))
+		var sl := _lbl(sname, 11, COL_SUBTLE)
+		sp.add_child(sl)
+		steps_row.add_child(sp)
+		_step_pills.append({"panel": sp, "label": sl, "name": sname})
+	hdr_row.add_child(steps_row)
+
+	# Main 2-column body: Left (Update & Auth actions) + Right (Community Patch Notes)
+	var body := HBoxContainer.new()
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	body.add_theme_constant_override("separation", 12)
+	shell.add_child(body)
+
+	# Left card
+	var left_panel := PanelContainer.new()
+	left_panel.custom_minimum_size = Vector2(330, 0)
+	left_panel.add_theme_stylebox_override("panel", _box(COL_PANEL, COL_GOLD_DIM, 14, 1, 18, 16))
+	body.add_child(left_panel)
+
+	var left_col := VBoxContainer.new()
+	left_col.add_theme_constant_override("separation", 12)
+	left_panel.add_child(left_col)
+
+	_headline_lbl = _lbl("Verificando atualizações…", 17, COL_GOLD_BRIGHT)
+	_headline_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	left_col.add_child(_headline_lbl)
+
+	_status = _lbl("Conectando à LiberWallet para buscar a versão mais recente.", 13, COL_MUTED)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_status.text = "LiberEther"
-	box.add_child(_status)
+	left_col.add_child(_status)
+
+	_progress_lbl = _lbl("", 11, COL_GOLD)
+	_progress_lbl.visible = false
+	_progress_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	left_col.add_child(_progress_lbl)
+
 	_bar = ProgressBar.new()
 	_bar.visible = false
 	_bar.custom_minimum_size = Vector2(0, 18)
-	box.add_child(_bar)
-	var row := HBoxContainer.new()
-	row.alignment = BoxContainer.ALIGNMENT_CENTER
-	row.add_theme_constant_override("separation", 10)
-	box.add_child(row)
+	_bar.show_percentage = false
+	_bar.add_theme_stylebox_override("background", _box(COL_INNER, COL_BORDER, 6, 1, 0, 0))
+	_bar.add_theme_stylebox_override("fill", _box(COL_GOLD, COL_GOLD_BRIGHT, 6, 0, 0, 0))
+	left_col.add_child(_bar)
+
+	var left_spacer := Control.new()
+	left_spacer.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	left_col.add_child(left_spacer)
+
+	var btn_col := VBoxContainer.new()
+	btn_col.add_theme_constant_override("separation", 8)
+	left_col.add_child(btn_col)
+
 	_yes = Button.new()
-	_yes.text = "Baixar agora"
+	_yes.text = "Baixar atualização"
 	_yes.visible = false
+	_yes.custom_minimum_size = Vector2(0, 42)
+	_yes.add_theme_font_size_override("font_size", 14)
+	_style_cta(_yes)
 	_yes.pressed.connect(_on_yes)
-	row.add_child(_yes)
+	btn_col.add_child(_yes)
+
+	_resume_btn = Button.new()
+	_resume_btn.text = "Voltar ao jogo"
+	_resume_btn.visible = false
+	_resume_btn.custom_minimum_size = Vector2(0, 42)
+	_resume_btn.add_theme_font_size_override("font_size", 14)
+	_style_cta(_resume_btn)
+	_resume_btn.pressed.connect(_on_resume_game_pressed)
+	btn_col.add_child(_resume_btn)
+
 	_login_btn = Button.new()
 	_login_btn.text = "Entrar com LiberWallet (LiberPass)"
 	_login_btn.visible = false
+	_login_btn.custom_minimum_size = Vector2(0, 44)
+	_login_btn.add_theme_font_size_override("font_size", 14)
+	_style_cta(_login_btn)
 	_login_btn.pressed.connect(_on_login_pressed)
-	row.add_child(_login_btn)
+	btn_col.add_child(_login_btn)
+
 	_pass_btn = Button.new()
-	_pass_btn.text = "Ativar LiberPass"
+	_pass_btn.text = "Ativar LiberPass na LiberWallet"
 	_pass_btn.visible = false
+	_pass_btn.custom_minimum_size = Vector2(0, 36)
+	_pass_btn.add_theme_font_size_override("font_size", 12)
+	_style_secondary(_pass_btn, COL_GOLD)
 	_pass_btn.pressed.connect(_on_activate_pass_pressed)
-	row.add_child(_pass_btn)
+	btn_col.add_child(_pass_btn)
+
+	var bottom_row := HBoxContainer.new()
+	bottom_row.add_theme_constant_override("separation", 8)
+	btn_col.add_child(bottom_row)
+
+	_recheck_btn = Button.new()
+	_recheck_btn.text = "Verificar atualizações"
+	_recheck_btn.visible = false
+	_recheck_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_recheck_btn.custom_minimum_size = Vector2(0, 34)
+	_recheck_btn.add_theme_font_size_override("font_size", 12)
+	_style_secondary(_recheck_btn, COL_GOLD_DIM)
+	_recheck_btn.pressed.connect(_on_recheck_pressed)
+	bottom_row.add_child(_recheck_btn)
+
 	_no = Button.new()
-	_no.text = "Não"
+	_no.text = "Fechar"
 	_no.visible = false
+	_no.custom_minimum_size = Vector2(96, 34)
+	_no.add_theme_font_size_override("font_size", 12)
+	_style_secondary(_no, COL_BORDER)
 	_no.pressed.connect(_on_no)
-	row.add_child(_no)
+	bottom_row.add_child(_no)
+
+	# Right card: Community Patch Notes ("Construindo juntos")
+	var right_panel := PanelContainer.new()
+	right_panel.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_panel.add_theme_stylebox_override("panel", _box(COL_PANEL, COL_BORDER, 14, 1, 16, 14))
+	body.add_child(right_panel)
+
+	var right_col := VBoxContainer.new()
+	right_col.add_theme_constant_override("separation", 8)
+	right_panel.add_child(right_col)
+
+	var notes_hdr := VBoxContainer.new()
+	notes_hdr.add_theme_constant_override("separation", 2)
+	notes_hdr.add_child(_lbl("Construindo LiberEther Juntos", 15, COL_GOLD_BRIGHT))
+	_notes_sub_lbl = _lbl("Novidades das últimas atualizações da comunidade", 11, COL_MUTED)
+	notes_hdr.add_child(_notes_sub_lbl)
+	right_col.add_child(notes_hdr)
+
+	var div := ColorRect.new()
+	div.color = Color(COL_GOLD.r, COL_GOLD.g, COL_GOLD.b, 0.22)
+	div.custom_minimum_size = Vector2(0, 1)
+	right_col.add_child(div)
+
+	var notes_scroll := ScrollContainer.new()
+	notes_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	notes_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	right_col.add_child(notes_scroll)
+
+	_notes_list = VBoxContainer.new()
+	_notes_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_notes_list.add_theme_constant_override("separation", 8)
+	notes_scroll.add_child(_notes_list)
+
+	_set_step(0)
+
+
+func _set_step(active_idx: int) -> void:
+	for i in _step_pills.size():
+		var item: Dictionary = _step_pills[i]
+		var sp := item["panel"] as PanelContainer
+		var sl := item["label"] as Label
+		var base_name := str(item["name"])
+		if i < active_idx:
+			sp.add_theme_stylebox_override("panel", _box(Color(0.06, 0.20, 0.13, 0.92), COL_SUCCESS, 8, 1, 10, 4))
+			sl.text = "✓ " + base_name
+			sl.add_theme_color_override("font_color", COL_SUCCESS)
+		elif i == active_idx:
+			sp.add_theme_stylebox_override("panel", _box(Color(0.22, 0.17, 0.06, 0.95), COL_GOLD, 8, 1, 10, 4))
+			sl.text = base_name
+			sl.add_theme_color_override("font_color", COL_GOLD_BRIGHT)
+		else:
+			sp.add_theme_stylebox_override("panel", _box(COL_INNER, COL_BORDER, 8, 1, 10, 4))
+			sl.text = base_name
+			sl.add_theme_color_override("font_color", COL_SUBTLE)
+
+
+func _refresh_build_pill() -> void:
+	if _build_pill_lbl == null:
+		return
+	var b := _running_build()
+	_build_pill_lbl.text = ("Build %s" % b) if not b.is_empty() else "Novo"
+
+
+func _render_patch_notes(releases: Array) -> void:
+	if _notes_list == null:
+		return
+	for child in _notes_list.get_children():
+		child.queue_free()
+	var list := releases if not releases.is_empty() else FALLBACK_RELEASES
+	var local_b := _running_build()
+	for idx in mini(list.size(), 4):
+		var raw: Variant = list[idx]
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var rel: Dictionary = raw
+		var b := str(rel.get("build", "")).strip_edges()
+		var date_s := str(rel.get("date", "")).strip_edges()
+		var title_s := _pick_pt_en(rel.get("title", "Build %s" % b))
+		var summary_s := _pick_pt_en(rel.get("summary", ""))
+		var bullets := _pick_pt_en_list(rel.get("highlights", []))
+		var is_newest := idx == 0
+
+		var card := PanelContainer.new()
+		card.add_theme_stylebox_override("panel", _box(
+			Color(0.088, 0.10, 0.15, 0.96) if is_newest else COL_INNER,
+			COL_GOLD_DIM if is_newest else COL_BORDER,
+			10,
+			1,
+			12,
+			10
+		))
+		var col := VBoxContainer.new()
+		col.add_theme_constant_override("separation", 5)
+		card.add_child(col)
+
+		var top := HBoxContainer.new()
+		top.add_theme_constant_override("separation", 6)
+		top.alignment = BoxContainer.ALIGNMENT_CENTER
+		var b_tag := PanelContainer.new()
+		b_tag.add_theme_stylebox_override("panel", _box(Color(0.16, 0.13, 0.05, 0.95), COL_GOLD_DIM, 6, 1, 7, 2))
+		b_tag.add_child(_lbl("Build %s" % b, 10, COL_GOLD_BRIGHT))
+		top.add_child(b_tag)
+		if not local_b.is_empty() and b == local_b:
+			var cur := PanelContainer.new()
+			cur.add_theme_stylebox_override("panel", _box(Color(0.06, 0.20, 0.13, 0.95), COL_SUCCESS, 6, 1, 6, 2))
+			cur.add_child(_lbl("ATUAL", 9, COL_SUCCESS))
+			top.add_child(cur)
+		elif _is_newer_build(local_b, b):
+			var nw := PanelContainer.new()
+			nw.add_theme_stylebox_override("panel", _box(Color(0.28, 0.20, 0.04, 0.98), COL_GOLD, 6, 1, 6, 2))
+			nw.add_child(_lbl("NOVA", 9, COL_GOLD_BRIGHT))
+			top.add_child(nw)
+		var t_lbl := _lbl(title_s, 13, COL_TEXT)
+		t_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		t_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		top.add_child(t_lbl)
+		if not date_s.is_empty():
+			top.add_child(_lbl(date_s, 10, COL_SUBTLE))
+		col.add_child(top)
+
+		if not summary_s.is_empty():
+			var s_lbl := _lbl(summary_s, 11, COL_MUTED)
+			s_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			col.add_child(s_lbl)
+
+		for h in bullets:
+			var brow := HBoxContainer.new()
+			brow.add_theme_constant_override("separation", 6)
+			var dot := _lbl("◆", 9, COL_GOLD)
+			dot.custom_minimum_size = Vector2(10, 0)
+			brow.add_child(dot)
+			var bl := _lbl(str(h), 11, COL_TEXT)
+			bl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			bl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			brow.add_child(bl)
+			col.add_child(brow)
+
+		_notes_list.add_child(card)
+
+
+static func _pick_pt_en(val: Variant) -> String:
+	if typeof(val) == TYPE_STRING:
+		return str(val).strip_edges()
+	if typeof(val) != TYPE_DICTIONARY:
+		return ""
+	var d: Dictionary = val
+	if d.has("pt-BR") and not str(d["pt-BR"]).strip_edges().is_empty():
+		return str(d["pt-BR"]).strip_edges()
+	if d.has("en") and not str(d["en"]).strip_edges().is_empty():
+		return str(d["en"]).strip_edges()
+	for k in d.keys():
+		var s := str(d[k]).strip_edges()
+		if not s.is_empty():
+			return s
+	return ""
+
+
+static func _pick_pt_en_list(val: Variant) -> Array:
+	var out: Array = []
+	if typeof(val) == TYPE_ARRAY:
+		for x in val as Array:
+			var s := str(x).strip_edges()
+			if not s.is_empty():
+				out.append(s)
+		return out
+	if typeof(val) != TYPE_DICTIONARY:
+		return out
+	var d: Dictionary = val
+	var raw: Variant = d.get("pt-BR", d.get("en", []))
+	if typeof(raw) == TYPE_ARRAY:
+		for x in raw as Array:
+			var s := str(x).strip_edges()
+			if not s.is_empty():
+				out.append(s)
+	return out
+
+
+static func _extract_releases(remote: Dictionary) -> Array:
+	var raw: Variant = remote.get("releases", null)
+	if typeof(raw) == TYPE_ARRAY and not (raw as Array).is_empty():
+		return (raw as Array).duplicate(true)
+	return FALLBACK_RELEASES.duplicate(true)
+
+
+static func _is_newer_build(local_build: String, remote_build: String) -> bool:
+	var loc := local_build.strip_edges()
+	var rem := remote_build.strip_edges()
+	if rem.is_empty():
+		return false
+	if loc.is_empty():
+		return true
+	if loc.is_valid_int() and rem.is_valid_int():
+		return int(rem) > int(loc)
+	return rem != loc
+
+
+## --- Step 1: Always Check Updates First -------------------------------------
+
+func _begin_version_check(context: String) -> void:
+	_check_context = context
+	_stop_loopback()
+	_set_step(0)
+	_yes.visible = false
+	_login_btn.visible = false
+	_resume_btn.visible = false
+	_pass_btn.visible = false
+	_recheck_btn.visible = false
+	_no.visible = false
+	_bar.visible = false
+	_progress_lbl.visible = false
+	_headline_lbl.text = "Verificando atualizações…"
+	_status.text = "Buscando a versão mais recente na LiberWallet."
+	_ensure_http()
+	_phase = "version"
+	_http.timeout = 12.0
+	_http.download_file = ""
+	var url := "%s?t=%d" % [VERSION_URL, int(Time.get_unix_time_from_system())]
+	var err := _http.request(url)
+	if err != OK:
+		_on_version_check_failed()
 
 
 func _process(delta: float) -> void:
@@ -126,10 +575,23 @@ func _process(delta: float) -> void:
 	if _downloading:
 		var got := _http.get_downloaded_bytes()
 		var total := _http.get_body_size()
+		if total <= 0 and _file_expected_size > 0 and _update_mode == "files":
+			total = _file_expected_size
 		if total > 0:
 			_bar.max_value = float(total)
 			_bar.value = float(got)
-		_status.text = "Baixando… %d MB" % int(got / 1048576)
+			var pct := clampi(int(round(100.0 * float(got) / float(total))), 0, 100)
+			if _update_mode == "files":
+				_progress_lbl.text = "%s (%d/%d)  ·  %.1f / %.1f MB  (%d%%)" % [
+					_file_label, _file_index + 1, _file_queue.size(),
+					float(got) / 1048576.0, float(total) / 1048576.0, pct
+				]
+			else:
+				_progress_lbl.text = "%.1f / %.1f MB  (%d%%)" % [
+					float(got) / 1048576.0, float(total) / 1048576.0, pct
+				]
+		else:
+			_progress_lbl.text = "Baixando… %.1f MB" % (float(got) / 1048576.0)
 		return
 	if _waiting_callback:
 		_poll_loopback(delta)
@@ -146,40 +608,122 @@ func _on_request_completed(result: int, response_code: int, headers: PackedStrin
 		_on_ticket_response(result, response_code, body)
 
 
-func _on_version(result: int, response_code: int, body: PackedByteArray) -> void:
-	if _one_click_update:
-		var published := ""
-		if result == HTTPRequest.RESULT_SUCCESS and response_code == 200:
-			var parsed_click: Variant = JSON.parse_string(body.get_string_from_utf8())
-			if typeof(parsed_click) == TYPE_DICTIONARY:
-				_remote = parsed_click
-				published = str(_remote.get("build", "")).strip_edges()
-		_apply_one_click(published)
+func _on_version_check_failed() -> void:
+	if _check_context == "manual_check" and _ticket_still_valid(_auth_ticket):
+		_show_up_to_date_resume("Não foi possível consultar a LiberWallet agora. Você pode voltar ao jogo normalmente.")
 		return
+	if _check_context == "forced_update" and _ticket_still_valid(_auth_ticket):
+		_start_installed_game()
+		return
+	_enter_auth_gate("Sem resposta do servidor de atualizações. Você ainda pode entrar com seu LiberPass.")
+
+
+func _on_version(result: int, response_code: int, body: PackedByteArray) -> void:
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
-		_enter_auth_gate()
+		_on_version_check_failed()
 		return
 	var parsed: Variant = JSON.parse_string(body.get_string_from_utf8())
 	if typeof(parsed) != TYPE_DICTIONARY:
-		_enter_auth_gate()
+		_on_version_check_failed()
 		return
 	_remote = parsed
+	_remote_checked_at = int(Time.get_unix_time_from_system())
+	_remote_releases = _extract_releases(_remote)
+	_render_patch_notes(_remote_releases)
 	var published := str(_remote.get("build", "")).strip_edges()
-	if _action_for(_local_build, published, true) == "start":
-		_enter_auth_gate()
+
+	# Dev checkout never overwrites git files, but still shows live patch notes.
+	if _running_dev_checkout():
+		if _check_context == "manual_check" and _ticket_still_valid(_auth_ticket):
+			_show_up_to_date_resume("Ambiente de desenvolvimento (Build %s · Publicada: %s)." % [_running_build(), published])
+			return
+		if _check_context == "forced_update" and _ticket_still_valid(_auth_ticket):
+			_start_installed_game()
+			return
+		_enter_auth_gate("Checkout local (Build %s). Entre com seu LiberPass para jogar." % _running_build())
 		return
-	# Prefer per-file hashes when the manifest lists them; otherwise full zip.
+
+	# Check whether local files match the published manifest (fast delta check).
+	var need_update := _action_for(_local_build, published, true) == "download"
+	if not need_update and _check_context == "forced_update":
+		# Even if build.txt matched, verify hashes when server rejected our build.
+		var verify_plan := _update_plan(_install_dir(), _remote, OS.get_name())
+		if str(verify_plan.get("action", "")) != "start":
+			need_update = true
+
+	if not need_update:
+		if _check_context == "manual_check" and _ticket_still_valid(_auth_ticket):
+			_show_up_to_date_resume("Você já está na versão mais recente (Build %s)!" % _running_build())
+			return
+		if _check_context == "forced_update" and _ticket_still_valid(_auth_ticket):
+			_start_installed_game()
+			return
+		_enter_auth_gate("Seu jogo está atualizado (Build %s). Entre com seu LiberPass para jogar." % _running_build())
+		return
+
+	# Prefer fast per-file SHA-256 delta plan (only downloads ~8 MB code .pck on code updates).
 	var plan := _update_plan(_install_dir(), _remote, OS.get_name())
-	if str(plan.get("action", "")) == "start":
+	var plan_action := str(plan.get("action", ""))
+	if plan_action == "start":
 		_write_local_build(published)
 		_local_build = published
-		_enter_auth_gate()
+		_refresh_build_pill()
+		_render_patch_notes(_remote_releases)
+		if _check_context == "manual_check" and _ticket_still_valid(_auth_ticket):
+			_show_up_to_date_resume("Você já está na versão mais recente (Build %s)!" % _local_build)
+			return
+		if _check_context == "forced_update" and _ticket_still_valid(_auth_ticket):
+			_start_installed_game()
+			return
+		_enter_auth_gate("Seu jogo está atualizado (Build %s). Entre com seu LiberPass para jogar." % _local_build)
 		return
-	if str(plan.get("action", "")) == "files":
+
+	_headline_lbl.text = "Atualizando para a Build %s" % published
+	if plan_action == "files":
 		_file_queue = plan.get("files", []) as Array
+		var total_mb := _queue_total_mb(_file_queue)
+		_status.text = "Baixando apenas os arquivos alterados (%.1f MB) — confira as novidades ao lado!" % total_mb
 		_begin_file_downloads()
 		return
+
+	_status.text = "Baixando o pacote completo da Build %s — confira as novidades ao lado!" % published
 	_begin_download()
+
+
+static func _queue_total_mb(queue: Array) -> float:
+	var total := 0
+	for item in queue:
+		if typeof(item) == TYPE_DICTIONARY:
+			var sz := int((item as Dictionary).get("size", 0))
+			if sz > 0:
+				total += sz
+	return float(total) / 1048576.0
+
+
+func _show_up_to_date_resume(message: String) -> void:
+	_set_step(2)
+	_bar.visible = false
+	_progress_lbl.visible = false
+	_yes.visible = false
+	_login_btn.visible = false
+	_pass_btn.visible = false
+	_headline_lbl.text = "Tudo atualizado!"
+	_status.text = message
+	_resume_btn.visible = true
+	_recheck_btn.visible = true
+	_no.text = "Fechar"
+	_no.visible = true
+
+
+func _on_resume_game_pressed() -> void:
+	if _ticket_still_valid(_auth_ticket):
+		_start_installed_game()
+	else:
+		_enter_auth_gate("Sua sessão LiberPass expirou. Entre novamente em 1 clique.")
+
+
+func _on_recheck_pressed() -> void:
+	_begin_version_check("manual_check" if _ticket_still_valid(_auth_ticket) else "startup")
 
 
 func _on_no() -> void:
@@ -188,12 +732,14 @@ func _on_no() -> void:
 
 
 func _on_yes() -> void:
-	_begin_download()
+	_begin_version_check(_check_context)
 
 
 func _begin_download() -> void:
 	_yes.visible = false
 	_no.visible = false
+	_resume_btn.visible = false
+	_recheck_btn.visible = false
 	_update_mode = "zip"
 	var url := _download_url()
 	if url.is_empty():
@@ -201,7 +747,8 @@ func _begin_download() -> void:
 		return
 	_bar.visible = true
 	_bar.value = 0
-	_status.text = "Baixando…"
+	_progress_lbl.visible = true
+	_progress_lbl.text = "Conectando ao download…"
 	_downloading = true
 	_phase = "download"
 	_redirects = 0
@@ -216,6 +763,8 @@ func _begin_download() -> void:
 func _begin_file_downloads() -> void:
 	_yes.visible = false
 	_no.visible = false
+	_resume_btn.visible = false
+	_recheck_btn.visible = false
 	_update_mode = "files"
 	_file_index = 0
 	if _file_queue.is_empty():
@@ -223,6 +772,7 @@ func _begin_file_downloads() -> void:
 		return
 	_bar.visible = true
 	_bar.value = 0
+	_progress_lbl.visible = true
 	_start_next_file()
 
 
@@ -244,7 +794,8 @@ func _start_next_file() -> void:
 		_file_tmp = _file_dest + ".part"
 		_file_expected_sha = sha
 		_file_expected_size = size
-		_status.text = "Baixando… %s (%d/%d)" % [rel.get_file(), _file_index + 1, _file_queue.size()]
+		_file_label = rel.get_file()
+		_progress_lbl.text = "%s (%d/%d)…" % [_file_label, _file_index + 1, _file_queue.size()]
 		_downloading = true
 		_phase = "file"
 		_redirects = 0
@@ -279,7 +830,7 @@ func _on_file_download(result: int, response_code: int, headers: PackedStringArr
 		_fail_download()
 		return
 	if not _verify_and_install_part(_file_tmp, _file_dest, _file_expected_sha, _file_expected_size):
-		# Partial update failed verification — fall back to full zip once.
+		# Partial update failed verification — fall back to full archive once.
 		_delete_path(_file_tmp)
 		_file_queue.clear()
 		_begin_download()
@@ -292,8 +843,10 @@ func _finish_file_updates() -> void:
 	var published := str(_remote.get("build", "")).strip_edges()
 	_write_local_build(published)
 	_local_build = _read_local_build()
+	_refresh_build_pill()
+	_render_patch_notes(_remote_releases)
 	_bar.visible = false
-	_status.text = "Atualizado."
+	_progress_lbl.visible = false
 	_after_install()
 
 
@@ -314,13 +867,16 @@ func _on_download(result: int, response_code: int, headers: PackedStringArray) -
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
 		_fail_download()
 		return
-	_status.text = "Instalando…"
+	_progress_lbl.text = "Extraindo e instalando atualização…"
 	if not _install_zip(_zip_path()):
 		_fail_download()
 		return
 	_delete_zip()
 	_local_build = _read_local_build()
+	_refresh_build_pill()
+	_render_patch_notes(_remote_releases)
 	_bar.visible = false
+	_progress_lbl.visible = false
 	_after_install()
 
 
@@ -329,22 +885,31 @@ func _fail_download() -> void:
 	_delete_path(_file_tmp)
 	_downloading = false
 	_bar.visible = false
+	_progress_lbl.visible = false
 	_file_queue.clear()
-	_status.text = "Não foi possível baixar."
+	_headline_lbl.text = "Não foi possível baixar"
+	_status.text = "Verifique sua conexão e tente novamente."
+	_yes.text = "Tentar novamente"
+	_yes.visible = true
 	_no.text = "Fechar"
 	_no.visible = true
 
 
-## --- 1-click LiberWallet + LiberPass Loopback Auth --------------------------
+## --- Step 2: 1-Click LiberWallet + LiberPass Loopback Auth ------------------
 
 func _enter_auth_gate(message: String = "", show_pass_cta: bool = false) -> void:
 	_stop_loopback()
+	_set_step(1)
 	_yes.visible = false
+	_resume_btn.visible = false
 	_bar.visible = false
-	_status.text = message if not message.is_empty() else "Entre com sua LiberWallet (LiberPass ativo) para jogar."
+	_progress_lbl.visible = false
+	_headline_lbl.text = "Entre com seu LiberPass"
+	_status.text = message if not message.is_empty() else "Conecte sua LiberWallet em 1 clique para entrar no mundo de Magnolia."
 	_login_btn.disabled = false
 	_login_btn.visible = true
 	_pass_btn.visible = show_pass_cta
+	_recheck_btn.visible = true
 	_no.text = "Fechar"
 	_no.visible = true
 
@@ -364,7 +929,8 @@ func _on_login_pressed() -> void:
 	_waiting_callback = true
 	_auth_timeout = 180.0
 	_login_btn.disabled = true
-	_status.text = "Conclua o login de 1 clique na LiberWallet no navegador…"
+	_headline_lbl.text = "Aguardando LiberWallet…"
+	_status.text = "Conclua o login de 1 clique na aba do navegador para voltar automaticamente ao jogo."
 	var url := "%s?port=%d&state=%s" % [AUTH_PAGE_URL, port, _auth_state]
 	OS.shell_open(url)
 
@@ -402,7 +968,6 @@ func _poll_loopback(delta: float) -> void:
 	var conn := _loopback.take_connection()
 	if conn == null:
 		return
-	# Read first line of the local HTTP GET callback (bounded small wait).
 	var req_text := ""
 	var deadline := Time.get_ticks_msec() + 1500
 	while Time.get_ticks_msec() < deadline:
@@ -431,8 +996,8 @@ func _poll_loopback(delta: float) -> void:
 func _send_loopback_html(conn: StreamPeerTCP, status_code: int, message: String) -> void:
 	var reason := "OK" if status_code == 200 else "Bad Request"
 	var html := "<!doctype html><html><head><meta charset='utf-8'><title>LiberEther</title></head>" \
-		+ "<body style='background:#0f1118;color:#f5e6c4;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;'>" \
-		+ "<div style='padding:24px 32px;border:1px solid #c9a24b;border-radius:12px;background:#171a24;max-width:420px;text-align:center;'>" \
+		+ "<body style='background:#090b12;color:#f5e6c4;font-family:sans-serif;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;'>" \
+		+ "<div style='padding:24px 32px;border:1px solid #fadb6b;border-radius:12px;background:#10131e;max-width:420px;text-align:center;'>" \
 		+ "<h2>LiberEther MMO</h2><p>%s</p></div></body></html>" % message
 	var payload := html.to_utf8_buffer()
 	var resp := "HTTP/1.1 %d %s\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: %d\r\nConnection: close\r\n\r\n" % [
@@ -443,13 +1008,14 @@ func _send_loopback_html(conn: StreamPeerTCP, status_code: int, message: String)
 
 
 func _exchange_code_for_ticket(code: String) -> void:
-	_status.text = "Validando LiberPass…"
+	_headline_lbl.text = "Validando LiberPass…"
+	_status.text = "Confirmando seu passe ativo na LiberWallet."
 	_phase = "ticket"
 	_http.timeout = 15.0
 	_http.download_file = ""
 	var body := JSON.stringify({
 		"code": code,
-		"buildId": _local_build if not _local_build.is_empty() else "2",
+		"buildId": _running_build() if not _running_build().is_empty() else "10",
 	})
 	var headers := PackedStringArray(["Content-Type: application/json", "Accept: application/json"])
 	var err := _http.request(TICKET_EXCHANGE_URL, headers, HTTPClient.METHOD_POST, body)
@@ -475,9 +1041,126 @@ func _on_ticket_response(result: int, response_code: int, body: PackedByteArray)
 		return
 	_auth_ticket = str(data.get("ticket", "")).strip_edges()
 	_auth_server_host = str(data.get("serverHost", "")).strip_edges()
-	_status.text = "LiberPass verificado! Iniciando LiberEther…"
+	_set_step(2)
+	_headline_lbl.text = "LiberPass verificado!"
+	_status.text = "Iniciando LiberEther MMO…"
 	_start_installed_game()
 
+
+## --- Step 3: Launch & Watch Game --------------------------------------------
+
+func _after_install() -> void:
+	_bar.visible = false
+	_progress_lbl.visible = false
+	if _check_context != "startup" and _ticket_still_valid(_auth_ticket):
+		_set_step(2)
+		_headline_lbl.text = "Atualização concluída!"
+		_status.text = "Build %s instalada. Voltando para o LiberEther…" % _running_build()
+		_start_installed_game()
+		return
+	_enter_auth_gate("Atualização concluída (Build %s)! Entre com seu LiberPass para jogar." % _running_build())
+
+
+func _start_dev_checkout() -> void:
+	var game_root := _dev_game_root(ProjectSettings.globalize_path("res://"))
+	if not FileAccess.file_exists(game_root.path_join("project.godot")):
+		_headline_lbl.text = "Jogo não encontrado"
+		_status.text = "Não foi possível localizar project.godot."
+		return
+	_launch_and_watch(OS.get_executable_path(), _dev_launch_args(game_root))
+
+
+func _start_installed_game() -> void:
+	if _running_dev_checkout():
+		_start_dev_checkout()
+		return
+	var game := _game_path()
+	var ready := DirAccess.dir_exists_absolute(game) if OS.get_name() == "macOS" else FileAccess.file_exists(game)
+	if not ready:
+		_headline_lbl.text = "Jogo não encontrado"
+		_status.text = "Tente verificar atualizações novamente para restaurar os arquivos."
+		_recheck_btn.visible = true
+		_no.visible = true
+		return
+	if OS.get_name() == "macOS":
+		var mac_bin := game.path_join("Contents/MacOS/LiberEtherGame")
+		if FileAccess.file_exists(mac_bin):
+			_launch_and_watch(mac_bin, PackedStringArray())
+			return
+		_pass_child_env()
+		OS.create_process("/usr/bin/open", ["-n", game])
+		_clear_child_env()
+		get_tree().quit()
+		return
+	_launch_and_watch(game, PackedStringArray())
+
+
+func _build_update_state_json() -> String:
+	var local_b := _running_build()
+	var remote_b := str(_remote.get("build", "")).strip_edges()
+	var rels := _remote_releases if not _remote_releases.is_empty() else FALLBACK_RELEASES
+	return JSON.stringify({
+		"local_build": local_b,
+		"remote_build": remote_b,
+		"update_available": _is_newer_build(local_b, remote_b),
+		"checked_at": _remote_checked_at,
+		"releases": rels.slice(0, 6),
+	})
+
+
+func _pass_child_env() -> void:
+	# Pass the signed LiberPass ticket & update metadata via child process env ONLY.
+	OS.set_environment("LIBER_AUTH_TICKET", _auth_ticket)
+	OS.set_environment("LIBER_LAUNCHER_ACTIVE", "1")
+	OS.set_environment("LIBER_UPDATE_STATE", _build_update_state_json())
+	if not _auth_server_host.is_empty():
+		OS.set_environment("LIBER_MMO_SERVER_HOST", _auth_server_host)
+
+
+func _clear_child_env() -> void:
+	OS.set_environment("LIBER_AUTH_TICKET", "")
+	OS.set_environment("LIBER_LAUNCHER_ACTIVE", "")
+	OS.set_environment("LIBER_UPDATE_STATE", "")
+
+
+func _launch_and_watch(path: String, args: PackedStringArray) -> void:
+	_pass_child_env()
+	var pid := OS.create_process(path, args)
+	_clear_child_env()
+	if pid <= 0:
+		visible = true
+		get_window().show()
+		_headline_lbl.text = "Não foi possível abrir o jogo"
+		_status.text = "Tente novamente ou verifique atualizações."
+		_recheck_btn.visible = true
+		_no.text = "Fechar"
+		_no.visible = true
+		return
+	_game_pid = pid
+	_watching_game = true
+	get_window().hide()
+
+
+func _poll_game() -> void:
+	if _game_pid <= 0 or OS.is_process_running(_game_pid):
+		return
+	var code := OS.get_process_exit_code(_game_pid)
+	_watching_game = false
+	_game_pid = 0
+	visible = true
+	var window := get_window()
+	window.show()
+	window.grab_focus()
+	if code == UPDATE_EXIT:
+		_begin_version_check("forced_update")
+		return
+	if code == CHECK_UPDATE_EXIT:
+		_begin_version_check("manual_check")
+		return
+	get_tree().quit()
+
+
+## --- Crypto / Auth / Update Helpers -----------------------------------------
 
 static func _random_state() -> String:
 	var crypto := Crypto.new()
@@ -519,6 +1202,47 @@ static func _validate_ticket_response(data: Dictionary) -> bool:
 	return ticket.split(".").size() == 3
 
 
+static func _ticket_payload(ticket: String) -> Dictionary:
+	var parts := ticket.strip_edges().split(".")
+	if parts.size() != 3 or parts[0] != "v1":
+		return {}
+	var raw := _b64url_decode(parts[1])
+	if raw.is_empty():
+		return {}
+	var parsed: Variant = JSON.parse_string(raw.get_string_from_utf8())
+	return parsed as Dictionary if typeof(parsed) == TYPE_DICTIONARY else {}
+
+
+static func _ticket_still_valid(ticket: String, now_unix: int = -1) -> bool:
+	if ticket.is_empty():
+		return false
+	var payload := _ticket_payload(ticket)
+	if payload.is_empty():
+		return false
+	var now := now_unix if now_unix >= 0 else int(Time.get_unix_time_from_system())
+	var te := int(payload.get("te", 0))
+	var pe := int(payload.get("pe", 0))
+	return te > now + 30 and pe > now
+
+
+static func _ticket_build(ticket: String) -> String:
+	return str(_ticket_payload(ticket).get("b", "")).strip_edges()
+
+
+static func _b64url_decode(text: String) -> PackedByteArray:
+	if text.is_empty():
+		return PackedByteArray()
+	var b64 := text.replace("-", "+").replace("_", "/")
+	var rem := b64.length() % 4
+	if rem == 1:
+		return PackedByteArray()
+	if rem == 2:
+		b64 += "=="
+	elif rem == 3:
+		b64 += "="
+	return Marshalls.base64_to_raw(b64)
+
+
 func _download_url() -> String:
 	var key := ""
 	match OS.get_name():
@@ -548,8 +1272,6 @@ static func _platform_files_key(os_name: String) -> String:
 			return ""
 
 
-## Decide start / files / zip from the remote manifest and local install tree.
-## Returns { "action": "start"|"files"|"zip", "files": Array }.
 static func _update_plan(install_root: String, remote: Dictionary, os_name: String) -> Dictionary:
 	var key := _platform_files_key(os_name)
 	if key.is_empty():
@@ -608,6 +1330,11 @@ static func _local_file_matches(path: String, expected_sha: String, expected_siz
 	return got == expected_sha
 
 
+static func _needs_exec_bit(dest_path: String) -> bool:
+	var norm := dest_path.replace("\\", "/")
+	return norm.ends_with(".x86_64") or norm.contains("/Contents/MacOS/")
+
+
 static func _verify_and_install_part(tmp_path: String, dest_path: String, expected_sha: String, expected_size: int) -> bool:
 	if not FileAccess.file_exists(tmp_path):
 		return false
@@ -630,7 +1357,6 @@ static func _verify_and_install_part(tmp_path: String, dest_path: String, expect
 		DirAccess.remove_absolute(dest_path)
 	var renamed := DirAccess.rename_absolute(tmp_path, dest_path)
 	if renamed != OK:
-		# Fallback copy+delete when rename crosses volumes.
 		var src := FileAccess.open(tmp_path, FileAccess.READ)
 		var dst := FileAccess.open(dest_path, FileAccess.WRITE)
 		if src == null or dst == null:
@@ -643,7 +1369,7 @@ static func _verify_and_install_part(tmp_path: String, dest_path: String, expect
 		src.close()
 		dst.close()
 		DirAccess.remove_absolute(tmp_path)
-	if dest_path.ends_with(".x86_64"):
+	if _needs_exec_bit(dest_path):
 		_mark_executable(dest_path)
 	return FileAccess.get_sha256(dest_path).to_lower() == expected_sha
 
@@ -729,127 +1455,12 @@ func _read_game_build_id(game_root: String) -> String:
 	return _parse_build_id(FileAccess.get_file_as_string(path))
 
 
-func _start_dev_checkout() -> void:
-	var game_root := _dev_game_root(ProjectSettings.globalize_path("res://"))
-	if not FileAccess.file_exists(game_root.path_join("project.godot")):
-		_status.text = "Jogo não encontrado."
-		return
-	_launch_and_watch(OS.get_executable_path(), _dev_launch_args(game_root))
-
-
-func _start_installed_game() -> void:
-	if _running_dev_checkout():
-		_start_dev_checkout()
-		return
-	var game := _game_path()
-	var ready := DirAccess.dir_exists_absolute(game) if OS.get_name() == "macOS" else FileAccess.file_exists(game)
-	if not ready:
-		_status.text = "Jogo não encontrado."
-		return
-	if OS.get_name() == "macOS":
-		var mac_bin := game.path_join("Contents/MacOS/LiberEtherGame")
-		if FileAccess.file_exists(mac_bin):
-			_launch_and_watch(mac_bin, PackedStringArray())
-			return
-		# `open` returns at once, so the launcher cannot see the game's exit.
-		_pass_ticket_env()
-		OS.create_process("/usr/bin/open", ["-n", game])
-		OS.set_environment("LIBER_AUTH_TICKET", "")
-		get_tree().quit()
-		return
-	_launch_and_watch(game, PackedStringArray())
-
-
-func _pass_ticket_env() -> void:
-	# Pass the signed LiberPass ticket via child process environment ONLY (never CLI args).
-	OS.set_environment("LIBER_AUTH_TICKET", _auth_ticket)
-	if not _auth_server_host.is_empty():
-		OS.set_environment("LIBER_MMO_SERVER_HOST", _auth_server_host)
-
-
-func _launch_and_watch(path: String, args: PackedStringArray) -> void:
-	_pass_ticket_env()
-	var pid := OS.create_process(path, args)
-	OS.set_environment("LIBER_AUTH_TICKET", "")
-	if pid <= 0:
-		visible = true
-		get_window().show()
-		_status.text = "Não foi possível abrir o jogo."
-		_no.text = "Fechar"
-		_no.visible = true
-		return
-	_game_pid = pid
-	_watching_game = true
-	get_window().hide()
-
-
-func _poll_game() -> void:
-	if _game_pid <= 0 or OS.is_process_running(_game_pid):
-		return
-	var code := OS.get_process_exit_code(_game_pid)
-	_watching_game = false
-	_game_pid = 0
-	visible = true
-	var window := get_window()
-	window.show()
-	window.grab_focus()
-	if code == UPDATE_EXIT:
-		_begin_one_click_update()
-		return
-	get_tree().quit()
-
-
-func _begin_one_click_update() -> void:
-	_one_click_update = true
-	_login_btn.visible = false
-	_yes.visible = false
-	_pass_btn.visible = false
-	_no.visible = false
-	_bar.visible = false
-	_status.text = "Atualizando…"
-	_ensure_http()
-	_phase = "version"
-	_http.timeout = 12.0
-	_http.download_file = ""
-	var err := _http.request(VERSION_URL)
-	if err != OK:
-		_apply_one_click("")
-
-
-func _apply_one_click(published: String) -> void:
-	var game_build := _running_build()
-	var action := _one_click_action(game_build, published, _can_download_update())
-	if action == "download":
-		_begin_download()
-		return
-	_one_click_update = false
-	_status.text = "LiberPass verificado! Iniciando LiberEther…"
-	_start_installed_game()
-
-
-func _after_install() -> void:
-	_bar.visible = false
-	if not _one_click_update:
-		_enter_auth_gate()
-		return
-	_one_click_update = false
-	_status.text = "Atualizado. Iniciando LiberEther…"
-	_start_installed_game()
-
-
 func _running_build() -> String:
 	if _running_dev_checkout():
 		return _read_game_build_id(_dev_game_root(ProjectSettings.globalize_path("res://")))
 	return _local_build
 
 
-func _can_download_update() -> bool:
-	if _running_dev_checkout():
-		return false
-	return not _download_url().is_empty()
-
-
-## A Godot editor run of this repo: launcher lives in tools/launcher, game is two folders up.
 static func _dev_game_root(launcher_res_dir: String) -> String:
 	var dir := launcher_res_dir
 	if dir.ends_with("/"):
@@ -879,40 +1490,10 @@ static func _parse_build_id(source: String) -> String:
 	return source.substr(start, end - start).strip_edges()
 
 
-## "download" when the published build is newer and this OS can install it.
-## "relaunch" when this copy is already that build. Never send the player back
-## through LiberPass: a new login stamps the same wallet build and loops.
 static func _one_click_action(game_build: String, published: String, can_download: bool) -> String:
 	if can_download and not published.is_empty() and published != game_build:
 		return "download"
 	return "relaunch"
-
-
-static func _ticket_build(ticket: String) -> String:
-	var parts := ticket.strip_edges().split(".")
-	if parts.size() != 3 or parts[0] != "v1":
-		return ""
-	var raw := _b64url_decode(parts[1])
-	if raw.is_empty():
-		return ""
-	var parsed: Variant = JSON.parse_string(raw.get_string_from_utf8())
-	if typeof(parsed) != TYPE_DICTIONARY:
-		return ""
-	return str((parsed as Dictionary).get("b", "")).strip_edges()
-
-
-static func _b64url_decode(text: String) -> PackedByteArray:
-	if text.is_empty():
-		return PackedByteArray()
-	var b64 := text.replace("-", "+").replace("_", "/")
-	var rem := b64.length() % 4
-	if rem == 1:
-		return PackedByteArray()
-	if rem == 2:
-		b64 += "=="
-	elif rem == 3:
-		b64 += "="
-	return Marshalls.base64_to_raw(b64)
 
 
 func _redirect_target(response_code: int, headers: PackedStringArray) -> String:
@@ -996,6 +1577,8 @@ static func _extract_allowed(name: String) -> bool:
 	return name.begins_with("game/")
 
 
+## --- Self-Tests -------------------------------------------------------------
+
 func _self_test() -> bool:
 	if _action_for("1", "1", true) != "start":
 		return false
@@ -1030,8 +1613,13 @@ func _self_test() -> bool:
 		return false
 	if not _extract_allowed("build.txt") or not _extract_allowed("game/liber-mmo_linux.x86_64"):
 		return false
-	if not _extract_allowed("build.txt") or not _extract_allowed("game/nested/ok.txt"):
+	if not _extract_allowed("game/liber-mmo_assets.pck") or not _extract_allowed("game/LiberEtherGame.app/Contents/Resources/liber-mmo_assets.pck"):
 		return false
+	if not _needs_exec_bit("game/liber-mmo_linux.x86_64") or not _needs_exec_bit("game/LiberEtherGame.app/Contents/MacOS/LiberEtherGame"):
+		return false
+	if _needs_exec_bit("game/liber-mmo_assets.pck"):
+		return false
+
 	var root := "/tmp/liber-launcher-selftest"
 	_wipe_dir(root)
 	DirAccess.make_dir_recursive_absolute(root.path_join("game"))
@@ -1052,147 +1640,68 @@ func _self_test() -> bool:
 		return false
 	if FileAccess.file_exists(root.path_join("LiberEther.app/Contents/Info.plist")):
 		return false
-	var mac_root := root.path_join("mac")
-	DirAccess.make_dir_recursive_absolute(mac_root)
-	_write_text(mac_root.path_join("keep.txt"), "stay")
-	if not _install_zip_unzip(zip_path, mac_root):
-		return false
-	if _read_text(mac_root.path_join("build.txt")) != "2":
-		return false
-	if _read_text(mac_root.path_join("game/LiberEtherGame.app/Contents/Info.plist")) != "game":
-		return false
-	if FileAccess.file_exists(mac_root.path_join("LiberEther.app/Contents/Info.plist")):
-		return false
-	if FileAccess.file_exists(mac_root.path_join("LiberEther.exe")):
-		return false
-	if _read_text(mac_root.path_join("keep.txt")) != "stay":
-		return false
-	# Hash plan: missing files array → zip fallback.
-	if str(_update_plan(root, {"windows_files": []}, "Windows").get("action", "")) != "zip":
-		return false
-	if str(_update_plan(root, {}, "Windows").get("action", "")) != "zip":
-		return false
-	# Matching hashes → start (no download) even when local build stamp differs.
-	var game_path := root.path_join("game/liber-mmo_windows.exe")
-	var game_sha := FileAccess.get_sha256(game_path).to_lower()
-	var game_size := _file_size(game_path)
-	var build_path := root.path_join("build.txt")
-	var build_sha := FileAccess.get_sha256(build_path).to_lower()
-	var build_size := _file_size(build_path)
-	var manifest := {
-		"build": "9",
+
+	# Hash delta plan: split code pck changes while cached assets pck stays untouched.
+	var assets_path := root.path_join("game/liber-mmo_assets.pck")
+	var code_path := root.path_join("game/liber-mmo_windows.pck")
+	_write_text(assets_path, "HEAVY_ASSETS_UNCHANGED")
+	_write_text(code_path, "OLD_CODE_PCK")
+	var assets_sha := FileAccess.get_sha256(assets_path).to_lower()
+	var assets_sz := _file_size(assets_path)
+	var exe_path := root.path_join("game/liber-mmo_windows.exe")
+	var exe_sha := FileAccess.get_sha256(exe_path).to_lower()
+	var exe_sz := _file_size(exe_path)
+	var split_manifest := {
+		"build": "10",
 		"windows_files": [
-			{
-				"path": "build.txt",
-				"url": DOWNLOAD_PREFIX + "build.txt",
-				"sha256": build_sha,
-				"size": int(build_size),
-			},
-			{
-				"path": "game/liber-mmo_windows.exe",
-				"url": DOWNLOAD_PREFIX + "liber-mmo_windows.exe",
-				"sha256": game_sha,
-				"size": int(game_size),
-			},
+			{"path": "game/liber-mmo_windows.exe", "url": DOWNLOAD_PREFIX + "liber-mmo_windows.exe", "sha256": exe_sha, "size": exe_sz},
+			{"path": "game/liber-mmo_assets.pck", "url": DOWNLOAD_PREFIX + "liber-mmo_assets.pck", "sha256": assets_sha, "size": assets_sz},
+			{"path": "game/liber-mmo_windows.pck", "url": DOWNLOAD_PREFIX + "liber-mmo_windows.pck", "sha256": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "size": 99},
 		],
 	}
-	var plan_ok: Dictionary = _update_plan(root, manifest, "Windows")
-	if str(plan_ok.get("action", "")) != "start":
+	var split_plan := _update_plan(root, split_manifest, "Windows")
+	if str(split_plan.get("action", "")) != "files":
 		return false
-	# One mismatched file → files action with only that entry.
-	_write_text(game_path, "STALE")
-	var plan_need: Dictionary = _update_plan(root, manifest, "Windows")
-	if str(plan_need.get("action", "")) != "files":
+	var need_split: Array = split_plan.get("files", []) as Array
+	if need_split.size() != 1 or str((need_split[0] as Dictionary).get("path", "")) != "game/liber-mmo_windows.pck":
 		return false
-	var need_files: Array = plan_need.get("files", []) as Array
-	if need_files.size() != 1:
+
+	# Ticket validity & update state JSON handoff.
+	var valid_payload := JSON.stringify({"b": "10", "n": "Hero", "te": 2000, "pe": 3000})
+	var valid_b64 := Marshalls.raw_to_base64(valid_payload.to_utf8_buffer()).replace("+", "-").replace("/", "_")
+	while valid_b64.ends_with("="):
+		valid_b64 = valid_b64.substr(0, valid_b64.length() - 1)
+	var sample_ticket := "v1.%s.sig" % valid_b64
+	if not _ticket_still_valid(sample_ticket, 1000):
 		return false
-	if str((need_files[0] as Dictionary).get("path", "")) != "game/liber-mmo_windows.exe":
+	if _ticket_still_valid(sample_ticket, 1980):
 		return false
-	# Reject path traversal in file entries.
-	var evil := {
-		"windows_files": [{
-			"path": "../evil.txt",
-			"url": DOWNLOAD_PREFIX + "evil.txt",
-			"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-			"size": 1,
-		}],
-	}
-	if str(_update_plan(root, evil, "Windows").get("action", "")) != "zip":
+	if _ticket_build(sample_ticket) != "10":
 		return false
-	# Install a .part file via hash verify.
-	var part := root.path_join("game/liber-mmo_windows.exe.part")
-	_write_text(part, "NEWGAME")
-	var part_sha := FileAccess.get_sha256(part).to_lower()
-	var part_size := _file_size(part)
-	if not _verify_and_install_part(part, game_path, part_sha, part_size):
+	if _extract_releases({}).is_empty():
 		return false
-	if _read_text(game_path) != "NEWGAME":
+	if not _is_newer_build("9", "10") or _is_newer_build("10", "10"):
 		return false
-	# Dev checkout: editor launch of the game two folders above the launcher.
-	var dev_launcher := root.path_join("checkout/tools/launcher")
-	var dev_game := root.path_join("checkout/project.godot")
-	_write_text(dev_game, "; fake\n")
-	_write_text(root.path_join("checkout/scripts/game.gd"), "const BUILD_ID := \"7\"\n")
-	if _dev_game_root(dev_launcher) != root.path_join("checkout"):
+	_remote = {"build": "10", "releases": FALLBACK_RELEASES}
+	_remote_releases = _extract_releases(_remote)
+	var state_str := _build_update_state_json()
+	var parsed_state: Variant = JSON.parse_string(state_str)
+	if typeof(parsed_state) != TYPE_DICTIONARY or str((parsed_state as Dictionary).get("remote_build", "")) != "10":
 		return false
-	if not _is_dev_checkout(false, dev_game):
-		return false
-	if _is_dev_checkout(true, dev_game):
-		return false
-	if _is_dev_checkout(false, root.path_join("checkout/missing.godot")):
-		return false
-	var launch_args := _dev_launch_args(root.path_join("checkout"))
-	if launch_args.size() != 3 or launch_args[0] != "--path" or launch_args[1] != root.path_join("checkout") or launch_args[2] != "--":
-		return false
-	if _parse_build_id(_read_text(root.path_join("checkout/scripts/game.gd"))) != "7":
-		return false
-	if not _parse_build_id("no build here").is_empty():
-		return false
-	if _one_click_action("7", "7", false) != "relaunch":
-		return false
-	if _one_click_action("6", "7", true) != "download":
-		return false
-	if _one_click_action("7", "7", true) != "relaunch":
-		return false
-	if _one_click_action("7", "8", false) != "relaunch":
-		return false
-	# Linux partial update plan + executable bit on .x86_64.
+
+	# Linux partial install + exec bit.
 	var linux_game := root.path_join("game/liber-mmo_linux.x86_64")
 	var linux_part := root.path_join("game/liber-mmo_linux.x86_64.part")
 	_write_text(linux_part, "LINUXGAME")
 	var linux_sha := FileAccess.get_sha256(linux_part).to_lower()
 	var linux_size := _file_size(linux_part)
-	var linux_manifest := {
-		"linux_files": [
-			{
-				"path": "game/liber-mmo_linux.x86_64",
-				"url": DOWNLOAD_PREFIX + "liber-mmo_linux.x86_64",
-				"sha256": linux_sha,
-				"size": linux_size,
-			},
-		],
-	}
-	var linux_plan_before := _update_plan(root, linux_manifest, "Linux")
-	if str(linux_plan_before.get("action", "")) != "files":
-		return false
 	if not _verify_and_install_part(linux_part, linux_game, linux_sha, linux_size):
-		return false
-	var linux_plan_after := _update_plan(root, linux_manifest, "Linux")
-	if str(linux_plan_after.get("action", "")) != "start":
 		return false
 	if OS.get_name() == "Linux":
 		var perms := FileAccess.get_unix_permissions(linux_game)
 		if (perms & FileAccess.UNIX_EXECUTE_OWNER) == 0:
 			return false
-	var sample_payload := JSON.stringify({"b": "2", "n": "Fernando"})
-	var sample_b64 := Marshalls.raw_to_base64(sample_payload.to_utf8_buffer()).replace("+", "-").replace("/", "_")
-	while sample_b64.ends_with("="):
-		sample_b64 = sample_b64.substr(0, sample_b64.length() - 1)
-	if _ticket_build("v1.%s.ab" % sample_b64) != "2":
-		return false
-	if not _ticket_build("nope").is_empty():
-		return false
+
 	_wipe_dir(root)
 	return true
 

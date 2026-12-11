@@ -56,6 +56,8 @@ var _field_launch_btn: Button
 var _field_desc_lbl: Label
 var _castle_launch_btn: Button
 var _update_btn: Button
+var _updates_top_btn: Button
+var _updates_modal: UpdatesModalUI
 var _update_pending := false
 var _server_box: HBoxContainer
 var _join_attempt_id := 0
@@ -225,6 +227,9 @@ func _build_menu() -> void:
 
 	_build_play_bar(shell)
 	_build_delete_modal(root)
+	_updates_modal = UpdatesModalUI.new()
+	_updates_modal.check_updates_requested.connect(_on_check_updates_requested)
+	root.add_child(_updates_modal)
 
 	if not Game.tower_join_error.is_empty():
 		_set_status(Locale.line(Game.lang, Game.tower_join_error))
@@ -330,6 +335,13 @@ func _build_top_bar(parent: VBoxContainer) -> void:
 		_auth_badge_lbl = MenuTheme.make_label("", 11, Color(0.45, 0.92, 0.58))
 		name_box.add_child(_auth_badge_lbl)
 	row.add_child(name_box)
+
+	# Updates & Community Patch Notes button (always accessible)
+	_updates_top_btn = Button.new()
+	_updates_top_btn.custom_minimum_size = Vector2(146, 32)
+	_updates_top_btn.add_theme_font_size_override("font_size", 11)
+	_updates_top_btn.pressed.connect(_open_updates_modal)
+	row.add_child(_updates_top_btn)
 
 	# Language pills (5 languages)
 	var langs := HBoxContainer.new()
@@ -1013,6 +1025,16 @@ func _apply_language() -> void:
 		_castle_launch_btn.text = Locale.line(lang, "btn_enter_castle")
 	if _update_btn != null:
 		_update_btn.text = Locale.line(lang, "btn_update")
+	if _updates_top_btn != null:
+		var has_new := Game.remote_update_available or ChangelogData.is_newer_build(Game.BUILD_ID, Game.remote_build_id)
+		if has_new and not Game.remote_build_id.is_empty():
+			_updates_top_btn.text = Locale.line(lang, "btn_updates_top_new") % Game.remote_build_id
+			MenuTheme.apply_cta(_updates_top_btn, MenuTheme.GOLD)
+		else:
+			_updates_top_btn.text = Locale.line(lang, "btn_updates_top") % Game.BUILD_ID
+			MenuTheme.apply_button(_updates_top_btn, MenuTheme.GOLD, 8, 10, 4)
+	if _updates_modal != null:
+		_updates_modal.set_language(lang)
 	if _field_desc_lbl != null:
 		_field_desc_lbl.text = Locale.line(lang, "field_desc")
 	if _rank_title_label != null:
@@ -1243,6 +1265,19 @@ func _offer_update() -> void:
 func _on_update_pressed() -> void:
 	AudioDirector.play_ui("ui_confirm")
 	get_tree().quit(Game.UPDATE_EXIT)
+
+
+func _open_updates_modal() -> void:
+	AudioDirector.play_ui("ui_click")
+	if _updates_modal != null:
+		_updates_modal.open_modal()
+
+
+func _on_check_updates_requested() -> void:
+	if Game.request_check_updates():
+		return
+	if _updates_modal != null:
+		_updates_modal.set_feedback(Locale.line(Game.lang, "updates_need_launcher"), true)
 
 
 func _start_preview() -> void:
@@ -1659,6 +1694,14 @@ func _on_menu_timeout(attempt: int = -1) -> void:
 			_start_menu_connect(_join_target_host, true, Game.TOWER_PORT_START + _tower_scan_offset)
 			return
 		_tower_auto_scan = false
+	# ENet connected to the server, so the host is online — a silent register
+	# timeout indicates an RPC/build mismatch; guide the player to update.
+	if Game.is_client_connected():
+		join_waiting = false
+		Game.close_peer()
+		Game.hide_loading()
+		_offer_update()
+		return
 	_stop_join(Locale.line(Game.lang, "status_no_server"))
 
 
