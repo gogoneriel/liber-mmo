@@ -50,6 +50,9 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_duel_rules.gd",
 	"res://scripts/tests/test_trade_rules.gd",
 	"res://scripts/tests/test_auction_rules.gd",
+	"res://scripts/tests/test_character_roster_rules.gd",
+	"res://scripts/tests/test_quest_rules.gd",
+	"res://scripts/tests/test_guild_rules.gd",
 ]
 
 

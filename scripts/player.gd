@@ -448,7 +448,9 @@ func _refresh_info() -> void:
 		else:
 			_apply_gear()
 	if name_tag != null:
-		name_tag.text = str(info.get("name", "?"))
+		var base_nm := str(info.get("name", "?"))
+		var g_tag := GuildRules.format_tag(str(info.get("guild_tag", "")))
+		name_tag.text = ("%s %s" % [g_tag, base_nm]) if not g_tag.is_empty() else base_nm
 		name_tag.modulate = Game.nation_color(str(info.get("faction", "aethor")))
 		name_tag.position.y = _body_height + NAME_TAG_DY
 	if class_tag != null:
@@ -3688,6 +3690,10 @@ func _input(event: InputEvent) -> void:
 func _unhandled_input(event: InputEvent) -> void:
 	if arm == null:
 		return
+	if Game.ui_modal_open:
+		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
+			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		return
 	if _chat_focused():
 		if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 			Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
@@ -3703,8 +3709,10 @@ func _unhandled_input(event: InputEvent) -> void:
 			get_viewport().set_input_as_handled()
 	elif event is InputEventMouseMotion and Input.is_mouse_button_pressed(MOUSE_BUTTON_RIGHT):
 		var motion := event as InputEventMouseMotion
-		_cam_yaw -= motion.relative.x * CAM_SENS
-		_cam_pitch = clampf(_cam_pitch - motion.relative.y * CAM_SENS, CAM_PITCH_MIN, CAM_PITCH_MAX)
+		var sens := CAM_SENS * float(Game.settings.get("cam_sensitivity", 1.0))
+		var y_sign := -1.0 if bool(Game.settings.get("invert_y", false)) else 1.0
+		_cam_yaw -= motion.relative.x * sens
+		_cam_pitch = clampf(_cam_pitch - motion.relative.y * sens * y_sign, CAM_PITCH_MIN, CAM_PITCH_MAX)
 		_apply_camera_rig()
 	elif event is InputEventKey and not event.echo:
 		var key_event := event as InputEventKey
@@ -3718,11 +3726,18 @@ func _unhandled_input(event: InputEvent) -> void:
 				else:
 					Game.send_jump()
 			elif key == KEY_ESCAPE:
-				clear_lock()
-				held_slot = 0
-				_buffered_slot = -1
-				if _aim_indicator != null:
-					_aim_indicator.hide_all()
+				var had_target_or_aim := target_id > 0 or held_slot > 0 or _buffered_slot >= 0
+				if had_target_or_aim:
+					clear_lock()
+					held_slot = 0
+					_buffered_slot = -1
+					if _aim_indicator != null:
+						_aim_indicator.hide_all()
+				else:
+					var hud_node := get_tree().get_first_node_in_group("hud")
+					if hud_node != null and hud_node.has_method("open_hud_panel"):
+						Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+						hud_node.open_hud_panel("esc")
 				get_viewport().set_input_as_handled()
 			else:
 				var potion_index := _potion_shortcut(key)
@@ -5053,7 +5068,16 @@ func _apply_visual_state() -> void:
 		knight.scale = _body_scale
 
 	if name_tag != null:
-		var display := str(info.get("name", "Player"))
+		var base_name := str(info.get("name", "Player"))
+		var raw_tag := str(info.get("guild_tag", ""))
+		if not is_mob and not is_clone:
+			var pid := int(name)
+			if pid > 0 and Game.players.has(pid):
+				raw_tag = str(Game.players[pid].get("guild_tag", raw_tag))
+			elif arm != null and raw_tag.is_empty():
+				raw_tag = Game.my_guild_tag
+		var fmt_tag := GuildRules.format_tag(raw_tag)
+		var display := ("%s %s" % [fmt_tag, base_name]) if not fmt_tag.is_empty() else base_name
 		if not alive:
 			name_tag.text = "† %s" % display
 		elif bool(_flag_mirror.get("stun", false)):

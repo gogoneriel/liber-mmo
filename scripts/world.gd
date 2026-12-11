@@ -1266,13 +1266,13 @@ func _build_environment(sliced: bool = false) -> void:
 	add_child(world_env)
 
 	var sun := DirectionalLight3D.new()
+	sun.name = "WorldSun"
 	sun.rotation_degrees = Vector3(-48.0, 30.0, 0.0)
 	sun.light_energy = 1.2
-	sun.shadow_enabled = true
-	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
-	sun.directional_shadow_max_distance = 55.0
-	sun.directional_shadow_fade_start = 0.85
 	add_child(sun)
+	_apply_sun_shadow_quality(sun)
+	if not Game.settings_changed.is_connected(_on_world_settings_changed):
+		Game.settings_changed.connect(_on_world_settings_changed)
 
 	# Permanent flat ground collider shared by both War and Castle realms.
 	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, -0.5, 0.0), Vector3(100.0, 1.0, 100.0))
@@ -2153,3 +2153,29 @@ func _build_projectiles_root() -> void:
 	projectiles_root = Node3D.new()
 	projectiles_root.name = "Projectiles"
 	add_child(projectiles_root)
+
+
+func _on_world_settings_changed(data: Dictionary) -> void:
+	var sun := get_node_or_null("WorldSun") as DirectionalLight3D
+	if sun != null:
+		_apply_sun_shadow_quality(sun, data)
+
+
+func _apply_sun_shadow_quality(sun: DirectionalLight3D, data: Dictionary = {}) -> void:
+	if sun == null:
+		return
+	var cfg := data if not data.is_empty() else Game.settings
+	var q := str(cfg.get("shadow_quality", "medium")).to_lower()
+	match q:
+		"low":
+			sun.shadow_enabled = false
+		"high":
+			sun.shadow_enabled = true
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_4_SPLITS
+			sun.directional_shadow_max_distance = 85.0
+			sun.directional_shadow_fade_start = 0.85
+		_:
+			sun.shadow_enabled = true
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			sun.directional_shadow_max_distance = 55.0
+			sun.directional_shadow_fade_start = 0.85
