@@ -81,7 +81,17 @@ var _pending_clear_gold := 0
 var _pending_clear_leveled := false
 var _war_arena_root: Node3D
 var _castle_root: Node3D
+var _castle_piece_bounds := {}
 var _active_realm := ""
+var _hud: Control
+var _local_pawn_spawned := false
+var _pending_spawn_specs: Array = []
+var _reconnecting := false
+var _reconnect_attempt := 0
+
+
+func _should_slice_build() -> bool:
+	return not Game.is_server and not Game.autotest and DisplayServer.get_name() != "headless"
 
 
 func _ready() -> void:
@@ -97,37 +107,82 @@ func _ready() -> void:
 	# The painting has to be the first frame. Building the camp inside this
 	# function kept the menu frozen, then the card's timer was already spent.
 	if Game.preview and Game.tower:
+		Game.hide_loading()
 		_open_tower_visit()
 		return
 	_build_players_root()
 	_build_projectiles_root()
+	if _should_slice_build():
+		var vp := get_viewport()
+		if vp != null:
+			vp.mesh_lod_threshold = 2.5
+		_finish_ready_sliced()
+		return
 	_build_environment()
+	_after_environment_ready()
+
+
+func _finish_ready_sliced() -> void:
+	await _build_environment_sliced()
+	if not is_inside_tree():
+		return
+	_after_environment_ready()
+
+
+func _after_environment_ready() -> void:
 	if Game.tower and Game.is_server and multiplayer.is_server():
 		_spawn_shopkeeper()
 		_spawn_connected_players()
 		return
 	if Game.tower and not Game.preview and not Game.is_server:
 		_mount_remote_tower_card()
-		var hud := preload("res://scenes/hud.tscn").instantiate()
-		add_child(hud)
+		_hud = preload("res://scenes/hud.tscn").instantiate()
+		_hud.visible = false
+		add_child(_hud)
 		_mount_lobby_camera()
 		Game.notify_world_ready()
 		_maybe_start_scenario()
+		_check_client_entry_ready()
 		return
 	if Game.preview:
+		Game.hide_loading()
 		_spawn_preview()
 		# An automated choreography can play the solo preview too; only
 		# activates with an explicit --scenario= argument.
 		_maybe_start_scenario()
 	elif not Game.is_server:
-		var hud := preload("res://scenes/hud.tscn").instantiate()
-		add_child(hud)
+		_hud = preload("res://scenes/hud.tscn").instantiate()
+		_hud.visible = Game.autotest
+		add_child(_hud)
 		# War / Castle Square join: hold a temporary camera until spawn RPC.
 		_mount_lobby_camera()
 		Game.notify_world_ready()
 		_maybe_start_scenario()
+		_check_client_entry_ready()
 	elif Game.is_server and multiplayer.is_server():
 		_spawn_connected_players()
+
+
+func _process(_delta: float) -> void:
+	if not _pending_spawn_specs.is_empty():
+		var spec: Dictionary = _pending_spawn_specs.pop_front()
+		_materialize_remote_pawn(spec)
+
+
+func _check_client_entry_ready() -> void:
+	if Game.preview or Game.is_server:
+		return
+	var realm_ready := Game.tower or Game.c_castle_known
+	if not (realm_ready and _local_pawn_spawned):
+		return
+	_reconnecting = false
+	if _hud != null and is_instance_valid(_hud):
+		_hud.visible = true
+	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+		var srv_peer := (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(1)
+		if srv_peer != null:
+			srv_peer.set_timeout(32, 10000, 30000)
+	Game.hide_loading()
 
 
 func _exit_tree() -> void:
@@ -141,10 +196,17 @@ func _on_match_state_changed() -> void:
 	if Game.tower:
 		return
 	_apply_realm_for_phase()
+	_check_client_entry_ready()
 
 
 func _apply_realm_for_phase() -> void:
 	if Game.tower or _war_arena_root == null or _castle_root == null:
+		return
+	# Never flash the War arena before the server tells us whether we are in the Castle Square.
+	if not Game.preview and not Game.is_server and not Game.c_castle_known:
+		_active_realm = ""
+		_set_realm_active(_castle_root, false)
+		_set_realm_active(_war_arena_root, false)
 		return
 	var want := "castle" if Game.is_peacetime_castle() else "war"
 	if _active_realm == want:
@@ -925,11 +987,41 @@ func spawn_remote_pawn(spec: Dictionary) -> void:
 	var id := int(spec.get("id", 0))
 	if id == 0:
 		return
+	var my_id := multiplayer.get_unique_id() if multiplayer.multiplayer_peer != null else -1
 	var existing := players_root.get_node_or_null(str(id))
 	if existing != null and is_instance_valid(existing) and not existing.is_queued_for_deletion():
 		existing.apply_spawn_spec(spec)
-		if id == multiplayer.get_unique_id():
+		if id == my_id:
+			_local_pawn_spawned = true
 			_clear_lobby_camera()
+			_check_client_entry_ready()
+		return
+	# Spawn the local player immediately; stagger other pawns/NPCs 1 per frame
+	# on graphical clients so a burst of heavy GLBs never stalls ENet polling.
+	if id != my_id and _should_slice_build():
+		for i in range(_pending_spawn_specs.size()):
+			if int((_pending_spawn_specs[i] as Dictionary).get("id", 0)) == id:
+				_pending_spawn_specs[i] = spec
+				return
+		_pending_spawn_specs.append(spec)
+		return
+	_materialize_remote_pawn(spec)
+
+
+func _materialize_remote_pawn(spec: Dictionary) -> void:
+	if players_root == null:
+		return
+	var id := int(spec.get("id", 0))
+	if id == 0:
+		return
+	var my_id := multiplayer.get_unique_id() if multiplayer.multiplayer_peer != null else -1
+	var existing := players_root.get_node_or_null(str(id))
+	if existing != null and is_instance_valid(existing) and not existing.is_queued_for_deletion():
+		existing.apply_spawn_spec(spec)
+		if id == my_id:
+			_local_pawn_spawned = true
+			_clear_lobby_camera()
+			_check_client_entry_ready()
 		return
 	var pawn := PLAYER_SCENE.instantiate()
 	pawn.name = str(id)
@@ -945,8 +1037,10 @@ func spawn_remote_pawn(spec: Dictionary) -> void:
 	pawn.rotation.y = float(spec.get("yaw", 0.0))
 	players_root.add_child(pawn)
 	pawn.apply_spawn_spec(spec)
-	if id == multiplayer.get_unique_id():
+	if id == my_id:
+		_local_pawn_spawned = true
 		_clear_lobby_camera()
+		_check_client_entry_ready()
 
 
 ## Server (or preview): materialize a targetable Assassin Shadow Clone pawn.
@@ -993,6 +1087,9 @@ func despawn_shadow_clone(clone_pawn: CharacterBody3D) -> void:
 
 ## Client: remove a pawn cleanly once.
 func despawn_remote_pawn(pawn_id: int) -> void:
+	for i in range(_pending_spawn_specs.size() - 1, -1, -1):
+		if int((_pending_spawn_specs[i] as Dictionary).get("id", 0)) == pawn_id:
+			_pending_spawn_specs.remove_at(i)
 	if players_root == null:
 		return
 	var pawn := players_root.get_node_or_null(str(pawn_id))
@@ -1076,19 +1173,66 @@ func despawn_player(id: int) -> void:
 func connection_lost() -> void:
 	if _leaving:
 		return
+	if not Game._join_was_rejected and not Game.autotest and not Game.preview and not Game.is_server and not Game._join_reconnect_used and not Game._join_last_host.is_empty():
+		_attempt_single_reconnect()
+		return
 	_leaving = true
+	_reconnecting = false
+	_pending_spawn_specs.clear()
 	Game.close_peer()
+	if not Game._join_was_rejected:
+		Game.last_disconnect_error = Locale.line(Game.lang, "status_connection_lost")
+	Game.hide_loading()
 	# Block menu --client/--tower auto-rejoin so a dropped link does not create
 	# a second ENet peer that lingers under the WAN timeout window.
 	Game._tower_closing = true
-	await get_tree().create_timer(1.0).timeout
+	await get_tree().create_timer(0.6).timeout
 	if is_inside_tree():
 		get_tree().change_scene_to_file("res://scenes/main.tscn")
 
 
-func _build_environment() -> void:
+func _attempt_single_reconnect() -> void:
+	if _reconnecting or _leaving:
+		return
+	_reconnecting = true
+	_reconnect_attempt += 1
+	var attempt := _reconnect_attempt
+	Game._join_reconnect_used = true
+	_local_pawn_spawned = false
+	_pending_spawn_specs.clear()
+	if _hud != null and is_instance_valid(_hud):
+		_hud.visible = false
+	Game.show_loading(Locale.line(Game.lang, "loading_reconnecting"))
+	Game.close_peer()
+	if players_root != null:
+		for child in players_root.get_children():
+			child.queue_free()
+	if projectiles_root != null:
+		for child in projectiles_root.get_children():
+			child.queue_free()
+	_mount_lobby_camera()
+	await get_tree().create_timer(0.4).timeout
+	if not is_inside_tree() or _leaving or attempt != _reconnect_attempt:
+		return
+	var err := Game.start_client(Game._join_last_host, Game._join_last_tower, Game._join_last_port, true)
+	if err != OK:
+		_reconnecting = false
+		connection_lost()
+		return
+	get_tree().create_timer(10.0).timeout.connect(func() -> void:
+		if _reconnecting and attempt == _reconnect_attempt and is_inside_tree():
+			_reconnecting = false
+			connection_lost()
+	)
+
+
+func _build_environment_sliced() -> void:
+	await _build_environment(true)
+
+
+func _build_environment(sliced: bool = false) -> void:
 	if Game.tower:
-		_build_tower_hall()
+		await _build_tower_hall(sliced)
 		return
 	# Sky and sun.
 	var environment := Environment.new()
@@ -1125,6 +1269,9 @@ func _build_environment() -> void:
 	sun.rotation_degrees = Vector3(-48.0, 30.0, 0.0)
 	sun.light_energy = 1.2
 	sun.shadow_enabled = true
+	sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+	sun.directional_shadow_max_distance = 55.0
+	sun.directional_shadow_fade_start = 0.85
 	add_child(sun)
 
 	# Permanent flat ground collider shared by both War and Castle realms.
@@ -1138,7 +1285,16 @@ func _build_environment() -> void:
 	_castle_root = Node3D.new()
 	_castle_root.name = "CastleMainSquare"
 	add_child(_castle_root)
-	_build_castle_courtyard(_castle_root)
+	if not Game.preview and not Game.is_server and not Game.c_castle_known:
+		_set_realm_active(_war_arena_root, false)
+		_set_realm_active(_castle_root, false)
+	if sliced:
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
+	await _build_castle_courtyard(_castle_root, sliced)
+	if not is_inside_tree():
+		return
 
 	_active_realm = ""
 	_apply_realm_for_phase()
@@ -1238,7 +1394,7 @@ func _build_war_arena(root: Node3D) -> void:
 ## 90m x 90m Castle Main Square (docs/design/castle-square.md):
 ## shared peacetime sanctuary with Central Fountain, North Keep Terrace,
 ## West Market Row, East Courtyard Duel Ring, and South Gate banners.
-func _build_castle_courtyard(root: Node3D) -> void:
+func _build_castle_courtyard(root: Node3D, sliced: bool = false) -> void:
 	# Authoritative perimeter & landmark colliders (active on both server & client).
 	var half := CastleLayout.HALF_EXTENT
 	for spec in [
@@ -1308,6 +1464,7 @@ func _build_castle_courtyard(root: Node3D) -> void:
 	floor_box.size = Vector3(92.0, 1.0, 92.0)
 	floor_box.position = Vector3(0.0, -0.5, 0.0)
 	floor_box.use_collision = false
+	floor_box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	floor_box.material = plaza_mat
 	root.add_child(floor_box)
 
@@ -1318,11 +1475,13 @@ func _build_castle_courtyard(root: Node3D) -> void:
 	var ns_road := CSGBox3D.new()
 	ns_road.size = Vector3(9.0, 0.06, 82.0)
 	ns_road.position = Vector3(0.0, 0.03, 0.0)
+	ns_road.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ns_road.material = road_mat
 	root.add_child(ns_road)
 	var ew_road := CSGBox3D.new()
 	ew_road.size = Vector3(72.0, 0.06, 8.0)
 	ew_road.position = Vector3(-4.0, 0.03, 0.0)
+	ew_road.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ew_road.material = road_mat
 	root.add_child(ew_road)
 	var center_dais := CSGCylinder3D.new()
@@ -1330,6 +1489,7 @@ func _build_castle_courtyard(root: Node3D) -> void:
 	center_dais.height = 0.12
 	center_dais.sides = 8
 	center_dais.position = Vector3(0.0, 0.06, 0.0)
+	center_dais.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	center_dais.material = road_mat
 	root.add_child(center_dais)
 
@@ -1346,14 +1506,18 @@ func _build_castle_courtyard(root: Node3D) -> void:
 		var seg_offsets: Array[float] = [-36.4, -26.0, -15.6, -5.2, 5.2, 15.6, 26.0, 36.4]
 		for off in seg_offsets:
 			# North wall (runs East-West along X; wall long axis Z rotated 90 deg).
-			_place_castle_piece("castle_wall_segment", Vector3(off, 0.0, -half - 1.0), 90.0, 11.2, "width", root)
+			_place_castle_piece("castle_wall_segment", Vector3(off, 0.0, -half - 1.0), 90.0, 11.2, "width", root, false, 0.30)
 			# West wall (runs North-South along Z; inward face toward +X).
-			_place_castle_piece("castle_wall_segment", Vector3(-half - 1.0, 0.0, off), 0.0, 11.2, "width", root)
+			_place_castle_piece("castle_wall_segment", Vector3(-half - 1.0, 0.0, off), 0.0, 11.2, "width", root, false, 0.30)
 			# East wall (runs North-South along Z; inward face toward -X).
-			_place_castle_piece("castle_wall_segment", Vector3(half + 1.0, 0.0, off), 180.0, 11.2, "width", root)
+			_place_castle_piece("castle_wall_segment", Vector3(half + 1.0, 0.0, off), 180.0, 11.2, "width", root, false, 0.30)
 			# South wall leaves center gap for the monumental South Gatehouse.
 			if absf(off) > 10.0:
-				_place_castle_piece("castle_wall_segment", Vector3(off, 0.0, half + 1.0), -90.0, 11.2, "width", root)
+				_place_castle_piece("castle_wall_segment", Vector3(off, 0.0, half + 1.0), -90.0, 11.2, "width", root, false, 0.30)
+			if sliced:
+				await get_tree().process_frame
+				if not is_inside_tree():
+					return
 	else:
 		for spec in [
 			[Vector3(0.0, 3.2, -half - 1.0), Vector3(92.0, 6.4, 2.2)],
@@ -1376,7 +1540,7 @@ func _build_castle_courtyard(root: Node3D) -> void:
 	]
 	if ResourceLoader.exists(tower_path):
 		for cs in corner_specs:
-			_place_castle_piece("castle_watchtower", cs["pos"], float(cs["yaw"]), 16.5, "height", root)
+			_place_castle_piece("castle_watchtower", cs["pos"], float(cs["yaw"]), 16.5, "height", root, false, 0.30)
 	else:
 		for cs in corner_specs:
 			var corner: Vector3 = (cs["pos"] as Vector3) + Vector3(0.0, 6.5, 0.0)
@@ -1396,6 +1560,10 @@ func _build_castle_courtyard(root: Node3D) -> void:
 			root.add_child(cap)
 
 	# Center Fountain (Tripo bespoke GLB) + shimmering water disc + warm plaza light.
+	if sliced:
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
 	_place_castle_piece("castle_fountain", Vector3(0.0, 0.12, 0.0), 0.0, 5.4, "height", root)
 	var water_mat := StandardMaterial3D.new()
 	water_mat.albedo_color = Color(0.26, 0.72, 0.88, 0.78)
@@ -1423,28 +1591,19 @@ func _build_castle_courtyard(root: Node3D) -> void:
 	terrace.size = Vector3(24.0, 0.24, 9.0)
 	terrace.position = Vector3(0.0, 0.12, -35.5)
 	terrace.material = trim_stone
+	terrace.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	root.add_child(terrace)
-	_place_castle_piece("castle_keep_gate", Vector3(0.0, 0.0, -40.5), 0.0, 18.0, "width", root)
-	for lx in [-8.5, 8.5]:
-		var kl := OmniLight3D.new()
-		kl.position = Vector3(lx, 5.2, -35.0)
-		kl.light_color = Color(1.0, 0.76, 0.42)
-		kl.omni_range = 18.0
-		kl.light_energy = 1.9
-		root.add_child(kl)
+	_place_castle_piece("castle_keep_gate", Vector3(0.0, 0.0, -40.5), 0.0, 18.0, "width", root, true, 0.45)
 
 	# West Market Row: Alquimista & Leiloeiro canopies (Tripo bespoke GLB).
-	_place_castle_piece("castle_market_stall", Vector3(-35.2, 0.0, -8.5), 90.0, 7.6, "width", root)
-	_place_castle_piece("castle_market_stall", Vector3(-35.2, 0.0, 8.5), 90.0, 7.6, "width", root)
-	for mz in [-8.5, 8.5]:
-		var ml := OmniLight3D.new()
-		ml.position = Vector3(-31.0, 4.2, mz)
-		ml.light_color = Color(1.0, 0.80, 0.48)
-		ml.omni_range = 16.0
-		ml.light_energy = 1.6
-		root.add_child(ml)
+	_place_castle_piece("castle_market_stall", Vector3(-35.2, 0.0, -8.5), 90.0, 7.6, "width", root, true, 0.45)
+	_place_castle_piece("castle_market_stall", Vector3(-35.2, 0.0, 8.5), 90.0, 7.6, "width", root, true, 0.45)
 
 	# East Courtyard Duel Ring: textured arena sand circle, golden boundary torus, 8 Tripo pillars.
+	if sliced:
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
 	var sand_mat := _castle_pbr_material(
 		"castle_arena_sand", 0.26, Color(1.04, 1.0, 0.94), 0.95, 0.95, Color(0.68, 0.58, 0.40)
 	)
@@ -1453,6 +1612,7 @@ func _build_castle_courtyard(root: Node3D) -> void:
 	ring_floor.height = 0.08
 	ring_floor.sides = 40
 	ring_floor.position = CastleLayout.DUEL_RING_CENTER + Vector3(0.0, 0.04, 0.0)
+	ring_floor.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	ring_floor.material = sand_mat
 	root.add_child(ring_floor)
 	var border_mesh := TorusMesh.new()
@@ -1480,18 +1640,15 @@ func _build_castle_courtyard(root: Node3D) -> void:
 		var pv: Vector3 = p
 		var to_center := Vector2(CastleLayout.DUEL_RING_CENTER.x - pv.x, CastleLayout.DUEL_RING_CENTER.z - pv.z)
 		var yaw_deg := rad_to_deg(atan2(to_center.x, to_center.y))
-		_place_castle_piece("castle_duel_pillar", pv, yaw_deg, 3.5, "height", root)
+		_place_castle_piece("castle_duel_pillar", pv, yaw_deg, 3.5, "height", root, false, 0.35)
 
 	# South Castle Gatehouse (Tripo 3D GLB) with Rocket, Arbone, and Uni 3D nation banners.
+	if sliced:
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
 	if ResourceLoader.exists(CASTLE_PIECES + "castle_south_gate.glb"):
-		_place_castle_piece("castle_south_gate", Vector3(0.0, 0.0, 44.5), 90.0, 21.0, "width", root)
-		for sgx in [-7.5, 7.5]:
-			var sgl := OmniLight3D.new()
-			sgl.position = Vector3(sgx, 5.2, 39.2)
-			sgl.light_color = Color(1.0, 0.78, 0.46)
-			sgl.omni_range = 18.0
-			sgl.light_energy = 1.7
-			root.add_child(sgl)
+		_place_castle_piece("castle_south_gate", Vector3(0.0, 0.0, 44.5), 90.0, 21.0, "width", root, true, 0.45)
 	else:
 		for gx in [-7.5, 7.5]:
 			var gp := CSGBox3D.new()
@@ -1513,19 +1670,17 @@ func _build_castle_courtyard(root: Node3D) -> void:
 
 	# Balanced courtyard dressing: avenue lamp braziers, fountain plaza planters/benches,
 	# and West Market Row supply clusters.
+	if sliced:
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
 	for lp in CastleLayout.LAMP_POSITIONS:
 		var lpos: Vector3 = lp
-		_place_castle_piece("castle_lamp_brazier", lpos, 0.0, 3.2, "height", root)
-		var ll := OmniLight3D.new()
-		ll.position = lpos + Vector3(0.0, 3.55, 0.0)
-		ll.light_color = Color(1.0, 0.78, 0.42)
-		ll.omni_range = 14.0
-		ll.light_energy = 1.25
-		root.add_child(ll)
+		_place_castle_piece("castle_lamp_brazier", lpos, 0.0, 3.2, "height", root, false, 0.30)
 	for bp_spec in CastleLayout.PLAZA_BENCHES:
-		_place_castle_piece("castle_bench_planter", bp_spec["pos"], float(bp_spec["yaw"]), 2.3, "height", root)
+		_place_castle_piece("castle_bench_planter", bp_spec["pos"], float(bp_spec["yaw"]), 2.3, "height", root, false, 0.35)
 	for mc_spec in CastleLayout.MARKET_CRATES:
-		_place_castle_piece("castle_market_crates", mc_spec["pos"], float(mc_spec["yaw"]), 2.6, "width", root)
+		_place_castle_piece("castle_market_crates", mc_spec["pos"], float(mc_spec["yaw"]), 2.6, "width", root, false, 0.35)
 
 
 func _place_castle_banner(spec: Dictionary, height: float, fallback_mat: Material, root: Node3D) -> void:
@@ -1533,7 +1688,7 @@ func _place_castle_banner(spec: Dictionary, height: float, fallback_mat: Materia
 	var byaw := float(spec.get("yaw", 180.0))
 	var piece := str(spec.get("piece", ""))
 	if not piece.is_empty() and ResourceLoader.exists(CASTLE_PIECES + piece + ".glb"):
-		_place_castle_piece(piece, bpos, byaw, height, "height", root)
+		_place_castle_piece(piece, bpos, byaw, height, "height", root, false, 0.35)
 		return
 	var pole := CSGCylinder3D.new()
 	pole.radius = 0.14
@@ -1588,7 +1743,7 @@ func _castle_pbr_material(
 	return mat
 
 
-func _place_castle_piece(code: String, at: Vector3, yaw_deg: float, size: float, fit: String, parent: Node = null) -> void:
+func _place_castle_piece(code: String, at: Vector3, yaw_deg: float, size: float, fit: String, parent: Node = null, cast_shadow: bool = true, lod_bias: float = 0.45) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
 	var path := CASTLE_PIECES + code + ".glb"
@@ -1598,7 +1753,12 @@ func _place_castle_piece(code: String, at: Vector3, yaw_deg: float, size: float,
 	if scene == null:
 		return
 	var piece := scene.instantiate() as Node3D
-	var box := _piece_bounds(piece, Transform3D.IDENTITY)
+	var box: AABB
+	if _castle_piece_bounds.has(code):
+		box = _castle_piece_bounds[code]
+	else:
+		box = _piece_bounds(piece, Transform3D.IDENTITY)
+		_castle_piece_bounds[code] = box
 	if box.size.y <= 0.0:
 		piece.free()
 		return
@@ -1611,9 +1771,20 @@ func _place_castle_piece(code: String, at: Vector3, yaw_deg: float, size: float,
 	var center := box.get_center() * grow
 	var floor_y := box.position.y * grow
 	piece.position = Vector3(-center.x, -floor_y, -center.z)
+	_tune_castle_piece_meshes(piece, cast_shadow, lod_bias)
 	holder.add_child(piece)
 	var host := parent if parent != null else self
 	host.add_child(holder)
+
+
+func _tune_castle_piece_meshes(node: Node, cast_shadow: bool, lod_bias: float) -> void:
+	if node is GeometryInstance3D:
+		var gi := node as GeometryInstance3D
+		if not cast_shadow:
+			gi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		gi.lod_bias = lod_bias
+	for child in node.get_children():
+		_tune_castle_piece_meshes(child, cast_shadow, lod_bias)
 
 
 ## The crystal keeps its gold while nobody holds; the ring shows who is
@@ -1640,7 +1811,7 @@ func _update_relig_visuals() -> void:
 ## outer perimeter walls, ground, sky, and sconce lights stay permanent while
 ## `_tower_floor_root` dynamically rebuilds interior props, real cover
 ## colliders, tier lighting/fog, and the interactive Stairs Portal on each floor.
-func _build_tower_hall() -> void:
+func _build_tower_hall(sliced: bool = false) -> void:
 	var environment := Environment.new()
 	if ResourceLoader.exists(TOWER_SKY):
 		var sky_mat := PanoramaSkyMaterial.new()
@@ -1724,11 +1895,23 @@ func _build_tower_hall() -> void:
 	# Permanent perimeter cloister walls (west wall leaves doorway for exit stairs).
 	for z in [-45.0, -35.0, -25.0, -15.0, -8.5, 8.5, 15.0, 25.0, 35.0, 45.0]:
 		_place_tower_piece("tower_env_wall", Vector3(-48.6, 0.0, z), 90.0, 10.4, "width")
+	if sliced:
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
 	for z in range(-45, 46, 10):
 		_place_tower_piece("tower_env_wall", Vector3(48.6, 0.0, float(z)), -90.0, 10.4, "width")
+	if sliced:
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
 	for x in range(-45, 46, 10):
 		_place_tower_piece("tower_env_wall", Vector3(float(x), 0.0, -48.6), 0.0, 10.4, "width")
 		_place_tower_piece("tower_env_wall", Vector3(float(x), 0.0, 48.6), 180.0, 10.4, "width")
+	if sliced:
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
 	for at in TOWER_WALL_LIGHTS:
 		var sconce := OmniLight3D.new()
 		sconce.position = at

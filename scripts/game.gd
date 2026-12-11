@@ -15,7 +15,7 @@ const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 12
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "7"
+const BUILD_ID := "8"
 ## Exit code the launcher watches. One click on "Atualizar agora" quits with this.
 const UPDATE_EXIT := 86
 ## Batched server pawn-state sync cadence (30 Hz).
@@ -147,6 +147,10 @@ var ready_peers := {}
 var _pending_ready_peers := {}
 ## Server only: rejected peers scheduled for forced ENet disconnect after flush.
 var _pending_kicks := {}
+## Server only: connect timestamp and delayed WAN-timeout tightening per peer.
+var _peer_connect_clock := {}
+var _peer_timeout_due := {}
+const PEER_READY_GRACE_SEC := 10.0
 var _pawn_sync_accum := 0.0
 var _next_proj_id := 1
 var _next_clone_id := CloneRules.CLONE_ID_BASE
@@ -197,7 +201,15 @@ var c_peacetime_left := 0.0
 var c_war_ready_count := 0
 var c_my_war_ready := false
 var c_castle_active := false
+var c_castle_known := false
 var c_war_counting := false
+var _loading_screen: LoadingScreen
+var last_disconnect_error := ""
+var _join_reconnect_used := false
+var _join_last_host := ""
+var _join_last_port := PORT
+var _join_last_tower := false
+var _join_was_rejected := false
 var c_my_duel := {}
 var c_duel_leaderboard: Array = []
 var c_my_trade := {}
@@ -209,6 +221,29 @@ func _ready() -> void:
 	_release_tab_from_menus()
 	_eth_rng.randomize()
 	_load_client_auth_from_env()
+	if DisplayServer.get_name() != "headless":
+		_loading_screen = LoadingScreen.new()
+		_loading_screen.name = "LoadingScreen"
+		add_child(_loading_screen)
+
+
+func show_loading(message: String) -> void:
+	if _loading_screen != null:
+		_loading_screen.show_loading(message)
+
+
+func set_loading_status(message: String) -> void:
+	if _loading_screen != null:
+		_loading_screen.set_status(message)
+
+
+func hide_loading() -> void:
+	if _loading_screen != null:
+		_loading_screen.hide_loading()
+
+
+func is_loading() -> bool:
+	return _loading_screen != null and _loading_screen.is_showing()
 
 
 ## Tab and Shift+Tab are battle target keys. The engine's focus walk uses
@@ -300,9 +335,12 @@ func close_peer() -> void:
 	ready_peers.clear()
 	_pending_ready_peers.clear()
 	_pending_kicks.clear()
+	_peer_connect_clock.clear()
+	_peer_timeout_due.clear()
 	_registered_self = false
 	_world_ready_sent = false
 	_net_clock_has = false
+	c_castle_known = false
 
 
 func is_peer_connected(peer_id: int) -> bool:
@@ -417,7 +455,7 @@ func start_tower_server(port: int = PORT, force_auth: bool = false) -> Error:
 	return start_server(true, port, force_auth)
 
 
-func start_client(address: String, tower_mode: bool = false, port: int = PORT) -> Error:
+func start_client(address: String, tower_mode: bool = false, port: int = PORT, is_reconnect: bool = false) -> Error:
 	close_peer()
 	preview = false
 	tower = tower_mode
@@ -438,14 +476,26 @@ func start_client(address: String, tower_mode: bool = false, port: int = PORT) -
 	c_war_ready_count = 0
 	c_my_war_ready = false
 	c_castle_active = false
+	c_castle_known = false
 	c_war_counting = false
 	server_address = address
 	server_port = port
+	if not is_reconnect:
+		_join_last_host = address
+		_join_last_port = port
+		_join_last_tower = tower_mode
+		_join_reconnect_used = false
+		_join_was_rejected = false
+		last_disconnect_error = ""
 	var peer := ENetMultiplayerPeer.new()
 	var err := peer.create_client(address, port)
 	if err != OK:
 		return err
 	multiplayer.multiplayer_peer = peer
+	var srv_peer := peer.get_peer(1)
+	if srv_peer != null:
+		# Give the client plenty of breathing room while loading shaders/assets on entry.
+		srv_peer.set_timeout(64, 30000, 60000)
 	if not multiplayer.connected_to_server.is_connected(_on_connected_to_server):
 		multiplayer.connected_to_server.connect(_on_connected_to_server)
 	if not multiplayer.connection_failed.is_connected(_on_connection_failed):
@@ -472,29 +522,48 @@ func _release_peer_auth(peer_id: int) -> void:
 
 
 func _on_peer_connected(id: int) -> void:
-	# Log the remote address. Leave ENet's default timeout until world_ready so
-	# a client can finish loading meshes; _apply_peer_wan_timeout tightens after.
+	# Log the remote address and give the joining peer a patient loading timeout
+	# until a short grace period after world_ready; _process_peer_timeouts tightens after.
+	_peer_connect_clock[id] = sim_clock
 	if is_server and multiplayer.multiplayer_peer is ENetMultiplayerPeer:
 		var enet_peer := (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id)
 		if enet_peer != null:
+			enet_peer.set_timeout(64, 30000, 60000)
 			var remote := str(enet_peer.get_remote_address())
 			var remote_port := int(enet_peer.get_remote_port())
 			print("[game] peer %d from %s:%d" % [id, remote, remote_port])
 
 
 func _apply_peer_wan_timeout(peer_id: int) -> void:
-	# WAN-friendly timeout once the peer is fully in-world. Campinas RTT can
-	# sit near 1s; keep tighter than ENet's 30s idle default.
+	# WAN-friendly timeout once the peer is fully in-world and past entry grace.
 	if not (is_server and multiplayer.multiplayer_peer is ENetMultiplayerPeer):
 		return
 	var enet_peer := (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(peer_id)
 	if enet_peer != null:
-		enet_peer.set_timeout(32, 8000, 30000)
+		enet_peer.set_timeout(32, 10000, 30000)
+
+
+func _process_peer_timeouts() -> void:
+	if _peer_timeout_due.is_empty():
+		return
+	var due: Array = []
+	for pid in _peer_timeout_due:
+		if float(_peer_timeout_due[pid]) <= sim_clock:
+			due.append(int(pid))
+	for pid in due:
+		_peer_timeout_due.erase(pid)
+		if is_peer_live(pid):
+			_apply_peer_wan_timeout(pid)
 
 
 func _on_peer_disconnected(id: int) -> void:
 	if not multiplayer.is_server():
 		return
+	var age := maxf(0.0, sim_clock - float(_peer_connect_clock.get(id, sim_clock)))
+	var was_ready := ready_peers.has(id)
+	var was_registered := players.has(id)
+	_peer_connect_clock.erase(id)
+	_peer_timeout_due.erase(id)
 	_on_peer_left_castle_systems(id)
 	_pending_kicks.erase(id)
 	_pending_ready_peers.erase(id)
@@ -506,6 +575,7 @@ func _on_peer_disconnected(id: int) -> void:
 	if had:
 		players.erase(id)
 	_wallets.erase(id)
+	print("[game] peer %d disconnected after %.1fs (registered=%s ready=%s players=%d)" % [id, age, str(was_registered), str(was_ready), players.size()])
 	if had:
 		_sync_players()
 		_match_dirty = true
@@ -520,6 +590,10 @@ func _on_peer_disconnected(id: int) -> void:
 
 
 func _on_connected_to_server() -> void:
+	if multiplayer.multiplayer_peer is ENetMultiplayerPeer:
+		var srv_peer := (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(1)
+		if srv_peer != null:
+			srv_peer.set_timeout(64, 30000, 60000)
 	if _registered_self:
 		return
 	_registered_self = true
@@ -584,6 +658,8 @@ func join_accepted_rpc() -> void:
 @rpc("authority", "call_remote", "reliable")
 func reject_join(reason: String) -> void:
 	print("[game] join rejected: %s" % reason)
+	_join_was_rejected = true
+	hide_loading()
 	tower_join_error = reason
 	tower = false
 	tower_hold = false
@@ -689,7 +765,7 @@ func _finish_peer_ready(sender: int) -> void:
 	_server_wallet(sender)
 	_push_wallet(sender)
 	print("[game] peer %d world_ready players=%d" % [sender, players.size()])
-	_apply_peer_wan_timeout(sender)
+	_peer_timeout_due[sender] = sim_clock + PEER_READY_GRACE_SEC
 	if world.has_method("on_peer_world_ready"):
 		world.on_peer_world_ready(sender)
 	if tower:
@@ -1412,6 +1488,7 @@ func _live_pawns() -> Array:
 func _server_frame(capped: float) -> void:
 	sim_clock += capped
 	_process_pending_kicks()
+	_process_peer_timeouts()
 	if tower:
 		var tower_pawns := _live_pawns()
 		var active := not tower_hold
@@ -2759,6 +2836,7 @@ func sync_castle_state(p_peacetime_left: float, p_ready_count: int, p_my_ready: 
 	c_my_war_ready = p_my_ready
 	castle_lock = p_lock
 	c_castle_active = p_active
+	c_castle_known = true
 	c_war_counting = p_war_counting
 	castle_state_changed.emit()
 
