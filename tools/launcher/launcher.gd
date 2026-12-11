@@ -24,6 +24,14 @@ var _remote: Dictionary = {}
 var _downloading := false
 var _phase := ""
 var _redirects := 0
+## Queued file entries from version.json windows_files / mac_files.
+var _file_queue: Array = []
+var _file_index := 0
+var _file_dest := ""
+var _file_tmp := ""
+var _file_expected_sha := ""
+var _file_expected_size := -1
+var _update_mode := "" ## "zip" | "files"
 
 var _loopback: TCPServer
 var _loopback_port := 0
@@ -122,6 +130,8 @@ func _on_request_completed(result: int, response_code: int, headers: PackedStrin
 		_on_version(result, response_code, body)
 	elif _phase == "download":
 		_on_download(result, response_code, headers)
+	elif _phase == "file":
+		_on_file_download(result, response_code, headers)
 	elif _phase == "ticket":
 		_on_ticket_response(result, response_code, body)
 
@@ -139,7 +149,17 @@ func _on_version(result: int, response_code: int, body: PackedByteArray) -> void
 	if _action_for(_local_build, published, true) == "start":
 		_enter_auth_gate()
 		return
-	# Opening the launcher is the update. A newer build downloads before play.
+	# Prefer per-file hashes when the manifest lists them; otherwise full zip.
+	var plan := _update_plan(_install_dir(), _remote, OS.get_name())
+	if str(plan.get("action", "")) == "start":
+		_write_local_build(published)
+		_local_build = published
+		_enter_auth_gate()
+		return
+	if str(plan.get("action", "")) == "files":
+		_file_queue = plan.get("files", []) as Array
+		_begin_file_downloads()
+		return
 	_begin_download()
 
 
@@ -155,6 +175,7 @@ func _on_yes() -> void:
 func _begin_download() -> void:
 	_yes.visible = false
 	_no.visible = false
+	_update_mode = "zip"
 	var url := _download_url()
 	if url.is_empty():
 		_fail_download()
@@ -171,6 +192,90 @@ func _begin_download() -> void:
 	if err != OK:
 		_downloading = false
 		_fail_download()
+
+
+func _begin_file_downloads() -> void:
+	_yes.visible = false
+	_no.visible = false
+	_update_mode = "files"
+	_file_index = 0
+	if _file_queue.is_empty():
+		_finish_file_updates()
+		return
+	_bar.visible = true
+	_bar.value = 0
+	_start_next_file()
+
+
+func _start_next_file() -> void:
+	while _file_index < _file_queue.size():
+		var entry: Variant = _file_queue[_file_index]
+		if typeof(entry) != TYPE_DICTIONARY:
+			_file_index += 1
+			continue
+		var info: Dictionary = entry
+		var rel := str(info.get("path", "")).strip_edges().replace("\\", "/")
+		var url := str(info.get("url", "")).strip_edges()
+		var sha := str(info.get("sha256", "")).strip_edges().to_lower()
+		var size := int(info.get("size", -1))
+		if not _file_entry_ok(rel, url, sha):
+			_fail_download()
+			return
+		_file_dest = _install_dir().path_join(rel)
+		_file_tmp = _file_dest + ".part"
+		_file_expected_sha = sha
+		_file_expected_size = size
+		_status.text = "Baixando… %s (%d/%d)" % [rel.get_file(), _file_index + 1, _file_queue.size()]
+		_downloading = true
+		_phase = "file"
+		_redirects = 0
+		_http.timeout = 0.0
+		_http.download_file = _file_tmp
+		var parent := _file_tmp.get_base_dir()
+		if not DirAccess.dir_exists_absolute(parent):
+			DirAccess.make_dir_recursive_absolute(parent)
+		var err := _http.request(url)
+		if err != OK:
+			_downloading = false
+			_fail_download()
+		return
+	_finish_file_updates()
+
+
+func _on_file_download(result: int, response_code: int, headers: PackedStringArray) -> void:
+	var next_url := _redirect_target(response_code, headers)
+	if result == HTTPRequest.RESULT_SUCCESS and not next_url.is_empty() and _redirects < 5:
+		_redirects += 1
+		_delete_path(_file_tmp)
+		_downloading = true
+		_http.download_file = _file_tmp
+		var err := _http.request(next_url)
+		if err != OK:
+			_fail_download()
+		return
+	_downloading = false
+	_http.download_file = ""
+	_redirects = 0
+	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
+		_fail_download()
+		return
+	if not _verify_and_install_part(_file_tmp, _file_dest, _file_expected_sha, _file_expected_size):
+		# Partial update failed verification — fall back to full zip once.
+		_delete_path(_file_tmp)
+		_file_queue.clear()
+		_begin_download()
+		return
+	_file_index += 1
+	_start_next_file()
+
+
+func _finish_file_updates() -> void:
+	var published := str(_remote.get("build", "")).strip_edges()
+	_write_local_build(published)
+	_local_build = _read_local_build()
+	_bar.visible = false
+	_status.text = "Atualizado."
+	_enter_auth_gate()
 
 
 func _on_download(result: int, response_code: int, headers: PackedStringArray) -> void:
@@ -202,8 +307,10 @@ func _on_download(result: int, response_code: int, headers: PackedStringArray) -
 
 func _fail_download() -> void:
 	_delete_zip()
+	_delete_path(_file_tmp)
 	_downloading = false
 	_bar.visible = false
+	_file_queue.clear()
 	_status.text = "Não foi possível baixar."
 	_no.text = "Fechar"
 	_no.visible = true
@@ -403,11 +510,123 @@ func _download_url() -> String:
 	return url
 
 
+func _platform_files_key(os_name: String) -> String:
+	if os_name == "macOS":
+		return "mac_files"
+	if os_name == "Windows":
+		return "windows_files"
+	return ""
+
+
+## Decide start / files / zip from the remote manifest and local install tree.
+## Returns { "action": "start"|"files"|"zip", "files": Array }.
+static func _update_plan(install_root: String, remote: Dictionary, os_name: String) -> Dictionary:
+	var key := "mac_files" if os_name == "macOS" else ("windows_files" if os_name == "Windows" else "")
+	if key.is_empty():
+		return {"action": "zip", "files": []}
+	var raw: Variant = remote.get(key, null)
+	if typeof(raw) != TYPE_ARRAY or (raw as Array).is_empty():
+		return {"action": "zip", "files": []}
+	var needed: Array = []
+	for item in raw as Array:
+		if typeof(item) != TYPE_DICTIONARY:
+			return {"action": "zip", "files": []}
+		var info: Dictionary = item
+		var rel := str(info.get("path", "")).strip_edges().replace("\\", "/")
+		var url := str(info.get("url", "")).strip_edges()
+		var sha := str(info.get("sha256", "")).strip_edges().to_lower()
+		if not _file_entry_ok(rel, url, sha):
+			return {"action": "zip", "files": []}
+		var dest := install_root.path_join(rel)
+		var size := int(info.get("size", -1))
+		if _local_file_matches(dest, sha, size):
+			continue
+		needed.append(info)
+	if needed.is_empty():
+		return {"action": "start", "files": []}
+	return {"action": "files", "files": needed}
+
+
+static func _file_entry_ok(rel: String, url: String, sha: String) -> bool:
+	if not _extract_allowed(rel):
+		return false
+	if url.is_empty() or not url.begins_with(DOWNLOAD_PREFIX):
+		return false
+	if sha.length() != 64:
+		return false
+	for i in sha.length():
+		var c := sha.unicode_at(i)
+		var ok_digit := c >= 48 and c <= 57
+		var ok_hex := c >= 97 and c <= 102
+		if not ok_digit and not ok_hex:
+			return false
+	return true
+
+
+static func _local_file_matches(path: String, expected_sha: String, expected_size: int) -> bool:
+	if not FileAccess.file_exists(path):
+		return false
+	if expected_size >= 0:
+		var f := FileAccess.open(path, FileAccess.READ)
+		if f == null:
+			return false
+		var got_size := f.get_length()
+		f.close()
+		if int(got_size) != expected_size:
+			return false
+	var got := FileAccess.get_sha256(path).to_lower()
+	return got == expected_sha
+
+
+static func _verify_and_install_part(tmp_path: String, dest_path: String, expected_sha: String, expected_size: int) -> bool:
+	if not FileAccess.file_exists(tmp_path):
+		return false
+	if expected_size >= 0:
+		var f := FileAccess.open(tmp_path, FileAccess.READ)
+		if f == null:
+			return false
+		var got_size := f.get_length()
+		f.close()
+		if int(got_size) != expected_size:
+			return false
+	var got := FileAccess.get_sha256(tmp_path).to_lower()
+	if got != expected_sha:
+		return false
+	var parent := dest_path.get_base_dir()
+	if not DirAccess.dir_exists_absolute(parent):
+		if DirAccess.make_dir_recursive_absolute(parent) != OK:
+			return false
+	if FileAccess.file_exists(dest_path):
+		DirAccess.remove_absolute(dest_path)
+	var renamed := DirAccess.rename_absolute(tmp_path, dest_path)
+	if renamed != OK:
+		# Fallback copy+delete when rename crosses volumes.
+		var src := FileAccess.open(tmp_path, FileAccess.READ)
+		var dst := FileAccess.open(dest_path, FileAccess.WRITE)
+		if src == null or dst == null:
+			if src != null:
+				src.close()
+			if dst != null:
+				dst.close()
+			return false
+		dst.store_buffer(src.get_buffer(src.get_length()))
+		src.close()
+		dst.close()
+		DirAccess.remove_absolute(tmp_path)
+	return FileAccess.get_sha256(dest_path).to_lower() == expected_sha
+
+
 func _read_local_build() -> String:
 	var path := _install_dir().path_join("build.txt")
 	if not FileAccess.file_exists(path):
 		return ""
 	return FileAccess.get_file_as_string(path).strip_edges()
+
+
+func _write_local_build(build: String) -> void:
+	if build.is_empty():
+		return
+	_write_text(_install_dir().path_join("build.txt"), build)
 
 
 func _install_dir() -> String:
@@ -431,7 +650,12 @@ func _zip_path() -> String:
 
 
 func _delete_zip() -> void:
-	var path := _zip_path()
+	_delete_path(_zip_path())
+
+
+func _delete_path(path: String) -> void:
+	if path.is_empty():
+		return
 	if FileAccess.file_exists(path):
 		DirAccess.remove_absolute(path)
 
@@ -516,7 +740,7 @@ func _install_zip_reader(zip_path: String, dest_root: String) -> bool:
 	return wrote
 
 
-func _extract_allowed(name: String) -> bool:
+static func _extract_allowed(name: String) -> bool:
 	if name.contains("..") or name.begins_with("/") or name.contains(":"):
 		return false
 	if name == "build.txt":
@@ -593,8 +817,79 @@ func _self_test() -> bool:
 		return false
 	if _read_text(mac_root.path_join("keep.txt")) != "stay":
 		return false
+	# Hash plan: missing files array → zip fallback.
+	if str(_update_plan(root, {"windows_files": []}, "Windows").get("action", "")) != "zip":
+		return false
+	if str(_update_plan(root, {}, "Windows").get("action", "")) != "zip":
+		return false
+	# Matching hashes → start (no download) even when local build stamp differs.
+	var game_path := root.path_join("game/liber-mmo_windows.exe")
+	var game_sha := FileAccess.get_sha256(game_path).to_lower()
+	var game_size := _file_size(game_path)
+	var build_path := root.path_join("build.txt")
+	var build_sha := FileAccess.get_sha256(build_path).to_lower()
+	var build_size := _file_size(build_path)
+	var manifest := {
+		"build": "9",
+		"windows_files": [
+			{
+				"path": "build.txt",
+				"url": DOWNLOAD_PREFIX + "build.txt",
+				"sha256": build_sha,
+				"size": int(build_size),
+			},
+			{
+				"path": "game/liber-mmo_windows.exe",
+				"url": DOWNLOAD_PREFIX + "liber-mmo_windows.exe",
+				"sha256": game_sha,
+				"size": int(game_size),
+			},
+		],
+	}
+	var plan_ok: Dictionary = _update_plan(root, manifest, "Windows")
+	if str(plan_ok.get("action", "")) != "start":
+		return false
+	# One mismatched file → files action with only that entry.
+	_write_text(game_path, "STALE")
+	var plan_need: Dictionary = _update_plan(root, manifest, "Windows")
+	if str(plan_need.get("action", "")) != "files":
+		return false
+	var need_files: Array = plan_need.get("files", []) as Array
+	if need_files.size() != 1:
+		return false
+	if str((need_files[0] as Dictionary).get("path", "")) != "game/liber-mmo_windows.exe":
+		return false
+	# Reject path traversal in file entries.
+	var evil := {
+		"windows_files": [{
+			"path": "../evil.txt",
+			"url": DOWNLOAD_PREFIX + "evil.txt",
+			"sha256": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+			"size": 1,
+		}],
+	}
+	if str(_update_plan(root, evil, "Windows").get("action", "")) != "zip":
+		return false
+	# Install a .part file via hash verify.
+	var part := root.path_join("game/liber-mmo_windows.exe.part")
+	_write_text(part, "NEWGAME")
+	var part_sha := FileAccess.get_sha256(part).to_lower()
+	var part_size := _file_size(part)
+	if not _verify_and_install_part(part, game_path, part_sha, part_size):
+		return false
+	if _read_text(game_path) != "NEWGAME":
+		return false
 	_wipe_dir(root)
 	return true
+
+
+static func _file_size(path: String) -> int:
+	var f := FileAccess.open(path, FileAccess.READ)
+	if f == null:
+		return -1
+	var n := int(f.get_length())
+	f.close()
+	return n
 
 
 func _pack_sample(zip_path: String) -> bool:
