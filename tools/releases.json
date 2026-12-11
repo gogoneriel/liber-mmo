@@ -1,5 +1,31 @@
 [
   {
+    "build": "12",
+    "date": "2026-12-11",
+    "title": {
+      "pt-BR": "Torre Solo & Grupos Dentro",
+      "en": "Solo Tower Entry & Parties Inside"
+    },
+    "summary": {
+      "pt-BR": "Entre na Torre Infinita sozinho ou em grupo — forme parties depois de entrar no mundo compartilhado.",
+      "en": "Enter the Infinity Tower solo or with friends — form parties after you are inside the shared world."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Entrada aberta: sem exigir grupo de 2 — solo pode entrar",
+        "Convide e gerencie grupos dentro da Torre (máx. 6)",
+        "Mesmo mundo compartilhado no porto 7778 (até ~40 jogadores)",
+        "Seletor de salas privadas removido do menu"
+      ],
+      "en": [
+        "Open entry: no min-2 party gate — solo climbers welcome",
+        "Invite and manage parties inside the Tower (max 6)",
+        "Same shared world on port 7778 (~40 soft cap)",
+        "Private room picker removed from the menu"
+      ]
+    }
+  },
+  {
     "build": "11",
     "date": "2026-12-11",
     "title": {

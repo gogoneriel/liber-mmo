@@ -30,7 +30,7 @@ A party may mix Rocket, Arbone, and Uni. Maximum 6. The inviter becomes leader o
 
 In Castle peacetime (`aguardando`) and Tower, clickable MMO party frames display Leader crown (`★`), Nation color stripe, Class, live HP + MP bars (matched by `social_key`), downed/offline/zone pills, left-click target locking for heals/buffs, and right-click context menu. During War (`em_jogo` and `encerrada`) frames hide while party chat (`/p`) stays available; damage, score, and spawns remain nation versus nation.
 
-**Infinity Tower is one shared open world** on UDP **7778** (soft cap ~40). A party is required to enter (`tower_need_party`); solo travelers are rejected. The leader presses **Entrar na Torre** during peacetime; members get a live **Torre pronta** toast and **Entrar na Torre**. Every party joins the same Tower process and sees other climbers on the same floor. There are no private room ports. Per-character client cache sections in `user://social_client.cfg` prevent party state from leaking across alts.
+**Infinity Tower is one shared open world** on UDP **7778** (soft cap ~40). Anyone may enter solo; a party is optional. Climbers form or join parties inside the Tower (invite / kick / leave work there). From Castle peacetime, **Entrar na Torre** joins the shared process; a party leader may still mark the group ready so mates get a **Torre pronta** toast. Every climber joins the same Tower and sees others on the same floor. There are no private room ports. Per-character client cache sections in `user://social_client.cfg` prevent party state from leaking across alts.
 
 ## Party voice & friend voice (WebRTC)
 

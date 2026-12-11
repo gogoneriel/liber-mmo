@@ -15,7 +15,7 @@ const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 1
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "11"
+const BUILD_ID := "12"
 ## Exit codes the launcher watches:
 ## 86 = forced update from "Atualizar agora", 87 = user-initiated update check.
 const UPDATE_EXIT := 86
@@ -5551,7 +5551,7 @@ func sync_social_rpc(snap: Dictionary) -> void:
 	_social_synced_once = true
 
 	if now > 0 and now != prev_port and not (tower and server_port == now):
-		chat_received.emit("", "", Locale.line(lang, "party_tower_ready") % PartyRules.room_number(now), false)
+		chat_received.emit("", "", Locale.line(lang, "party_tower_ready"), false)
 		social_toast_received.emit("party_tower_ready", {"room_port": now, "room_number": PartyRules.room_number(now)})
 	if _leader_follow_tower and not _social_switching and PartyRules.valid_port(now):
 		_leader_follow_tower = false

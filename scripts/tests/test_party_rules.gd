@@ -19,8 +19,10 @@ static func run() -> Dictionary:
 		failures.append("accept should add the invited member")
 	parties = acc2["parties"]
 	var early := PartyRules.admission(parties, PartyRules.SHARED_PORT, "p2")
-	if bool(early["ok"]) or str(early["error"]) != "party_wait_leader":
-		failures.append("a member cannot open the shared Tower before the leader")
+	if not bool(early["ok"]):
+		failures.append("a party member may join the open shared Tower")
+	if bool(early.get("claim", false)):
+		failures.append("a non-leader join should not claim the party ready mark")
 
 	var inv3 := PartyRules.invite(parties, "p1", "Ana", "aethor", "paladin", "p3", "Cai", "drakhar", "warrior", 12)
 	parties = inv3["parties"]
@@ -88,22 +90,23 @@ static func run() -> Dictionary:
 			break
 		parties = reserved["parties"]
 
-	var solo_party := PartyRules.invite({}, "solo", "Solo", "uni", "assassin", "ghost", "Ghost", "aethor", "archer", 1)
-	# Invite creates a 1-member party with a pending invite; drop invitee path:
+	# Open Tower: solo leaders may mark ready; anyone may join shared port.
 	var alone := {}
 	var alone_inv := PartyRules.invite(alone, "s1", "Solo", "uni", "assassin", "s2", "Pal", "aethor", "paladin", 1)
 	alone = alone_inv["parties"]
-	# Force single-member by accepting then kicking — or leave invite pending and try reserve:
-	var need := PartyRules.reserve_room(alone, "s1")
-	if bool(need["ok"]) or str(need["error"]) != "tower_need_party":
-		failures.append("a leader alone (invite pending) must be tower_need_party, got %s" % str(need.get("error", "")))
+	var solo_ready := PartyRules.reserve_room(alone, "s1")
+	if not bool(solo_ready["ok"]) or int(solo_ready["port"]) != PartyRules.SHARED_PORT:
+		failures.append("a solo leader may open the shared Tower, got %s" % str(solo_ready.get("error", "")))
 
 	var stranger := PartyRules.can_join_room(parties, PartyRules.SHARED_PORT, "nobody")
-	if bool(stranger["ok"]) or str(stranger["error"]) != "tower_need_party":
-		failures.append("a stranger must be tower_need_party on the shared Tower")
+	if not bool(stranger["ok"]):
+		failures.append("a stranger may join the open shared Tower")
 	var member := PartyRules.can_join_room(parties, PartyRules.SHARED_PORT, "L0")
 	if not bool(member["ok"]):
 		failures.append("a ready party leader can join the shared Tower")
+	var bad_port := PartyRules.can_join_room(parties, 7799, "nobody")
+	if bool(bad_port["ok"]) or str(bad_port["error"]) != "tower_closed":
+		failures.append("a non-shared port must be tower_closed, got %s" % str(bad_port.get("error", "")))
 
 	var claim_parties := {}
 	var claim_inv := PartyRules.invite(claim_parties, "c1", "Cara", "uni", "white_mage", "c2", "Dan", "aethor", "assassin", 3)
