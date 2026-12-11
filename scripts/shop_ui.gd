@@ -121,6 +121,7 @@ class _EthIcon extends Control:
 
 
 func _ready() -> void:
+	add_to_group("shop_ui")
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	_build_prompt()
@@ -362,15 +363,18 @@ func _divider() -> ColorRect:
 
 
 func _process(_delta: float) -> void:
-	if not Game.tower or Game.tower_hold:
+	var in_castle := Game.is_peacetime_castle()
+	var active := (Game.tower and not Game.tower_hold) or in_castle
+	if not active:
 		_prompt_pill.visible = false
 		if _open:
 			close_shop()
 		return
 	var near := _near_shop()
-	_prompt_pill.visible = near and not _open
+	# In Castle Main Square, CastleNpcUI owns the unified E-key prompt pill.
+	_prompt_pill.visible = near and not _open and not in_castle
 	_prompt.text = Locale.line(Game.lang, "shop_prompt")
-	if not near and _open:
+	if not near and _open and not in_castle:
 		close_shop()
 	_layout()
 
@@ -420,7 +424,7 @@ func _input(event: InputEvent) -> void:
 	var focus := get_viewport().gui_get_focus_owner()
 	if focus is LineEdit:
 		return
-	if key.keycode == KEY_E and _near_shop() and not Game.tower_hold:
+	if key.keycode == KEY_E and _near_shop() and not Game.tower_hold and not Game.is_peacetime_castle():
 		if _open:
 			close_shop()
 		else:

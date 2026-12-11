@@ -29,6 +29,22 @@ static func run() -> Dictionary:
 	if ClassData.MP_REGEN != 6.0:
 		failures.append("MP_REGEN is not 6.0")
 
+	# Passive HP is 1% of max every 3 s, banked in hundredths of one point.
+	if ClassData.HP_REGEN_INTERVAL != 3.0:
+		failures.append("HP_REGEN_INTERVAL is not 3.0")
+	if not is_equal_approx(ClassData.HP_REGEN_FRACTION, 0.01):
+		failures.append("HP_REGEN_FRACTION is not 0.01")
+	var paladin := _passive_grants(100, 3)
+	if paladin["grants"] != "1,1,1" or int(paladin["bank"]) != 0:
+		failures.append("paladin passive HP is not +1 each tick, got %s bank %d" % [paladin["grants"], int(paladin["bank"])])
+	var warrior := _passive_grants(130, 4)
+	if warrior["grants"] != "1,1,1,2" or int(warrior["bank"]) != 20:
+		failures.append("warrior passive HP is not 1,1,1,2, got %s bank %d" % [warrior["grants"], int(warrior["bank"])])
+	var first: Dictionary = ClassData.passive_hp_grant(95, 0)
+	var second: Dictionary = ClassData.passive_hp_grant(95, int(first["bank"]))
+	if int(first["grant"]) != 0 or int(first["bank"]) != 95 or int(second["grant"]) != 1 or int(second["bank"]) != 90:
+		failures.append("assassin passive HP is not +0 then +1")
+
 	# Silhouettes from classes.md.
 	var silhouettes := {
 		"paladin": "one-handed sword and shield",
@@ -68,3 +84,13 @@ static func run() -> Dictionary:
 		failures.append("unknown class does not fall back to paladin stats")
 
 	return {"pass": failures.is_empty(), "failures": failures}
+
+
+static func _passive_grants(max_hp: int, ticks: int) -> Dictionary:
+	var bank := 0
+	var parts: PackedStringArray = []
+	for _step in ticks:
+		var tick: Dictionary = ClassData.passive_hp_grant(max_hp, bank)
+		parts.append(str(int(tick["grant"])))
+		bank = int(tick["bank"])
+	return {"grants": ",".join(parts), "bank": bank}

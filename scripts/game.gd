@@ -46,11 +46,41 @@ signal join_accepted
 signal join_rejected(reason: String)
 signal eth_refine_feedback(outcome: String, from_refine: int, to_refine: int)
 signal eth_shard_looted(amount: int)
+signal castle_state_changed
+signal duel_state_changed
+signal duel_invite_received(challenger_id: int, challenger_name: String, challenger_class: String, wager: int)
+signal duel_feedback(message: String)
+signal trade_state_changed
+signal trade_invite_received(from_id: int, from_name: String)
+signal trade_feedback(message: String)
+signal auction_state_changed
+signal auction_feedback(message: String)
 
 var is_server := false
 var autotest := false
 ## Solo battlefield view from the menu. No peer, so the window always has a camera.
 var preview := false
+## Solo Castle Main Square preview (--castle --preview).
+var castle_preview := false
+## Server flag (--castle) keeping the War server permanently in peacetime Castle Square.
+var castle_lock := false
+var peacetime_seconds := CastleLayout.PEACETIME_DEFAULT_SECONDS
+var peacetime_left := CastleLayout.PEACETIME_DEFAULT_SECONDS
+var _war_ready_peers := {}
+var _castle_sync_accum := 0.0
+var _castle_sync_dirty := true
+## Server-authoritative 1v1 PvP duels, 2-step trades, and timed Auction House.
+var _duel_invites := {}     # target_id -> {from, wager, expires_at}
+var _active_duels := {}     # duel_id -> {id, a, b, wager, state, starts_at, ends_at, ring_out_a, ring_out_b}
+var _peer_duel := {}        # peer_id -> duel_id
+var _next_duel_id := 1
+var _duel_board := {}       # name -> {name, wins, losses, ouro_won}
+var _trade_invites := {}    # target_id -> {from, expires_at}
+var _active_trades := {}    # trade_id -> {id, a, b, offer_a, offer_b, locked_a, locked_b, confirmed_a, confirmed_b}
+var _peer_trade := {}       # peer_id -> trade_id
+var _next_trade_id := 1
+var _auction_state: Dictionary = AuctionRules.create_state()
+var _auction_tick_accum := 0.0
 ## Torre Infinita: solo (preview=true) or dedicated co-op server/client (up to 6).
 var tower := false
 var tower_floor := 1
@@ -161,6 +191,16 @@ var c_control := 0.0
 var c_contested := false
 var c_holder := ""
 var c_banner_left := 0.0
+var c_peacetime_left := 0.0
+var c_war_ready_count := 0
+var c_my_war_ready := false
+var c_castle_active := false
+var c_war_counting := false
+var c_my_duel := {}
+var c_duel_leaderboard: Array = []
+var c_my_trade := {}
+var c_auction_listings: Array = []
+var c_auction_mail: Array = []
 
 
 func _ready() -> void:
@@ -331,6 +371,17 @@ func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool =
 	_peer_wallets.clear()
 	_wallet_peers.clear()
 	_account_wallets.clear()
+	_war_ready_peers.clear()
+	_duel_invites.clear()
+	_active_duels.clear()
+	_peer_duel.clear()
+	_duel_board.clear()
+	_trade_invites.clear()
+	_active_trades.clear()
+	_peer_trade.clear()
+	_auction_state = AuctionRules.create_state()
+	peacetime_left = peacetime_seconds
+	_castle_sync_dirty = true
 	_next_proj_id = 1
 	_pawn_sync_accum = 0.0
 	if tower_mode:
@@ -374,6 +425,16 @@ func start_client(address: String, tower_mode: bool = false, port: int = PORT) -
 	tower_perfect_party = false
 	players.clear()
 	npcs.clear()
+	castle_preview = false
+	c_my_duel.clear()
+	c_my_trade.clear()
+	c_duel_leaderboard.clear()
+	c_auction_listings.clear()
+	c_auction_mail.clear()
+	c_war_ready_count = 0
+	c_my_war_ready = false
+	c_castle_active = false
+	c_war_counting = false
 	server_address = address
 	server_port = port
 	var peer := ENetMultiplayerPeer.new()
@@ -430,9 +491,12 @@ func _apply_peer_wan_timeout(peer_id: int) -> void:
 func _on_peer_disconnected(id: int) -> void:
 	if not multiplayer.is_server():
 		return
+	_on_peer_left_castle_systems(id)
 	_pending_kicks.erase(id)
 	_pending_ready_peers.erase(id)
 	ready_peers.erase(id)
+	_war_ready_peers.erase(id)
+	_castle_sync_dirty = true
 	_release_peer_auth(id)
 	var had := players.has(id)
 	if had:
@@ -616,6 +680,7 @@ func _finish_peer_ready(sender: int) -> void:
 	for npc_id in npcs:
 		var npc: Dictionary = npcs[npc_id]
 		sync_npc.rpc_id(sender, int(npc_id), str(npc["name"]), str(npc["faction"]), str(npc["class"]), npc.get("extra", {}))
+	_server_wallet(sender)
 	_push_wallet(sender)
 	print("[game] peer %d world_ready players=%d" % [sender, players.size()])
 	_apply_peer_wan_timeout(sender)
@@ -635,6 +700,9 @@ func _finish_peer_ready(sender: int) -> void:
 			sync_match.rpc_id(sender, score["aethor"], score["drakhar"], seconds_left, match_phase,
 				end_winner, end_reason, sim_clock)
 			sync_relic.rpc_id(sender, control, contested, holder)
+			_push_castle_state(sender)
+			_push_duel_board(sender)
+			_push_auction_snapshot(sender)
 
 
 ## Server only: push the roster to every ready client.
@@ -1217,6 +1285,76 @@ func are_allies(faction_a: String, faction_b: String) -> bool:
 	return combat_faction(faction_a) == combat_faction(faction_b)
 
 
+## True while the War realm is in peacetime ("aguardando") showing the Castle
+## Main Square, or during solo --castle --preview inspection.
+func is_peacetime_castle() -> bool:
+	if tower:
+		return false
+	if autotest and not castle_lock:
+		return false
+	if preview:
+		return castle_preview
+	if is_server and multiplayer.is_server():
+		return match_phase == "aguardando"
+	return c_castle_active and c_phase == "aguardando"
+
+
+func _owner_for_combat(pawn_id: int) -> int:
+	var pawn := _pawn_node(pawn_id)
+	if pawn != null and bool(pawn.get("is_clone")) and int(pawn.get("clone_owner_id")) > 0:
+		return int(pawn.get("clone_owner_id"))
+	return pawn_id
+
+
+func is_active_duel_participant(peer_id: int) -> bool:
+	var eff := _owner_for_combat(peer_id)
+	if is_server and multiplayer.is_server():
+		var did := int(_peer_duel.get(eff, 0))
+		if did == 0 or not _active_duels.has(did):
+			return false
+		return str((_active_duels[did] as Dictionary).get("state", "")) == "active"
+	if not c_my_duel.is_empty() and str(c_my_duel.get("state", "")) == "active":
+		var my_id := multiplayer.get_unique_id() if multiplayer.multiplayer_peer != null else 1
+		var opp_id := int(c_my_duel.get("opponent_id", 0))
+		return eff == my_id or eff == opp_id
+	return false
+
+
+func are_active_duel_opponents(id_a: int, id_b: int) -> bool:
+	var ea := _owner_for_combat(id_a)
+	var eb := _owner_for_combat(id_b)
+	if ea <= 0 or eb <= 0 or ea == eb:
+		return false
+	if is_server and multiplayer.is_server():
+		var did := int(_peer_duel.get(ea, 0))
+		if did == 0 or did != int(_peer_duel.get(eb, 0)) or not _active_duels.has(did):
+			return false
+		return str((_active_duels[did] as Dictionary).get("state", "")) == "active"
+	if not c_my_duel.is_empty() and str(c_my_duel.get("state", "")) == "active":
+		var my_id := multiplayer.get_unique_id() if multiplayer.multiplayer_peer != null else 1
+		var opp_id := int(c_my_duel.get("opponent_id", 0))
+		return (ea == my_id and eb == opp_id) or (ea == opp_id and eb == my_id)
+	return false
+
+
+## Authoritative hostility gate across War, Torre Infinita, and Castle Main Square.
+## During peacetime Castle Main Square, players across Rocket/Arbone/Uni cannot
+## harm each other unless they are paired in an active 1v1 duel (zero mobs spawn
+## in the Castle; NPCs are never attackable).
+func can_pawns_harm(attacker_id: int, attacker_faction: String, victim_id: int, victim_faction: String) -> bool:
+	if attacker_id == victim_id:
+		return false
+	if attacker_faction == "npc" or victim_faction == "npc":
+		return false
+	var ea := _owner_for_combat(attacker_id)
+	var ev := _owner_for_combat(victim_id)
+	if ea == ev:
+		return false
+	if is_peacetime_castle():
+		return are_active_duel_opponents(ea, ev)
+	return not are_allies(attacker_faction, victim_faction)
+
+
 func nation_name(code: String) -> String:
 	var row: Dictionary = NATIONS.get(code, NATIONS["aethor"])
 	return str(row["name"])
@@ -1296,10 +1434,12 @@ func _server_frame(capped: float) -> void:
 			_tower_sync_dirty = false
 			push_tower_state()
 		return
-	if match_phase == "aguardando" and _both_poles_present():
-		match_phase = "em_jogo"
-		print("match: start seconds=%d score_cap=%d" % [int(match_seconds), MatchRules.SCORE_TO_WIN])
-		_match_dirty = true
+	if match_phase == "aguardando":
+		_step_castle_systems(capped)
+		if _should_start_war_from_peacetime(capped):
+			_begin_war_round()
+	else:
+		_step_auction_expiries(capped)
 	var pawns := _live_pawns()
 	var phase_running := match_phase != "encerrada"
 
@@ -1445,11 +1585,17 @@ func _reset_round() -> void:
 	for pawn in _live_pawns():
 		pawn._server_round_reset(sim_clock)
 	system_chat("Nova rodada.")
-	if _both_poles_present():
+	if autotest and not castle_lock and _both_poles_present():
 		match_phase = "em_jogo"
 		print("match: start seconds=%d score_cap=%d" % [int(match_seconds), MatchRules.SCORE_TO_WIN])
 	else:
 		match_phase = "aguardando"
+		peacetime_left = peacetime_seconds
+		_war_ready_peers.clear()
+		_castle_sync_dirty = true
+		var world := _world_node()
+		if world != null and world.has_method("on_match_phase_changed"):
+			world.on_match_phase_changed("aguardando")
 	_match_dirty = true
 	_relic_dirty = true
 
@@ -1504,14 +1650,32 @@ func _sanitize_wallet(raw: Dictionary) -> Dictionary:
 
 
 func _adopt_wallet(peer_id: int, raw: Dictionary) -> void:
-	_wallets[peer_id] = _sanitize_wallet(raw)
+	var src := raw
+	if autotest and castle_lock and int(raw.get("gold", 0)) == 0:
+		src = {
+			"gold": 500,
+			"potions": {"hp5": 3, "mp5": 2},
+			"eth_shards": 5,
+			"safeguards": 2,
+			"eth_spares": [EthRelicRules.new_relic(3, "fire")],
+		}
+	_wallets[peer_id] = _sanitize_wallet(src)
 	if is_peer_live(peer_id):
 		_push_wallet(peer_id)
 
 
 func _server_wallet(peer_id: int) -> Dictionary:
 	if not _wallets.has(peer_id):
-		_wallets[peer_id] = _sanitize_wallet({})
+		if autotest and castle_lock:
+			_wallets[peer_id] = _sanitize_wallet({
+				"gold": 500,
+				"potions": {"hp5": 3, "mp5": 2},
+				"eth_shards": 5,
+				"safeguards": 2,
+				"eth_spares": [EthRelicRules.new_relic(3, "fire")],
+			})
+		else:
+			_wallets[peer_id] = _sanitize_wallet({})
 	return _wallets[peer_id]
 
 
@@ -1612,7 +1776,7 @@ func forge_eth_relic() -> String:
 			eth_spares.append(forged)
 		wallet_changed.emit()
 		return ""
-	if tower and is_client_connected():
+	if (tower or is_peacetime_castle()) and is_client_connected():
 		server_forge_eth.rpc_id(1)
 		return ""
 	return "closed"
@@ -1620,7 +1784,7 @@ func forge_eth_relic() -> String:
 
 @rpc("any_peer", "call_remote", "reliable")
 func server_forge_eth() -> void:
-	if not (is_server and multiplayer.is_server() and tower):
+	if not (is_server and multiplayer.is_server() and (tower or is_peacetime_castle())):
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if not players.has(sender):
@@ -1666,7 +1830,7 @@ func equip_eth_relic(spare_index: int) -> String:
 		_refresh_local_pawn_eth()
 		wallet_changed.emit()
 		return ""
-	if tower and is_client_connected():
+	if (tower or is_peacetime_castle()) and is_client_connected():
 		server_equip_eth.rpc_id(1, spare_index)
 		return ""
 	return "closed"
@@ -1674,7 +1838,7 @@ func equip_eth_relic(spare_index: int) -> String:
 
 @rpc("any_peer", "call_remote", "reliable")
 func server_equip_eth(spare_index: int) -> void:
-	if not (is_server and multiplayer.is_server() and tower):
+	if not (is_server and multiplayer.is_server() and (tower or is_peacetime_castle())):
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if not players.has(sender):
@@ -1712,7 +1876,7 @@ func buy_safeguard() -> String:
 		safeguards = mini(EthRelicRules.SAFEGUARD_CAP, safeguards + 1)
 		wallet_changed.emit()
 		return ""
-	if tower and is_client_connected():
+	if (tower or is_peacetime_castle()) and is_client_connected():
 		server_buy_safeguard.rpc_id(1)
 		return ""
 	return "closed"
@@ -1720,7 +1884,7 @@ func buy_safeguard() -> String:
 
 @rpc("any_peer", "call_remote", "reliable")
 func server_buy_safeguard() -> void:
-	if not (is_server and multiplayer.is_server() and tower):
+	if not (is_server and multiplayer.is_server() and (tower or is_peacetime_castle())):
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if not players.has(sender):
@@ -1762,7 +1926,7 @@ func refine_eth_relic(use_safeguard: bool = false) -> String:
 			outcome = "awakened"
 		eth_refine_feedback.emit(outcome, cur, EthRelicRules.refine_level(eth_equipped))
 		return ""
-	if tower and is_client_connected():
+	if (tower or is_peacetime_castle()) and is_client_connected():
 		server_refine_eth.rpc_id(1, use_safeguard)
 		return ""
 	return "closed"
@@ -1770,7 +1934,7 @@ func refine_eth_relic(use_safeguard: bool = false) -> String:
 
 @rpc("any_peer", "call_remote", "reliable")
 func server_refine_eth(use_safeguard: bool = false) -> void:
-	if not (is_server and multiplayer.is_server() and tower):
+	if not (is_server and multiplayer.is_server() and (tower or is_peacetime_castle())):
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if not players.has(sender):
@@ -1833,7 +1997,7 @@ func set_eth_element(element: String) -> String:
 		_refresh_local_pawn_eth()
 		wallet_changed.emit()
 		return ""
-	if tower and is_client_connected():
+	if (tower or is_peacetime_castle()) and is_client_connected():
 		server_set_eth_element.rpc_id(1, element)
 		return ""
 	return "closed"
@@ -1841,7 +2005,7 @@ func set_eth_element(element: String) -> String:
 
 @rpc("any_peer", "call_remote", "reliable")
 func server_set_eth_element(element: String) -> void:
-	if not (is_server and multiplayer.is_server() and tower):
+	if not (is_server and multiplayer.is_server() and (tower or is_peacetime_castle())):
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if not players.has(sender) or not EthRelicRules.is_valid_element(element):
@@ -1940,7 +2104,7 @@ func buy_potion(sku: String, count: int) -> String:
 			potion_slots[slot] = sku
 		wallet_changed.emit()
 		return ""
-	if tower and is_client_connected():
+	if (tower or is_peacetime_castle()) and is_client_connected():
 		if gold < price:
 			return "gold"
 		server_buy_potion.rpc_id(1, sku, count)
@@ -1950,7 +2114,7 @@ func buy_potion(sku: String, count: int) -> String:
 
 @rpc("any_peer", "call_remote", "reliable")
 func server_buy_potion(sku: String, count: int) -> void:
-	if not (is_server and multiplayer.is_server() and tower):
+	if not (is_server and multiplayer.is_server() and (tower or is_peacetime_castle())):
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if not players.has(sender):
@@ -1985,13 +2149,13 @@ func assign_potion(index: int, sku: String) -> void:
 		potion_slots[index] = sku
 		wallet_changed.emit()
 		return
-	if tower and is_client_connected():
+	if (tower or is_peacetime_castle()) and is_client_connected():
 		server_assign_potion.rpc_id(1, index, sku)
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func server_assign_potion(index: int, sku: String) -> void:
-	if not (is_server and multiplayer.is_server() and tower):
+	if not (is_server and multiplayer.is_server() and (tower or is_peacetime_castle())):
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if not players.has(sender) or index < 0 or index >= PotionRules.SHORTCUTS:
@@ -2339,7 +2503,7 @@ func _detonate_blast(blast: Dictionary) -> void:
 	for pawn in _live_pawns():
 		if pawn.owner_id == caster_id or not pawn.alive or pawn._is_bystander():
 			continue
-		if are_allies(str(pawn.info.get("faction", "aethor")), caster_faction):
+		if not can_pawns_harm(caster_id, caster_faction, pawn.owner_id, str(pawn.info.get("faction", "aethor"))):
 			continue
 		if Vector2(pawn.position.x - center.x, pawn.position.z - center.z).length() > float(blast["radius"]):
 			continue
@@ -2453,8 +2617,20 @@ func sync_match(p_aethor: int, p_drakhar: int, p_seconds_left: float, p_phase: S
 	c_end_winner = p_winner
 	c_end_reason = p_reason
 	c_sim_clock = p_clock
-	if phase_before != p_phase and p_phase == "encerrada":
-		c_banner_left = MatchRules.END_BANNER_SECONDS
+	if phase_before != p_phase:
+		if p_phase == "encerrada":
+			c_banner_left = MatchRules.END_BANNER_SECONDS
+		if p_phase != "aguardando":
+			c_castle_active = false
+			c_war_counting = false
+			c_my_duel.clear()
+			c_my_trade.clear()
+			duel_state_changed.emit()
+			trade_state_changed.emit()
+		var world := _world_node()
+		if world != null and world.has_method("on_match_phase_changed"):
+			world.on_match_phase_changed(p_phase)
+		castle_state_changed.emit()
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -2478,3 +2654,868 @@ func clock() -> float:
 	if preview:
 		return sim_clock
 	return sim_clock if (is_server and multiplayer.is_server()) else c_sim_clock
+
+
+## ============================================================================
+## Castle Main Square (Peacetime Hub): War Trigger, 1v1 Duels, Trade & Auction
+## ============================================================================
+
+func _account_key(peer_id: int) -> String:
+	var w := str(_peer_wallets.get(peer_id, "")).strip_edges()
+	if not w.is_empty():
+		return "wallet:" + w
+	return "peer:%d" % peer_id
+
+
+func _peer_for_account_key(key: String) -> int:
+	for pid in players:
+		if _account_key(int(pid)) == key:
+			return int(pid)
+	return 0
+
+
+func _should_start_war_from_peacetime(capped: float) -> bool:
+	if castle_lock:
+		return false
+	if not _both_poles_present():
+		peacetime_left = peacetime_seconds
+		return false
+	if autotest:
+		return true
+	if _war_ready_quorum_met():
+		return true
+	peacetime_left = maxf(0.0, peacetime_left - capped)
+	if peacetime_left <= 0.0:
+		return true
+	return false
+
+
+func _war_ready_quorum_met() -> bool:
+	var aethor_r := 0
+	var drakhar_r := 0
+	for pid in _war_ready_peers:
+		if not players.has(pid):
+			continue
+		var f := str((players[pid] as Dictionary).get("faction", ""))
+		if f == "aethor":
+			aethor_r += 1
+		elif f == "drakhar":
+			drakhar_r += 1
+	return aethor_r >= 1 and drakhar_r >= 1
+
+
+func _begin_war_round() -> void:
+	_cancel_all_trades("Guerra iniciada: troca cancelada com segurança.")
+	_refund_all_duels("Guerra iniciada: duelos encerrados e apostas reembolsadas.")
+	_war_ready_peers.clear()
+	match_phase = "em_jogo"
+	print("match: start seconds=%d score_cap=%d" % [int(match_seconds), MatchRules.SCORE_TO_WIN])
+	system_chat("A guerra começou! Todos os guerreiros foram convocados ao campo.")
+	var world := _world_node()
+	if world != null and world.has_method("on_match_phase_changed"):
+		world.on_match_phase_changed("em_jogo")
+	for pawn in _live_pawns():
+		if not pawn.is_mob and not pawn._is_bystander():
+			pawn._server_round_reset(sim_clock)
+	_match_dirty = true
+	_castle_sync_dirty = true
+
+
+func _step_castle_systems(capped: float) -> void:
+	_step_duels(capped)
+	_step_trade_invites()
+	_step_auction_expiries(capped)
+	_castle_sync_accum += capped
+	if _castle_sync_dirty or _castle_sync_accum >= 1.0:
+		_castle_sync_accum = 0.0
+		_castle_sync_dirty = false
+		_push_castle_state()
+
+
+func _push_castle_state(target_peer: int = 0) -> void:
+	if not (is_server and multiplayer.is_server()) or tower:
+		return
+	var ready_count := 0
+	for pid in _war_ready_peers:
+		if players.has(pid):
+			ready_count += 1
+	var war_counting := (not castle_lock and _both_poles_present()) or ready_count > 0
+	var peers := [target_peer] if target_peer > 0 else live_peers()
+	for pid in peers:
+		if is_peer_live(int(pid)):
+			sync_castle_state.rpc_id(int(pid), peacetime_left, ready_count, _war_ready_peers.has(int(pid)), castle_lock, is_peacetime_castle(), war_counting)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_castle_state(p_peacetime_left: float, p_ready_count: int, p_my_ready: bool, p_lock: bool, p_active: bool = false, p_war_counting: bool = false) -> void:
+	c_peacetime_left = p_peacetime_left
+	c_war_ready_count = p_ready_count
+	c_my_war_ready = p_my_ready
+	castle_lock = p_lock
+	c_castle_active = p_active
+	c_war_counting = p_war_counting
+	castle_state_changed.emit()
+
+
+func send_war_ready(ready: bool) -> void:
+	if is_client_connected() and is_peacetime_castle():
+		server_set_war_ready.rpc_id(1, ready)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_set_war_ready(ready: bool) -> void:
+	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	if ready:
+		_war_ready_peers[sender] = true
+	else:
+		_war_ready_peers.erase(sender)
+	_castle_sync_dirty = true
+	_push_castle_state()
+
+
+func _on_peer_left_castle_systems(peer_id: int) -> void:
+	# Forfeit active duel if disconnecting.
+	if _peer_duel.has(peer_id):
+		var did := int(_peer_duel[peer_id])
+		if _active_duels.has(did):
+			var d: Dictionary = _active_duels[did]
+			var winner_id := int(d["b"]) if int(d["a"]) == peer_id else int(d["a"])
+			_finish_duel(did, winner_id, "disconnect")
+	_duel_invites.erase(peer_id)
+	for tid in _duel_invites.keys():
+		if int((_duel_invites[tid] as Dictionary).get("from", 0)) == peer_id:
+			_duel_invites.erase(tid)
+	# Cancel active trade cleanly.
+	if _peer_trade.has(peer_id):
+		var tid_active := int(_peer_trade[peer_id])
+		_cancel_trade(tid_active, "Parceiro desconectou. Troca cancelada.")
+	_trade_invites.erase(peer_id)
+	for tid in _trade_invites.keys():
+		if int((_trade_invites[tid] as Dictionary).get("from", 0)) == peer_id:
+			_trade_invites.erase(tid)
+
+
+## --- 1v1 PvP Duels (Phase 2) ------------------------------------------------
+
+func send_duel_request(target_id: int, wager: int) -> void:
+	if is_client_connected() and is_peacetime_castle():
+		server_request_duel.rpc_id(1, target_id, maxi(0, wager))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_request_duel(target_id: int, raw_wager: int) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender) or not players.has(target_id):
+		return
+	var wager := DuelRules.clamp_wager(raw_wager, GOLD_CAP)
+	var sw := _server_wallet(sender)
+	var check := DuelRules.validate_invite(
+		sender, target_id, wager, int(sw.get("gold", 0)),
+		is_peacetime_castle(),
+		_peer_duel.has(sender) or _peer_trade.has(sender),
+		_peer_duel.has(target_id) or _peer_trade.has(target_id)
+	)
+	if not bool(check["ok"]):
+		_send_duel_feedback(sender, "Não foi possível desafiar (%s)." % str(check["reason"]))
+		return
+	_duel_invites[target_id] = {"from": sender, "wager": wager, "expires_at": sim_clock + DuelRules.INVITE_TTL_SECONDS}
+	var s_info: Dictionary = players[sender]
+	if is_peer_live(target_id):
+		sync_duel_invite.rpc_id(target_id, sender, str(s_info.get("name", "?")), str(s_info.get("class", "paladin")), wager)
+	_send_duel_feedback(sender, "Desafio 1x1 enviado para %s!" % str((players[target_id] as Dictionary).get("name", "?")))
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_duel_invite(challenger_id: int, challenger_name: String, challenger_class: String, wager: int) -> void:
+	duel_invite_received.emit(challenger_id, challenger_name, challenger_class, wager)
+
+
+func send_duel_response(challenger_id: int, accept: bool) -> void:
+	if is_client_connected() and is_peacetime_castle():
+		server_respond_duel.rpc_id(1, challenger_id, accept)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_respond_duel(challenger_id: int, accept: bool) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var target := multiplayer.get_remote_sender_id()
+	if not _duel_invites.has(target):
+		return
+	var inv: Dictionary = _duel_invites[target]
+	if int(inv.get("from", 0)) != challenger_id:
+		return
+	_duel_invites.erase(target)
+	if not accept:
+		_send_duel_feedback(challenger_id, "Desafio 1x1 recusado.")
+		return
+	if not players.has(challenger_id) or not players.has(target):
+		return
+	var wager := int(inv.get("wager", 0))
+	var wa := _server_wallet(challenger_id)
+	var wb := _server_wallet(target)
+	var check := DuelRules.validate_accept(
+		wager, int(wa.get("gold", 0)), int(wb.get("gold", 0)),
+		is_peacetime_castle(),
+		_peer_duel.has(challenger_id) or _peer_trade.has(challenger_id),
+		_peer_duel.has(target) or _peer_trade.has(target)
+	)
+	if not bool(check["ok"]):
+		_send_duel_feedback(target, "Duelo cancelado (%s)." % str(check["reason"]))
+		_send_duel_feedback(challenger_id, "Duelo cancelado (%s)." % str(check["reason"]))
+		return
+
+	# Escrow wager from both wallets.
+	if wager > 0:
+		wa["gold"] = int(wa["gold"]) - wager
+		wb["gold"] = int(wb["gold"]) - wager
+		_push_wallet(challenger_id)
+		_push_wallet(target)
+
+	var did := _next_duel_id
+	_next_duel_id += 1
+	var duel := {
+		"id": did,
+		"a": challenger_id,
+		"b": target,
+		"wager": wager,
+		"state": "countdown",
+		"starts_at": sim_clock + DuelRules.COUNTDOWN_SECONDS,
+		"ends_at": sim_clock + DuelRules.COUNTDOWN_SECONDS + DuelRules.MAX_DUEL_SECONDS,
+		"ring_out_a": 0.0,
+		"ring_out_b": 0.0,
+	}
+	_active_duels[did] = duel
+	_peer_duel[challenger_id] = did
+	_peer_duel[target] = did
+
+	# Position both duelists inside the East Courtyard Duel Ring with fresh vitals.
+	var spawns := DuelRules.ring_spawn_positions()
+	var pa := _pawn_node(challenger_id)
+	var pb := _pawn_node(target)
+	if pa != null:
+		pa._server_duel_prepare(spawns["a_pos"], float(spawns["a_yaw"]), sim_clock)
+	if pb != null:
+		pb._server_duel_prepare(spawns["b_pos"], float(spawns["b_yaw"]), sim_clock)
+	_push_duel_state_pair(duel)
+	var na := str((players[challenger_id] as Dictionary).get("name", "?"))
+	var nb := str((players[target] as Dictionary).get("name", "?"))
+	system_chat("Duelo 1x1 iniciado no Ringue Leste: %s vs %s%s" % [na, nb, " (%d Ouro)" % wager if wager > 0 else ""])
+
+
+func send_duel_forfeit() -> void:
+	if is_client_connected():
+		server_forfeit_duel.rpc_id(1)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_forfeit_duel() -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not _peer_duel.has(sender):
+		return
+	var did := int(_peer_duel[sender])
+	if not _active_duels.has(did):
+		return
+	var d: Dictionary = _active_duels[did]
+	var winner_id := int(d["b"]) if int(d["a"]) == sender else int(d["a"])
+	_finish_duel(did, winner_id, "forfeit")
+
+
+func finish_duel_by_ko(loser_id: int) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	if not _peer_duel.has(loser_id):
+		return
+	var did := int(_peer_duel[loser_id])
+	if not _active_duels.has(did):
+		return
+	var d: Dictionary = _active_duels[did]
+	if str(d.get("state", "")) != "active":
+		return
+	var winner_id := int(d["b"]) if int(d["a"]) == loser_id else int(d["a"])
+	_finish_duel(did, winner_id, "ko")
+
+
+func _step_duels(capped: float) -> void:
+	for tid in _duel_invites.keys():
+		if float((_duel_invites[tid] as Dictionary).get("expires_at", 0.0)) <= sim_clock:
+			_duel_invites.erase(tid)
+	for did in _active_duels.keys():
+		if not _active_duels.has(did):
+			continue
+		var d: Dictionary = _active_duels[did]
+		var st := str(d["state"])
+		if st == "countdown":
+			if sim_clock >= float(d["starts_at"]):
+				d["state"] = "active"
+				_push_duel_state_pair(d)
+			continue
+		if st != "active":
+			continue
+		if sim_clock >= float(d["ends_at"]):
+			_finish_duel(did, 0, "timeout")
+			continue
+		var pa := _pawn_node(int(d["a"]))
+		var pb := _pawn_node(int(d["b"]))
+		if pa != null:
+			var ra := DuelRules.step_ring_out(float(d["ring_out_a"]), DuelRules.in_ring(pa.position), capped)
+			d["ring_out_a"] = float(ra["timer"])
+			if bool(ra["forfeited"]):
+				_finish_duel(did, int(d["b"]), "ring_out")
+				continue
+		if pb != null:
+			var rb := DuelRules.step_ring_out(float(d["ring_out_b"]), DuelRules.in_ring(pb.position), capped)
+			d["ring_out_b"] = float(rb["timer"])
+			if bool(rb["forfeited"]):
+				_finish_duel(did, int(d["a"]), "ring_out")
+				continue
+
+
+func _finish_duel(duel_id: int, winner_id: int, reason: String) -> void:
+	if not _active_duels.has(duel_id):
+		return
+	var d: Dictionary = _active_duels[duel_id]
+	_active_duels.erase(duel_id)
+	var id_a := int(d["a"])
+	var id_b := int(d["b"])
+	var wager := int(d["wager"])
+	_peer_duel.erase(id_a)
+	_peer_duel.erase(id_b)
+
+	var outcome := "refund"
+	if winner_id == id_a:
+		outcome = "win_a"
+	elif winner_id == id_b:
+		outcome = "win_b"
+	var payouts := DuelRules.settle_escrow(wager, outcome)
+	if int(payouts["a_payout"]) > 0 and players.has(id_a):
+		var wa := _server_wallet(id_a)
+		wa["gold"] = mini(GOLD_CAP, int(wa["gold"]) + int(payouts["a_payout"]))
+		_push_wallet(id_a)
+	if int(payouts["b_payout"]) > 0 and players.has(id_b):
+		var wb := _server_wallet(id_b)
+		wb["gold"] = mini(GOLD_CAP, int(wb["gold"]) + int(payouts["b_payout"]))
+		_push_wallet(id_b)
+
+	# Non-lethal restore for both duelists.
+	var pa := _pawn_node(id_a)
+	var pb := _pawn_node(id_b)
+	if pa != null:
+		pa._server_duel_restore(sim_clock)
+	if pb != null:
+		pb._server_duel_restore(sim_clock)
+
+	if is_peer_live(id_a):
+		sync_my_duel.rpc_id(id_a, {})
+	if is_peer_live(id_b):
+		sync_my_duel.rpc_id(id_b, {})
+
+	var na := str((players.get(id_a, {}) as Dictionary).get("name", "Player%d" % id_a))
+	var nb := str((players.get(id_b, {}) as Dictionary).get("name", "Player%d" % id_b))
+	if winner_id == id_a or winner_id == id_b:
+		var w_name := na if winner_id == id_a else nb
+		var l_name := nb if winner_id == id_a else na
+		DuelRules.record_result(_duel_board, w_name, l_name, wager)
+		_push_duel_board()
+		var wager_msg := " (+%d Ouro)" % wager if wager > 0 else ""
+		system_chat("Duelo 1x1: %s venceu %s%s!" % [w_name, l_name, wager_msg])
+		_send_duel_feedback(winner_id, "Vitória no Duelo 1x1!%s" % wager_msg)
+		var loser_id := id_b if winner_id == id_a else id_a
+		_send_duel_feedback(loser_id, "Derrota no Duelo 1x1 contra %s." % w_name)
+	else:
+		system_chat("Duelo 1x1 entre %s e %s encerrado (%s) — apostas devolvidas." % [na, nb, reason])
+
+
+func _refund_all_duels(chat_msg: String) -> void:
+	_duel_invites.clear()
+	var ids := _active_duels.keys()
+	for did in ids:
+		_finish_duel(int(did), 0, "war_start")
+	if not ids.is_empty():
+		system_chat(chat_msg)
+
+
+func _push_duel_state_pair(d: Dictionary) -> void:
+	var id_a := int(d["a"])
+	var id_b := int(d["b"])
+	var na := str((players.get(id_a, {}) as Dictionary).get("name", "?"))
+	var nb := str((players.get(id_b, {}) as Dictionary).get("name", "?"))
+	if is_peer_live(id_a):
+		sync_my_duel.rpc_id(id_a, {
+			"duel_id": int(d["id"]), "opponent_id": id_b, "opponent_name": nb,
+			"wager": int(d["wager"]), "state": str(d["state"]), "starts_at": float(d["starts_at"]),
+		})
+	if is_peer_live(id_b):
+		sync_my_duel.rpc_id(id_b, {
+			"duel_id": int(d["id"]), "opponent_id": id_a, "opponent_name": na,
+			"wager": int(d["wager"]), "state": str(d["state"]), "starts_at": float(d["starts_at"]),
+		})
+
+
+func _push_duel_board(target_peer: int = 0) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var rows := DuelRules.sorted_board(_duel_board)
+	var peers := [target_peer] if target_peer > 0 else live_peers()
+	for pid in peers:
+		if is_peer_live(int(pid)):
+			sync_duel_board.rpc_id(int(pid), rows)
+
+
+func _send_duel_feedback(peer_id: int, msg: String) -> void:
+	if is_peer_live(peer_id):
+		sync_duel_feedback.rpc_id(peer_id, msg)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_my_duel(state_dict: Dictionary) -> void:
+	c_my_duel = state_dict.duplicate(true)
+	duel_state_changed.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_duel_board(rows: Array) -> void:
+	c_duel_leaderboard = rows.duplicate(true)
+	duel_state_changed.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_duel_feedback(msg: String) -> void:
+	duel_feedback.emit(msg)
+
+
+## --- 2-Step Player Trade (Phase 3) ------------------------------------------
+
+func send_trade_request(target_id: int) -> void:
+	if is_client_connected() and is_peacetime_castle():
+		server_request_trade.rpc_id(1, target_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_request_trade(target_id: int) -> void:
+	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if sender == target_id or not players.has(sender) or not players.has(target_id):
+		return
+	if _peer_trade.has(sender) or _peer_duel.has(sender) or _peer_trade.has(target_id) or _peer_duel.has(target_id):
+		_send_trade_feedback(sender, "Jogador ocupado em duelo ou outra troca.")
+		return
+	_trade_invites[target_id] = {"from": sender, "expires_at": sim_clock + TradeRules.INVITE_TTL_SECONDS}
+	var s_name := str((players[sender] as Dictionary).get("name", "?"))
+	if is_peer_live(target_id):
+		sync_trade_invite.rpc_id(target_id, sender, s_name)
+	_send_trade_feedback(sender, "Convite de troca enviado para %s." % str((players[target_id] as Dictionary).get("name", "?")))
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_trade_invite(from_id: int, from_name: String) -> void:
+	trade_invite_received.emit(from_id, from_name)
+
+
+func send_trade_response(from_id: int, accept: bool) -> void:
+	if is_client_connected() and is_peacetime_castle():
+		server_respond_trade.rpc_id(1, from_id, accept)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_respond_trade(from_id: int, accept: bool) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var target := multiplayer.get_remote_sender_id()
+	if not _trade_invites.has(target):
+		return
+	var inv: Dictionary = _trade_invites[target]
+	if int(inv.get("from", 0)) != from_id:
+		return
+	_trade_invites.erase(target)
+	if not accept:
+		_send_trade_feedback(from_id, "Pedido de troca recusado.")
+		return
+	if not is_peacetime_castle() or not players.has(from_id) or not players.has(target):
+		return
+	if _peer_trade.has(from_id) or _peer_trade.has(target) or _peer_duel.has(from_id) or _peer_duel.has(target):
+		return
+	var tid := _next_trade_id
+	_next_trade_id += 1
+	var tr := {
+		"id": tid, "a": from_id, "b": target,
+		"offer_a": TradeRules.empty_offer(), "offer_b": TradeRules.empty_offer(),
+		"locked_a": false, "locked_b": false,
+		"confirmed_a": false, "confirmed_b": false,
+	}
+	_active_trades[tid] = tr
+	_peer_trade[from_id] = tid
+	_peer_trade[target] = tid
+	_push_trade_state(tr)
+
+
+func send_trade_offer(offer: Dictionary) -> void:
+	if is_client_connected() and is_peacetime_castle():
+		server_trade_set_offer.rpc_id(1, offer)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_trade_set_offer(raw_offer: Dictionary) -> void:
+	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not _peer_trade.has(sender):
+		return
+	var tr: Dictionary = _active_trades.get(int(_peer_trade[sender]), {})
+	if tr.is_empty():
+		return
+	var clean := TradeRules.sanitize_offer(raw_offer, _server_wallet(sender))
+	if int(tr["a"]) == sender:
+		tr["offer_a"] = clean
+	else:
+		tr["offer_b"] = clean
+	# Anti-scam: any edit clears lock and confirm on BOTH sides.
+	tr["locked_a"] = false
+	tr["locked_b"] = false
+	tr["confirmed_a"] = false
+	tr["confirmed_b"] = false
+	_push_trade_state(tr)
+
+
+func send_trade_lock(locked: bool) -> void:
+	if is_client_connected() and is_peacetime_castle():
+		server_trade_lock.rpc_id(1, locked)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_trade_lock(locked: bool) -> void:
+	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not _peer_trade.has(sender):
+		return
+	var tr: Dictionary = _active_trades.get(int(_peer_trade[sender]), {})
+	if tr.is_empty():
+		return
+	if int(tr["a"]) == sender:
+		tr["locked_a"] = locked
+	else:
+		tr["locked_b"] = locked
+	if not locked:
+		tr["confirmed_a"] = false
+		tr["confirmed_b"] = false
+	_push_trade_state(tr)
+
+
+func send_trade_confirm() -> void:
+	if is_client_connected() and is_peacetime_castle():
+		server_trade_confirm.rpc_id(1)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_trade_confirm() -> void:
+	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not _peer_trade.has(sender):
+		return
+	var tid := int(_peer_trade[sender])
+	var tr: Dictionary = _active_trades.get(tid, {})
+	if tr.is_empty() or not (bool(tr["locked_a"]) and bool(tr["locked_b"])):
+		return
+	if int(tr["a"]) == sender:
+		tr["confirmed_a"] = true
+	else:
+		tr["confirmed_b"] = true
+	if not (bool(tr["confirmed_a"]) and bool(tr["confirmed_b"])):
+		_push_trade_state(tr)
+		return
+	var id_a := int(tr["a"])
+	var id_b := int(tr["b"])
+	var res := TradeRules.execute_swap(_server_wallet(id_a), tr["offer_a"], _server_wallet(id_b), tr["offer_b"])
+	_active_trades.erase(tid)
+	_peer_trade.erase(id_a)
+	_peer_trade.erase(id_b)
+	if is_peer_live(id_a):
+		sync_my_trade.rpc_id(id_a, {})
+	if is_peer_live(id_b):
+		sync_my_trade.rpc_id(id_b, {})
+	if bool(res["ok"]):
+		_push_wallet(id_a)
+		_push_wallet(id_b)
+		_send_trade_feedback(id_a, "Troca concluída com sucesso!")
+		_send_trade_feedback(id_b, "Troca concluída com sucesso!")
+	else:
+		var reason := str(res.get("reason", "failed"))
+		_send_trade_feedback(id_a, "Troca cancelada (%s)." % reason)
+		_send_trade_feedback(id_b, "Troca cancelada (%s)." % reason)
+
+
+func send_trade_cancel() -> void:
+	if is_client_connected():
+		server_trade_cancel.rpc_id(1)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_trade_cancel() -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if _peer_trade.has(sender):
+		_cancel_trade(int(_peer_trade[sender]), "Troca cancelada.")
+
+
+func _step_trade_invites() -> void:
+	for tid in _trade_invites.keys():
+		if float((_trade_invites[tid] as Dictionary).get("expires_at", 0.0)) <= sim_clock:
+			_trade_invites.erase(tid)
+
+
+func _cancel_trade(trade_id: int, msg: String) -> void:
+	if not _active_trades.has(trade_id):
+		return
+	var tr: Dictionary = _active_trades[trade_id]
+	_active_trades.erase(trade_id)
+	var id_a := int(tr["a"])
+	var id_b := int(tr["b"])
+	_peer_trade.erase(id_a)
+	_peer_trade.erase(id_b)
+	if is_peer_live(id_a):
+		sync_my_trade.rpc_id(id_a, {})
+		sync_trade_feedback.rpc_id(id_a, msg)
+	if is_peer_live(id_b):
+		sync_my_trade.rpc_id(id_b, {})
+		sync_trade_feedback.rpc_id(id_b, msg)
+
+
+func _cancel_all_trades(msg: String) -> void:
+	_trade_invites.clear()
+	for tid in _active_trades.keys():
+		_cancel_trade(int(tid), msg)
+
+
+func _push_trade_state(tr: Dictionary) -> void:
+	var id_a := int(tr["a"])
+	var id_b := int(tr["b"])
+	var desc_a := TradeRules.describe_offer(tr["offer_a"], _server_wallet(id_a))
+	var desc_b := TradeRules.describe_offer(tr["offer_b"], _server_wallet(id_b))
+	var na := str((players.get(id_a, {}) as Dictionary).get("name", "?"))
+	var nb := str((players.get(id_b, {}) as Dictionary).get("name", "?"))
+	if is_peer_live(id_a):
+		sync_my_trade.rpc_id(id_a, {
+			"trade_id": int(tr["id"]), "partner_id": id_b, "partner_name": nb,
+			"my_offer": desc_a, "other_offer": desc_b,
+			"my_locked": bool(tr["locked_a"]), "other_locked": bool(tr["locked_b"]),
+			"my_confirmed": bool(tr["confirmed_a"]), "other_confirmed": bool(tr["confirmed_b"]),
+		})
+	if is_peer_live(id_b):
+		sync_my_trade.rpc_id(id_b, {
+			"trade_id": int(tr["id"]), "partner_id": id_a, "partner_name": na,
+			"my_offer": desc_b, "other_offer": desc_a,
+			"my_locked": bool(tr["locked_b"]), "other_locked": bool(tr["locked_a"]),
+			"my_confirmed": bool(tr["confirmed_b"]), "other_confirmed": bool(tr["confirmed_a"]),
+		})
+
+
+func _send_trade_feedback(peer_id: int, msg: String) -> void:
+	if is_peer_live(peer_id):
+		sync_trade_feedback.rpc_id(peer_id, msg)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_my_trade(state_dict: Dictionary) -> void:
+	c_my_trade = state_dict.duplicate(true)
+	trade_state_changed.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_trade_feedback(msg: String) -> void:
+	trade_feedback.emit(msg)
+
+
+## --- Timed Auction House (Phase 3 · Leiloeiro) ------------------------------
+
+func request_auction_refresh() -> void:
+	if is_client_connected():
+		server_auction_refresh.rpc_id(1)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_auction_refresh() -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if players.has(sender):
+		_push_auction_snapshot(sender)
+
+
+func send_auction_list(item_spec: Dictionary, start_bid: int, buyout: int, duration_sec: int) -> void:
+	if is_client_connected() and is_peacetime_castle():
+		server_auction_list.rpc_id(1, item_spec, start_bid, buyout, duration_sec)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_auction_list(item_spec: Dictionary, start_bid: int, buyout: int, duration_sec: int) -> void:
+	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var info: Dictionary = players[sender]
+	var res := AuctionRules.create_listing(
+		_auction_state, _account_key(sender),
+		str(info.get("name", "?")), str(info.get("class", "paladin")),
+		_server_wallet(sender), item_spec, start_bid, buyout, duration_sec, sim_clock
+	)
+	if bool(res["ok"]):
+		_push_wallet(sender)
+		_broadcast_auction_snapshots()
+		_send_auction_feedback(sender, "Item anunciado! Taxa de 5%% paga: %d Ouro." % int(res["fee"]))
+	else:
+		_send_auction_feedback(sender, "Falha ao anunciar (%s)." % str(res.get("reason", "")))
+
+
+func send_auction_bid(listing_id: int, amount: int) -> void:
+	if is_client_connected() and is_peacetime_castle():
+		server_auction_bid.rpc_id(1, listing_id, amount)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_auction_bid(listing_id: int, amount: int) -> void:
+	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var info: Dictionary = players[sender]
+	var res := AuctionRules.place_bid(
+		_auction_state, listing_id, _account_key(sender), str(info.get("name", "?")),
+		_server_wallet(sender), amount, sim_clock
+	)
+	if bool(res["ok"]):
+		_push_wallet(sender)
+		_broadcast_auction_snapshots()
+		_send_auction_feedback(sender, "Lance registrado com sucesso!")
+		var outbid_key := str(res.get("outbid_key", ""))
+		if not outbid_key.is_empty():
+			var op := _peer_for_account_key(outbid_key)
+			if op > 0:
+				_send_auction_feedback(op, "Seu lance no leilão #%d foi superado — reembolso no Correio." % listing_id)
+	else:
+		_send_auction_feedback(sender, "Lance recusado (%s)." % str(res.get("reason", "")))
+
+
+func send_auction_buyout(listing_id: int) -> void:
+	if is_client_connected() and is_peacetime_castle():
+		server_auction_buyout.rpc_id(1, listing_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_auction_buyout(listing_id: int) -> void:
+	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var info: Dictionary = players[sender]
+	var res := AuctionRules.buyout_listing(
+		_auction_state, listing_id, _account_key(sender), str(info.get("name", "?")),
+		_server_wallet(sender), sim_clock
+	)
+	if bool(res["ok"]):
+		_push_wallet(sender)
+		_broadcast_auction_snapshots()
+		_send_auction_feedback(sender, "Compra imediata concluída! Retire o item no Correio.")
+		var seller_peer := _peer_for_account_key(str(res.get("seller_key", "")))
+		if seller_peer > 0:
+			_send_auction_feedback(seller_peer, "Seu leilão #%d foi vendido por %d Ouro! Retire no Correio." % [listing_id, int(res["price"])])
+	else:
+		_send_auction_feedback(sender, "Compra recusada (%s)." % str(res.get("reason", "")))
+
+
+func send_auction_cancel(listing_id: int) -> void:
+	if is_client_connected() and is_peacetime_castle():
+		server_auction_cancel.rpc_id(1, listing_id)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_auction_cancel(listing_id: int) -> void:
+	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var res := AuctionRules.cancel_listing(_auction_state, listing_id, _account_key(sender))
+	if bool(res["ok"]):
+		_broadcast_auction_snapshots()
+		_send_auction_feedback(sender, "Leilão cancelado — item devolvido ao Correio.")
+	else:
+		_send_auction_feedback(sender, "Não foi possível cancelar (%s)." % str(res.get("reason", "")))
+
+
+func send_auction_claim() -> void:
+	if is_client_connected():
+		server_auction_claim.rpc_id(1)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_auction_claim() -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var res := AuctionRules.claim_mailbox(_auction_state, _account_key(sender), _server_wallet(sender))
+	if bool(res["ok"]):
+		_push_wallet(sender)
+		_push_auction_snapshot(sender)
+		_send_auction_feedback(sender, "Retirado do Correio (%d itens/pagamentos)!" % int(res["claimed"]))
+	else:
+		_send_auction_feedback(sender, "Nada disponível para retirar (ou bolsa cheia).")
+
+
+func _step_auction_expiries(capped: float) -> void:
+	_auction_tick_accum += capped
+	if _auction_tick_accum < 1.0:
+		return
+	_auction_tick_accum = 0.0
+	var touched := AuctionRules.settle_expired(_auction_state, sim_clock)
+	if not touched.is_empty():
+		_broadcast_auction_snapshots()
+		for k in touched:
+			var p := _peer_for_account_key(k)
+			if p > 0:
+				_send_auction_feedback(p, "Um leilão expirou — verifique seu Correio no Leiloeiro.")
+
+
+func _push_auction_snapshot(peer_id: int) -> void:
+	if not is_peer_live(peer_id):
+		return
+	var snap := AuctionRules.snapshot_for(_auction_state, _account_key(peer_id), sim_clock)
+	sync_auction_state.rpc_id(peer_id, snap["listings"], snap["mail"])
+
+
+func _broadcast_auction_snapshots() -> void:
+	for pid in live_peers():
+		_push_auction_snapshot(int(pid))
+
+
+func _send_auction_feedback(peer_id: int, msg: String) -> void:
+	if is_peer_live(peer_id):
+		sync_auction_feedback.rpc_id(peer_id, msg)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_auction_state(listings: Array, mail: Array) -> void:
+	c_auction_listings = listings.duplicate(true)
+	c_auction_mail = mail.duplicate(true)
+	auction_state_changed.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_auction_feedback(msg: String) -> void:
+	auction_feedback.emit(msg)

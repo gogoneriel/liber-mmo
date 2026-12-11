@@ -278,7 +278,7 @@ func _server_flight(capped: float, now: float) -> void:
 		var pawn := node as CharacterBody3D
 		if pawn.owner_id == caster_id or not pawn.alive or pawn._is_bystander():
 			continue
-		if Game.are_allies(str(pawn.info.get("faction", "")), caster_faction):
+		if not Game.can_pawns_harm(caster_id, caster_faction, pawn.owner_id, str(pawn.info.get("faction", ""))):
 			continue
 		if AimRules.segment_hits_pawn(from_xz, next_xz, Vector2(pawn.position.x, pawn.position.z)):
 			pawn.projectile_hit(skill, caster_id, caster_name, caster_faction, next_pos, now)

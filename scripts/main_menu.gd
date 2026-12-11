@@ -54,6 +54,7 @@ var _tower_room_box: HBoxContainer
 var _tower_room_opt: OptionButton
 var _field_launch_btn: Button
 var _field_desc_lbl: Label
+var _castle_launch_btn: Button
 var _server_box: HBoxContainer
 var _join_attempt_id := 0
 var _tower_auto_scan := false
@@ -84,10 +85,13 @@ func _ready() -> void:
 			Game.lang = Locale.normalize(arg.substr(7))
 		elif arg.begins_with("--eth-preview=") and not Game.autotest and not OS.has_feature("template"):
 			_apply_eth_preview_arg(arg.substr(14))
+		elif arg.begins_with("--gold=") and (Game.autotest or "--preview" in args) and not OS.has_feature("template"):
+			Game.gold = clampi(int(arg.substr(7)), 0, Game.GOLD_CAP)
 	if "--server" in args:
 		_start_server("--tower" in args)
 		return
 	if "--preview" in args and not Game.is_strict_online_build():
+		Game.castle_preview = "--castle" in args
 		_start_preview()
 		return
 	# A finished visit or rejected join returns here; CLI auto-start must not loop.
@@ -116,6 +120,8 @@ func _ready() -> void:
 
 func _start_server(tower_mode: bool = false) -> void:
 	Game.match_seconds = MatchRules.MATCH_SECONDS
+	Game.castle_lock = false
+	Game.peacetime_seconds = CastleLayout.PEACETIME_DEFAULT_SECONDS
 	var port := Game.PORT
 	var force_auth := false
 	for arg in OS.get_cmdline_user_args():
@@ -123,6 +129,12 @@ func _start_server(tower_mode: bool = false) -> void:
 			var parsed := int(arg.substr(16))
 			if parsed >= 5 and parsed <= 480:
 				Game.match_seconds = float(parsed)
+		elif arg.begins_with("--peacetime-seconds="):
+			var pt := int(arg.substr(20))
+			if pt >= 5 and pt <= 3600:
+				Game.peacetime_seconds = float(pt)
+		elif arg == "--castle":
+			Game.castle_lock = true
 		elif arg.begins_with("--port="):
 			var parsed_p := int(arg.substr(7))
 			if parsed_p >= 1024 and parsed_p <= 65535:
@@ -550,10 +562,10 @@ func _build_play_bar(parent: VBoxContainer) -> void:
 	# Mode selector cards (strict online builds hide offline Solo Field)
 	var modes_row := HBoxContainer.new()
 	modes_row.add_theme_constant_override("separation", 8)
-	var visible_modes := ["war", "tower"] if Game.is_strict_online_build() else ["war", "tower", "field"]
+	var visible_modes := ["war", "tower"] if Game.is_strict_online_build() else ["war", "tower", "field", "castle"]
 	for mode_id in visible_modes:
 		var mbtn := Button.new()
-		mbtn.custom_minimum_size = Vector2(182, 54)
+		mbtn.custom_minimum_size = Vector2(148, 54)
 		mbtn.toggle_mode = true
 		mbtn.pressed.connect(_select_mode.bind(mode_id, true))
 		var pad := MarginContainer.new()
@@ -568,7 +580,13 @@ func _build_play_bar(parent: VBoxContainer) -> void:
 		mrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		mrow.add_theme_constant_override("separation", 8)
 		mrow.alignment = BoxContainer.ALIGNMENT_CENTER
-		var accent := MenuTheme.GOLD if mode_id == "war" else (Color(0.76, 0.56, 1.0) if mode_id == "tower" else Color(0.45, 0.85, 0.65))
+		var accent := MenuTheme.GOLD
+		if mode_id == "tower":
+			accent = Color(0.76, 0.56, 1.0)
+		elif mode_id == "field":
+			accent = Color(0.45, 0.85, 0.65)
+		elif mode_id == "castle":
+			accent = Color(0.82, 0.64, 0.38)
 		mrow.add_child(MenuIcons.ModeEmblem.new(mode_id, accent, 26.0))
 		var mtxt := VBoxContainer.new()
 		mtxt.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -673,6 +691,13 @@ func _build_play_bar(parent: VBoxContainer) -> void:
 	_field_launch_btn.pressed.connect(_on_preview_pressed)
 	_mode_actions_host.add_child(_field_launch_btn)
 
+	_castle_launch_btn = Button.new()
+	_castle_launch_btn.custom_minimum_size = Vector2(174, 42)
+	_castle_launch_btn.add_theme_font_size_override("font_size", 15)
+	MenuTheme.apply_cta(_castle_launch_btn, Color(0.82, 0.64, 0.38))
+	_castle_launch_btn.pressed.connect(_on_castle_pressed)
+	_mode_actions_host.add_child(_castle_launch_btn)
+
 	_status_label = MenuTheme.make_label("", 12, MenuTheme.DANGER, HORIZONTAL_ALIGNMENT_RIGHT)
 	right_col.add_child(_status_label)
 
@@ -718,6 +743,7 @@ func _select_mode(mode_id: String, with_sound: bool = true) -> void:
 	var is_war := mode_id == "war"
 	var is_tower := mode_id == "tower"
 	var is_field := mode_id == "field" and not strict_online
+	var is_castle := mode_id == "castle" and not strict_online
 	_server_box.visible = (is_war or is_tower) and not strict_online
 	_tower_room_box.visible = is_tower
 	_war_host_btn.visible = is_war and not strict_online
@@ -729,6 +755,7 @@ func _select_mode(mode_id: String, with_sound: bool = true) -> void:
 	_tower_solo_btn.visible = is_tower and not strict_online
 	_field_desc_lbl.visible = is_field
 	_field_launch_btn.visible = is_field
+	_castle_launch_btn.visible = is_castle
 	if locked:
 		_set_status(Locale.line(Game.lang, "auth_gate_notice"), true)
 
@@ -903,6 +930,9 @@ func _apply_language() -> void:
 	if _mode_cards.has("field"):
 		(_mode_cards["field"]["title"] as Label).text = Locale.line(lang, "mode_field")
 		(_mode_cards["field"]["sub"] as Label).text = Locale.line(lang, "mode_field_sub")
+	if _mode_cards.has("castle"):
+		(_mode_cards["castle"]["title"] as Label).text = Locale.line(lang, "mode_castle")
+		(_mode_cards["castle"]["sub"] as Label).text = Locale.line(lang, "mode_castle_sub")
 	if _war_join_btn != null:
 		_war_join_btn.text = Locale.line(lang, "btn_join_war")
 	if _war_host_btn != null:
@@ -915,6 +945,8 @@ func _apply_language() -> void:
 		_tower_host_btn.text = Locale.line(lang, "tower_host")
 	if _field_launch_btn != null:
 		_field_launch_btn.text = Locale.line(lang, "btn_view_field")
+	if _castle_launch_btn != null:
+		_castle_launch_btn.text = Locale.line(lang, "btn_enter_castle")
 	if _field_desc_lbl != null:
 		_field_desc_lbl.text = Locale.line(lang, "field_desc")
 	if _rank_title_label != null:
@@ -998,6 +1030,14 @@ func _remember_player() -> void:
 func _on_preview_pressed() -> void:
 	AudioDirector.play_ui("ui_confirm")
 	_remember_player()
+	Game.castle_preview = false
+	_start_preview()
+
+
+func _on_castle_pressed() -> void:
+	AudioDirector.play_ui("ui_confirm")
+	_remember_player()
+	Game.castle_preview = true
 	_start_preview()
 
 
@@ -1093,6 +1133,17 @@ func _start_preview() -> void:
 	Game.tower = false
 	Game.preview = true
 	Game.is_server = false
+	if Game.castle_preview:
+		Game.match_phase = "aguardando"
+		Game.peacetime_left = CastleLayout.PEACETIME_DEFAULT_SECONDS
+		if Game.gold <= 0:
+			Game.gold = 500
+		if int(Game.potions.get("hp5", 0)) == 0:
+			Game.potions["hp5"] = 3
+			Game.potions["mp5"] = 3
+		if Game.eth_spares.is_empty():
+			Game.eth_spares.append(EthRelicRules.new_relic(4, "holy"))
+		Game.wallet_changed.emit()
 	if Game.my_name.is_empty():
 		Game.my_name = "Ralph"
 	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
