@@ -468,12 +468,24 @@ func _release_peer_auth(peer_id: int) -> void:
 
 
 func _on_peer_connected(id: int) -> void:
-	# Tighten ENet peer timeout so an abrupt crash or dropped Wi-Fi clears the
-	# pawn within ~2-4s instead of lingering for ENet's 30s default.
+	# Log the remote address. Leave ENet's default timeout until world_ready so
+	# a client can finish loading meshes; _apply_peer_wan_timeout tightens after.
 	if is_server and multiplayer.multiplayer_peer is ENetMultiplayerPeer:
 		var enet_peer := (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(id)
 		if enet_peer != null:
-			enet_peer.set_timeout(16, 2000, 4000)
+			var remote := str(enet_peer.get_remote_address())
+			var remote_port := int(enet_peer.get_remote_port())
+			print("[game] peer %d from %s:%d" % [id, remote, remote_port])
+
+
+func _apply_peer_wan_timeout(peer_id: int) -> void:
+	# WAN-friendly timeout once the peer is fully in-world. Campinas RTT can
+	# sit near 1s; keep tighter than ENet's 30s idle default.
+	if not (is_server and multiplayer.multiplayer_peer is ENetMultiplayerPeer):
+		return
+	var enet_peer := (multiplayer.multiplayer_peer as ENetMultiplayerPeer).get_peer(peer_id)
+	if enet_peer != null:
+		enet_peer.set_timeout(32, 8000, 30000)
 
 
 func _on_peer_disconnected(id: int) -> void:
@@ -670,6 +682,8 @@ func _finish_peer_ready(sender: int) -> void:
 		sync_npc.rpc_id(sender, int(npc_id), str(npc["name"]), str(npc["faction"]), str(npc["class"]), npc.get("extra", {}))
 	_server_wallet(sender)
 	_push_wallet(sender)
+	print("[game] peer %d world_ready players=%d" % [sender, players.size()])
+	_apply_peer_wan_timeout(sender)
 	if world.has_method("on_peer_world_ready"):
 		world.on_peer_world_ready(sender)
 	if tower:

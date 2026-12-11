@@ -59,6 +59,8 @@ var _ring_material: StandardMaterial3D
 var _gold := Color(1.0, 0.8, 0.25)
 var _tower_clearing := false
 var _tower_card: TowerCard
+## Temporary view while waiting for the server spawn RPC (avoids a gray screen).
+var _lobby_cam: Camera3D
 var _floor_start_level := 1
 var _card_mode := ""
 var _spawn_after_card := false
@@ -108,6 +110,7 @@ func _ready() -> void:
 		_mount_remote_tower_card()
 		var hud := preload("res://scenes/hud.tscn").instantiate()
 		add_child(hud)
+		_mount_lobby_camera()
 		Game.notify_world_ready()
 		_maybe_start_scenario()
 		return
@@ -532,6 +535,26 @@ func _mount_remote_tower_card() -> void:
 	add_child(layer)
 
 
+func _mount_lobby_camera() -> void:
+	if _lobby_cam != null and is_instance_valid(_lobby_cam):
+		return
+	_lobby_cam = Camera3D.new()
+	_lobby_cam.name = "LobbyCamera"
+	add_child(_lobby_cam)
+	var look := TowerData.entrance_position(0)
+	_lobby_cam.position = look + Vector3(-8.0, 6.0, 0.0)
+	_lobby_cam.look_at(look + Vector3(0.0, 1.2, 0.0))
+	_lobby_cam.current = true
+
+
+func _clear_lobby_camera() -> void:
+	if _lobby_cam == null:
+		return
+	if is_instance_valid(_lobby_cam):
+		_lobby_cam.queue_free()
+	_lobby_cam = null
+
+
 ## Multiplayer Tower client: display the server-synced floor or wipe card.
 func apply_remote_tower_card(mode: String, floor_n: int, leveled: bool, level_n: int, gold_gain: int, perfect: bool, hold_seconds: float) -> void:
 	if _tower_card == null:
@@ -899,6 +922,8 @@ func spawn_remote_pawn(spec: Dictionary) -> void:
 	var existing := players_root.get_node_or_null(str(id))
 	if existing != null and is_instance_valid(existing) and not existing.is_queued_for_deletion():
 		existing.apply_spawn_spec(spec)
+		if id == multiplayer.get_unique_id():
+			_clear_lobby_camera()
 		return
 	var pawn := PLAYER_SCENE.instantiate()
 	pawn.name = str(id)
@@ -914,6 +939,8 @@ func spawn_remote_pawn(spec: Dictionary) -> void:
 	pawn.rotation.y = float(spec.get("yaw", 0.0))
 	players_root.add_child(pawn)
 	pawn.apply_spawn_spec(spec)
+	if id == multiplayer.get_unique_id():
+		_clear_lobby_camera()
 
 
 ## Server (or preview): materialize a targetable Assassin Shadow Clone pawn.
@@ -1045,6 +1072,9 @@ func connection_lost() -> void:
 		return
 	_leaving = true
 	Game.close_peer()
+	# Block menu --client/--tower auto-rejoin so a dropped link does not create
+	# a second ENet peer that lingers under the WAN timeout window.
+	Game._tower_closing = true
 	await get_tree().create_timer(1.0).timeout
 	if is_inside_tree():
 		get_tree().change_scene_to_file("res://scenes/main.tscn")
