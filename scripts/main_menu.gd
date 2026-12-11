@@ -154,8 +154,11 @@ func _start_server(tower_mode: bool = false) -> void:
 
 func _join(address: String, tower_mode: bool = false, port: int = Game.PORT) -> void:
 	Game.my_name = "Ralph" if Game.my_name.is_empty() else Game.my_name
+	if not Game.autotest:
+		Game.show_loading(Locale.line(Game.lang, "loading_tower" if tower_mode else "loading_world"))
 	var err := Game.start_tower_client(address, port) if tower_mode else Game.start_client(address, false, port)
 	if err != OK:
+		Game.hide_loading()
 		print("[menu] could not start client: %s" % err)
 		if Game.autotest:
 			get_tree().quit(1)
@@ -164,6 +167,7 @@ func _join(address: String, tower_mode: bool = false, port: int = Game.PORT) -> 
 
 
 func _build_menu() -> void:
+	Game.hide_loading()
 	var root := Control.new()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
 	add_child(root)
@@ -221,6 +225,9 @@ func _build_menu() -> void:
 	_set_right_mode("skills", false)
 	_switch_tab("hero", false)
 	_select_mode("castle" if Game.is_strict_online_build() else "war", false)
+	if not Game.last_disconnect_error.is_empty():
+		_set_status(Game.last_disconnect_error, true)
+		Game.last_disconnect_error = ""
 	_mouse_only_focus(self)
 	AudioDirector.open_menu()
 
@@ -1115,9 +1122,11 @@ func _begin_menu_join(tower_mode: bool) -> void:
 func _start_menu_connect(address: String, tower_mode: bool, port: int) -> void:
 	_join_attempt_id += 1
 	var attempt := _join_attempt_id
+	Game.show_loading(Locale.line(Game.lang, "loading_connecting"))
 	var err := Game.start_tower_client(address, port) if tower_mode else Game.start_client(address, false, port)
 	if err != OK:
 		_tower_auto_scan = false
+		Game.hide_loading()
 		_set_status(Locale.line(Game.lang, "status_no_server"), true)
 		return
 	join_waiting = true
@@ -1132,6 +1141,7 @@ func _on_join_accepted() -> void:
 		return
 	join_waiting = false
 	_tower_auto_scan = false
+	Game.set_loading_status(Locale.line(Game.lang, "loading_tower" if Game.tower else "loading_world"))
 	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
 
 
@@ -1144,11 +1154,13 @@ func _on_join_rejected(reason: String) -> void:
 			return
 		_tower_auto_scan = false
 		join_waiting = false
+		Game.hide_loading()
 		_set_status(Locale.line(Game.lang, "all_towers_full"), true)
 		Game.tower_join_error = ""
 		return
 	_tower_auto_scan = false
 	join_waiting = false
+	Game.hide_loading()
 	if reason == "update_required":
 		_offer_update()
 		return
@@ -1264,6 +1276,7 @@ func _stop_join(message: String) -> void:
 	join_waiting = false
 	_tower_auto_scan = false
 	Game.close_peer()
+	Game.hide_loading()
 	_set_status(message, true)
 
 

@@ -520,27 +520,38 @@ static func _validate_ticket_response(data: Dictionary) -> bool:
 
 
 func _download_url() -> String:
-	var key := "mac" if OS.get_name() == "macOS" else "windows"
-	if OS.get_name() != "macOS" and OS.get_name() != "Windows":
-		return ""
+	var key := ""
+	match OS.get_name():
+		"macOS":
+			key = "mac"
+		"Windows":
+			key = "windows"
+		"Linux":
+			key = "linux"
+		_:
+			return ""
 	var url := str(_remote.get(key, "")).strip_edges()
 	if not url.begins_with(DOWNLOAD_PREFIX):
 		return ""
 	return url
 
 
-func _platform_files_key(os_name: String) -> String:
-	if os_name == "macOS":
-		return "mac_files"
-	if os_name == "Windows":
-		return "windows_files"
-	return ""
+static func _platform_files_key(os_name: String) -> String:
+	match os_name:
+		"macOS":
+			return "mac_files"
+		"Windows":
+			return "windows_files"
+		"Linux":
+			return "linux_files"
+		_:
+			return ""
 
 
 ## Decide start / files / zip from the remote manifest and local install tree.
 ## Returns { "action": "start"|"files"|"zip", "files": Array }.
 static func _update_plan(install_root: String, remote: Dictionary, os_name: String) -> Dictionary:
-	var key := "mac_files" if os_name == "macOS" else ("windows_files" if os_name == "Windows" else "")
+	var key := _platform_files_key(os_name)
 	if key.is_empty():
 		return {"action": "zip", "files": []}
 	var raw: Variant = remote.get(key, null)
@@ -632,7 +643,20 @@ static func _verify_and_install_part(tmp_path: String, dest_path: String, expect
 		src.close()
 		dst.close()
 		DirAccess.remove_absolute(tmp_path)
+	if dest_path.ends_with(".x86_64"):
+		_mark_executable(dest_path)
 	return FileAccess.get_sha256(dest_path).to_lower() == expected_sha
+
+
+static func _mark_executable(path: String) -> void:
+	if OS.get_name() == "Windows":
+		return
+	FileAccess.set_unix_permissions(
+		path,
+		FileAccess.UNIX_READ_OWNER | FileAccess.UNIX_WRITE_OWNER | FileAccess.UNIX_EXECUTE_OWNER
+		| FileAccess.UNIX_READ_GROUP | FileAccess.UNIX_EXECUTE_GROUP
+		| FileAccess.UNIX_READ_OTHER | FileAccess.UNIX_EXECUTE_OTHER
+	)
 
 
 func _read_local_build() -> String:
@@ -659,13 +683,18 @@ func _install_dir() -> String:
 
 func _game_path() -> String:
 	var root := _install_dir()
-	if OS.get_name() == "macOS":
-		return root.path_join("game/LiberEtherGame.app")
-	return root.path_join("game/liber-mmo_windows.exe")
+	match OS.get_name():
+		"macOS":
+			return root.path_join("game/LiberEtherGame.app")
+		"Linux":
+			return root.path_join("game/liber-mmo_linux.x86_64")
+		_:
+			return root.path_join("game/liber-mmo_windows.exe")
 
 
 func _zip_path() -> String:
-	return _install_dir().path_join("update.zip")
+	var ext := ".tar.gz" if _download_url().ends_with(".tar.gz") else ".zip"
+	return _install_dir().path_join("update" + ext)
 
 
 func _delete_zip() -> void:
@@ -902,9 +931,24 @@ func _action_for(local_build: String, published: String, request_ok: bool) -> St
 
 
 func _install_zip(zip_path: String) -> bool:
+	if zip_path.ends_with(".tar.gz"):
+		return _install_targz(zip_path, _install_dir())
 	if OS.get_name() == "macOS":
 		return _install_zip_unzip(zip_path, _install_dir())
 	return _install_zip_reader(zip_path, _install_dir())
+
+
+func _install_targz(archive_path: String, dest_root: String) -> bool:
+	var output: Array = []
+	var code := OS.execute("/usr/bin/env", [
+		"tar", "-xzf", archive_path, "-C", dest_root, "build.txt", "game",
+	], output, true)
+	if code != 0:
+		return false
+	var linux_game := dest_root.path_join("game/liber-mmo_linux.x86_64")
+	if FileAccess.file_exists(linux_game):
+		_mark_executable(linux_game)
+	return true
 
 
 func _install_zip_unzip(zip_path: String, dest_root: String) -> bool:
@@ -982,7 +1026,9 @@ func _self_test() -> bool:
 		return false
 	if _extract_allowed("../evil.txt") or _extract_allowed("game/../../evil.txt"):
 		return false
-	if _extract_allowed("LiberEther.exe") or _extract_allowed("LiberEther.app/Contents/Info.plist"):
+	if _extract_allowed("LiberEther.exe") or _extract_allowed("LiberEther.app/Contents/Info.plist") or _extract_allowed("LiberEther.x86_64") or _extract_allowed("install.sh"):
+		return false
+	if not _extract_allowed("build.txt") or not _extract_allowed("game/liber-mmo_linux.x86_64"):
 		return false
 	if not _extract_allowed("build.txt") or not _extract_allowed("game/nested/ok.txt"):
 		return false
@@ -1111,6 +1157,34 @@ func _self_test() -> bool:
 		return false
 	if _one_click_action("7", "8", false) != "relaunch":
 		return false
+	# Linux partial update plan + executable bit on .x86_64.
+	var linux_game := root.path_join("game/liber-mmo_linux.x86_64")
+	var linux_part := root.path_join("game/liber-mmo_linux.x86_64.part")
+	_write_text(linux_part, "LINUXGAME")
+	var linux_sha := FileAccess.get_sha256(linux_part).to_lower()
+	var linux_size := _file_size(linux_part)
+	var linux_manifest := {
+		"linux_files": [
+			{
+				"path": "game/liber-mmo_linux.x86_64",
+				"url": DOWNLOAD_PREFIX + "liber-mmo_linux.x86_64",
+				"sha256": linux_sha,
+				"size": linux_size,
+			},
+		],
+	}
+	var linux_plan_before := _update_plan(root, linux_manifest, "Linux")
+	if str(linux_plan_before.get("action", "")) != "files":
+		return false
+	if not _verify_and_install_part(linux_part, linux_game, linux_sha, linux_size):
+		return false
+	var linux_plan_after := _update_plan(root, linux_manifest, "Linux")
+	if str(linux_plan_after.get("action", "")) != "start":
+		return false
+	if OS.get_name() == "Linux":
+		var perms := FileAccess.get_unix_permissions(linux_game)
+		if (perms & FileAccess.UNIX_EXECUTE_OWNER) == 0:
+			return false
 	var sample_payload := JSON.stringify({"b": "2", "n": "Fernando"})
 	var sample_b64 := Marshalls.raw_to_base64(sample_payload.to_utf8_buffer()).replace("+", "-").replace("/", "_")
 	while sample_b64.ends_with("="):

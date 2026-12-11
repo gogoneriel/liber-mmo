@@ -92,7 +92,8 @@ static func run() -> Dictionary:
 				"map_filter_playable", "map_filter_nations", "map_filter_future", "map_future_locked",
 				"map_future_north_name", "map_future_east_name", "map_future_west_name", "map_future_south_name",
 				"auth_required", "auth_invalid", "auth_expired", "pass_expired", "already_online", "all_towers_full",
-				"tower_room_label", "tower_room_auto", "tower_room_num", "auth_badge_active", "auth_gate_notice", "btn_update"]:
+				"tower_room_label", "tower_room_auto", "tower_room_num", "auth_badge_active", "auth_gate_notice", "btn_update",
+				"loading_connecting", "loading_world", "loading_tower", "loading_reconnecting", "status_connection_lost"]:
 			if Locale.line(code, mp_key).is_empty():
 				failures.append("%s is missing %s" % [code, mp_key])
 		if Locale.short_name(code).is_empty():

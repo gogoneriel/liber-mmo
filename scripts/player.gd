@@ -346,8 +346,9 @@ func _ready() -> void:
 	# Dummies never qualify: in preview Game.preview is true for every pawn,
 	# and each pawn that passes here builds a camera and fights for
 	# cam.current — the last dummy to spawn used to steal the view.
+	var has_peer := multiplayer.multiplayer_peer != null
 	var local_view := (Game.preview and not is_mob and not is_clone and not _is_bystander()) \
-			or (not Game.preview and not multiplayer.is_server() and not is_clone and owner_id == multiplayer.get_unique_id())
+			or (not Game.preview and has_peer and not multiplayer.is_server() and not is_clone and owner_id == multiplayer.get_unique_id())
 	if _is_bystander():
 		if _is_shopkeeper_npc():
 			add_to_group("shopkeeper")
@@ -1156,7 +1157,7 @@ func sprint_held() -> bool:
 func _sprinting_now() -> bool:
 	if Game.preview:
 		return not is_mob and _read_sprint()
-	if multiplayer.is_server():
+	if multiplayer.multiplayer_peer != null and multiplayer.is_server():
 		return sprint_intent
 	return _remote_sprint
 
@@ -1211,7 +1212,8 @@ func _update_anim() -> void:
 			anim.speed_scale = _action_anim_speed
 			_foot_dist = 0.0
 			return
-	var grounded := is_on_floor() if (Game.preview or multiplayer.is_server()) \
+	var is_srv := multiplayer.multiplayer_peer != null and multiplayer.is_server()
+	var grounded := is_on_floor() if (Game.preview or is_srv) \
 		else (global_position.y <= 1.08 and (_anim_jump.is_empty() or anim.current_animation != _anim_jump))
 	var loco := {"state": "idle", "speed_scale": 1.0}
 	if not _is_bystander() and horiz > 0.008:
@@ -4880,7 +4882,7 @@ func _refresh_status_tag() -> void:
 	if status_tag == null:
 		return
 	var is_local := (Game.preview and not is_mob and not is_clone) \
-			or (not Game.preview and not Game.is_server and not is_clone and owner_id == multiplayer.get_unique_id())
+			or (not Game.preview and not Game.is_server and not is_clone and multiplayer.multiplayer_peer != null and owner_id == multiplayer.get_unique_id())
 	var same_faction := Game.are_allies(str(info.get("faction", "aethor")), str(Game.my_faction))
 	var hidden := stealthed() and not (is_local or same_faction)
 	if not alive or hidden or _clone_deception_active() or Game.ui_modal_open:
@@ -4993,7 +4995,7 @@ func _apply_visual_state() -> void:
 	# Preview has no peer, so "local" is the human's pawn and never a dummy.
 	# The second clause is not evaluated while Game.preview is true.
 	var is_local := (Game.preview and not is_mob and not is_clone) \
-			or (not Game.preview and not Game.is_server and not is_clone and owner_id == multiplayer.get_unique_id())
+			or (not Game.preview and not Game.is_server and not is_clone and multiplayer.multiplayer_peer != null and owner_id == multiplayer.get_unique_id())
 	var same_faction := Game.are_allies(str(info.get("faction", "aethor")), str(Game.my_faction))
 	# You and your allies see a ghost. Enemies lose the body, the name and the bar.
 	var ghost := stealthed() and (is_local or same_faction)
