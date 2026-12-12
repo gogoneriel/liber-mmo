@@ -285,10 +285,10 @@ const _KITS := {
 	"white_mage": [
 		{
 			"key": "white_rain", "name": "White Rain", "mp": 18, "cooldown": 12.0,
-			"target": "enemy", "range": 14.0, "delivery": "instant", "radius": 3.0,
+			"target": "enemy", "range": 16.0, "delivery": "instant", "radius": 4.0,
 			"damage": Vector2i(32, 32), "damage_type": "magic",
 			"evolutions": {
-				"area": {"label": "Radius 5 m", "radius": 5.0},
+				"area": {"label": "Radius 6 m", "radius": 6.0},
 				"stun": {"label": "Stun 2 s", "stun": 2.0},
 			},
 		},
@@ -303,7 +303,7 @@ const _KITS := {
 		},
 		{
 			"key": "bastion", "name": "Bastion", "mp": 35, "cooldown": 120.0,
-			"target": "ally", "range": 12.0, "delivery": "instant",
+			"target": "ally", "range": 14.0, "delivery": "instant",
 			"absorb": 50.0, "absorb_time": 60.0,
 			"evolutions": {
 				"absorb": {"label": "Absorb 90", "absorb": 90.0},
@@ -321,7 +321,7 @@ const _KITS := {
 		},
 		{
 			"key": "cleanse", "name": "Cleanse", "mp": 16, "cooldown": 15.0,
-			"target": "ally", "range": 12.0, "delivery": "instant",
+			"target": "ally", "range": 14.0, "delivery": "instant",
 			"cleanse": 1,
 			"evolutions": {
 				"heal": {"label": "Also heal 25", "cleanse_heal": 25},

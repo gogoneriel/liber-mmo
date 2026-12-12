@@ -184,11 +184,11 @@ Limpar tira o primeiro efeito nocivo, e atordoamento conta. O ramo de limpar tud
 
 | Tecla | Habilidade | Efeito | MP | Alvo | Recarga | Evolução |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2 | White Rain | 32 mágico em 3 m no alvo | 18 | enemy 14 m | 12 s | raio 5 m **ou** stun 2 s |
+| 2 | White Rain | 32 mágico em 4 m no alvo | 18 | enemy 16 m | 12 s | raio 6 m **ou** stun 2 s |
 | 3 | Cure | cura 40 no aliado, ou em si | 24 | ally 14 m | 10 s | cura 65 **ou** também aliados a 5 m do alvo |
-| 4 | Bastion | o aliado absorve 50 de dano físico por 60 s | 35 | ally 12 m | 120 s | absorve 90 **ou** o mesmo escudo nos aliados a 4 m do alvo |
+| 4 | Bastion | o aliado absorve 50 de dano físico por 60 s | 35 | ally 14 m | 120 s | absorve 90 **ou** o mesmo escudo nos aliados a 4 m do alvo |
 | 5 | Zeal | +20% de velocidade e +15% de dano por 300 s | 30 | self | 60 s | +35% de velocidade **ou** +30% de dano |
-| 6 | Cleanse | remove o primeiro efeito nocivo, inclusive stun | 16 | ally 12 m | 15 s | também cura 25 **ou** remove todos |
+| 6 | Cleanse | remove o primeiro efeito nocivo, inclusive stun | 16 | ally 14 m | 15 s | também cura 25 **ou** remove todos |
 | 7 | Sanctuary | por 5 s, aliados a 5 m ganham 8 de HP e 6 de MP por segundo | 45 | self (raio 5) | 120 s | raio 8 m **ou** 14 de HP e 10 de MP por tick |
 
 ### Black Mage — `black_mage`
@@ -552,6 +552,17 @@ os custos de MP ficam. Arrow Rain fica em 28, raio 4 m e alcance 16 m.
 - Predator dura 8 s e deixa andar a 3,2 m/s sem quebrar. O ramo de duração
   fica em 16 s. O ramo de andar passa a 4,8 m/s. Atacar não quebra.
 
+## Chuva do White Mage — adendo de 2026-12-12
+
+O dono manteve os seis ofícios. HP, MP, Golpe, o bolt mágico de 20 m e
+os custos de MP ficam. Cure fica em 40 a 14 m. Zeal e Sanctuary ficam.
+
+- White Rain alcança 16 m e abre 4 m. O dano 32 fica. O ramo de área
+  passa a 6 m. O stun de 2 s fica.
+- Bastion e Cleanse alcançam 14 m, o mesmo alcance de Cure. O escudo de
+  50 por 60 s fica, e Cleanse continua tirando o primeiro efeito, stun
+  incluído. Não há ramo de alcance.
+
 ## Fora do escopo do milestone 3
 
 - Malhas, animações e VFX novos de artistas; sons.
@@ -711,3 +722,10 @@ ride only on that action. Explosive Trap deals 55 in 5 m. Predator lasts
 8 s and walks at 3.2 m/s without breaking (walk evolution 4.8 m/s, duration
 evolution 16 s). An attack still does not break it. Arrow Rain stays.
 HP, MP, Golpe, the 20 m basic arrow, and MP costs stay.
+
+The 2026-12-12 White Mage addendum keeps all six jobs. White Rain reaches
+16 m in a 4 m circle (area evolution 6 m). Damage stays 32, and the stun
+branch stays 2 s. Bastion and Cleanse reach 14 m, the same reach as Cure.
+Bastion still absorbs 50 for 60 s. Cleanse still removes the first debuff,
+and stun still counts. Cure, Zeal, and Sanctuary stay. HP, MP, Golpe, the
+20 m magic bolt, and MP costs stay.
