@@ -11,7 +11,7 @@ static func run() -> Dictionary:
 
 	var charge: Dictionary = kit[0]
 	if str(charge.get("key")) != "charge" or int(charge.get("mp")) != 16 or not is_equal_approx(float(charge.get("cooldown")), 20.0) \
-			or not is_equal_approx(float(charge.get("stun")), 3.0) or not is_equal_approx(float(charge.get("range")), 8.0) \
+			or not is_equal_approx(float(charge.get("stun")), 3.0) or not is_equal_approx(float(charge.get("range")), 12.0) \
 			or not (charge.get("damage") == Vector2i(20, 20)) or str(charge.get("target")) != "dash":
 		failures.append("Charge does not match the brief")
 	if SkillData.get_class_slot("warrior", 1)["key"] != "charge":
@@ -24,7 +24,7 @@ static func run() -> Dictionary:
 
 	var leap: Dictionary = kit[2]
 	if str(leap.get("key")) != "crushing_leap" or int(leap.get("mp")) != 24 or not is_equal_approx(float(leap.get("cooldown")), 40.0) \
-			or not is_equal_approx(float(leap.get("range")), 10.0) or not is_equal_approx(float(leap.get("radius")), 3.5) \
+			or not is_equal_approx(float(leap.get("range")), 12.0) or not is_equal_approx(float(leap.get("radius")), 3.5) \
 			or not (leap.get("damage") == Vector2i(35, 35)):
 		failures.append("Crushing Leap does not match the brief")
 
@@ -47,7 +47,7 @@ static func run() -> Dictionary:
 	if SkillData.get_class_slot("warrior", 6)["key"] != "crescent_cut":
 		failures.append("Crescent Cut is not slot 7")
 
-	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 1, "charge=range").get("range")), 12.0) \
+	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 1, "charge=range").get("range")), 16.0) \
 			or not is_equal_approx(float(SkillData.get_class_slot("warrior", 1, "charge=duration").get("stun")), 5.0):
 		failures.append("Charge evolutions did not apply")
 	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 2, "war_stomp=area").get("radius")), 6.0) \

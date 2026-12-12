@@ -11,7 +11,7 @@ static func run() -> Dictionary:
 
 	var blink: Dictionary = kit[0]
 	if str(blink.get("key")) != "shadow_blink" or int(blink.get("mp")) != 18 or not is_equal_approx(float(blink.get("cooldown")), 20.0) \
-			or not is_equal_approx(float(blink.get("range")), 8.0) or not is_equal_approx(float(blink.get("stun")), 3.0) \
+			or not is_equal_approx(float(blink.get("range")), 12.0) or not is_equal_approx(float(blink.get("stun")), 3.0) \
 			or not is_equal_approx(float(blink.get("teleport_behind")), 1.2) or not (blink.get("damage") == Vector2i(15, 15)):
 		failures.append("Shadow Blink does not match the brief")
 
@@ -44,7 +44,7 @@ static func run() -> Dictionary:
 	if SkillData.get_class_slot("assassin", 6)["key"] != "shadow_clones":
 		failures.append("Shadow Clones is not slot 7")
 
-	if not is_equal_approx(float(SkillData.get_class_slot("assassin", 1, "shadow_blink=range").get("range")), 12.0) \
+	if not is_equal_approx(float(SkillData.get_class_slot("assassin", 1, "shadow_blink=range").get("range")), 16.0) \
 			or not is_equal_approx(float(SkillData.get_class_slot("assassin", 1, "shadow_blink=duration").get("stun")), 5.0):
 		failures.append("Shadow Blink evolutions did not apply")
 	if not is_equal_approx(float(SkillData.get_class_slot("assassin", 2, "vanish=speed").get("haste")), 0.30) \

@@ -1909,7 +1909,7 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 		# An invulnerable pawn ignores the pull and the root together.
 		if now < float(target_pawn.state.get("invuln_until", -1.0)):
 			return
-		_pull_enemy(target_pawn, float(skill.get("pull", 2.0)))
+		_pull_enemy(target_pawn, float(skill.get("pull", 1.6)))
 		if skill.has("root"):
 			StatusEffects.apply(target_pawn.state["statuses"], "root", now, float(skill["root"]))
 			target_pawn._sync_status_flags(now)

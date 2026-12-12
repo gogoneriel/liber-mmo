@@ -12,8 +12,8 @@ static func run() -> Dictionary:
 
 	var hook: Dictionary = kit[0]
 	if str(hook.get("key")) != "hook" or int(hook.get("mp")) != 18 or not is_equal_approx(float(hook.get("cooldown")), 40.0) \
-			or not is_equal_approx(float(hook.get("root")), 6.0) or not is_equal_approx(float(hook.get("range")), 8.0) \
-			or not is_equal_approx(float(hook.get("pull")), 2.0) or str(hook.get("target")) != "enemy" or hook.has("damage"):
+			or not is_equal_approx(float(hook.get("root")), 6.0) or not is_equal_approx(float(hook.get("range")), 12.0) \
+			or not is_equal_approx(float(hook.get("pull")), 1.6) or str(hook.get("target")) != "enemy" or hook.has("damage"):
 		failures.append("Hook does not match the brief")
 	if SkillData.get_class_slot("paladin", 1)["key"] != "hook":
 		failures.append("Hook is not slot 2")
@@ -31,7 +31,7 @@ static func run() -> Dictionary:
 
 	var field: Dictionary = kit[3]
 	if str(field.get("key")) != "still_field" or int(field.get("mp")) != 16 or not is_equal_approx(float(field.get("cooldown")), 15.0) \
-			or not (field.get("damage") == Vector2i(22, 22)) or not is_equal_approx(float(field.get("silence")), 3.0) \
+			or not (field.get("damage") == Vector2i(22, 22)) or not is_equal_approx(float(field.get("silence")), 4.0) \
 			or not is_equal_approx(float(field.get("radius")), 4.0):
 		failures.append("Still Field does not match the brief")
 
@@ -44,7 +44,7 @@ static func run() -> Dictionary:
 	var storm: Dictionary = kit[5]
 	if str(storm.get("key")) != "blade_storm" or int(storm.get("mp")) != 35 or not is_equal_approx(float(storm.get("cooldown")), 120.0) \
 			or not is_equal_approx(float(storm.get("pulse")), 5.0) or not is_equal_approx(float(storm.get("pulse_time")), 30.0) \
-			or not is_equal_approx(float(storm.get("radius")), 3.0) or not is_equal_approx(float(storm.get("pulse_interval")), 1.0):
+			or not is_equal_approx(float(storm.get("radius")), 4.0) or not is_equal_approx(float(storm.get("pulse_interval")), 1.0):
 		failures.append("Blade Storm does not match the brief")
 	if SkillData.get_class_slot("paladin", 6)["key"] != "blade_storm":
 		failures.append("Blade Storm is not slot 7")
@@ -53,7 +53,7 @@ static func run() -> Dictionary:
 
 	# Both branches of every skill. An unknown branch stays on the base line.
 	if not is_equal_approx(float(SkillData.get_class_slot("paladin", 1, "hook=duration").get("root")), 9.0) \
-			or not is_equal_approx(float(SkillData.get_class_slot("paladin", 1, "hook=range").get("range")), 12.0) \
+			or not is_equal_approx(float(SkillData.get_class_slot("paladin", 1, "hook=range").get("range")), 16.0) \
 			or not is_equal_approx(float(SkillData.get_class_slot("paladin", 1, "hook=nope").get("root")), 6.0):
 		failures.append("Hook evolutions did not apply")
 	if not is_equal_approx(float(SkillData.get_class_slot("paladin", 2, "aegis=defense").get("aegis")), 0.50) \
@@ -64,12 +64,12 @@ static func run() -> Dictionary:
 			or not is_equal_approx(float(SkillData.get_class_slot("paladin", 3, "blood_pact=ratio").get("leech")), 0.70):
 		failures.append("Blood Pact evolutions did not apply")
 	if not is_equal_approx(float(SkillData.get_class_slot("paladin", 4, "still_field=area").get("radius")), 6.0) \
-			or not is_equal_approx(float(SkillData.get_class_slot("paladin", 4, "still_field=duration").get("silence")), 5.0):
+			or not is_equal_approx(float(SkillData.get_class_slot("paladin", 4, "still_field=duration").get("silence")), 6.0):
 		failures.append("Still Field evolutions did not apply")
 	if int(SkillData.get_class_slot("paladin", 5, "sanctum=charges").get("skill_ward")) != 9 \
 			or not is_equal_approx(float(SkillData.get_class_slot("paladin", 5, "sanctum=absorb").get("absorb")), 90.0):
 		failures.append("Sanctum evolutions did not apply")
-	if not is_equal_approx(float(SkillData.get_class_slot("paladin", 6, "blade_storm=area").get("radius")), 5.0) \
+	if not is_equal_approx(float(SkillData.get_class_slot("paladin", 6, "blade_storm=area").get("radius")), 6.0) \
 			or not is_equal_approx(float(SkillData.get_class_slot("paladin", 6, "blade_storm=duration").get("pulse_time")), 40.0):
 		failures.append("Blade Storm evolutions did not apply")
 	if SkillData.sanitize_evolutions("paladin", "hook=nope,aegis=reflect,blade_storm=area") != "aegis=reflect,blade_storm=area":
@@ -131,10 +131,10 @@ static func run() -> Dictionary:
 	if int(leeched.get("leech", 0)) != 13 or int(leeched.get("dealt", 0)) != 25:
 		failures.append("Blood Pact did not return 13 from a Golpe")
 
-	# Blade Storm ticks once at 1.0 s for 5 damage inside 3 m.
+	# Blade Storm ticks once at 1.0 s for 5 damage inside 4 m.
 	var storm_statuses := {}
 	StatusEffects.apply(storm_statuses, "blade_storm", 0.0, 30.0, {
-		"radius": 3.0, "amount": 5.0, "dtype": "physical", "interval": 1.0,
+		"radius": 4.0, "amount": 5.0, "dtype": "physical", "interval": 1.0,
 	})
 	var early := StatusEffects.tick(storm_statuses, 0.5)
 	if not (early["pulse"] as Array).is_empty():
@@ -144,8 +144,8 @@ static func run() -> Dictionary:
 		failures.append("Blade Storm did not tick once at 1 s")
 	else:
 		var pulse: Dictionary = pulsed["pulse"][0]
-		if not is_equal_approx(float(pulse.get("amount", 0.0)), 5.0) or not is_equal_approx(float(pulse.get("radius", 0.0)), 3.0):
-			failures.append("Blade Storm tick was not 5 damage in 3 m")
+		if not is_equal_approx(float(pulse.get("amount", 0.0)), 5.0) or not is_equal_approx(float(pulse.get("radius", 0.0)), 4.0):
+			failures.append("Blade Storm tick was not 5 damage in 4 m")
 
 	# A Blade Storm tick is not a cast, so Sanctum keeps its charge.
 	var fresh := {}

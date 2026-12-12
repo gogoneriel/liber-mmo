@@ -1713,7 +1713,7 @@ func _tooltip_lines(skill: Dictionary) -> Array:
 	if skill.has("silence"):
 		lines.append("Silêncio por %s s" % _fmt_secs(float(skill["silence"])))
 	if skill.has("pull"):
-		lines.append("Puxa para %.0f m à frente" % float(skill["pull"]))
+		lines.append("Puxa para %s m à frente" % _fmt_secs(float(skill["pull"])))
 	if skill.has("leech"):
 		lines.append("%d%% do dano volta como vida por %s s" % [
 			int(round(float(skill["leech"]) * 100.0)), _fmt_secs(float(skill.get("leech_time", 0.0)))])
