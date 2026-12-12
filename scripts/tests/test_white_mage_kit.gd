@@ -1,5 +1,5 @@
 extends RefCounted
-## White Mage kit locked to the 2026-12-05 addendum: White Rain, Cure,
+## White Mage kit locked to the 2026-12-12 numbers: White Rain, Cure,
 ## Bastion, Zeal, Cleanse, Sanctuary.
 
 
@@ -11,7 +11,7 @@ static func run() -> Dictionary:
 
 	var rain: Dictionary = kit[0]
 	if str(rain.get("key")) != "white_rain" or int(rain.get("mp")) != 18 or not is_equal_approx(float(rain.get("cooldown")), 12.0) \
-			or not is_equal_approx(float(rain.get("range")), 14.0) or not is_equal_approx(float(rain.get("radius")), 3.0) \
+			or not is_equal_approx(float(rain.get("range")), 16.0) or not is_equal_approx(float(rain.get("radius")), 4.0) \
 			or not (rain.get("damage") == Vector2i(32, 32)) or str(rain.get("damage_type")) != "magic":
 		failures.append("White Rain does not match the brief")
 
@@ -23,7 +23,8 @@ static func run() -> Dictionary:
 
 	var bastion: Dictionary = kit[2]
 	if str(bastion.get("key")) != "bastion" or int(bastion.get("mp")) != 35 or not is_equal_approx(float(bastion.get("cooldown")), 120.0) \
-			or not is_equal_approx(float(bastion.get("absorb")), 50.0) or not is_equal_approx(float(bastion.get("absorb_time")), 60.0):
+			or not is_equal_approx(float(bastion.get("absorb")), 50.0) or not is_equal_approx(float(bastion.get("absorb_time")), 60.0) \
+			or not is_equal_approx(float(bastion.get("range")), 14.0):
 		failures.append("Bastion does not match the brief")
 
 	var zeal: Dictionary = kit[3]
@@ -34,7 +35,7 @@ static func run() -> Dictionary:
 
 	var cleanse: Dictionary = kit[4]
 	if str(cleanse.get("key")) != "cleanse" or int(cleanse.get("mp")) != 16 or not is_equal_approx(float(cleanse.get("cooldown")), 15.0) \
-			or int(cleanse.get("cleanse")) != 1 or not is_equal_approx(float(cleanse.get("range")), 12.0):
+			or int(cleanse.get("cleanse")) != 1 or not is_equal_approx(float(cleanse.get("range")), 14.0):
 		failures.append("Cleanse does not match the brief")
 
 	var sanctuary: Dictionary = kit[5]
@@ -45,7 +46,7 @@ static func run() -> Dictionary:
 	if SkillData.get_class_slot("white_mage", 6)["key"] != "sanctuary":
 		failures.append("Sanctuary is not slot 7")
 
-	if not is_equal_approx(float(SkillData.get_class_slot("white_mage", 1, "white_rain=area").get("radius")), 5.0) \
+	if not is_equal_approx(float(SkillData.get_class_slot("white_mage", 1, "white_rain=area").get("radius")), 6.0) \
 			or not is_equal_approx(float(SkillData.get_class_slot("white_mage", 1, "white_rain=stun").get("stun")), 2.0):
 		failures.append("White Rain evolutions did not apply")
 	if not (SkillData.get_class_slot("white_mage", 2, "cure=heal").get("heal") == Vector2i(65, 65)) \

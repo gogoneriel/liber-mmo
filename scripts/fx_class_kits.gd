@@ -103,7 +103,7 @@ static func play_cast(tree: SceneTree, world: Node, key: String, at: Vector3, ya
 		# ====================== WHITE MAGE ======================
 		"white_rain":
 			var wr_at := target_pos if has_target else (at + Vector3(sin(yaw), 0.0, cos(yaw)) * 8.0)
-			_cast_white_rain(tree, world, at, wr_at, float(ctx.get("radius", 3.0)), core, mid, rim, accent, evo == "stun", hostile)
+			_cast_white_rain(tree, world, at, wr_at, float(ctx.get("radius", 4.0)), core, mid, rim, accent, evo == "stun", hostile)
 		"cure":
 			var ally_at := target_pos if has_target else at
 			_cast_cure(world, at, ally_at, core, mid, rim, accent, evo == "area")
