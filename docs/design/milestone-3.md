@@ -164,16 +164,16 @@ Decisão do dono, 2026-12-05: este kit substitui Dispel Shot, Explosive
 Arrow, Weakening Shot, Leg Shot e Camouflage. Números cabem em 90 HP e
 70 MP.
 
-Fade não quebra ao receber dano; quebra no Golpe ou na habilidade, e a evolução escolhida viaja nesse acerto. Predator é a única furtividade que sobrevive a um ataque, e só enquanto a velocidade fica sob o teto (parado na base, 3,2 m/s no ramo de andar). A armadilha é uma só: um conjuro novo substitui a anterior.
+Fade quebra ao receber dano e também no Golpe ou na habilidade. A evolução escolhida viaja só no acerto que o arqueiro dá ao quebrar. Predator é a única furtividade que sobrevive a um ataque: na base anda até 3,2 m/s e continua furtivo, e o ramo de andar sobe a 4,8 m/s. A armadilha é uma só: um conjuro novo substitui a anterior.
 
 | Tecla | Habilidade | Efeito | MP | Alvo | Recarga | Evolução |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2 | Pinning Shot | flecha a 18 m, 12 físico + stun 3 s | 18 | enemy 18 m | 50 s | stun 5 s **ou** o impacto atordoa em 3 m |
+| 2 | Pinning Shot | flecha a 20 m, 12 físico + stun 3 s | 18 | enemy 20 m | 50 s | stun 5 s **ou** o impacto atordoa em 3 m |
 | 3 | Arrow Rain | 28 físico instantâneo em 4 m no alvo | 24 | enemy 16 m | 50 s | veneno 6/s por 4 s **ou** slow 35% por 3 s |
-| 4 | Backstep Volley | 24 físico em 3,5 m e recuo de 5 m | 22 | self (raio 3,5) | 50 s | veneno 6/s por 4 s **ou** slow 35% por 3 s |
-| 5 | Fade | furtivo 20 s; dano não quebra, ação quebra | 20 | self | 40 s | o acerto que quebra é crítico **ou** também atordoa 2 s |
-| 6 | Explosive Trap | armada até 120 s aos pés; 40 físico em 3 m quando um inimigo entra | 28 | self | 120 s | veneno 8/s por 5 s **ou** slow 50% por 4 s |
-| 7 | Predator | furtivo 10 s enquanto parado; atacar não quebra, andar quebra | 16 | self | 60 s | andar até 3,2 m/s ainda furtivo **ou** 16 s |
+| 4 | Backstep Volley | 24 físico em 5 m e recuo de 6 m | 22 | self (raio 5) | 50 s | veneno 6/s por 4 s **ou** slow 35% por 3 s |
+| 5 | Fade | furtivo 20 s; dano ou ação quebra | 20 | self | 40 s | o acerto que quebra é crítico **ou** também atordoa 2 s |
+| 6 | Explosive Trap | armada até 120 s aos pés; 55 físico em 5 m quando um inimigo entra | 28 | self | 120 s | veneno 8/s por 5 s **ou** slow 50% por 4 s |
+| 7 | Predator | furtivo 8 s andando até 3,2 m/s; atacar não quebra | 16 | self | 60 s | andar até 4,8 m/s ainda furtivo **ou** 16 s |
 
 ### White Mage — `white_mage`
 
@@ -537,6 +537,21 @@ na linha de 2026-12-05, com o alcance de 12 m do adendo de corpo a corpo.
 - Blinding Powder cega por 5 s em 5 m e recua 6 m. A evolução de área
   passa a 7 m. A evolução de cegueira fica em 8 s.
 
+## Arco do Arqueiro — adendo de 2026-12-12
+
+O dono manteve os seis ofícios. HP, MP, Golpe, a flecha básica de 20 m e
+os custos de MP ficam. Arrow Rain fica em 28, raio 4 m e alcance 16 m.
+
+- Pinning Shot voa 20 m. O dano 12 e o stun 3 s ficam. Não há ramo de
+  alcance: stun 5 s e o impacto em 3 m ficam.
+- Backstep Volley abre 5 m e recua 6 m. O dano 24 fica. Veneno e slow ficam.
+- Fade quebra ao receber dano e também no Golpe ou na habilidade. O crítico
+  e o stun de 2 s viajam só nesse acerto do arqueiro. Os 20 s ficam.
+- Explosive Trap causa 55 em 5 m. Os 120 s armados, o custo e os ramos
+  de veneno e slow ficam. Um conjuro novo substitui a armadilha anterior.
+- Predator dura 8 s e deixa andar a 3,2 m/s sem quebrar. O ramo de duração
+  fica em 16 s. O ramo de andar passa a 4,8 m/s. Atacar não quebra.
+
 ## Fora do escopo do milestone 3
 
 - Malhas, animações e VFX novos de artistas; sons.
@@ -688,3 +703,11 @@ The 2026-12-12 Assassin addendum keeps all six jobs. Blinding Powder
 blinds for 5 s in a 5 m radius and steps back 6 m (area evolution 7 m,
 blind evolution 8 s). Shadow Blink, Vanish, Killer Instinct, Adrenaline,
 and Shadow Clones stay. HP, MP, Golpe, and MP costs stay.
+
+The 2026-12-12 Archer addendum keeps all six jobs. Pinning Shot reaches
+20 m. Backstep Volley is a 5 m circle and a 6 m step. Fade breaks on
+damage and on the archer's own Golpe or skill; the crit and the 2 s stun
+ride only on that action. Explosive Trap deals 55 in 5 m. Predator lasts
+8 s and walks at 3.2 m/s without breaking (walk evolution 4.8 m/s, duration
+evolution 16 s). An attack still does not break it. Arrow Rain stays.
+HP, MP, Golpe, the 20 m basic arrow, and MP costs stay.

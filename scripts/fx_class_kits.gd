@@ -96,7 +96,7 @@ static func play_cast(tree: SceneTree, world: Node, key: String, at: Vector3, ya
 		"fade":
 			_cast_fade(world, at, core, mid, rim, accent)
 		"explosive_trap":
-			_cast_explosive_trap(world, at, float(ctx.get("radius", 3.0)), core, mid, rim, accent, hostile)
+			_cast_explosive_trap(world, at, float(ctx.get("radius", 5.0)), core, mid, rim, accent, hostile)
 		"predator":
 			_cast_predator(world, at, core, mid, rim, accent)
 
@@ -210,7 +210,7 @@ static func play_impact(tree: SceneTree, world: Node, key: String, at: Vector3, 
 			FxLibrary.admit(world, root, 0.55, prio)
 			FxLibrary.flash_light(world, at + Vector3(0.0, 1.1, 0.0), mid, 4.0, 10.0, 0.3, prio)
 		"explosive_trap":
-			_impact_explosive_trap(world, at, float(ctx.get("radius", 3.2)), core, mid, rim, accent, evo)
+			_impact_explosive_trap(world, at, float(ctx.get("radius", 5.0)), core, mid, rim, accent, evo)
 		"meteor":
 			_impact_meteor_crater(world, at, float(ctx.get("radius", 4.5)), core, mid, rim, accent, bool(ctx.get("hostile", false)))
 		_:
