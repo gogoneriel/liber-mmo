@@ -21,6 +21,9 @@ var _menu_open := false
 var _holder_was := ""
 var _match_announced := false
 var _dipped := false
+var _music_vol := 0.7
+var _sfx_vol := 0.8
+var _duck := 0.0
 var _built := false
 var _last_remote_step_ms := 0
 
@@ -104,10 +107,10 @@ func _ready() -> void:
 	_built = true
 
 
-func _process(_delta: float) -> void:
+func _process(delta: float) -> void:
 	if not audible() or not _built:
 		return
-	_apply_music_bus()
+	_apply_buses(delta)
 	if _in_world():
 		_menu_open = false
 		_tick_field()
@@ -196,16 +199,19 @@ func _set_bed(cue: String) -> void:
 	print("audio: cue=%s" % cue)
 
 
-func _apply_music_bus() -> void:
-	var idx := AudioServer.get_bus_index("Music")
-	if idx < 0:
-		return
-	var db := -2.0
-	if _in_world() and _holder() != "":
-		db = -10.0
-	if _dipped:
-		db -= 12.0
-	AudioServer.set_bus_volume_db(idx, db)
+## Music and SFX follow the Config sliders every frame. The relic, a dip and
+## someone talking on voice only subtract from that base.
+func _apply_buses(delta: float) -> void:
+	var talking := Game.voice_peer != null and (Game.voice_peer.transmitting or not Game.voice_peer.speaking_peers().is_empty())
+	# Duck in quickly, release slowly so a pause between words does not pump.
+	_duck = move_toward(_duck, 1.0 if talking else 0.0, delta * (8.0 if talking else 1.5))
+	var m_idx := AudioServer.get_bus_index("Music")
+	if m_idx >= 0:
+		var relic := _in_world() and _holder() != ""
+		AudioServer.set_bus_volume_db(m_idx, AudioCues.music_bus_db(_music_vol, relic, _dipped, _duck))
+	var s_idx := AudioServer.get_bus_index("SFX")
+	if s_idx >= 0:
+		AudioServer.set_bus_volume_db(s_idx, AudioCues.sfx_bus_db(_sfx_vol, _duck))
 
 
 func _stream(cue: String) -> AudioStream:
@@ -265,14 +271,14 @@ func apply_settings(data: Dictionary) -> void:
 		return
 	var clean := SettingsStore.sanitize(data)
 	SettingsStore.apply_audio_to_engine(clean)
+	_music_vol = float(clean["music_volume"])
+	_sfx_vol = float(clean["sfx_volume"])
 	var m_idx := AudioServer.get_bus_index("Music")
 	if m_idx >= 0:
-		var mv := float(clean["music_volume"])
-		AudioServer.set_bus_volume_db(m_idx, -80.0 if mv <= 0.001 else linear_to_db(mv) - 2.0)
+		AudioServer.set_bus_volume_db(m_idx, AudioCues.music_bus_db(_music_vol, false, false))
 	var s_idx := AudioServer.get_bus_index("SFX")
 	if s_idx >= 0:
-		var sv := float(clean["sfx_volume"])
-		AudioServer.set_bus_volume_db(s_idx, -80.0 if sv <= 0.001 else linear_to_db(sv) - 2.0)
+		AudioServer.set_bus_volume_db(s_idx, AudioCues.sfx_bus_db(_sfx_vol))
 	var u_idx := AudioServer.get_bus_index("UI")
 	if u_idx >= 0:
 		var uv := float(clean["sfx_volume"])

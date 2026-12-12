@@ -61,6 +61,30 @@ const FAMILIES := [
 ]
 
 
+## While a voice is on the air the game steps back by these many dB.
+const VOICE_DUCK_MUSIC_DB := 8.0
+const VOICE_DUCK_SFX_DB := 4.0
+
+
+## Music bus level. The Config slider is the base; the relic, a dip and voice
+## ducking only subtract from it. `duck` is 0 (no voice) to 1 (full duck).
+static func music_bus_db(music_volume: float, relic: bool, dipped: bool, duck: float = 0.0) -> float:
+	if music_volume <= 0.001:
+		return -80.0
+	var db := linear_to_db(clampf(music_volume, 0.0, 1.0)) - 2.0
+	if relic:
+		db -= 8.0
+	if dipped:
+		db -= 12.0
+	return db - VOICE_DUCK_MUSIC_DB * clampf(duck, 0.0, 1.0)
+
+
+static func sfx_bus_db(sfx_volume: float, duck: float = 0.0) -> float:
+	if sfx_volume <= 0.001:
+		return -80.0
+	return linear_to_db(clampf(sfx_volume, 0.0, 1.0)) - 2.0 - VOICE_DUCK_SFX_DB * clampf(duck, 0.0, 1.0)
+
+
 static func path_for(cue: String) -> String:
 	if cue.begins_with("res://"):
 		return cue

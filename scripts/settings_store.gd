@@ -47,7 +47,7 @@ static func sanitize(raw: Variant) -> Dictionary:
 	out["cam_sensitivity"] = clampf(float(d.get("cam_sensitivity", out["cam_sensitivity"])), 0.25, 2.5)
 	out["invert_y"] = bool(d.get("invert_y", out["invert_y"]))
 	out["hud_hints"] = bool(d.get("hud_hints", out["hud_hints"]))
-	out["voice_volume"] = clampf(float(d.get("voice_volume", out["voice_volume"])), 0.0, 1.5)
+	out["voice_volume"] = clampf(float(d.get("voice_volume", out["voice_volume"])), 0.0, 2.0)
 	out["voice_sensitivity"] = clampf(float(d.get("voice_sensitivity", out["voice_sensitivity"])), 0.25, 4.0)
 	out["voice_input"] = str(d.get("voice_input", out["voice_input"])).substr(0, 120)
 	return out

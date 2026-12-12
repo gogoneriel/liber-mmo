@@ -1,5 +1,31 @@
 [
   {
+    "build": "16",
+    "date": "2026-12-12",
+    "title": {
+      "pt-BR": "Voz Mais Alta e Música Ajustável",
+      "en": "Louder Voice and Working Music Slider"
+    },
+    "summary": {
+      "pt-BR": "A voz fica mais alta e clara, e o volume da música em Config agora funciona em todos os cenários, inclusive na Torre.",
+      "en": "Voice is louder and clearer, and the Music volume in Config now works in every scene, including the Tower."
+    },
+    "highlights": {
+      "pt-BR": [
+        "O controle de Música em Config agora muda o volume de verdade, também na Torre",
+        "Voz mais alta e mais nítida, com microfone mais forte",
+        "A música e os efeitos baixam sozinhos enquanto alguém fala",
+        "Volume da voz vai até 200%"
+      ],
+      "en": [
+        "The Music slider in Config now really changes the volume, Tower included",
+        "Louder, clearer voice with a stronger microphone level",
+        "Music and effects lower automatically while someone talks",
+        "Voice volume goes up to 200%"
+      ]
+    }
+  },
+  {
     "build": "15",
     "date": "2026-12-11",
     "title": {
