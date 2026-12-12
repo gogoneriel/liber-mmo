@@ -689,6 +689,33 @@ func _check(name: String) -> Dictionary:
 			if Game.gold != 690 or not Game.c_auction_mail.is_empty():
 				return {"pass": false, "line": "", "done": true}
 			return {"pass": true, "line": "selftest: castle-auction ok fee=10 gold=690 mail_claimed=1", "done": true}
+		"chat_voice_ui_final":
+			var flags := Game.voice_ui_flags()
+			var ok_notes := bool(flags.get("voice_notes", false)) and bool(Game.voice_notes_ready)
+			var ok_voice := bool(flags.get("voice_ui", false)) and bool(Game.voice_ui_ready) and Game.voice_peer != null
+			var note := VoiceNoteRules.can_send("dm", 2.0, 64)
+			var party := VoiceCallRules.can_join_party_voice(true)
+			if not ok_notes or not ok_voice:
+				return {"pass": false, "line": "", "done": true}
+			if not bool(note.get("ok", false)) or not bool(party.get("ok", false)):
+				return {"pass": false, "line": "", "done": true}
+			# A synthetic voice frame survives encode, jitter buffer and decode.
+			var tone := PackedFloat32Array()
+			tone.resize(VoiceCodec.FRAME_SAMPLES)
+			for i in tone.size():
+				tone[i] = 0.4 * sin(TAU * 220.0 * float(i) / float(VoiceCodec.SAMPLE_HZ))
+			var jb := VoiceJitterBuffer.new()
+			var state := VoiceCodec.new_state()
+			for n in 3:
+				jb.push(n, VoiceCodec.decode(VoiceCodec.encode(tone, state)))
+			var got := jb.pop()
+			if got.size() != VoiceCodec.FRAME_SAMPLES or VoiceMicProcessor.rms(got) < 0.2:
+				return {"pass": false, "line": "", "done": true}
+			return {
+				"pass": true,
+				"line": "selftest: chat-voice-ui ok voice_notes=1 voice_ui=1 codec=1",
+				"done": true,
+			}
 		"ok_exit":
 			return {"pass": true, "line": "", "done": true}
 	return {"pass": false, "line": "", "done": true}
@@ -846,6 +873,8 @@ func _build_plan() -> void:
 				_plan_castle_auction_verifier()
 			else:
 				_plan_castle_auction_companion()
+		"chat-voice-ui":
+			_plan_chat_voice_ui()
 		_:
 			_fail()
 
@@ -1230,4 +1259,13 @@ func _plan_castle_auction_companion() -> void:
 		{"type": "check", "check": "castle_auction_claim"},
 		{"type": "wait", "time": 10.0},
 		{"type": "check", "check": "ok_exit"},
+	]
+
+
+## UI-flag scenario: voice notes, live voice and the codec pipeline are wired.
+func _plan_chat_voice_ui() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait", "time": 0.5},
+		{"type": "check", "check": "chat_voice_ui_final"},
 	]

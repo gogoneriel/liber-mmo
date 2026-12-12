@@ -15,7 +15,7 @@ const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 1
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "14"
+const BUILD_ID := "15"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
@@ -324,6 +324,7 @@ func _ready() -> void:
 	_eth_rng.randomize()
 	_load_client_auth_from_env()
 	settings = SettingsStore.load_settings()
+	_voice_setup()
 	if not ("--lang=" in " ".join(OS.get_cmdline_user_args())):
 		lang = str(settings.get("lang", Locale.DEFAULT))
 	if DisplayServer.get_name() != "headless":
@@ -345,6 +346,7 @@ func update_settings(patch: Dictionary, save_disk: bool = true) -> void:
 		merged[k] = patch[k]
 	settings = SettingsStore.sanitize(merged)
 	lang = str(settings["lang"])
+	voice_apply_settings()
 	if DisplayServer.get_name() != "headless":
 		SettingsStore.apply_audio_to_engine(settings)
 		SettingsStore.apply_video_to_engine(settings, get_viewport())
@@ -494,6 +496,7 @@ func close_peer() -> void:
 	if peer != null:
 		peer.close()
 	multiplayer.multiplayer_peer = null
+	_voice_reset_client()
 	ready_peers.clear()
 	_pending_ready_peers.clear()
 	_pending_kicks.clear()
@@ -750,6 +753,7 @@ func _on_peer_disconnected(id: int) -> void:
 	_peer_best_floor.erase(id)
 	_peer_duel_stats.erase(id)
 	_guild_invites.erase(id)
+	_voice_peer_left(id)
 	_social_snap_hash.erase(id)
 	_on_peer_left_castle_systems(id)
 	_pending_kicks.erase(id)
@@ -1755,6 +1759,7 @@ func _physics_process(delta: float) -> void:
 		_resolve_blasts()
 		return
 	if is_server and multiplayer.is_server():
+		_voice_server_tick()
 		_server_frame(minf(delta, 0.1))
 	else:
 		_client_frame(minf(delta, 0.1))
@@ -6130,3 +6135,498 @@ func _srv_drain_whispers() -> void:
 			receive_whisper.rpc_id(int(pid), str((row as Dictionary).get("from", "")), str((row as Dictionary).get("text", "")), false)
 	if changed:
 		cfg.save(SERVER_WHISPER_PATH)
+
+
+## ============================================================================
+## Voice: live channels, 1:1 calls and voice notes.
+## Audio is relayed by the server over the existing ENet peer, on its own
+## transfer channels so it never queues behind gameplay traffic. The server
+## decides who hears each frame (VoiceCallRules.recipients) and enforces
+## blocks, deafen, rate limits and size caps. Nothing is stored.
+## ============================================================================
+
+signal voice_call_changed
+signal voice_note_received(channel: String, who: String, duration: float, note_id: String, wave: String, outgoing: bool)
+signal voice_speaking_changed(peer_id: int, speaking: bool)
+
+const VOICE_FRAME_CHANNEL := 2
+const VOICE_NOTE_CHANNEL := 3
+const VOICE_MEMBER_TTL_MS := 250
+
+var voice_peer: VoicePeer
+var voice_notes_ready := false
+var voice_ui_ready := false
+## Client call state: "" idle, "out" ringing them, "in" they ring me, "active".
+var voice_call_state := ""
+var voice_call_peer := 0
+var voice_call_name := ""
+
+var _voice_party := {}  # server: peer -> true while in party voice
+var _voice_deaf := {}  # server: peer -> true while deafened
+var _voice_call := {}  # server: peer -> partner peer (active 1:1 call)
+var _voice_ring := {}  # server: callee peer -> {"from": peer, "until": ms}
+var _voice_limit := VoiceCallRules.RateLimiter.new(VoiceCallRules.FRAME_BURST, VoiceCallRules.FRAME_RATE)
+var _voice_note_last := {}
+var _voice_note_seq := 0
+var _voice_members := {}
+var _voice_members_at := -1000
+var _voice_note_channel := "dm"
+var _voice_note_target := ""
+var _voice_note_blob := PackedByteArray()
+
+
+func _voice_setup() -> void:
+	voice_peer = VoicePeer.new()
+	voice_peer.name = "VoicePeer"
+	add_child(voice_peer)
+	voice_peer.frame_ready.connect(_on_voice_frame_ready)
+	voice_peer.note_recorded.connect(_on_voice_note_recorded)
+	voice_peer.speaking_changed.connect(func(pid: int, on: bool) -> void: voice_speaking_changed.emit(pid, on))
+	voice_peer.transmit_changed.connect(func(on: bool) -> void: voice_speaking_changed.emit(multiplayer.get_unique_id(), on))
+	social_changed.connect(_voice_on_social_changed)
+	voice_notes_ready = true
+	voice_ui_ready = true
+	voice_apply_settings()
+
+
+func voice_apply_settings() -> void:
+	if voice_peer == null:
+		return
+	voice_peer.master_volume = clampf(float(settings.get("voice_volume", 0.9)), 0.0, 1.5)
+	voice_peer.sensitivity = clampf(float(settings.get("voice_sensitivity", 1.0)), 0.25, 4.0)
+	var dev := str(settings.get("voice_input", ""))
+	if not dev.is_empty() and dev != AudioServer.input_device and dev in AudioServer.get_input_device_list():
+		voice_peer.set_input_device(dev)
+
+
+func voice_ui_flags() -> Dictionary:
+	var party_on := voice_peer != null and voice_peer.party_voice
+	return VoiceCallRules.ui_flags(party_on, voice_call_state == "active", voice_peer != null and voice_peer.open_mic, voice_peer != null and voice_peer.muted)
+
+
+func voice_in_war() -> bool:
+	return not tower and match_phase == "em_jogo"
+
+
+func voice_pawn(peer_id: int) -> Node3D:
+	return _pawn_node(peer_id)
+
+
+func voice_distance_to(peer_id: int) -> float:
+	var mine := _pawn_node(multiplayer.get_unique_id()) if multiplayer.multiplayer_peer != null else null
+	var other := _pawn_node(peer_id)
+	if mine == null or other == null:
+		return VoiceCallRules.PROX_RADIUS * 0.5
+	return mine.global_position.distance_to(other.global_position)
+
+
+func voice_player_name(peer_id: int) -> String:
+	return str((players.get(peer_id, {}) as Dictionary).get("name", ""))
+
+
+# --- client API -------------------------------------------------------------
+
+func join_party_voice() -> void:
+	var res := VoiceCallRules.can_join_party_voice(not my_party.is_empty())
+	if not bool(res.get("ok", false)):
+		social_feedback.emit(str(res.get("error", "voice_need_party")))
+		return
+	voice_peer.set_party_voice(true)
+	if is_client_connected():
+		voice_set_party.rpc_id(1, true)
+
+
+## Leave party voice and hang up. The mic closes.
+func leave_voice() -> void:
+	if voice_call_state != "":
+		voice_hangup()
+	if voice_peer != null:
+		voice_peer.set_party_voice(false)
+		voice_peer.set_open_mic(false)
+	if is_client_connected():
+		voice_set_party.rpc_id(1, false)
+
+
+func toggle_voice_open_mic() -> void:
+	if voice_peer != null:
+		voice_peer.set_open_mic(not voice_peer.open_mic)
+
+
+func voice_toggle_mute() -> void:
+	if voice_peer != null:
+		voice_peer.set_muted(not voice_peer.muted)
+
+
+func voice_toggle_deafen() -> void:
+	if voice_peer == null:
+		return
+	voice_peer.set_deafened(not voice_peer.deafened)
+	if is_client_connected():
+		voice_set_deaf.rpc_id(1, voice_peer.deafened)
+
+
+func start_direct_voice(friend_key: String) -> void:
+	if preview or not is_client_connected():
+		social_feedback.emit("party_preview")
+		return
+	voice_call_invite.rpc_id(1, friend_key)
+
+
+func voice_answer(accept: bool) -> void:
+	if is_client_connected() and voice_call_state == "in":
+		voice_call_answer.rpc_id(1, accept)
+
+
+func voice_hangup() -> void:
+	if is_client_connected() and voice_call_state != "":
+		voice_call_hangup.rpc_id(1)
+	_voice_set_call("", 0, "")
+
+
+func voice_note_begin(channel: String, target_name: String) -> bool:
+	if preview or not is_client_connected():
+		social_feedback.emit("party_preview")
+		return false
+	if channel == "party" and my_party.is_empty():
+		social_feedback.emit("voice_need_party")
+		return false
+	if channel == "dm" and target_name.strip_edges().is_empty():
+		social_feedback.emit("voice_note_no_target")
+		return false
+	_voice_note_channel = channel
+	_voice_note_target = target_name.strip_edges()
+	return voice_peer.start_note()
+
+
+func voice_note_end(send: bool) -> void:
+	if voice_peer != null:
+		voice_peer.stop_note(send)
+
+
+func _on_voice_note_recorded(blob: PackedByteArray, duration: float, wave: String) -> void:
+	var check := VoiceNoteRules.can_send(_voice_note_channel, duration, blob.size())
+	if not bool(check.get("ok", false)):
+		social_feedback.emit(str(check.get("error", "voice_note_payload")))
+		return
+	if not is_client_connected():
+		return
+	_voice_note_blob = blob
+	voice_note_up.rpc_id(1, _voice_note_channel, _voice_note_target, duration, wave, blob)
+
+
+func _on_voice_frame_ready(kind: int, seq: int, data: PackedByteArray) -> void:
+	if is_client_connected():
+		voice_frame_up.rpc_id(1, kind, seq, data)
+
+
+func _voice_on_social_changed() -> void:
+	if my_party.is_empty() and voice_peer != null and voice_peer.party_voice:
+		voice_peer.set_party_voice(false)
+		if is_client_connected():
+			voice_set_party.rpc_id(1, false)
+
+
+func _voice_set_call(state: String, other: int, other_name: String) -> void:
+	voice_call_state = state
+	voice_call_peer = other if state == "active" else 0
+	voice_call_name = other_name
+	voice_call_changed.emit()
+
+
+func _voice_reset_client() -> void:
+	voice_call_state = ""
+	voice_call_peer = 0
+	voice_call_name = ""
+	if voice_peer != null:
+		voice_peer.reset()
+	voice_call_changed.emit()
+
+
+# --- server -----------------------------------------------------------------
+
+func _voice_server_tick() -> void:
+	if _voice_ring.is_empty():
+		return
+	var now := Time.get_ticks_msec()
+	for callee in _voice_ring.keys():
+		var ring: Dictionary = _voice_ring[callee]
+		if now >= int(ring.get("until", 0)):
+			_voice_ring.erase(callee)
+			var caller := int(ring.get("from", 0))
+			_voice_send_update(caller, "ended", 0, "", "voice_call_timeout")
+			_voice_send_update(int(callee), "ended", 0, "", "")
+
+
+func _voice_send_update(peer_id: int, state: String, other: int, other_name: String, code: String) -> void:
+	if peer_id > 1 and is_peer_live(peer_id):
+		voice_call_update.rpc_id(peer_id, state, other, other_name, code)
+
+
+func _voice_peer_left(peer_id: int) -> void:
+	_voice_party.erase(peer_id)
+	_voice_deaf.erase(peer_id)
+	_voice_note_last.erase(peer_id)
+	_voice_limit.forget(peer_id)
+	_voice_members_at = -1000
+	_voice_end_peer_calls(peer_id, "voice_call_ended")
+
+
+## Drop an active call, a ring they placed and a ring they received.
+func _voice_end_peer_calls(peer_id: int, code: String) -> void:
+	if _voice_call.has(peer_id):
+		var partner := int(_voice_call[peer_id])
+		_voice_call.erase(peer_id)
+		_voice_call.erase(partner)
+		_voice_send_update(partner, "ended", 0, "", code)
+	if _voice_ring.has(peer_id):
+		var from := int((_voice_ring[peer_id] as Dictionary).get("from", 0))
+		_voice_ring.erase(peer_id)
+		_voice_send_update(from, "ended", 0, "", "voice_call_declined")
+	for callee in _voice_ring.keys():
+		if int((_voice_ring[callee] as Dictionary).get("from", 0)) == peer_id:
+			_voice_ring.erase(callee)
+			_voice_send_update(int(callee), "ended", 0, "", "voice_call_missed")
+	_voice_members_at = -1000
+
+
+func _voice_member_rows() -> Array:
+	var now := Time.get_ticks_msec()
+	if now - _voice_members_at <= VOICE_MEMBER_TTL_MS and not _voice_members.is_empty():
+		return _voice_members.values()
+	_voice_members.clear()
+	for pid in live_peers():
+		var info: Dictionary = players.get(pid, {})
+		var pawn := _pawn_node(pid)
+		var key := _guild_member_key(pid)
+		var in_voice := _voice_party.has(pid)
+		_voice_members[pid] = {
+			"id": pid,
+			"key": key,
+			"nation": str(info.get("faction", "")),
+			"voice_party": in_voice,
+			"party_id": PartyRules.find_member_party_id(_parties, key) if in_voice else "",
+			"call_peer": int(_voice_call.get(pid, 0)),
+			"deaf": _voice_deaf.has(pid),
+			"pos": pawn.global_position if pawn != null else Vector3.ZERO,
+		}
+	_voice_members_at = now
+	return _voice_members.values()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func voice_set_party(on: bool) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not is_peer_live(sender):
+		return
+	if on:
+		_srv_reload_parties()
+		if PartyRules.find_member_party_id(_parties, _guild_member_key(sender)).is_empty():
+			_social_say(sender, "voice_need_party")
+			return
+		_voice_party[sender] = true
+	else:
+		_voice_party.erase(sender)
+	_voice_members_at = -1000
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func voice_set_deaf(on: bool) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not is_peer_live(sender):
+		return
+	if on:
+		_voice_deaf[sender] = true
+	else:
+		_voice_deaf.erase(sender)
+	_voice_members_at = -1000
+
+
+@rpc("any_peer", "call_remote", "unreliable", VOICE_FRAME_CHANNEL)
+func voice_frame_up(kind: int, seq: int, data: PackedByteArray) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if kind < 0 or kind > VoiceCallRules.KIND_NATION:
+		return
+	if data.size() <= VoiceCodec.HEADER_BYTES or data.size() > VoiceCallRules.MAX_FRAME_BYTES:
+		return
+	if not is_peer_live(sender):
+		return
+	if not _voice_limit.allow(sender, float(Time.get_ticks_msec()) / 1000.0):
+		return
+	var rows := _voice_member_rows()
+	var me: Dictionary = _voice_members.get(sender, {})
+	if me.is_empty():
+		return
+	var skey := str(me.get("key", ""))
+	var heard := VoiceCallRules.recipients(kind, me, rows, voice_in_war())
+	for rid in heard:
+		if FriendRules.either_blocked(_friend_books, skey, str((_voice_members[rid] as Dictionary).get("key", ""))):
+			continue
+		voice_frame_down.rpc_id(rid, sender, kind, seq & 0xFFFF, data)
+
+
+@rpc("authority", "call_remote", "unreliable", VOICE_FRAME_CHANNEL)
+func voice_frame_down(from_peer: int, kind: int, seq: int, data: PackedByteArray) -> void:
+	if voice_peer != null:
+		voice_peer.receive_frame(from_peer, kind, seq, data, voice_player_name(from_peer))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func voice_call_invite(target_key: String) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not is_peer_live(sender):
+		return
+	_srv_reload_friends()
+	var skey := _guild_member_key(sender)
+	var tkey := target_key.strip_edges()
+	var target := _peer_for_key(tkey)
+	var target_live := target > 0 and target != sender and is_peer_live(target)
+	var caller_busy := _voice_call.has(sender) or _voice_ring.has(sender)
+	for callee in _voice_ring.keys():
+		if int((_voice_ring[callee] as Dictionary).get("from", 0)) == sender:
+			caller_busy = true
+	var target_busy := target_live and (_voice_call.has(target) or _voice_ring.has(target))
+	var res := VoiceCallRules.can_ring(
+		FriendRules.are_friends(_friend_books, skey, tkey),
+		FriendRules.either_blocked(_friend_books, skey, tkey),
+		target_live,
+		caller_busy,
+		target_busy
+	)
+	if not bool(res.get("ok", false)):
+		_voice_send_update(sender, "ended", 0, "", str(res.get("error", "voice_target_busy")))
+		return
+	_voice_ring[target] = {"from": sender, "until": Time.get_ticks_msec() + int(VoiceCallRules.RING_SECONDS * 1000.0)}
+	var sname := str((players[sender] as Dictionary).get("name", ""))
+	var tname := str((players[target] as Dictionary).get("name", ""))
+	_voice_send_update(sender, "out", target, tname, "")
+	_voice_send_update(target, "in", sender, sname, "")
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func voice_call_answer(accept: bool) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not _voice_ring.has(sender):
+		return
+	var caller := int((_voice_ring[sender] as Dictionary).get("from", 0))
+	_voice_ring.erase(sender)
+	if not accept or not is_peer_live(caller):
+		_voice_send_update(caller, "ended", 0, "", "voice_call_declined" if not accept else "friend_offline")
+		_voice_send_update(sender, "ended", 0, "", "")
+		return
+	_voice_call[sender] = caller
+	_voice_call[caller] = sender
+	_voice_members_at = -1000
+	_voice_send_update(caller, "active", sender, str((players[sender] as Dictionary).get("name", "")), "")
+	_voice_send_update(sender, "active", caller, str((players[caller] as Dictionary).get("name", "")), "")
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func voice_call_hangup() -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	_voice_end_peer_calls(sender, "voice_call_ended")
+	_voice_send_update(sender, "ended", 0, "", "")
+
+
+@rpc("authority", "call_remote", "reliable")
+func voice_call_update(state: String, other: int, other_name: String, code: String) -> void:
+	if state == "in":
+		_voice_set_call("in", other, other_name)
+		social_toast_received.emit("voice_call", {"peer": other, "from_name": other_name})
+		return
+	if state == "ended":
+		_voice_set_call("", 0, "")
+		if voice_peer != null:
+			voice_peer.set_open_mic(false)
+	else:
+		_voice_set_call(state, other, other_name)
+		if state == "active":
+			AudioDirector.play_ui("ui_confirm")
+	if not code.is_empty():
+		social_feedback.emit(code)
+
+
+@rpc("any_peer", "call_remote", "reliable", VOICE_NOTE_CHANNEL)
+func voice_note_up(channel: String, target_name: String, duration: float, wave: String, blob: PackedByteArray) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not is_peer_live(sender):
+		return
+	var check := VoiceNoteRules.can_send(channel, duration, blob.size())
+	if not bool(check.get("ok", false)):
+		_social_say(sender, str(check.get("error", "voice_note_payload")))
+		return
+	var now := float(Time.get_ticks_msec()) / 1000.0
+	if not VoiceNoteRules.gap_ok(float(_voice_note_last.get(sender, -99.0)), now):
+		_social_say(sender, "voice_note_rate")
+		return
+	_voice_note_last[sender] = now
+	_srv_reload_friends()
+	var skey := _guild_member_key(sender)
+	var sname := str((players[sender] as Dictionary).get("name", ""))
+	var ch := str(check.get("channel", "dm"))
+	var clean_wave := VoiceNoteRules.clean_wave(wave)
+	var dur := clampf(duration, VoiceNoteRules.MIN_SECONDS, VoiceNoteRules.MAX_SECONDS)
+	_voice_note_seq += 1
+	var note_id := "n%d" % _voice_note_seq
+	if ch == "party":
+		_srv_reload_parties()
+		var pid := PartyRules.find_member_party_id(_parties, skey)
+		if pid.is_empty():
+			_social_say(sender, "voice_need_party")
+			return
+		for peer in live_peers():
+			if PartyRules.find_member_party_id(_parties, _guild_member_key(peer)) != pid:
+				continue
+			if peer == sender:
+				voice_note_down.rpc_id(peer, note_id, ch, sname, dur, clean_wave, PackedByteArray(), true)
+			elif not FriendRules.either_blocked(_friend_books, skey, _guild_member_key(peer)):
+				voice_note_down.rpc_id(peer, note_id, ch, sname, dur, clean_wave, blob, false)
+		return
+	var target := 0
+	var want := target_name.strip_edges().to_lower()
+	for pid2 in live_peers():
+		if pid2 != sender and str((players[pid2] as Dictionary).get("name", "")).to_lower() == want:
+			target = pid2
+			break
+	if target == 0:
+		_social_say(sender, "friend_offline")
+		return
+	var tkey := _guild_member_key(target)
+	if FriendRules.either_blocked(_friend_books, skey, tkey):
+		_social_say(sender, "friend_blocked")
+		return
+	if not FriendRules.are_friends(_friend_books, skey, tkey):
+		_social_say(sender, "voice_need_friend")
+		return
+	var tname := str((players[target] as Dictionary).get("name", ""))
+	voice_note_down.rpc_id(sender, note_id, ch, tname, dur, clean_wave, PackedByteArray(), true)
+	voice_note_down.rpc_id(target, note_id, ch, sname, dur, clean_wave, blob, false)
+
+
+@rpc("authority", "call_remote", "reliable", VOICE_NOTE_CHANNEL)
+func voice_note_down(note_id: String, channel: String, who: String, duration: float, wave: String, blob: PackedByteArray, outgoing: bool) -> void:
+	if voice_peer == null:
+		return
+	if outgoing:
+		voice_peer.remember_note(note_id, _voice_note_blob)
+	else:
+		if blob.is_empty():
+			return
+		voice_peer.remember_note(note_id, blob)
+		if channel == "dm" and not who.strip_edges().is_empty():
+			last_whisper_name = who.strip_edges()
+		AudioDirector.play_ui("ui_click")
+	voice_note_received.emit(channel, who, duration, note_id, wave, outgoing)

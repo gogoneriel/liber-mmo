@@ -213,6 +213,10 @@ run_scenarios() {
   run_scenario castle-auction 35 "" "" \
     "selftest: castle-auction ok fee=10 gold=690 mail_claimed=1" --castle || failed=1
 
+  # Voice notes + live voice wiring and the codec pipeline (no real mic needed).
+  run_scenario chat-voice-ui 20 "" "-" \
+    "selftest: chat-voice-ui ok voice_notes=1 voice_ui=1 codec=1" || failed=1
+
   if [ "$failed" -ne 0 ]; then
     exit 1
   fi

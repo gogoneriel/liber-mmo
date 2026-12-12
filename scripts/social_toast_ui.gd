@@ -28,6 +28,8 @@ func _ready() -> void:
 		Game.social_toast_received.connect(_on_toast)
 	if not Game.social_changed.is_connected(_prune_resolved):
 		Game.social_changed.connect(_prune_resolved)
+	if not Game.voice_call_changed.is_connected(_prune_resolved):
+		Game.voice_call_changed.connect(_prune_resolved)
 	resized.connect(_layout)
 	call_deferred("_layout")
 
@@ -37,6 +39,8 @@ func _exit_tree() -> void:
 		Game.social_toast_received.disconnect(_on_toast)
 	if Game.social_changed.is_connected(_prune_resolved):
 		Game.social_changed.disconnect(_prune_resolved)
+	if Game.voice_call_changed.is_connected(_prune_resolved):
+		Game.voice_call_changed.disconnect(_prune_resolved)
 
 
 func _process(_delta: float) -> void:
@@ -60,7 +64,7 @@ func _on_toast(kind: String, payload: Dictionary) -> void:
 	for i in range(_items.size() - 1, -1, -1):
 		if str((_items[i] as Dictionary).get("id", "")) == id:
 			_items.remove_at(i)
-	var ttl := 45.0 if kind == "party_tower_ready" else 30.0
+	var ttl := 45.0 if kind == "party_tower_ready" else (VoiceCallRules.RING_SECONDS if kind == "voice_call" else 30.0)
 	_items.append({
 		"id": id,
 		"kind": kind,
@@ -95,6 +99,8 @@ func _prune_resolved() -> void:
 			keep = in_keys.has(str(p.get("key", "")))
 		elif kind == "party_invite":
 			keep = party_invs.has(str(p.get("party_id", "")))
+		elif kind == "voice_call":
+			keep = Game.voice_call_state == "in"
 		elif kind == "party_tower_ready":
 			var rp := int(p.get("room_port", 0))
 			keep = rp > 0 and rp == room_port and not (Game.tower and Game.server_port == rp)
@@ -129,7 +135,7 @@ func _build_card(item: Dictionary) -> PanelContainer:
 	var p: Dictionary = item.get("payload", {})
 	var lang := Game.lang
 
-	var accent := TEAL if kind == "party_tower_ready" else GOLD
+	var accent := TEAL if (kind == "party_tower_ready" or kind == "voice_call") else GOLD
 	if kind == "friend_request":
 		accent = Game.nation_color(str(p.get("nation", "aethor")))
 
@@ -156,11 +162,13 @@ func _build_card(item: Dictionary) -> PanelContainer:
 	var title := Label.new()
 	title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	title.add_theme_font_size_override("font_size", 12)
-	title.add_theme_color_override("font_color", GOLD if kind != "party_tower_ready" else TEAL)
+	title.add_theme_color_override("font_color", TEAL if (kind == "party_tower_ready" or kind == "voice_call") else GOLD)
 	if kind == "friend_request":
 		title.text = Locale.line(lang, "toast_friend_title")
 	elif kind == "party_invite":
 		title.text = Locale.line(lang, "toast_party_title")
+	elif kind == "voice_call":
+		title.text = Locale.line(lang, "voice_incoming_title")
 	else:
 		title.text = Locale.line(lang, "toast_tower_title")
 	hdr.add_child(title)
@@ -187,6 +195,8 @@ func _build_card(item: Dictionary) -> PanelContainer:
 		]
 	elif kind == "party_invite":
 		body.text = Locale.line(lang, "toast_party_body") % str(p.get("from_name", "?"))
+	elif kind == "voice_call":
+		body.text = Locale.line(lang, "voice_incoming_body") % str(p.get("from_name", "?"))
 	else:
 		body.text = Locale.line(lang, "party_tower_ready")
 	box.add_child(body)
@@ -225,6 +235,21 @@ func _build_card(item: Dictionary) -> PanelContainer:
 		)
 		btns.add_child(acc)
 		btns.add_child(dec)
+	elif kind == "voice_call":
+		var take := _card_button(Locale.line(lang, "voice_answer"), true)
+		take.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_confirm")
+			_dismiss(id)
+			Game.voice_answer(true)
+		)
+		var refuse := _card_button(Locale.line(lang, "social_decline"), false)
+		refuse.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_click")
+			_dismiss(id)
+			Game.voice_answer(false)
+		)
+		btns.add_child(take)
+		btns.add_child(refuse)
 	else:
 		var join := _card_button(Locale.line(lang, "party_enter_room"), true)
 		join.pressed.connect(func() -> void:
@@ -256,6 +281,8 @@ func _toast_id(kind: String, payload: Dictionary) -> String:
 		return "fr:%s" % str(payload.get("key", ""))
 	if kind == "party_invite":
 		return "pi:%s" % str(payload.get("party_id", ""))
+	if kind == "voice_call":
+		return "vc:%d" % int(payload.get("peer", 0))
 	return "tr:%d" % int(payload.get("room_port", 0))
 
 

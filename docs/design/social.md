@@ -32,12 +32,17 @@ In Castle peacetime (`aguardando`) and Tower, clickable MMO party frames display
 
 **Infinity Tower is one shared open world** on UDP **7778** (soft cap ~40). Anyone may enter solo; a party is optional. Climbers form or join parties inside the Tower (invite / kick / leave work there). From Castle peacetime, **Entrar na Torre** joins the shared process; a party leader may still mark the group ready so mates get a **Torre pronta** toast. Every climber joins the same Tower and sees others on the same floor. There are no private room ports. Per-character client cache sections in `user://social_client.cfg` prevent party state from leaking across alts.
 
-## Party voice & friend voice (WebRTC)
+## Voice: party, friends, proximity, nation radio
 
-Live voice uses **WebRTC** for audio. ENet stays authoritative for gameplay, text chat, social state, and **signaling only** (SDP / ICE relay RPCs). `tools/check-gates.sh` allows `WebRTC*` in `scripts/voice_peer.gd` only; HTTP / WebSocket / TCP peers stay forbidden in game code.
+Live voice is **relayed by the game server over the existing ENet connection**. Godot's standard build ships no native WebRTC and `tools/check-gates.sh` bans GDExtensions, so there is no peer-to-peer path and no STUN/TURN server to run. Audio rides its own transfer channels (voice frames on channel 2, unreliable; notes on channel 3, reliable) so it cannot stall gameplay traffic. Cost is server bandwidth only: about 65 kbps per active speaker, and silence sends nothing.
 
-- **Party voice**: join from **Social (F) → Party** and from a compact mic/speaker strip on party frames. Available in War even when frames hide (same spirit as `/p`). Open-mic toggle plus push-to-talk (**V**).
-- **1:1 friend voice**: from the Friends tab when both are online mutual friends. A **Call** action on a friend row that shares your current party joins/focuses party voice instead of opening a second room.
+- **Codec** (`scripts/voice_codec.gd`): pure-GDScript IMA-ADPCM, 16 kHz mono, 20 ms frames of 163 bytes. Every frame carries its own predictor, so a lost packet never corrupts the next one.
+- **Mic chain** (`scripts/voice_dsp.gd`): rumble high-pass, adaptive noise gate (also the voice detector, so silence is not sent), automatic gain, soft limiter. Sensitivity and input device are in Config (**O**).
+- **Playback** (`scripts/voice_jitter.gd`, `scripts/voice_peer.gd`): per-speaker adaptive jitter buffer with loss concealment. Speakers glow green on their name tag and in the voice card.
+- **Rooms** (`VoiceCallRules.recipients`, decided by the server): party (joined members), 1:1 friend call (both must be mutual friends and online), **proximity** (25 m, distance-attenuated 3D audio; in War only your own nation hears you) and **nation radio** (War only, your nation). Hold **V** to talk, hold **Z** for nation radio. Open mic is off by default.
+- **Calls**: ring a friend from the **Call** button on the Friends tab; the other side gets an Accept / Decline toast. Non-friends, blocked players, busy players and offline targets are rejected without ringing. Party voice is joined from **Social (F) -> Party** and works in War like `/p`.
+- **Safety**: blocks silence both directions; per-player mute, mute-self and deafen in the voice card; per-sender token-bucket rate limit and a 200-byte frame cap on the server.
+- **Voice notes**: hold the chat mic in **DM** or **Grupo**, up to 15 s, friends-only for DM, one per 1.5 s, session-only. The bubble shows a waveform and a play link.
 
 ## Smart Right-Click Player Menu & Live Toasts
 

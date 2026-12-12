@@ -176,6 +176,39 @@ func _build_audio_tab() -> void:
 	_add_toggle(Locale.line(lang, "cfg_mute"), bool(s["muted"]), func(on: bool) -> void:
 		_patch({"muted": on})
 	)
+	_body_box.add_child(MenuTheme.make_label(Locale.line(lang, "cfg_voice"), 14, MenuTheme.GOLD))
+	_add_slider(Locale.line(lang, "cfg_voice_volume"), float(s["voice_volume"]), 0.0, 1.5, 0.05, func(v: float) -> void:
+		_patch({"voice_volume": v})
+	, "%d%%")
+	_add_slider(Locale.line(lang, "cfg_voice_sens"), float(s["voice_sensitivity"]), 0.25, 4.0, 0.05, func(v: float) -> void:
+		_patch({"voice_sensitivity": v})
+	, "%.2fx")
+	var dev_card := PanelContainer.new()
+	dev_card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, MenuTheme.BORDER_SUBTLE, 8, 1, 12, 8))
+	var dev_row := HBoxContainer.new()
+	dev_row.add_theme_constant_override("separation", 10)
+	var dev_lbl := MenuTheme.make_label(Locale.line(lang, "cfg_voice_input"), 13, MenuTheme.TEXT_PRIMARY)
+	dev_lbl.custom_minimum_size = Vector2(210, 0)
+	dev_row.add_child(dev_lbl)
+	var picker := OptionButton.new()
+	picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	picker.focus_mode = Control.FOCUS_NONE
+	var devices := AudioServer.get_input_device_list()
+	var chosen := str(s.get("voice_input", ""))
+	if chosen.is_empty():
+		chosen = AudioServer.input_device
+	for i in devices.size():
+		picker.add_item(devices[i], i)
+		if devices[i] == chosen:
+			picker.select(i)
+	picker.disabled = devices.is_empty()
+	picker.item_selected.connect(func(idx: int) -> void:
+		AudioDirector.play_ui("ui_click")
+		_patch({"voice_input": devices[idx]})
+	)
+	dev_row.add_child(picker)
+	dev_card.add_child(dev_row)
+	_body_box.add_child(dev_card)
 
 
 func _build_video_tab() -> void:
@@ -259,6 +292,7 @@ func _build_controls_tab() -> void:
 		"B · C · L · G · O  —  Bag · Hero · Quests · Guild · Settings",
 		"ESC  —  Close Window -> Clear Target -> Game Menu",
 		"/n <msg> · /g <msg>  —  Nation Chat · Guild Chat",
+		"V (hold)  —  Voice · Z (hold)  —  Nation Radio in War",
 	]
 	for line in lines:
 		kbox.add_child(MenuTheme.make_label(line, 11, MenuTheme.TEXT_MUTED))

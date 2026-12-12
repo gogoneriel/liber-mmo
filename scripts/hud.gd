@@ -50,6 +50,8 @@ var ping_label: Label
 var _ping_accum := 0.0
 var chat_log: RichTextLabel
 var chat_input: LineEdit
+var chat_mic: Button
+var _voice_hud: VoiceHudUI
 var chat_tab_all: Button
 var chat_tab_nation: Button
 var chat_tab_guild: Button
@@ -160,6 +162,8 @@ func _ready() -> void:
 		Game.whisper_received.connect(_on_whisper)
 	if not Game.social_changed.is_connected(_on_social_changed):
 		Game.social_changed.connect(_on_social_changed)
+	if not Game.voice_note_received.is_connected(_on_voice_note):
+		Game.voice_note_received.connect(_on_voice_note)
 	if not Game.social_feedback.is_connected(_on_social_feedback):
 		Game.social_feedback.connect(_on_social_feedback)
 	if not Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
@@ -209,6 +213,9 @@ func _ready() -> void:
 		auction_ui.name = "AuctionUI"
 		add_child(auction_ui)
 	_build_hud_modals()
+	_voice_hud = VoiceHudUI.new()
+	_voice_hud.name = "VoiceHudUI"
+	add_child(_voice_hud)
 	_social_toasts = SocialToastUI.new()
 	_social_toasts.name = "SocialToastUI"
 	add_child(_social_toasts)
@@ -241,6 +248,8 @@ func _exit_tree() -> void:
 		Game.whisper_received.disconnect(_on_whisper)
 	if Game.social_changed.is_connected(_on_social_changed):
 		Game.social_changed.disconnect(_on_social_changed)
+	if Game.voice_note_received.is_connected(_on_voice_note):
+		Game.voice_note_received.disconnect(_on_voice_note)
 	if Game.social_feedback.is_connected(_on_social_feedback):
 		Game.social_feedback.disconnect(_on_social_feedback)
 	if Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
@@ -254,6 +263,7 @@ func _exit_tree() -> void:
 
 
 func _process(_delta: float) -> void:
+	_refresh_chat_mic()
 	_track_local_pawn()
 	_refresh_portrait()
 	_refresh_status_row()
@@ -1163,6 +1173,7 @@ func _build_chat() -> void:
 	chat_log = RichTextLabel.new()
 	chat_log.scroll_following = true
 	chat_log.custom_minimum_size = Vector2(420, 150)
+	chat_log.meta_clicked.connect(_on_chat_meta)
 	box.add_child(chat_log)
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
@@ -1200,6 +1211,15 @@ func _build_chat() -> void:
 	chat_input.custom_minimum_size = Vector2(330, 30)
 	chat_input.text_submitted.connect(_on_chat_submit)
 	row.add_child(chat_input)
+	chat_mic = Button.new()
+	chat_mic.text = Locale.line(Game.lang, "voice_btn")
+	chat_mic.custom_minimum_size = Vector2(44, 30)
+	chat_mic.focus_mode = Control.FOCUS_NONE
+	chat_mic.visible = false
+	chat_mic.tooltip_text = Locale.line(Game.lang, "voice_note_hold")
+	chat_mic.button_down.connect(_on_chat_mic_down)
+	chat_mic.button_up.connect(_on_chat_mic_up)
+	row.add_child(chat_mic)
 	var send := Button.new()
 	send.text = "Enviar"
 	send.pressed.connect(func() -> void: _on_chat_submit(chat_input.text))
@@ -1224,6 +1244,8 @@ func _set_chat_mode(mode: String) -> void:
 		chat_tab_party.button_pressed = chat_party_tab
 	if chat_tab_dm != null:
 		chat_tab_dm.button_pressed = chat_dm_tab
+	if chat_mic != null:
+		chat_mic.visible = chat_dm_tab or chat_party_tab
 	if chat_input != null:
 		if chat_dm_tab:
 			var who := _chat_dm_target if not _chat_dm_target.is_empty() else Game.last_whisper_name
@@ -1233,6 +1255,59 @@ func _set_chat_mode(mode: String) -> void:
 				chat_input.placeholder_text = Locale.line(Game.lang, "chat_dm_placeholder")
 		else:
 			chat_input.placeholder_text = "Diga algo ao reino…"
+
+
+func _chat_voice_channel() -> String:
+	return "party" if chat_party_tab else "dm"
+
+
+func _on_chat_mic_down() -> void:
+	var target := _chat_dm_target if not _chat_dm_target.is_empty() else Game.last_whisper_name
+	if Game.voice_note_begin(_chat_voice_channel(), target):
+		AudioDirector.play_ui("ui_click")
+
+
+func _on_chat_mic_up() -> void:
+	if not Game.voice_peer.recording_note:
+		return
+	# Letting go away from the button cancels the note.
+	var inside := chat_mic.get_global_rect().has_point(get_global_mouse_position())
+	Game.voice_note_end(inside)
+
+
+func _refresh_chat_mic() -> void:
+	if chat_mic == null or not chat_mic.visible:
+		return
+	if Game.voice_peer != null and Game.voice_peer.recording_note:
+		var inside := chat_mic.get_global_rect().has_point(get_global_mouse_position())
+		chat_mic.text = ("● %.1fs" % Game.voice_peer.note_seconds()) if inside else "✕"
+	else:
+		chat_mic.text = Locale.line(Game.lang, "voice_btn")
+
+
+func _on_voice_note(channel: String, who: String, duration: float, note_id: String, wave: String, outgoing: bool) -> void:
+	if chat_log == null:
+		return
+	var tag := Locale.line(Game.lang, "chat_mode_party") if channel == "party" else Locale.line(Game.lang, "chat_whisper")
+	var arrow := "→ " if outgoing else ""
+	var color := "d2b4ff" if channel == "party" else "f0c8de"
+	chat_log.append_text("[color=#%s][%s][/color] %s[color=#f7e4ef]%s[/color] [url=note:%s][color=#9ee6ff]▶ %s %d:%02d[/color][/url]\n" % [
+		color, tag, arrow, who.xml_escape(), note_id, wave, int(duration) / 60, int(duration) % 60,
+	])
+	if channel == "dm" and not who.strip_edges().is_empty():
+		_chat_dm_target = who.strip_edges()
+		if chat_dm_tab:
+			_set_chat_mode("dm")
+
+
+func _on_chat_meta(meta: Variant) -> void:
+	var m := str(meta)
+	if not m.begins_with("note:"):
+		return
+	var note_id := m.substr(5)
+	AudioDirector.play_ui("ui_click")
+	if not Game.voice_peer.play_note(note_id):
+		chat_log.append_text("[color=#ebd287][%s][/color] [color=#d8dce6]%s[/color]\n" % [Locale.line(Game.lang, "social_title"), Locale.line(Game.lang, "voice_note_gone").xml_escape()])
 
 
 func _on_chat_submit(text: String) -> void:
