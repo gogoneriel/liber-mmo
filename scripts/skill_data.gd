@@ -229,7 +229,7 @@ const _KITS := {
 	"archer": [
 		{
 			"key": "pinning_shot", "name": "Pinning Shot", "mp": 18, "cooldown": 50.0,
-			"target": "enemy", "range": 18.0, "delivery": "projectile", "projectile": "arrow",
+			"target": "enemy", "range": 20.0, "delivery": "projectile", "projectile": "arrow",
 			"damage": Vector2i(12, 12), "damage_type": "physical", "stun": 3.0,
 			"evolutions": {
 				"duration": {"label": "Stun 5 s", "stun": 5.0},
@@ -247,8 +247,8 @@ const _KITS := {
 		},
 		{
 			"key": "backstep_volley", "name": "Backstep Volley", "mp": 22, "cooldown": 50.0,
-			"target": "self", "range": 0.0, "delivery": "instant", "radius": 3.5,
-			"damage": Vector2i(24, 24), "damage_type": "physical", "backstep": 5.0,
+			"target": "self", "range": 0.0, "delivery": "instant", "radius": 5.0,
+			"damage": Vector2i(24, 24), "damage_type": "physical", "backstep": 6.0,
 			"evolutions": {
 				"poison": {"label": "Poison 6/s for 4 s", "dot": 6.0, "dot_time": 4.0, "dot_type": "physical"},
 				"slow": {"label": "Slow 35% for 3 s", "slow": 0.35, "slow_time": 3.0},
@@ -257,7 +257,7 @@ const _KITS := {
 		{
 			"key": "fade", "name": "Fade", "mp": 20, "cooldown": 40.0,
 			"target": "self", "range": 0.0, "delivery": "instant",
-			"stealth": 20.0, "stealth_break_on_damage": false,
+			"stealth": 20.0, "stealth_break_on_damage": true,
 			"evolutions": {
 				"crit": {"label": "Breaking hit crits", "stealth_exit": "crit"},
 				"stun": {"label": "Breaking hit stuns 2 s", "stealth_exit": "stun", "stealth_exit_stun": 2.0},
@@ -266,7 +266,7 @@ const _KITS := {
 		{
 			"key": "explosive_trap", "name": "Explosive Trap", "mp": 28, "cooldown": 120.0,
 			"target": "self", "range": 0.0, "delivery": "instant",
-			"trap_time": 120.0, "trap_damage": 40, "trap_radius": 3.0,
+			"trap_time": 120.0, "trap_damage": 55, "trap_radius": 5.0,
 			"evolutions": {
 				"poison": {"label": "Poison 8/s for 5 s", "trap_dot": 8.0, "trap_dot_time": 5.0},
 				"slow": {"label": "Slow 50% for 4 s", "trap_slow": 0.50, "trap_slow_time": 4.0},
@@ -275,9 +275,9 @@ const _KITS := {
 		{
 			"key": "predator", "name": "Predator", "mp": 16, "cooldown": 60.0,
 			"target": "self", "range": 0.0, "delivery": "instant",
-			"stealth": 10.0, "stealth_break_on_damage": false, "stealth_persist": true, "move_cap": 0.4,
+			"stealth": 8.0, "stealth_break_on_damage": false, "stealth_persist": true, "move_cap": 3.2,
 			"evolutions": {
-				"walk": {"label": "Walk at 3.2 m/s", "move_cap": 3.2},
+				"walk": {"label": "Walk at 4.8 m/s", "move_cap": 4.8},
 				"duration": {"label": "16 s", "stealth": 16.0},
 			},
 		},

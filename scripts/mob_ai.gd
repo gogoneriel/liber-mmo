@@ -408,9 +408,9 @@ static func _pick_tower_skill(pos: Vector3, target_pos: Vector3, target_id: int,
 				return {"slot": int(e["slot"]), "target_id": 0, "has_point": false, "point": Vector2.ZERO,
 					"kind": "ring", "radius": 1.8, "length": 0.0, "telegraph_pos": pos, "yaw": yaw, "duration": 0.50}
 		"archer":
-			if ready.has("backstep_volley") and dist <= 5.8:
+			if ready.has("backstep_volley") and dist <= 5.0:
 				var e: Dictionary = ready["backstep_volley"]
-				var r := float((e["skill"] as Dictionary).get("radius", 5.5))
+				var r := float((e["skill"] as Dictionary).get("radius", 5.0))
 				return {"slot": int(e["slot"]), "target_id": target_id, "has_point": false, "point": Vector2.ZERO,
 					"kind": "sector", "radius": r, "length": 0.0, "telegraph_pos": pos, "yaw": yaw, "duration": 0.60}
 			if ready.has("arrow_rain") and dist >= 3.5 and dist <= 18.0:
@@ -418,10 +418,10 @@ static func _pick_tower_skill(pos: Vector3, target_pos: Vector3, target_id: int,
 				var r := float((e["skill"] as Dictionary).get("radius", 4.0))
 				return {"slot": int(e["slot"]), "target_id": target_id, "has_point": true, "point": tpt,
 					"kind": "ring", "radius": r, "length": 0.0, "telegraph_pos": target_pos, "yaw": yaw, "duration": 0.88}
-			if ready.has("pinning_shot") and dist >= 3.0 and dist <= 18.0:
+			if ready.has("pinning_shot") and dist >= 3.0 and dist <= 20.0:
 				var e: Dictionary = ready["pinning_shot"]
 				return {"slot": int(e["slot"]), "target_id": target_id, "has_point": false, "point": Vector2.ZERO,
-					"kind": "lane", "radius": 1.3, "length": minf(dist + 1.5, 19.0), "telegraph_pos": pos, "yaw": yaw, "duration": 0.68}
+					"kind": "lane", "radius": 1.3, "length": minf(dist + 1.5, 21.0), "telegraph_pos": pos, "yaw": yaw, "duration": 0.68}
 		"black_mage":
 			if is_boss and ready.has("meteor") and dist <= 18.0:
 				var e: Dictionary = ready["meteor"]

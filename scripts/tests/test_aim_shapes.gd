@@ -21,13 +21,13 @@ static func run() -> Dictionary:
 	if not is_equal_approx(AimShapes.sector_half_angle(0.5), PI / 3.0):
 		failures.append("sector_half_angle(0.5) is not 60 degrees")
 
-	# Pinning Shot -> 18 m lane, no blast.
+	# Pinning Shot -> 20 m lane, no blast.
 	var pinning := AimShapes.shape_for(SkillData.get_class_slot("archer", 1))
 	if str(pinning.get("kind", "")) != "lane" \
-			or not is_equal_approx(float(pinning.get("range", 0.0)), 18.0) \
+			or not is_equal_approx(float(pinning.get("range", 0.0)), 20.0) \
 			or not is_equal_approx(float(pinning.get("width", 0.0)), AimShapes.LANE_WIDTH) \
 			or pinning.has("blast_radius"):
-		failures.append("Pinning Shot did not map to an 18 m lane")
+		failures.append("Pinning Shot did not map to a 20 m lane")
 
 	# Unbreakable -> 6 m circle on the caster.
 	var unbreakable := AimShapes.shape_for(SkillData.get_class_slot("warrior", 6))
