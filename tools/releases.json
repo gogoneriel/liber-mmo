@@ -1,5 +1,29 @@
 [
   {
+    "build": "14",
+    "date": "2026-12-11",
+    "title": {
+      "pt-BR": "Clique para Andar",
+      "en": "Click to Walk"
+    },
+    "summary": {
+      "pt-BR": "Clique com o esquerdo no chão e o personagem anda até lá, na Praça e na Torre.",
+      "en": "Left-click the ground and your character walks there, in the Square and in the Tower."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Clique esquerdo no chão vazio anda até o ponto",
+        "Uma tecla de movimento cancela a caminhada",
+        "Clique num personagem continua travando o alvo"
+      ],
+      "en": [
+        "Left-click empty ground to walk to that point",
+        "A movement key cancels the walk",
+        "Clicking a character still locks that target"
+      ]
+    }
+  },
+  {
     "build": "13",
     "date": "2026-12-11",
     "title": {
