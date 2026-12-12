@@ -13,6 +13,8 @@ const SPRINT_MULT := 1.5
 const FACE_TURN := 10.0
 ## A one-shot skill stops this far inside its own range, so the cast connects.
 const APPROACH_INSET := 0.6
+## How close a click-to-walk gets before it stops, so the pawn does not shuffle on the point.
+const CLICK_WALK_STOP := 0.55
 const SYNC_INTERVAL := 1.0 / 20.0
 const ARENA_HALF := 47.0
 const CAM_SENS := 0.003
@@ -187,6 +189,11 @@ var _ray_fallback := false
 var _target_marker: Label3D
 var _lock_ring: MeshInstance3D
 var _hover_ring: MeshInstance3D
+## Left click on empty floor. XZ goal, and the floor height the marker sits on.
+var _click_goal := Vector2.ZERO
+var _click_goal_y := 0.0
+var _click_walking := false
+var _click_ring: MeshInstance3D
 var _lock_tint := Color(-1, -1, -1)
 var _hover_tint := Color(-1, -1, -1)
 var _aim_indicator: AimIndicator
@@ -386,6 +393,7 @@ func _ready() -> void:
 		_target_marker.visible = false
 		_lock_ring = _make_ring()
 		_hover_ring = _make_ring()
+		_click_ring = _make_ring()
 		_aim_indicator = AimIndicator.new()
 		_aim_indicator.setup(self)
 		add_child(_aim_indicator)
@@ -3825,15 +3833,16 @@ func _unhandled_input(event: InputEvent) -> void:
 					engage_skill(released_slot)
 
 
-## Left click locks the body under the cursor. Empty ground clears the lock.
-## A double click on an enemy also turns Auto on, so the pawn walks in and
-## swings. A ground skill that is already armed releases on that click: on
-## the locked enemy's feet when the click hit them and they are in range, or
-## on the ground point when the click missed everybody.
+## Left click locks the body under the cursor. Empty floor clears the lock
+## and walks there. A double click on an enemy also turns Auto on, so the
+## pawn walks in and swings. A ground skill that is already armed releases
+## on that click: on the locked enemy's feet when the click hit them and
+## they are in range, or on the ground point when the click missed everybody.
 func _on_left_click(double_click: bool = false) -> void:
 	var body := _pawn_under_cursor()
 	var armed := held_slot > 0 and AimShapes.places_on_ground(_skill(held_slot))
 	if body != null:
+		_clear_click_walk()
 		if Game.is_peacetime_castle() and CastleLayout.is_castle_npc_id(body.owner_id):
 			var npc_ui := get_tree().get_first_node_in_group("castle_npc_ui")
 			if npc_ui != null and npc_ui.has_method("open_npc_by_id"):
@@ -3849,6 +3858,7 @@ func _on_left_click(double_click: bool = false) -> void:
 		return
 	clear_lock()
 	if not armed:
+		_begin_click_walk()
 		return
 	var skill := _skill(held_slot)
 	var hit := _ground_under_cursor()
@@ -4036,10 +4046,12 @@ func steer_intent() -> Vector2:
 	var keys := camera_intent()
 	if keys.length() > 0.1:
 		_chase_holding = false
+		_clear_click_walk()
 		return keys
 	if not alive or is_mob:
 		_chase_holding = false
 		_clear_approach()
+		_clear_click_walk()
 		return Vector2.ZERO
 	var statuses: Dictionary = state.get("statuses", {})
 	if not StatusEffects.can_move(statuses, Game.clock()):
@@ -4047,6 +4059,9 @@ func steer_intent() -> Vector2:
 	var approach := _approach_vector()
 	if approach.length() > 0.01:
 		return approach
+	var clicked := _click_walk_vector()
+	if clicked.length() > 0.01:
+		return clicked
 	if not auto_attack:
 		_chase_holding = false
 		return Vector2.ZERO
@@ -4372,6 +4387,60 @@ func _mark_area(at: Vector3, radius: float, seconds: float, tag := "", skill_key
 		"evolution": evo,
 		"caster_faction": str(info.get("faction", "")),
 	})
+
+
+## Floor under the cursor, from the environment collision. Infinite on a miss,
+## so a click on the sky does not start a walk. The y=0 plane is wrong on a
+## Tower floor, which sits hundreds of metres up.
+func _floor_under_cursor() -> Vector3:
+	var cam := _view_camera()
+	if cam == null:
+		return Vector3(INF, INF, INF)
+	var space := get_world_3d().direct_space_state
+	if space == null:
+		return Vector3(INF, INF, INF)
+	var from := cam.project_ray_origin(get_viewport().get_mouse_position())
+	var dir := cam.project_ray_normal(get_viewport().get_mouse_position())
+	var query := PhysicsRayQueryParameters3D.create(from, from + dir * 80.0)
+	query.collision_mask = 1
+	query.collide_with_areas = false
+	var hit := space.intersect_ray(query)
+	if hit.is_empty():
+		return Vector3(INF, INF, INF)
+	return hit.position
+
+
+func _begin_click_walk() -> void:
+	var hit := _floor_under_cursor()
+	if not hit.is_finite():
+		_clear_click_walk()
+		return
+	_click_goal = Vector2(hit.x, hit.z)
+	_click_goal_y = hit.y
+	_click_walking = true
+	if _click_ring != null and _click_ring.mesh == null:
+		_click_ring.mesh = AimIndicator.ring_mesh(0.55, Color(0.95, 0.82, 0.35))
+	if _click_ring != null:
+		_click_ring.visible = true
+		_click_ring.global_position = Vector3(_click_goal.x, _click_goal_y + 0.05, _click_goal.y)
+
+
+func _clear_click_walk() -> void:
+	_click_walking = false
+	if _click_ring != null:
+		_click_ring.visible = false
+
+
+## A step toward the clicked floor point. Zero, and the order ends, once the
+## pawn is standing on it. Keys and a new lock cancel it before this runs.
+func _click_walk_vector() -> Vector2:
+	if not _click_walking:
+		return Vector2.ZERO
+	var flat := _click_goal - Vector2(position.x, position.z)
+	if flat.length() <= CLICK_WALK_STOP:
+		_clear_click_walk()
+		return Vector2.ZERO
+	return flat / flat.length()
 
 
 ## Where the cursor meets the ground. Infinite when the ray misses the plane.
