@@ -1,5 +1,29 @@
 [
   {
+    "build": "13",
+    "date": "2026-12-11",
+    "title": {
+      "pt-BR": "Respawn na Torre & Menu Principal",
+      "en": "Tower Respawn & Main Menu Fix"
+    },
+    "summary": {
+      "pt-BR": "Quem morre na Torre volta na entrada do andar, e o botão Voltar ao Menu Principal funciona na Torre e na Praça.",
+      "en": "Players who fall in the Tower now return at the floor entrance, and Back to Main Menu works in the Tower and the Square."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Morte na Torre: renasce na entrada do andar após 5 segundos",
+        "Monstros da Torre voltam após 2 minutos",
+        "ESC > Voltar ao Menu Principal volta ao menu na Torre e na Praça"
+      ],
+      "en": [
+        "Tower death: you stand up at the floor entrance after 5 seconds",
+        "Tower mobs respawn after 2 minutes",
+        "ESC > Back to Main Menu returns to the menu from the Tower and the Square"
+      ]
+    }
+  },
+  {
     "build": "12",
     "date": "2026-12-11",
     "title": {

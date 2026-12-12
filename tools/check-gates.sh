@@ -52,6 +52,21 @@ if [ -n "$violations" ]; then
   fail "file with a disallowed extension inside a content dir"
 fi
 
+# --- Gate 2b: scene paths and the Tower respawn step -------------------------
+# A scene change to a file that does not exist fails silently in play (ESC
+# "Back to Main Menu" once did nothing). Every res://scenes/*.tscn named in a
+# script must exist.
+while IFS= read -r ref; do
+  [ -z "$ref" ] && continue
+  [ -f "${ref#res://}" ] || fail "script names a scene that does not exist: $ref"
+done < <(grep -R -h -o -E 'res://scenes/[A-Za-z0-9_./-]+\.tscn' scripts 2>/dev/null | sort -u)
+
+# Deaths are individual in the open Tower; its server frame must run the
+# respawn step or a dead player stays down forever.
+tower_frame="$(awk '/^func _server_frame\(/{f=1} f&&/^\tif tower:/{t=1} t{print} t&&/^\t\treturn$/{exit}' scripts/game.gd)"
+printf '%s' "$tower_frame" | grep -q '_server_respawn_step' \
+  || fail "the Tower branch of Game._server_frame never calls _server_respawn_step"
+
 # --- Gate 3 (optional): PR diff path allowlist --------------------------------
 if [ "${1:-}" != "" ]; then
   BASE="$1"

@@ -15,7 +15,9 @@ const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 1
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "12"
+const BUILD_ID := "13"
+## The title / character menu scene every "leave" path returns to.
+const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
 ## 86 = forced update from "Atualizar agora", 87 = user-initiated update check.
 const UPDATE_EXIT := 86
@@ -1796,6 +1798,10 @@ func _server_frame(capped: float) -> void:
 			pawn._server_swing_step(sim_clock, active)
 		for pawn in tower_pawns:
 			pawn._server_cast_step(sim_clock, active)
+		# Deaths are individual in the open Tower: players stand up at their
+		# floor entrance and mobs come back, even while a floor card holds.
+		for pawn in tower_pawns:
+			pawn._server_respawn_step(sim_clock)
 		for pawn in tower_pawns:
 			pawn._mob_ai_step(sim_clock, active)
 			pawn._clone_ai_step(sim_clock, active)
@@ -4066,7 +4072,7 @@ func leave_to_menu() -> void:
 	c_my_trade = {}
 	_tower_closing = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
-	get_tree().change_scene_to_file("res://scenes/main_menu.tscn")
+	get_tree().call_deferred("change_scene_to_file", MAIN_MENU_SCENE)
 
 
 ## ============================================================================

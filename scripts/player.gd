@@ -3138,6 +3138,8 @@ func _server_respawn_step(now: float) -> void:
 			if Game.is_server and multiplayer.is_server():
 				slot = maxi(0, Game.players.keys().find(owner_id))
 			stand_at_tower_entrance(slot, fn)
+			if Game.is_server and multiplayer.is_server() and owner_id > 0:
+				Game.send_pawn_tower_entrance(owner_id)
 		_note_position()
 		return
 	if not RespawnRules.respawn_due(died_at, now):
