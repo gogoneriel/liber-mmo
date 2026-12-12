@@ -202,10 +202,10 @@ Miniatura guarda só o conjurador: o acerto direto desse alvo contra ele vale 0,
 | Tecla | Habilidade | Efeito | MP | Alvo | Recarga | Evolução |
 | --- | --- | --- | --- | --- | --- | --- |
 | 2 | Mana Shield | por 120 s, 40% do dano vira perda de MP a 1 MP por 1 HP; sem MP, sem conversão | 40 | self | 120 s | 60% convertido **ou** 1 MP por 2 HP |
-| 3 | Shrink | slow 40% e metade do tamanho por 6 s; o acerto dele contra você vale 0 | 22 | enemy 14 m | 40 s | 9 s **ou** todos a 4 m do alvo |
+| 3 | Shrink | slow 40% e metade do tamanho por 6 s; o acerto dele contra você vale 0 | 22 | enemy 16 m | 40 s | 9 s **ou** todos a 4 m do alvo |
 | 4 | Slumber Mist | sono 10 s em raio 4 m; dano acorda | 28 | self (raio 4) | 60 s | 15 s **ou** raio 6 m |
 | 5 | Dark Bolt | projétil a 16 m, 28 mágico | 28 | enemy 16 m | 5 s | também slow 30% por 3 s **ou** queimadura 8/s por 4 s |
-| 6 | Black Rain | poça no ponto do alvo: 6 mágico por segundo por 10 s, raio 4 m | 32 | enemy 12 m | 20 s | cada tick também slow 30% por 2 s **ou** cada tick vale 10 |
+| 6 | Black Rain | poça no ponto do alvo: 6 mágico por segundo por 10 s, raio 4 m | 32 | enemy 16 m | 20 s | cada tick também slow 30% por 2 s **ou** cada tick vale 10 |
 | 7 | Meteor | 55 mágico + stun 2 s em 4 m no alvo | 60 | enemy 16 m | 180 s | stun 4 s **ou** raio 7 m |
 
 ## Identidade visual sem malha nova
@@ -563,6 +563,18 @@ os custos de MP ficam. Cure fica em 40 a 14 m. Zeal e Sanctuary ficam.
   50 por 60 s fica, e Cleanse continua tirando o primeiro efeito, stun
   incluído. Não há ramo de alcance.
 
+## Alcance do Black Mage — adendo de 2026-12-12
+
+O dono manteve os seis ofícios. HP, MP, Golpe, o bolt mágico de 20 m e
+os custos de MP ficam. Mana Shield, Slumber Mist, Dark Bolt e Meteor ficam.
+
+- Shrink alcança 16 m, o mesmo alcance de Dark Bolt e Meteor. O slow de
+  40%, a metade do tamanho, os 6 s e o acerto zerado ficam. Os ramos de
+  9 s e de 4 m ficam. Não há ramo de alcance.
+- Black Rain alcança 16 m e continua uma poça de 4 m no ponto do alvo,
+  6 mágico por segundo por 10 s. Os ramos de slow e de 10 por tick ficam.
+  Não há ramo de alcance.
+
 ## Fora do escopo do milestone 3
 
 - Malhas, animações e VFX novos de artistas; sons.
@@ -728,4 +740,11 @@ The 2026-12-12 White Mage addendum keeps all six jobs. White Rain reaches
 branch stays 2 s. Bastion and Cleanse reach 14 m, the same reach as Cure.
 Bastion still absorbs 50 for 60 s. Cleanse still removes the first debuff,
 and stun still counts. Cure, Zeal, and Sanctuary stay. HP, MP, Golpe, the
+20 m magic bolt, and MP costs stay.
+
+The 2026-12-12 Black Mage addendum keeps all six jobs. Shrink and Black
+Rain reach 16 m, the same reach as Dark Bolt and Meteor. Shrink still
+slows 40%, halves size for 6 s, and zeroes that target's hits. Black Rain
+stays a 4 m puddle, 6 magic each second for 10 s, where the target stood.
+Mana Shield, Slumber Mist, Dark Bolt, and Meteor stay. HP, MP, Golpe, the
 20 m magic bolt, and MP costs stay.
