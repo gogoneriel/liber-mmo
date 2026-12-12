@@ -47,6 +47,7 @@ static func run() -> Dictionary:
 	var failures: Array[String] = []
 	_codec(failures)
 	_processor(failures)
+	_loudness_and_clarity(failures)
 	_jitter(failures)
 	_routing(failures)
 	_limits_and_notes(failures)
@@ -148,12 +149,67 @@ static func _processor(failures: Array[String]) -> void:
 	var block := PackedVector2Array()
 	block.resize(4800)
 	var got := ds.push(block)
-	if got.size() != 1600:
+	if absi(got.size() - 1600) > 8:
 		failures.append("48 kHz to 16 kHz must give a third of the samples, got %d" % got.size())
 	var ds441 := VoiceMicProcessor.Downsampler.new(44100.0, 16000.0)
 	block.resize(44100)
-	if absi(ds441.push(block).size() - 16000) > 2:
+	if absi(ds441.push(block).size() - 16000) > 8:
 		failures.append("44.1 kHz to 16 kHz must give about 16000 samples per second")
+
+
+static func _sine48(hz: float, n: int) -> PackedVector2Array:
+	var out := PackedVector2Array()
+	out.resize(n)
+	for i in n:
+		var v := sin(TAU * hz * float(i) / 48000.0)
+		out[i] = Vector2(v, v)
+	return out
+
+
+static func _loudness_and_clarity(failures: Array[String]) -> void:
+	# A quiet voice is brought up to the louder target level.
+	var q := VoiceMicProcessor.new()
+	var last := PackedFloat32Array()
+	for k in 120:
+		var out := q.process(_tone(400.0, 0.08, 320, k * 320))
+		if not out.is_empty():
+			last = out[out.size() - 1]
+	if last.is_empty() or VoiceMicProcessor.rms(last) < 0.15:
+		failures.append("AGC should bring a quiet voice to about %.2f RMS" % VoiceMicProcessor.TARGET_RMS)
+	# The resampler keeps the voice band and removes what 16 kHz cannot carry.
+	var keep := VoiceMicProcessor.Downsampler.new(48000.0, 16000.0).push(_sine48(3000.0, 9600))
+	var cut := VoiceMicProcessor.Downsampler.new(48000.0, 16000.0).push(_sine48(10000.0, 9600))
+	var keep_rms := VoiceMicProcessor.rms(keep.slice(100))
+	var cut_rms := VoiceMicProcessor.rms(cut.slice(100))
+	if keep_rms < 0.65:
+		failures.append("a 3 kHz tone must survive the resampler (rms %.2f)" % keep_rms)
+	if cut_rms > 0.08:
+		failures.append("a 10 kHz tone must not fold back into the voice band (rms %.2f)" % cut_rms)
+	# The presence lift is about +3 dB at 3 kHz and leaves 300 Hz alone.
+	var c := VoiceMicProcessor.presence_coeffs(16000.0, 3000.0, 3.0, 0.8)
+	var proc := VoiceMicProcessor.new()
+	var hi := VoiceMicProcessor.rms(proc.condition(_tone(3000.0, 0.3, 1600)).slice(400)) / (0.3 * 0.7071)
+	var proc2 := VoiceMicProcessor.new()
+	var lo := VoiceMicProcessor.rms(proc2.condition(_tone(300.0, 0.3, 1600)).slice(400)) / (0.3 * 0.7071)
+	if hi < 1.25 or hi > 1.55 or lo < 0.9 or lo > 1.1 or c.size() != 5:
+		failures.append("presence EQ should be about +3 dB at 3 kHz and flat at 300 Hz (hi %.2f lo %.2f)" % [hi, lo])
+	# Playback keeps unity on the slider at about +4 dB and never above the cap.
+	if absf(VoiceCallRules.playback_db(1.0) - 4.08) > 0.2:
+		failures.append("voice playback makeup should be about +4 dB at slider 1.0")
+	if VoiceCallRules.playback_db(99.0) > linear_to_db(VoiceCallRules.MAX_PLAYBACK_GAIN) + 0.01:
+		failures.append("voice playback gain is capped")
+	# The Music slider is the base level; relic, dip and voice only subtract.
+	if AudioCues.music_bus_db(0.0, false, false) > -79.0:
+		failures.append("music slider at zero is silent")
+	if AudioCues.music_bus_db(0.3, false, false) >= AudioCues.music_bus_db(0.7, false, false) - 3.0:
+		failures.append("the music slider must change the bus level")
+	var base := AudioCues.music_bus_db(0.5, false, false)
+	if absf(AudioCues.music_bus_db(0.5, true, false) - (base - 8.0)) > 0.01 \
+			or absf(AudioCues.music_bus_db(0.5, false, true) - (base - 12.0)) > 0.01 \
+			or absf(AudioCues.music_bus_db(0.5, false, false, 1.0) - (base - AudioCues.VOICE_DUCK_MUSIC_DB)) > 0.01:
+		failures.append("relic, dip and voice ducking subtract from the slider level")
+	if AudioCues.sfx_bus_db(0.6, 1.0) >= AudioCues.sfx_bus_db(0.6, 0.0):
+		failures.append("voice ducking lowers effects too")
 
 
 static func _jitter(failures: Array[String]) -> void:

@@ -113,6 +113,17 @@ static func kind_label_key(kind: int) -> String:
 	return "voice_ch_nearby"
 
 
+## Voice is mastered quiet next to music and effects, so it plays with ~+4 dB
+## of makeup on top of the Config slider.
+const PLAYBACK_MAKEUP := 1.6
+const MAX_PLAYBACK_GAIN := 4.0
+
+
+## Slider/proximity gain (1.0 = unity) to a player volume in dB, with makeup.
+static func playback_db(gain: float) -> float:
+	return linear_to_db(clampf(gain * PLAYBACK_MAKEUP, 0.0001, MAX_PLAYBACK_GAIN))
+
+
 ## Proximity falls off linearly from PROX_NEAR to PROX_RADIUS.
 static func proximity_gain(distance: float) -> float:
 	if distance <= PROX_NEAR:

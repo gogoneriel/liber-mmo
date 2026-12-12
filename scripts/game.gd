@@ -15,7 +15,7 @@ const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 1
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "15"
+const BUILD_ID := "16"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
@@ -6192,7 +6192,7 @@ func _voice_setup() -> void:
 func voice_apply_settings() -> void:
 	if voice_peer == null:
 		return
-	voice_peer.master_volume = clampf(float(settings.get("voice_volume", 0.9)), 0.0, 1.5)
+	voice_peer.master_volume = clampf(float(settings.get("voice_volume", 0.9)), 0.0, 2.0)
 	voice_peer.sensitivity = clampf(float(settings.get("voice_sensitivity", 1.0)), 0.25, 4.0)
 	var dev := str(settings.get("voice_input", ""))
 	if not dev.is_empty() and dev != AudioServer.input_device and dev in AudioServer.get_input_device_list():

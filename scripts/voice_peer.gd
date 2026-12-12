@@ -359,7 +359,7 @@ func play_note(note_id: String) -> bool:
 		add_child(_note_player)
 	_note_player.stop()
 	_note_player.stream = wav
-	_note_player.volume_db = linear_to_db(clampf(master_volume, 0.01, 2.0))
+	_note_player.volume_db = VoiceCallRules.playback_db(master_volume)
 	_note_player.play()
 	return true
 
@@ -473,7 +473,7 @@ func _apply_volume(pid: int, v: Dictionary) -> void:
 	var gain := master_volume
 	if kind == VoiceCallRules.KIND_PROXIMITY:
 		gain *= VoiceCallRules.proximity_gain(Game.voice_distance_to(pid))
-	var db := linear_to_db(clampf(gain, 0.0001, 2.0))
+	var db := VoiceCallRules.playback_db(gain)
 	if player is AudioStreamPlayer3D:
 		(player as AudioStreamPlayer3D).volume_db = db
 	else:

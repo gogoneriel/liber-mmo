@@ -177,7 +177,7 @@ func _build_audio_tab() -> void:
 		_patch({"muted": on})
 	)
 	_body_box.add_child(MenuTheme.make_label(Locale.line(lang, "cfg_voice"), 14, MenuTheme.GOLD))
-	_add_slider(Locale.line(lang, "cfg_voice_volume"), float(s["voice_volume"]), 0.0, 1.5, 0.05, func(v: float) -> void:
+	_add_slider(Locale.line(lang, "cfg_voice_volume"), float(s["voice_volume"]), 0.0, 2.0, 0.05, func(v: float) -> void:
 		_patch({"voice_volume": v})
 	, "%d%%")
 	_add_slider(Locale.line(lang, "cfg_voice_sens"), float(s["voice_sensitivity"]), 0.25, 4.0, 0.05, func(v: float) -> void:
