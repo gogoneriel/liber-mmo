@@ -789,6 +789,18 @@ func _build_tags() -> void:
 	status_tag.outline_size = 8
 	status_tag.visible = false
 	add_child(status_tag)
+	if not Game.voice_speaking_changed.is_connected(_on_voice_speaking):
+		Game.voice_speaking_changed.connect(_on_voice_speaking)
+	if Game.voice_peer != null and Game.voice_peer.is_speaking(owner_id):
+		_on_voice_speaking(owner_id, true)
+
+
+## A green glow around the name while this player's voice is on the air.
+func _on_voice_speaking(peer_id: int, speaking: bool) -> void:
+	if peer_id != owner_id or name_tag == null or not is_instance_valid(name_tag):
+		return
+	name_tag.outline_modulate = Color(0.3, 1.0, 0.45, 1.0) if speaking else Color(0, 0, 0, 1)
+	name_tag.outline_size = 24 if speaking else 10
 
 
 func _build_overhead_bar() -> void:

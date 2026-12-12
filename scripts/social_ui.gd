@@ -280,6 +280,12 @@ func _populate_friends() -> void:
 			close_panel()
 		)
 		line.add_child(whisper)
+		var call_btn := _small_button(Locale.line(lang, "voice_call"), true)
+		call_btn.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_confirm")
+			Game.start_direct_voice(friend_key)
+		)
+		line.add_child(call_btn)
 		var invite := _small_button(Locale.line(lang, "social_invite"), true)
 		invite.pressed.connect(func() -> void:
 			AudioDirector.play_ui("ui_click")
@@ -369,6 +375,37 @@ func _populate_party() -> void:
 	var lang := Game.lang
 	var box := _card()
 	box.add_child(MenuTheme.make_label(Locale.line(lang, "party_chat_hint"), 11, MenuTheme.TEXT_MUTED))
+	if not Game.my_party.is_empty():
+		var voice_row := HBoxContainer.new()
+		voice_row.add_theme_constant_override("separation", 8)
+		var joined: bool = Game.voice_peer != null and Game.voice_peer.party_voice
+		var join_voice := _small_button(
+			Locale.line(lang, "voice_leave") if joined else Locale.line(lang, "voice_join_party"),
+			true
+		)
+		join_voice.custom_minimum_size = Vector2(160, 32)
+		join_voice.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_confirm")
+			if joined:
+				Game.leave_voice()
+			else:
+				Game.join_party_voice()
+			refresh()
+		)
+		voice_row.add_child(join_voice)
+		var mic := _small_button(
+			Locale.line(lang, "voice_mic_on") if (joined and Game.voice_peer.open_mic) else Locale.line(lang, "voice_mic_off"),
+			false
+		)
+		mic.disabled = not joined
+		mic.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_click")
+			Game.toggle_voice_open_mic()
+			refresh()
+		)
+		voice_row.add_child(mic)
+		voice_row.add_child(MenuTheme.make_label(Locale.line(lang, "voice_ptt_hint"), 11, MenuTheme.TEXT_MUTED))
+		box.add_child(voice_row)
 	if not Game.my_party_invites.is_empty():
 		box.add_child(MenuTheme.make_label("%s (%d)" % [Locale.line(lang, "social_incoming"), Game.my_party_invites.size()], 14, MenuTheme.GOLD))
 		for entry in Game.my_party_invites:
