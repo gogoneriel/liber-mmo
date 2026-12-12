@@ -29,7 +29,7 @@ const SKILLS := {
 	"crushing_leap": {"family": "impact", "school": "warrior"},
 	"second_wind": {"family": "aura", "school": "warrior"},
 	"keen_edge": {"family": "aura", "school": "warrior"},
-	"crescent_cut": {"family": "slash", "school": "warrior", "ultimate": true},
+	"unbreakable": {"family": "aura", "school": "warrior", "ultimate": true},
 	"shadow_blink": {"family": "bolt", "school": "assassin"},
 	"vanish": {"family": "aura", "school": "assassin"},
 	"blinding_powder": {"family": "glyph", "school": "assassin"},
@@ -64,6 +64,7 @@ const AURA_STATUSES := {
 	"skill_ward": "paladin",
 	"blade_storm": "paladin",
 	"crit_buff": "warrior",
+	"unbreakable": "warrior",
 	"regen": "warrior",
 	"hot": "warrior",
 	"absorb": "white_mage",
@@ -95,7 +96,7 @@ const PRIO_ULTIMATE := 3
 const MAX_FX := 96
 const MAX_LIGHTS := 8
 ## The six signature keys, also asserted by the unit test.
-const ULTIMATES := ["blade_storm", "crescent_cut", "shadow_clones", "predator", "sanctuary", "meteor"]
+const ULTIMATES := ["blade_storm", "unbreakable", "shadow_clones", "predator", "sanctuary", "meteor"]
 
 ## Each entry: {"node": Node, "prio": int}
 static var _live_fx: Array = []

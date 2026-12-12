@@ -629,7 +629,7 @@ func _mount_body_mesh() -> void:
 				action.loop_mode = Animation.LOOP_NONE
 		for clip_name in [
 			"hook", "aegis", "blood_pact", "still_field", "sanctum", "blade_storm",
-			"charge", "war_stomp", "crushing_leap", "second_wind", "keen_edge", "crescent_cut",
+			"charge", "war_stomp", "crushing_leap", "second_wind", "keen_edge", "unbreakable", "crescent_cut",
 			"shadow_blink", "vanish", "blinding_powder", "killer_instinct", "adrenaline", "shadow_clones",
 			"pinning_shot", "arrow_rain", "backstep_volley", "fade", "explosive_trap", "predator",
 			"white_rain", "cure", "bastion", "zeal", "cleanse", "sanctuary",
@@ -1322,10 +1322,13 @@ func _play_cast_anim(slot: int, fx_ctx: Dictionary = {}) -> void:
 		AudioDirector.play_pawn(AudioDirector.cast_cue(class_code, key), self, 0.55, 3.0)
 		Hitstop.trigger(0.12)
 		ScreenFx.flash(FxLibrary.color_for_key(key))
-	if anim != null and not key.is_empty() and anim.has_animation(key):
-		var length := _clip_length(key)
+	var clip_key := key
+	if key == "unbreakable" and anim != null and not anim.has_animation(key) and anim.has_animation("crescent_cut"):
+		clip_key = "crescent_cut"
+	if anim != null and not clip_key.is_empty() and anim.has_animation(clip_key):
+		var length := _clip_length(clip_key)
 		var span := maxf(length, 0.28)
-		_play_action_anim(key, span, 1.0, "skill", BattleMotion.skill_commit(span, is_ult))
+		_play_action_anim(clip_key, span, 1.0, "skill", BattleMotion.skill_commit(span, is_ult))
 		return
 	if anim != null and is_mob and anim.has_animation("cast"):
 		var cast_len := _clip_length("cast")
@@ -1909,6 +1912,8 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 		# An invulnerable pawn ignores the pull and the root together.
 		if now < float(target_pawn.state.get("invuln_until", -1.0)):
 			return
+		if StatusEffects.has(target_pawn.state["statuses"], "unbreakable", now):
+			return
 		_pull_enemy(target_pawn, float(skill.get("pull", 1.6)))
 		if skill.has("root"):
 			StatusEffects.apply(target_pawn.state["statuses"], "root", now, float(skill["root"]))
@@ -1926,6 +1931,9 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 func _resolve_extra(skill: Dictionary, now: float) -> bool:
 	var kind := str(skill.get("target", "self"))
 	var statuses: Dictionary = state["statuses"]
+	if str(skill.get("key", "")) == "unbreakable":
+		_cast_unbreakable(skill, now)
+		return true
 	if skill.has("stealth"):
 		var data := {
 			"break_on_damage": bool(skill.get("stealth_break_on_damage", true)),
@@ -2294,6 +2302,28 @@ func _clone_ai_step(now: float, phase_running: bool) -> void:
 	else:
 		intent = Vector2.ZERO
 		rotation.y = lerp_angle(rotation.y, owner_pawn.rotation.y, 0.18)
+
+
+## Snapshot: the caster and living same-nation pawns inside the radius are
+## cleansed, then immune to new debuffs and pulls for the window. Direct
+## damage still lands. Walking out does not drop the buff.
+func _cast_unbreakable(skill: Dictionary, now: float) -> void:
+	var radius := float(skill.get("radius", 6.0))
+	var window := float(skill.get("immune_time", 10.0))
+	var faction := str(info.get("faction", ""))
+	_mark_area(position, radius, window, "", str(skill.get("key", "")))
+	for node in get_tree().get_nodes_in_group("players"):
+		var other := node as CharacterBody3D
+		if other == null or not other.alive:
+			continue
+		if other != self and not Game.are_allies(str(other.info.get("faction", "")), faction):
+			continue
+		if other != self and Vector2(other.position.x - position.x, other.position.z - position.z).length() > radius:
+			continue
+		StatusEffects.cleanse(other.state["statuses"], now, true)
+		StatusEffects.apply(other.state["statuses"], "unbreakable", now, window)
+		other._sync_status_flags(now)
+		other._sync_vitals(now)
 
 
 func _cast_cleanse(skill: Dictionary, now: float) -> void:

@@ -23,7 +23,7 @@ const STANCE_WINDOW := 5.0
 const POLYMORPH_SPEED := 0.8
 
 ## Beneficial keys Dispel Shot can remove.
-const BENEFICIAL := ["bless", "guardian", "haste", "evasion", "absorb", "mana_shield", "stance", "regen", "hot", "leech", "aegis", "skill_ward", "blade_storm", "crit_buff", "damage_buff", "sanctuary"]
+const BENEFICIAL := ["bless", "guardian", "haste", "evasion", "absorb", "mana_shield", "stance", "regen", "hot", "leech", "aegis", "skill_ward", "blade_storm", "crit_buff", "damage_buff", "sanctuary", "unbreakable"]
 
 ## Harmful keys Cleanse removes, stun first so "the first debuff" can be a stun.
 const HARMFUL := ["stun", "sleep", "polymorph", "root", "silence", "blind", "shrink", "slow", "vulnerability", "dot", "provoke"]
@@ -42,6 +42,8 @@ static func has(statuses: Dictionary, key: String, now: float) -> bool:
 ## statuses always override clone statuses, and clone statuses never weaken an
 ## active real-player status.
 static func apply(statuses: Dictionary, key: String, now: float, duration: float, data: Dictionary = {}) -> void:
+	if HARMFUL.has(key) and has(statuses, "unbreakable", now):
+		return
 	var entry: Dictionary = {"until": now + duration, "at": now}
 	for field in data:
 		entry[field] = data[field]
@@ -279,6 +281,7 @@ const BADGES := {
 	"ground_pool": {"code": "RAIN", "color": Color(0.45, 0.25, 0.7), "debuff": false},
 	"sanctuary": {"code": "SNC", "color": Color(0.85, 0.95, 0.55), "debuff": false},
 	"crit_buff": {"code": "CRT", "color": Color(1.0, 0.75, 0.3), "debuff": false},
+	"unbreakable": {"code": "IMM", "color": Color(0.95, 0.35, 0.22), "debuff": false},
 	"damage_buff": {"code": "DMG", "color": Color(1.0, 0.55, 0.35), "debuff": false},
 	"trap": {"code": "TRP", "color": Color(0.9, 0.45, 0.2), "debuff": false},
 }

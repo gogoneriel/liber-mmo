@@ -8,7 +8,7 @@ const SUPPORTED_SKILLS := [
 	# Paladin
 	"hook", "aegis", "blood_pact", "still_field", "sanctum", "blade_storm",
 	# Warrior
-	"charge", "war_stomp", "crushing_leap", "second_wind", "keen_edge", "crescent_cut",
+	"charge", "war_stomp", "crushing_leap", "second_wind", "keen_edge", "unbreakable",
 	# Assassin
 	"shadow_blink", "vanish", "blinding_powder", "killer_instinct", "adrenaline", "shadow_clones",
 	# Archer
@@ -65,8 +65,8 @@ static func play_cast(tree: SceneTree, world: Node, key: String, at: Vector3, ya
 			_cast_second_wind(world, at, core, mid, rim, accent)
 		"keen_edge":
 			_cast_keen_edge(world, at, yaw, core, mid, rim, accent)
-		"crescent_cut":
-			_cast_crescent_cut(world, at, yaw, core, mid, rim, accent)
+		"unbreakable":
+			_cast_unbreakable(world, at, float(ctx.get("radius", 6.0)), core, mid, rim, accent)
 
 		# ====================== ASSASSIN ======================
 		"shadow_blink":
@@ -567,6 +567,16 @@ static func _cast_keen_edge(world: Node, at: Vector3, yaw: float, core: Color, m
 	_spawn_sparks(root, accent, 30, 2.5, 7.2, 0.45, 1.5, true, 4.8)
 	FxLibrary.admit(world, root, 0.65, FxLibrary.PRIO_SKILL)
 	FxLibrary.flash_light(world, at + Vector3(0.0, 1.4, 0.0), accent, 4.4, 10.0, 0.38, FxLibrary.PRIO_SKILL)
+
+
+static func _cast_unbreakable(world: Node, at: Vector3, radius: float, core: Color, mid: Color, rim: Color, accent: Color) -> void:
+	var root := Node3D.new()
+	root.position = at
+	world.add_child(root)
+	_spawn_pillar(root, Vector3.ZERO, core, mid, rim, 0.9, 8.0, 0.7)
+	_spawn_shockwave(world, at, core, accent, rim, maxf(radius, 2.0), 0.65, FxLibrary.PRIO_ULTIMATE)
+	FxLibrary.admit(world, root, 0.8, FxLibrary.PRIO_ULTIMATE)
+	FxLibrary.flash_light(world, at + Vector3(0.0, 1.6, 0.0), mid, 2.8, 12.0, 0.45, FxLibrary.PRIO_ULTIMATE)
 
 
 static func _cast_crescent_cut(world: Node, at: Vector3, yaw: float, core: Color, mid: Color, rim: Color, accent: Color) -> void:

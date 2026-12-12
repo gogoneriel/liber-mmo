@@ -374,9 +374,9 @@ static func _pick_tower_skill(pos: Vector3, target_pos: Vector3, target_id: int,
 				var r := float((e["skill"] as Dictionary).get("radius", 4.0))
 				return {"slot": int(e["slot"]), "target_id": 0, "has_point": false, "point": Vector2.ZERO,
 					"kind": "ring", "radius": r, "length": 0.0, "telegraph_pos": pos, "yaw": yaw, "duration": 0.72}
-			if ready.has("crescent_cut") and dist <= 4.5:
-				var e: Dictionary = ready["crescent_cut"]
-				var r := float((e["skill"] as Dictionary).get("radius", 4.5))
+			if ready.has("unbreakable") and dist <= 6.5:
+				var e: Dictionary = ready["unbreakable"]
+				var r := float((e["skill"] as Dictionary).get("radius", 6.0))
 				return {"slot": int(e["slot"]), "target_id": 0, "has_point": false, "point": Vector2.ZERO,
 					"kind": "ring", "radius": r, "length": 0.0, "telegraph_pos": pos, "yaw": yaw, "duration": 0.75}
 		"paladin":
