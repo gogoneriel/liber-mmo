@@ -170,4 +170,28 @@ static func run() -> Dictionary:
 	if str(t_healer["mode"]) != "windup" or int(t_healer["windup_target"]) != 77 or int(t_healer["windup_slot"]) != 2:
 		failures.append("tower white_mage did not target wounded ally with cure")
 
+	# 13. The dummy casts an enemy or dash skill only inside that skill's own
+	# reach. Every class kit is walked with just that skill ready: a quarter
+	# meter past the reach picks nothing, a meter inside picks its slot.
+	var reach_origin := Vector3.ZERO
+	for class_code in SkillData.CLASSES:
+		var reach_kit := SkillData.get_kit(class_code)
+		for i in reach_kit.size():
+			var reach_skill: Dictionary = reach_kit[i]
+			var reach := float(reach_skill.get("range", 0.0))
+			var reach_target := str(reach_skill.get("target", ""))
+			if reach <= 0.0 or (reach_target != "enemy" and reach_target != "dash"):
+				continue
+			var reach_key := str(reach_skill.get("key", ""))
+			var reach_opts := {
+				"class_code": class_code, "is_boss": true, "allies": [], "self_hp_ratio": 1.0,
+				"ready_slots": {reach_key: {"slot": i + 1, "skill": reach_skill}},
+			}
+			var past := MobAI._pick_tower_skill(reach_origin, Vector3(reach + 0.25, 0.0, 0.0), 5, reach + 0.25, 0.0, reach_opts)
+			if not past.is_empty():
+				failures.append("%s %s was cast past its %.0f m reach" % [class_code, reach_key, reach])
+			var inside := MobAI._pick_tower_skill(reach_origin, Vector3(reach - 1.0, 0.0, 0.0), 5, reach - 1.0, 0.0, reach_opts)
+			if int(inside.get("slot", 0)) != i + 1:
+				failures.append("%s %s was not cast inside its %.0f m reach" % [class_code, reach_key, reach])
+
 	return {"pass": failures.is_empty(), "failures": failures}

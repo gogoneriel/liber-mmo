@@ -360,12 +360,12 @@ static func _pick_tower_skill(pos: Vector3, target_pos: Vector3, target_id: int,
 
 	match class_code:
 		"warrior":
-			if ready.has("crushing_leap") and dist >= 4.5 and dist <= 12.5:
+			if ready.has("crushing_leap") and dist >= 4.5 and dist <= 12.0:
 				var e: Dictionary = ready["crushing_leap"]
 				var r := float((e["skill"] as Dictionary).get("radius", 3.5))
 				return {"slot": int(e["slot"]), "target_id": target_id, "has_point": true, "point": tpt,
 					"kind": "ring", "radius": r, "length": 0.0, "telegraph_pos": target_pos, "yaw": yaw, "duration": 0.85}
-			if ready.has("charge") and dist >= 4.2 and dist <= 13.0:
+			if ready.has("charge") and dist >= 4.2 and dist <= 12.0:
 				var e: Dictionary = ready["charge"]
 				return {"slot": int(e["slot"]), "target_id": target_id, "has_point": false, "point": Vector2.ZERO,
 					"kind": "lane", "radius": 1.8, "length": minf(dist + 0.8, 13.5), "telegraph_pos": pos, "yaw": yaw, "duration": 0.68}
@@ -413,7 +413,7 @@ static func _pick_tower_skill(pos: Vector3, target_pos: Vector3, target_id: int,
 				var r := float((e["skill"] as Dictionary).get("radius", 5.0))
 				return {"slot": int(e["slot"]), "target_id": target_id, "has_point": false, "point": Vector2.ZERO,
 					"kind": "sector", "radius": r, "length": 0.0, "telegraph_pos": pos, "yaw": yaw, "duration": 0.60}
-			if ready.has("arrow_rain") and dist >= 3.5 and dist <= 18.0:
+			if ready.has("arrow_rain") and dist >= 3.5 and dist <= 16.0:
 				var e: Dictionary = ready["arrow_rain"]
 				var r := float((e["skill"] as Dictionary).get("radius", 4.0))
 				return {"slot": int(e["slot"]), "target_id": target_id, "has_point": true, "point": tpt,
@@ -423,7 +423,7 @@ static func _pick_tower_skill(pos: Vector3, target_pos: Vector3, target_id: int,
 				return {"slot": int(e["slot"]), "target_id": target_id, "has_point": false, "point": Vector2.ZERO,
 					"kind": "lane", "radius": 1.3, "length": minf(dist + 1.5, 21.0), "telegraph_pos": pos, "yaw": yaw, "duration": 0.68}
 		"black_mage":
-			if is_boss and ready.has("meteor") and dist <= 18.0:
+			if is_boss and ready.has("meteor") and dist <= 16.0:
 				var e: Dictionary = ready["meteor"]
 				var r := float((e["skill"] as Dictionary).get("radius", 5.0))
 				return {"slot": int(e["slot"]), "target_id": target_id, "has_point": true, "point": tpt,
@@ -433,7 +433,7 @@ static func _pick_tower_skill(pos: Vector3, target_pos: Vector3, target_id: int,
 				var r := float((e["skill"] as Dictionary).get("radius", 4.2))
 				return {"slot": int(e["slot"]), "target_id": target_id, "has_point": true, "point": tpt,
 					"kind": "ring", "radius": r, "length": 0.0, "telegraph_pos": target_pos, "yaw": yaw, "duration": 0.85}
-			if ready.has("dark_bolt") and dist >= 3.0 and dist <= 19.0:
+			if ready.has("dark_bolt") and dist >= 3.0 and dist <= 16.0:
 				var e: Dictionary = ready["dark_bolt"]
 				return {"slot": int(e["slot"]), "target_id": target_id, "has_point": false, "point": Vector2.ZERO,
 					"kind": "lane", "radius": 1.4, "length": minf(dist + 1.5, 20.0), "telegraph_pos": pos, "yaw": yaw, "duration": 0.68}
