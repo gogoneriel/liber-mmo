@@ -398,9 +398,9 @@ static func _pick_tower_skill(pos: Vector3, target_pos: Vector3, target_id: int,
 				var e: Dictionary = ready["shadow_blink"]
 				return {"slot": int(e["slot"]), "target_id": target_id, "has_point": false, "point": Vector2.ZERO,
 					"kind": "lane", "radius": 1.3, "length": minf(dist + 0.6, 12.0), "telegraph_pos": pos, "yaw": yaw, "duration": 0.62}
-			if ready.has("blinding_powder") and dist <= 4.0:
+			if ready.has("blinding_powder") and dist <= 5.0:
 				var e: Dictionary = ready["blinding_powder"]
-				var r := float((e["skill"] as Dictionary).get("radius", 4.0))
+				var r := float((e["skill"] as Dictionary).get("radius", 5.0))
 				return {"slot": int(e["slot"]), "target_id": 0, "has_point": false, "point": Vector2.ZERO,
 					"kind": "ring", "radius": r, "length": 0.0, "telegraph_pos": pos, "yaw": yaw, "duration": 0.65}
 			if ready.has("adrenaline") and dist <= 9.5:

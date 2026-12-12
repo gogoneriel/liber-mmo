@@ -1,5 +1,5 @@
 extends RefCounted
-## Assassin kit locked to the 2026-12-05 addendum: Shadow Blink, Vanish,
+## Assassin kit locked to the 2026-12-12 numbers: Shadow Blink, Vanish,
 ## Blinding Powder, Killer Instinct, Adrenaline, Shadow Clones.
 
 
@@ -22,8 +22,8 @@ static func run() -> Dictionary:
 
 	var powder: Dictionary = kit[2]
 	if str(powder.get("key")) != "blinding_powder" or int(powder.get("mp")) != 20 or not is_equal_approx(float(powder.get("cooldown")), 50.0) \
-			or not is_equal_approx(float(powder.get("blind")), 5.0) or not is_equal_approx(float(powder.get("radius")), 4.0) \
-			or not is_equal_approx(float(powder.get("backstep")), 4.0):
+			or not is_equal_approx(float(powder.get("blind")), 5.0) or not is_equal_approx(float(powder.get("radius")), 5.0) \
+			or not is_equal_approx(float(powder.get("backstep")), 6.0):
 		failures.append("Blinding Powder does not match the brief")
 
 	var instinct: Dictionary = kit[3]
@@ -50,7 +50,7 @@ static func run() -> Dictionary:
 	if not is_equal_approx(float(SkillData.get_class_slot("assassin", 2, "vanish=speed").get("haste")), 0.30) \
 			or not is_equal_approx(float(SkillData.get_class_slot("assassin", 2, "vanish=duration").get("stealth")), 30.0):
 		failures.append("Vanish evolutions did not apply")
-	if not is_equal_approx(float(SkillData.get_class_slot("assassin", 3, "blinding_powder=area").get("radius")), 6.0) \
+	if not is_equal_approx(float(SkillData.get_class_slot("assassin", 3, "blinding_powder=area").get("radius")), 7.0) \
 			or not is_equal_approx(float(SkillData.get_class_slot("assassin", 3, "blinding_powder=duration").get("blind")), 8.0):
 		failures.append("Blinding Powder evolutions did not apply")
 	if not is_equal_approx(float(SkillData.get_class_slot("assassin", 4, "killer_instinct=crit").get("crit_chance")), 0.60) \

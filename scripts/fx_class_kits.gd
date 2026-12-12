@@ -76,7 +76,7 @@ static func play_cast(tree: SceneTree, world: Node, key: String, at: Vector3, ya
 			_cast_vanish(world, at, core, mid, rim, accent)
 		"blinding_powder":
 			var dust_at := origin if origin.distance_to(at) > 0.4 else at
-			_cast_blinding_powder(world, dust_at, at, float(ctx.get("radius", 4.0)), core, mid, rim, hostile)
+			_cast_blinding_powder(world, dust_at, at, float(ctx.get("radius", 5.0)), core, mid, rim, hostile)
 		"killer_instinct":
 			_cast_killer_instinct(world, at, yaw, core, mid, rim, accent)
 		"adrenaline":

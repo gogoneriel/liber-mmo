@@ -191,10 +191,10 @@ const _KITS := {
 		},
 		{
 			"key": "blinding_powder", "name": "Blinding Powder", "mp": 20, "cooldown": 50.0,
-			"target": "self", "range": 0.0, "delivery": "instant", "radius": 4.0,
-			"blind": 5.0, "backstep": 4.0,
+			"target": "self", "range": 0.0, "delivery": "instant", "radius": 5.0,
+			"blind": 5.0, "backstep": 6.0,
 			"evolutions": {
-				"area": {"label": "Radius 6 m", "radius": 6.0},
+				"area": {"label": "Radius 7 m", "radius": 7.0},
 				"duration": {"label": "Blind 8 s", "blind": 8.0},
 			},
 		},

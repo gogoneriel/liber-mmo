@@ -153,7 +153,7 @@ Cegueira faz o acerto direto do alvo cego valer 0. Os ecos não são jogadores: 
 | --- | --- | --- | --- | --- | --- | --- |
 | 2 | Shadow Blink | aparece a 1,2 m atrás + 15 físico + stun 3 s | 18 | enemy 12 m | 20 s | alcance 16 m **ou** stun 5 s |
 | 3 | Vanish | furtivo 20 s; dano recebido quebra | 22 | self | 40 s | +30% de velocidade nesses 20 s **ou** 30 s |
-| 4 | Blinding Powder | cegueira 5 s em raio 4 m e recuo de 4 m | 20 | self (raio 4) | 50 s | raio 6 m **ou** cegueira 8 s |
+| 4 | Blinding Powder | cegueira 5 s em raio 5 m e recuo de 6 m | 20 | self (raio 5) | 50 s | raio 7 m **ou** cegueira 8 s |
 | 5 | Killer Instinct | +40% de chance de crítico por 120 s | 25 | self | 120 s | +60% **ou** 180 s |
 | 6 | Adrenaline | +40% de velocidade por 30 s | 18 | self | 90 s | +60% **ou** 45 s |
 | 7 | Shadow Clones | 2 ecos por 30 s; cada um soma 50% e morre em 1 acerto | 40 | self | 180 s | 45 s **ou** 3 ecos |
@@ -528,6 +528,15 @@ trocou Crescent Cut por Unbreakable. HP, MP, Golpe e os custos de MP ficam.
   puxões por 10 s. Quem sair do círculo mantém o efeito. Dano direto
   continua acertando. Evolução: raio 8 m ou 15 s.
 
+## Pó do Assassino — adendo de 2026-12-12
+
+O dono manteve os seis ofícios. HP, MP, Golpe e os custos de MP ficam.
+Shadow Blink, Vanish, Killer Instinct, Adrenaline e Shadow Clones ficam
+na linha de 2026-12-05, com o alcance de 12 m do adendo de corpo a corpo.
+
+- Blinding Powder cega por 5 s em 5 m e recua 6 m. A evolução de área
+  passa a 7 m. A evolução de cegueira fica em 8 s.
+
 ## Fora do escopo do milestone 3
 
 - Malhas, animações e VFX novos de artistas; sons.
@@ -674,3 +683,8 @@ Charge stops 1.6 m from the target. War Stomp deals 25 in a 5 m radius
 6 m, then blocks new debuffs and pulls for 10 s (radius evolution 8 m, or
 15 s). They keep it if they walk away. Direct hits still deal damage. HP,
 MP, Golpe, and MP costs stay.
+
+The 2026-12-12 Assassin addendum keeps all six jobs. Blinding Powder
+blinds for 5 s in a 5 m radius and steps back 6 m (area evolution 7 m,
+blind evolution 8 s). Shadow Blink, Vanish, Killer Instinct, Adrenaline,
+and Shadow Clones stay. HP, MP, Golpe, and MP costs stay.
