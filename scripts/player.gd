@@ -973,7 +973,7 @@ func _process(delta: float) -> void:
 	_frame_delta = dt
 	_update_anim()
 	if _telegraph != null and _telegraph.visible:
-		_telegraph.global_position = Vector3(position.x, AimIndicator.GROUND_Y, position.z)
+		_telegraph.global_position = Vector3(position.x, AimIndicator.floor_ground_y(position.y), position.z)
 		_telegraph.rotation = Vector3(0.0, _telegraph_yaw, 0.0)
 
 
@@ -1004,7 +1004,7 @@ func _physics_process(delta: float) -> void:
 		else:
 			_aim_indicator.update_frame()
 	if _telegraph != null and _telegraph.visible:
-		_telegraph.global_position = Vector3(position.x, AimIndicator.GROUND_Y, position.z)
+		_telegraph.global_position = Vector3(position.x, AimIndicator.floor_ground_y(position.y), position.z)
 		_telegraph.rotation = Vector3(0.0, _telegraph_yaw, 0.0)
 	_refresh_zone_ring()
 	_refresh_echoes()
@@ -1020,6 +1020,7 @@ func _local_step(capped: float) -> void:
 			velocity.z = 0.0
 			velocity.y -= JumpRules.GRAVITY * capped
 			move_and_slide()
+			_catch_floor()
 		return
 	var now := Game.clock()
 	if alive:
@@ -1196,6 +1197,32 @@ func camera_intent() -> Vector2:
 	return Vector2(world.x, world.z)
 
 
+## Surface the capsule stands on. Floor 1 is y=0; each climb adds FLOOR_Y_GAP.
+## A stale tag must not win over a body that is already on a higher floor,
+## and a fall through that floor still catches there instead of at y=0.9.
+func _stand_floor_y() -> float:
+	if not Game.tower:
+		return 0.0
+	var tagged := maxi(1, Game.tower_floor)
+	if typeof(info) == TYPE_DICTIONARY:
+		var from_info := int(info.get("tower_floor", info.get("floor", 0)))
+		if from_info > 0:
+			tagged = from_info
+	var from_y := maxi(1, int(floor((position.y + 1.0) / TowerData.FLOOR_Y_GAP)) + 1)
+	var floor_n := tagged
+	if position.y >= TowerData.floor_y(tagged) - 0.2:
+		floor_n = maxi(tagged, from_y)
+	return TowerData.floor_y(floor_n)
+
+
+func _catch_floor() -> void:
+	var stand := _stand_floor_y() + 0.9
+	if position.y < stand:
+		position.y = stand
+		if velocity.y < 0.0:
+			velocity.y = 0.0
+
+
 func _apply_motion(dir2: Vector2, speed_mult: float, delta: float = 0.016) -> void:
 	var dir := Vector3(dir2.x, 0.0, dir2.y)
 	var desired_xz := Vector2(dir.x, dir.z) * SPEED * speed_mult
@@ -1211,10 +1238,7 @@ func _apply_motion(dir2: Vector2, speed_mult: float, delta: float = 0.016) -> vo
 	move_and_slide()
 	position.x = clampf(position.x, -ARENA_HALF, ARENA_HALF)
 	position.z = clampf(position.z, -ARENA_HALF, ARENA_HALF)
-	if position.y < 0.9:
-		position.y = 0.9
-		if velocity.y < 0.0:
-			velocity.y = 0.0
+	_catch_floor()
 
 
 func _update_anim() -> void:
@@ -1241,7 +1265,7 @@ func _update_anim() -> void:
 			return
 	var is_srv := multiplayer.multiplayer_peer != null and multiplayer.is_server()
 	var grounded := is_on_floor() if (Game.preview or is_srv) \
-		else (global_position.y <= 1.08 and (_anim_jump.is_empty() or anim.current_animation != _anim_jump))
+		else (global_position.y <= _stand_floor_y() + 1.08 and (_anim_jump.is_empty() or anim.current_animation != _anim_jump))
 	var loco := {"state": "idle", "speed_scale": 1.0}
 	if not _is_bystander() and horiz > 0.008:
 		loco = BattleMotion.locomotion_state(horiz_speed, _sprinting_now(), is_mob, not _anim_run.is_empty())
@@ -1497,10 +1521,7 @@ func _server_move_step(capped: float, now: float, phase: String) -> void:
 		velocity.x = 0.0
 		velocity.z = 0.0
 		move_and_slide()
-		if position.y < 0.9:
-			position.y = 0.9
-			if velocity.y < 0.0:
-				velocity.y = 0.0
+		_catch_floor()
 	else:
 		var speed_mult := factor * (SPRINT_MULT if sprint_intent else 1.0)
 		if move_cap >= 1.0 and speed_mult > 0.0:
@@ -4878,7 +4899,7 @@ func _show_ring(node: MeshInstance3D, tint: Color, radius: float, at: Vector3, l
 		else:
 			_hover_tint = tint
 	node.visible = true
-	node.global_position = Vector3(at.x, AimIndicator.GROUND_Y, at.z)
+	node.global_position = Vector3(at.x, AimIndicator.floor_ground_y(at.y), at.z)
 
 
 func _chat_focused() -> bool:
@@ -5064,7 +5085,7 @@ func _refresh_zone_ring() -> void:
 		_zone_ring_radius = radius
 		_zone_kind = kind
 	_zone_ring.visible = true
-	_zone_ring.global_position = Vector3(at.x, AimIndicator.GROUND_Y + 0.02, at.z)
+	_zone_ring.global_position = Vector3(at.x, AimIndicator.floor_ground_y(at.y) + 0.02, at.z)
 
 
 func _refresh_echoes() -> void:

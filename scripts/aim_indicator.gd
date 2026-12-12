@@ -12,6 +12,16 @@ extends Node3D
 ## local +Z under Godot's rotation.y = yaw. Sectors and lanes extend along +Z.
 
 const GROUND_Y := 0.04
+
+
+## Marker height on the floor under `world_y`. War stays at GROUND_Y.
+## Tower floors are stacked every FLOOR_Y_GAP, and a pawn's origin sits
+## about 0.9 m above that surface.
+static func floor_ground_y(world_y: float = 0.0) -> float:
+	if not Game.tower:
+		return GROUND_Y
+	var n := maxi(1, int(floor((world_y + 1.0) / TowerData.FLOOR_Y_GAP)) + 1)
+	return TowerData.floor_y(n) + GROUND_Y
 const SEGMENTS := 48
 const GOLD := Color(1.0, 0.85, 0.3)
 const INVALID := Color(0.55, 0.55, 0.6)
@@ -82,7 +92,8 @@ func hide_all() -> void:
 func update_frame() -> void:
 	if pawn == null or not is_instance_valid(pawn) or _shape.is_empty():
 		return
-	global_position = Vector3(pawn.position.x, GROUND_Y, pawn.position.z)
+	var deck := floor_ground_y(pawn.position.y)
+	global_position = Vector3(pawn.position.x, deck, pawn.position.z)
 	var kind := str(_shape.get("kind", ""))
 	if kind == "lane":
 		var lane_yaw: float = pawn._camera_aim_yaw()
@@ -99,7 +110,7 @@ func update_frame() -> void:
 			_blast_mark.visible = true
 			_blast_mark.global_position = Vector3(
 				pawn.position.x + sin(lane_yaw) * blast_dist,
-				GROUND_Y + 0.01,
+				deck + 0.01,
 				pawn.position.z + cos(lane_yaw) * blast_dist)
 		else:
 			_blast_mark.visible = false
@@ -156,7 +167,7 @@ func _follow_place_mark() -> void:
 	if foe != null and AimRules.in_skill_range(pawn._flat_to(foe), float(_shape.get("place_range", 0.0))):
 		_blast_mark.visible = true
 		var landed := _place_landing(foe.position)
-		_blast_mark.global_position = Vector3(landed.x, GROUND_Y + 0.01, landed.z)
+		_blast_mark.global_position = Vector3(landed.x, floor_ground_y(pawn.position.y) + 0.01, landed.z)
 		return
 	var hit: Vector3 = pawn._ground_under_cursor()
 	if not hit.is_finite():
@@ -164,7 +175,7 @@ func _follow_place_mark() -> void:
 		return
 	_blast_mark.visible = true
 	var center := _place_landing(hit)
-	_blast_mark.global_position = Vector3(center.x, GROUND_Y + 0.01, center.z)
+	_blast_mark.global_position = Vector3(center.x, floor_ground_y(pawn.position.y) + 0.01, center.z)
 
 
 func _place_landing(hit: Vector3) -> Vector3:
@@ -198,7 +209,7 @@ func _update_ally_mark() -> void:
 			and _flat_dist(aimed) <= float(_shape.get("radius", 0.0)):
 		target = aimed
 	_ally_mark.visible = true
-	_ally_mark.global_position = Vector3(target.position.x, GROUND_Y + 0.01, target.position.z)
+	_ally_mark.global_position = Vector3(target.position.x, floor_ground_y(target.position.y) + 0.01, target.position.z)
 
 
 func _build(verdict: int) -> void:
@@ -382,7 +393,7 @@ class ArcFlash:
 	var _life := 0.0
 
 	func _init(pos: Vector3, yaw: float, radius: float, half_angle: float) -> void:
-		position = Vector3(pos.x, AimIndicator.GROUND_Y, pos.z)
+		position = Vector3(pos.x, AimIndicator.floor_ground_y(pos.y), pos.z)
 		rotation.y = yaw
 		_material = AimIndicator._indicator_material()
 		material_override = _material
@@ -440,7 +451,7 @@ class Telegraph:
 		_duration = maxf(0.15, duration)
 		if restart:
 			_elapsed = 0.0
-		global_position = Vector3(world_pos.x, AimIndicator.GROUND_Y, world_pos.z)
+		global_position = Vector3(world_pos.x, AimIndicator.floor_ground_y(world_pos.y), world_pos.z)
 		rotation = Vector3(0.0, yaw, 0.0)
 		_apply_progress()
 
@@ -491,7 +502,7 @@ class BlastPending:
 	var _life := 0.0
 
 	func _init(pos: Vector3, radius: float, delay: float) -> void:
-		position = Vector3(pos.x, AimIndicator.GROUND_Y, pos.z)
+		position = Vector3(pos.x, AimIndicator.floor_ground_y(pos.y), pos.z)
 		_delay = maxf(0.05, delay)
 		material_override = AimIndicator._indicator_material()
 		var built := ArrayMesh.new()
@@ -520,7 +531,7 @@ class AreaMark:
 	var _life := 0.0
 
 	func _init(pos: Vector3, radius: float, seconds: float) -> void:
-		position = Vector3(pos.x, AimIndicator.GROUND_Y, pos.z)
+		position = Vector3(pos.x, AimIndicator.floor_ground_y(pos.y), pos.z)
 		_seconds = maxf(0.2, seconds)
 		var mat := AimIndicator._indicator_material()
 		mat.set_shader_parameter("alpha_scale", 0.55)

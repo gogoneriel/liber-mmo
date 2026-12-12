@@ -2790,6 +2790,7 @@ func sync_peer_tower_floor(p_floor: int, portal_until: float = 0.0) -> void:
 	tower_floor = maxi(1, p_floor)
 	tower_portal_until = portal_until
 	tower_stairs_open = sim_clock < portal_until
+	_tag_local_tower_floor(tower_floor)
 	tower_state_changed.emit()
 	var world := _world_node()
 	if world != null and world.has_method("_rebuild_tower_floor_arena"):
@@ -2910,25 +2911,50 @@ func push_tower_state(peer_id: int = 0) -> void:
 	if not (is_server and multiplayer.is_server() and tower):
 		return
 	if peer_id > 0:
-		if is_peer_live(peer_id):
-			sync_tower_state.rpc_id(peer_id, tower_floor, tower_level, tower_exp, tower_hold, tower_perfect_party, sim_clock, tower_stairs_open)
-	else:
-		for pid in live_peers():
-			sync_tower_state.rpc_id(pid, tower_floor, tower_level, tower_exp, tower_hold, tower_perfect_party, sim_clock, tower_stairs_open)
+		_push_tower_state_to(peer_id)
+		return
+	for pid in live_peers():
+		_push_tower_state_to(int(pid))
+
+
+## Each climber keeps their own floor. The server's tower_floor stays on 1
+## for the shared process, so a broadcast of that value would yank a climber
+## who already walked the portal back down to the first hall.
+func _push_tower_state_to(pid: int) -> void:
+	if not is_peer_live(pid):
+		return
+	var floor_n := player_tower_floor(pid)
+	var until := 0.0
+	var world := _world_node()
+	if world != null and world.has_method("floor_portal_deadline"):
+		until = float(world.floor_portal_deadline(floor_n))
+	var open := sim_clock < until
+	sync_tower_state.rpc_id(pid, floor_n, tower_level, tower_exp, tower_hold, tower_perfect_party, sim_clock, open, until)
 
 
 @rpc("authority", "call_remote", "reliable")
-func sync_tower_state(p_floor: int, p_level: int, p_exp: int, p_hold: bool, p_perfect: bool, p_clock: float, p_stairs_open: bool = false) -> void:
+func sync_tower_state(p_floor: int, p_level: int, p_exp: int, p_hold: bool, p_perfect: bool, p_clock: float, p_stairs_open: bool = false, p_portal_until: float = 0.0) -> void:
 	tower = true
 	tower_floor = maxi(1, p_floor)
 	tower_level = maxi(1, p_level)
 	tower_exp = maxi(0, p_exp)
 	tower_hold = p_hold
 	tower_stairs_open = p_stairs_open
+	tower_portal_until = p_portal_until
 	tower_perfect_party = p_perfect
 	c_sim_clock = p_clock
 	c_phase = "em_jogo"
+	_tag_local_tower_floor(tower_floor)
 	tower_state_changed.emit()
+
+
+func _tag_local_tower_floor(floor_n: int) -> void:
+	if multiplayer.multiplayer_peer == null:
+		return
+	var pawn := _pawn_node(multiplayer.get_unique_id())
+	if pawn == null or not ("info" in pawn) or typeof(pawn.info) != TYPE_DICTIONARY:
+		return
+	pawn.info["tower_floor"] = maxi(1, floor_n)
 
 
 func broadcast_tower_card(mode: String, floor_n: int, leveled: bool, level_n: int, gold_gain: int, perfect: bool, hold_seconds: float, peer_id: int = 0) -> void:

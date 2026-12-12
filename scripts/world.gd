@@ -44,6 +44,15 @@ const TOWER_WALL_LIGHTS := [
 	Vector3(-20.0, 5.2, -44.0), Vector3(-20.0, 5.2, 44.0),
 	Vector3(10.0, 5.2, -44.0), Vector3(10.0, 5.2, 44.0),
 ]
+## Perimeter boxes in hall-local space. The west wall is split so the stair
+## arch around z = 0 stays open; the wall meshes already leave that gap.
+const TOWER_PERIMETER := [
+	[Vector3(0.0, 2.0, -50.0), Vector3(100.0, 4.0, 2.0)],
+	[Vector3(0.0, 2.0, 50.0), Vector3(100.0, 4.0, 2.0)],
+	[Vector3(50.0, 2.0, 0.0), Vector3(2.0, 4.0, 100.0)],
+	[Vector3(-50.0, 2.0, -28.0), Vector3(2.0, 4.0, 44.0)],
+	[Vector3(-50.0, 2.0, 28.0), Vector3(2.0, 4.0, 44.0)],
+]
 
 var players_root: Node3D
 var projectiles_root: Node3D
@@ -69,9 +78,13 @@ var _server_card_left := 0.0
 var _leaving := false
 var _tower_env: Environment
 var _tower_moon: DirectionalLight3D
+var _tower_shell: Node3D
 var _tower_floor_root: Node3D
 var _tower_rendered_floor := 0
 var _tower_obstacles: Array = []
+## Static cover, ground, and perimeter for each occupied floor. These stay
+## put when the visual shell moves to the floor the local camera is on.
+var _floor_physics := {}
 var _stairs_portal_root: Node3D
 var _stairs_beam: MeshInstance3D
 var _stairs_ring: MeshInstance3D
@@ -83,7 +96,6 @@ var _pending_clear_leveled := false
 var _floor_portal_until := {}
 var _spawned_floors := {}
 var _floor_start_levels := {}
-var _floor_grounds := {}
 var _war_arena_root: Node3D
 var _castle_root: Node3D
 var _castle_piece_bounds := {}
@@ -272,7 +284,11 @@ func _pawn_floor(pawn: Node) -> int:
 
 func floor_portal_open(floor_n: int, now: float = -1.0) -> bool:
 	var clock := now if now >= 0.0 else Game.sim_clock
-	return clock < float(_floor_portal_until.get(floor_n, 0.0))
+	return clock < floor_portal_deadline(floor_n)
+
+
+func floor_portal_deadline(floor_n: int) -> float:
+	return float(_floor_portal_until.get(maxi(1, floor_n), 0.0))
 
 
 func _local_tower_pawn() -> Node:
@@ -382,14 +398,15 @@ func _open_tower_visit() -> void:
 	_build_projectiles_root()
 	var hud := preload("res://scenes/hud.tscn").instantiate()
 	add_child(hud)
+	var floor_n := maxi(1, Game.tower_floor)
 	var pawn := PLAYER_SCENE.instantiate()
 	pawn.name = "preview"
-	pawn.position = TowerData.entrance_on_floor(0, 1)
+	pawn.position = TowerData.entrance_on_floor(0, floor_n)
 	players_root.add_child(pawn)
 	if typeof(pawn.info) == TYPE_DICTIONARY:
-		pawn.info["tower_floor"] = 1
+		pawn.info["tower_floor"] = floor_n
 	_spawn_shopkeeper()
-	_spawn_tower_floor(1, false)
+	_spawn_tower_floor(floor_n, false)
 	if _tower_card != null:
 		_tower_card.arm()
 	_maybe_start_scenario()
@@ -533,19 +550,33 @@ func _spawn_tower_floor(floor_n: int = -1, return_players: bool = true) -> void:
 
 
 func _ensure_floor_ground(floor_n: int) -> void:
+	_ensure_floor_physics(floor_n)
+
+
+## Ground, perimeter (with the west stair gap), and cover for one floor.
+## Built once and left at that floor's Y. Rebuilding the visual shell must
+## not move or delete these, or a climber on another floor loses the hall.
+func _ensure_floor_physics(floor_n: int) -> void:
 	var n := maxi(1, floor_n)
-	if _floor_grounds.has(n):
+	if _floor_physics.has(n):
 		return
-	var body := StaticBody3D.new()
-	body.name = "TowerFloorGround_%d" % n
-	body.position = Vector3(0.0, TowerData.floor_y(n) - 0.5, 0.0)
-	var shape := CollisionShape3D.new()
-	var box := BoxShape3D.new()
-	box.size = Vector3(120.0, 1.0, 120.0)
-	shape.shape = box
-	body.add_child(shape)
-	add_child(body)
-	_floor_grounds[n] = body
+	var root := Node3D.new()
+	root.name = "TowerFloorPhysics_%d" % n
+	root.position = TowerData.floor_offset(n)
+	add_child(root)
+	_floor_physics[n] = root
+	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, -0.5, 0.0), Vector3(120.0, 1.0, 120.0), root)
+	for spec in TOWER_PERIMETER:
+		_add_tower_collider(BoxShape3D.new(), spec[0], spec[1], root)
+	for obs in TowerFloors.spec(n)["obstacles"]:
+		var d: Dictionary = obs
+		if str(d.get("shape", "cylinder")) == "box":
+			_add_tower_collider(BoxShape3D.new(), d["pos"], d["size"], root)
+		else:
+			var cyl := CylinderShape3D.new()
+			cyl.radius = float(d.get("radius", 1.25))
+			cyl.height = float(d.get("height", 3.0))
+			_add_tower_collider(cyl, d["pos"], Vector3.ZERO, root)
 
 
 func _floor_has_mobs(floor_n: int) -> bool:
@@ -1985,6 +2016,10 @@ func _build_tower_hall(sliced: bool = false) -> void:
 	_tower_moon = moon
 	add_child(moon)
 
+	_tower_shell = Node3D.new()
+	_tower_shell.name = "TowerHallShell"
+	add_child(_tower_shell)
+
 	var stone := StandardMaterial3D.new()
 	if ResourceLoader.exists(TOWER_GROUND_ALBEDO):
 		stone.albedo_texture = load(TOWER_GROUND_ALBEDO)
@@ -2004,38 +2039,30 @@ func _build_tower_hall(sliced: bool = false) -> void:
 	else:
 		stone.albedo_color = Color(0.17, 0.16, 0.15)
 		stone.roughness = 0.95
-	# Immediate StaticBody3D ground collider (never deferred CSG collision).
-	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, -0.5, 0.0), Vector3(100.0, 1.0, 100.0))
+	# The stone mesh rides the shell. Collision is per floor in _ensure_floor_physics.
 	var ground := CSGBox3D.new()
 	ground.size = Vector3(100.0, 1.0, 100.0)
 	ground.position = Vector3(0.0, -0.5, 0.0)
 	ground.use_collision = false
 	ground.material = stone
-	add_child(ground)
-	for spec in [
-		[Vector3(0.0, 2.0, -50.0), Vector3(100.0, 4.0, 2.0)],
-		[Vector3(0.0, 2.0, 50.0), Vector3(100.0, 4.0, 2.0)],
-		[Vector3(-50.0, 2.0, 0.0), Vector3(2.0, 4.0, 100.0)],
-		[Vector3(50.0, 2.0, 0.0), Vector3(2.0, 4.0, 100.0)],
-	]:
-		_add_tower_collider(BoxShape3D.new(), spec[0], spec[1])
+	_tower_shell.add_child(ground)
 
 	# Permanent perimeter cloister walls (west wall leaves doorway for exit stairs).
 	for z in [-45.0, -35.0, -25.0, -15.0, -8.5, 8.5, 15.0, 25.0, 35.0, 45.0]:
-		_place_tower_piece("tower_env_wall", Vector3(-48.6, 0.0, z), 90.0, 10.4, "width")
+		_place_tower_piece("tower_env_wall", Vector3(-48.6, 0.0, z), 90.0, 10.4, "width", _tower_shell)
 	if sliced:
 		await get_tree().process_frame
 		if not is_inside_tree():
 			return
 	for z in range(-45, 46, 10):
-		_place_tower_piece("tower_env_wall", Vector3(48.6, 0.0, float(z)), -90.0, 10.4, "width")
+		_place_tower_piece("tower_env_wall", Vector3(48.6, 0.0, float(z)), -90.0, 10.4, "width", _tower_shell)
 	if sliced:
 		await get_tree().process_frame
 		if not is_inside_tree():
 			return
 	for x in range(-45, 46, 10):
-		_place_tower_piece("tower_env_wall", Vector3(float(x), 0.0, -48.6), 0.0, 10.4, "width")
-		_place_tower_piece("tower_env_wall", Vector3(float(x), 0.0, 48.6), 180.0, 10.4, "width")
+		_place_tower_piece("tower_env_wall", Vector3(float(x), 0.0, -48.6), 0.0, 10.4, "width", _tower_shell)
+		_place_tower_piece("tower_env_wall", Vector3(float(x), 0.0, 48.6), 180.0, 10.4, "width", _tower_shell)
 	if sliced:
 		await get_tree().process_frame
 		if not is_inside_tree():
@@ -2046,26 +2073,29 @@ func _build_tower_hall(sliced: bool = false) -> void:
 		sconce.light_color = Color(1.0, 0.74, 0.42)
 		sconce.omni_range = 24.0
 		sconce.light_energy = 1.45
-		add_child(sconce)
+		_tower_shell.add_child(sconce)
 
 	_tower_floor_root = Node3D.new()
 	_tower_floor_root.name = "TowerFloorArena"
-	add_child(_tower_floor_root)
+	_tower_shell.add_child(_tower_floor_root)
 	_build_stairs_portal()
 	_rebuild_tower_floor_arena(Game.tower_floor)
 
 
 func _rebuild_tower_floor_arena(floor_n: int) -> void:
-	if _tower_floor_root == null:
+	if _tower_shell == null or _tower_floor_root == null:
 		return
-	_ensure_floor_ground(floor_n)
-	_tower_floor_root.position = TowerData.floor_offset(floor_n)
+	var n := maxi(1, floor_n)
+	_ensure_floor_physics(n)
+	# The whole cloister, not just the interior props, rides this floor.
+	_tower_shell.position = TowerData.floor_offset(n)
+	_tower_floor_root.position = Vector3.ZERO
 	if _stairs_portal_root != null:
-		_stairs_portal_root.position = TowerFloors.STAIRS_POS + TowerData.floor_offset(floor_n)
+		_stairs_portal_root.position = TowerFloors.STAIRS_POS
 	for child in _tower_floor_root.get_children():
 		_tower_floor_root.remove_child(child)
 		child.queue_free()
-	var floor_spec := TowerFloors.spec(floor_n)
+	var floor_spec := TowerFloors.spec(n)
 	_tower_rendered_floor = int(floor_spec["floor"])
 	_tower_obstacles = (floor_spec["obstacles"] as Array).duplicate(true)
 
@@ -2080,17 +2110,6 @@ func _rebuild_tower_floor_arena(floor_n: int) -> void:
 	if _tower_moon != null:
 		_tower_moon.light_color = theme["moon_color"]
 		_tower_moon.light_energy = float(theme["moon_energy"])
-
-	# Place interior cover colliders (active on server and preview/clients).
-	for obs in _tower_obstacles:
-		var d: Dictionary = obs
-		if str(d.get("shape", "cylinder")) == "box":
-			_add_tower_collider(BoxShape3D.new(), d["pos"], d["size"], _tower_floor_root)
-		else:
-			var cyl := CylinderShape3D.new()
-			cyl.radius = float(d.get("radius", 1.25))
-			cyl.height = float(d.get("height", 3.0))
-			_add_tower_collider(cyl, d["pos"], Vector3.ZERO, _tower_floor_root)
 
 	# Visual pieces and tier-colored lights (skipped on headless server).
 	if DisplayServer.get_name() != "headless":
@@ -2122,7 +2141,8 @@ func _build_stairs_portal() -> void:
 	_stairs_portal_root = Node3D.new()
 	_stairs_portal_root.name = "StairsPortal"
 	_stairs_portal_root.position = TowerFloors.STAIRS_POS
-	add_child(_stairs_portal_root)
+	var host: Node = _tower_shell if _tower_shell != null else self
+	host.add_child(_stairs_portal_root)
 
 	var ring_mesh := TorusMesh.new()
 	ring_mesh.inner_radius = 2.55
