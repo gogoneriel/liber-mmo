@@ -1,5 +1,33 @@
 [
   {
+    "build": "15",
+    "date": "2026-12-11",
+    "title": {
+      "pt-BR": "Voz e Notas de Voz",
+      "en": "Voice and Voice Notes"
+    },
+    "summary": {
+      "pt-BR": "Converse por voz com o grupo, amigos, quem está perto e a rádio da nação, e mande notas de voz no chat.",
+      "en": "Talk by voice with your party, friends, nearby players and your nation radio, and send voice notes in chat."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Segure V para falar; segure Z para a rádio da nação na Guerra",
+        "Voz de grupo, ligação com amigos e voz por proximidade em 3D",
+        "Notas de voz de até 15 s no DM e no Grupo",
+        "Bloqueio, mudo e ensurdecer; microfone aberto vem desligado",
+        "Volume, sensibilidade e microfone em Config (O)"
+      ],
+      "en": [
+        "Hold V to talk; hold Z for nation radio in War",
+        "Party voice, friend calls and 3D proximity voice",
+        "Voice notes up to 15 s in DM and Grupo",
+        "Block, mute and deafen; open mic is off by default",
+        "Volume, sensitivity and input device in Config (O)"
+      ]
+    }
+  },
+  {
     "build": "14",
     "date": "2026-12-11",
     "title": {
