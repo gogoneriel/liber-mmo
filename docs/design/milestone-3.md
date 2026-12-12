@@ -575,6 +575,12 @@ os custos de MP ficam. Mana Shield, Slumber Mist, Dark Bolt e Meteor ficam.
   6 mágico por segundo por 10 s. Os ramos de slow e de 10 por tick ficam.
   Não há ramo de alcance.
 
+## Alcance do boneco — adendo de 2026-12-12
+
+O boneco da torre só conjura uma habilidade dentro do alcance dessa
+habilidade: Charge e Crushing Leap a 12 m, Arrow Rain, Meteor e Dark Bolt a
+16 m. Nenhum número de kit muda.
+
 ## Fora do escopo do milestone 3
 
 - Malhas, animações e VFX novos de artistas; sons.
@@ -748,3 +754,7 @@ slows 40%, halves size for 6 s, and zeroes that target's hits. Black Rain
 stays a 4 m puddle, 6 magic each second for 10 s, where the target stood.
 Mana Shield, Slumber Mist, Dark Bolt, and Meteor stay. HP, MP, Golpe, the
 20 m magic bolt, and MP costs stay.
+
+The 2026-12-12 dummy addendum keeps every kit number. The tower dummy casts
+a skill only inside that skill's own reach: Charge and Crushing Leap at
+12 m, Arrow Rain, Meteor, and Dark Bolt at 16 m.
