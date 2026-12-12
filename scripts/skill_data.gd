@@ -350,7 +350,7 @@ const _KITS := {
 		},
 		{
 			"key": "shrink", "name": "Shrink", "mp": 22, "cooldown": 40.0,
-			"target": "enemy", "range": 14.0, "delivery": "instant",
+			"target": "enemy", "range": 16.0, "delivery": "instant",
 			"shrink": 6.0, "slow": 0.40, "slow_time": 6.0,
 			"evolutions": {
 				"duration": {"label": "9 s", "shrink": 9.0, "slow_time": 9.0},
@@ -377,7 +377,7 @@ const _KITS := {
 		},
 		{
 			"key": "black_rain", "name": "Black Rain", "mp": 32, "cooldown": 20.0,
-			"target": "enemy", "range": 12.0, "delivery": "instant", "radius": 4.0,
+			"target": "enemy", "range": 16.0, "delivery": "instant", "radius": 4.0,
 			"pulse": 6.0, "pulse_time": 10.0, "pulse_interval": 1.0, "damage_type": "magic", "ground": true,
 			"evolutions": {
 				"ice": {"label": "Ticks slow 30%", "pulse_slow": 0.30, "pulse_slow_time": 2.0},

@@ -1,5 +1,5 @@
 extends RefCounted
-## Black Mage kit locked to the 2026-12-05 addendum: Mana Shield, Shrink,
+## Black Mage kit locked to the 2026-12-12 numbers: Mana Shield, Shrink,
 ## Slumber Mist, Dark Bolt, Black Rain, Meteor.
 
 
@@ -18,7 +18,7 @@ static func run() -> Dictionary:
 	var shrink: Dictionary = kit[1]
 	if str(shrink.get("key")) != "shrink" or int(shrink.get("mp")) != 22 or not is_equal_approx(float(shrink.get("cooldown")), 40.0) \
 			or not is_equal_approx(float(shrink.get("shrink")), 6.0) or not is_equal_approx(float(shrink.get("slow")), 0.40) \
-			or not is_equal_approx(float(shrink.get("range")), 14.0):
+			or not is_equal_approx(float(shrink.get("range")), 16.0):
 		failures.append("Shrink does not match the brief")
 
 	var mist: Dictionary = kit[2]
@@ -35,7 +35,8 @@ static func run() -> Dictionary:
 	var rain: Dictionary = kit[4]
 	if str(rain.get("key")) != "black_rain" or int(rain.get("mp")) != 32 or not is_equal_approx(float(rain.get("cooldown")), 20.0) \
 			or not is_equal_approx(float(rain.get("pulse")), 6.0) or not is_equal_approx(float(rain.get("pulse_time")), 10.0) \
-			or not is_equal_approx(float(rain.get("radius")), 4.0) or not bool(rain.get("ground", false)):
+			or not is_equal_approx(float(rain.get("radius")), 4.0) or not is_equal_approx(float(rain.get("range")), 16.0) \
+			or not bool(rain.get("ground", false)):
 		failures.append("Black Rain does not match the brief")
 
 	var meteor: Dictionary = kit[5]
