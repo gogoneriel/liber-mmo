@@ -133,14 +133,14 @@ habilidade, no menu, travada na conexão. Sem escolha, vale a base.
 
 | Tecla | Habilidade | Efeito | MP | Alvo | Recarga | Evolução |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2 | Charge | avança até 2 m do alvo + 20 físico + stun 3 s | 16 | enemy 12 m | 20 s | alcance 16 m **ou** stun 5 s |
-| 3 | War Stomp | 18 físico + stun 3 s, raio 4 m | 22 | self (raio 4) | 60 s | raio 6 m **ou** stun 5 s |
-| 4 | Crushing Leap | pousa até 12 m na direção do alvo + 35 físico, raio 3,5 m | 24 | enemy 12 m | 40 s | raio 5,5 m **ou** 55 de dano |
+| 2 | Charge | avança até 1,6 m do alvo + 20 físico + stun 3 s | 16 | enemy 12 m | 20 s | alcance 16 m **ou** stun 5 s |
+| 3 | War Stomp | 25 físico + stun 3 s, raio 5 m | 22 | self (raio 5) | 60 s | raio 7 m **ou** stun 5 s |
+| 4 | Crushing Leap | pousa até 12 m na direção do alvo + 35 físico, raio 5 m | 24 | enemy 12 m | 40 s | raio 7 m **ou** 55 de dano |
 | 5 | Second Wind | 4 de HP por segundo durante 60 s | 20 | self | 120 s | 90 s **ou** 6 de HP/s |
 | 6 | Keen Edge | por 600 s: +20% de chance de crítico e crítico ×1,5 | 18 | self | 120 s | crítico ×2 **ou** +40% de chance |
-| 7 | Crescent Cut | projétil a 14 m, explosão de 45 físico em 3 m | 30 | enemy 14 m | 120 s | 70 de dano **ou** slow 40% por 3 s |
+| 7 | Unbreakable | limpa e deixa imune a debuffs por 10 s, você e aliados da nação a 6 m no instante do conjuro; dano direto ainda acerta | 30 | self (raio 6) | 120 s | raio 8 m **ou** 15 s |
 
-Crushing Leap (24) e Crescent Cut (30) somam 54: a barra de 50 não abre os dois no mesmo instante. Second Wind em 4 HP/s por 60 s é o pico pedido: cura mais do que um Golpe se o guerreiro ficar no efeito, e o outro minuto da recarga de 120 s fica sem ele.
+Crushing Leap (24) e Unbreakable (30) somam 54: a barra de 50 não abre os dois no mesmo instante. Second Wind em 4 HP/s por 60 s é o pico pedido: cura mais do que um Golpe se o guerreiro ficar no efeito, e o outro minuto da recarga de 120 s fica sem ele.
 
 ### Assassin — `assassin`
 
@@ -514,6 +514,20 @@ na linha de 2026-12-05.
   Crushing Leap pousa até 12 m. O raio e o dano do salto ficam.
 - Arqueiro, White Mage e Black Mage não entram neste passe.
 
+## Imunidade do Guerreiro — adendo de 2026-12-12
+
+O dono manteve Charge, War Stomp, Crushing Leap, Second Wind e Keen Edge, e
+trocou Crescent Cut por Unbreakable. HP, MP, Golpe e os custos de MP ficam.
+
+- Charge para a 1,6 m do alvo. Alcance 12 m e stun 3 s ficam.
+- War Stomp causa 25 e abre 5 m. A evolução de área passa a 7 m.
+- Crushing Leap abre 5 m. A evolução de área passa a 7 m. O dano 35 e o
+  alcance 12 m ficam.
+- Unbreakable, na tecla 7, limpa os debuffs de quem conjura e dos peões
+  vivos da mesma nação a até 6 m, e os deixa imunes a novos debuffs e a
+  puxões por 10 s. Quem sair do círculo mantém o efeito. Dano direto
+  continua acertando. Evolução: raio 8 m ou 15 s.
+
 ## Fora do escopo do milestone 3
 
 - Malhas, animações e VFX novos de artistas; sons.
@@ -651,3 +665,12 @@ is 4 m (area evolution 6 m); the 5-damage tick and 30 s stay. Charge and
 Shadow Blink reach 12 m (reach evolution 16 m). Crushing Leap lands out to
 12 m. Archer, White Mage, and Black Mage ranges stay. HP, MP, Golpe, and
 MP costs stay.
+
+The 2026-12-12 Warrior addendum keeps Charge, War Stomp, Crushing Leap,
+Second Wind, and Keen Edge, and replaces Crescent Cut with Unbreakable.
+Charge stops 1.6 m from the target. War Stomp deals 25 in a 5 m radius
+(area evolution 7 m). Crushing Leap lands in a 5 m radius (area evolution
+7 m). Unbreakable cleanses the caster and living same-nation pawns within
+6 m, then blocks new debuffs and pulls for 10 s (radius evolution 8 m, or
+15 s). They keep it if they walk away. Direct hits still deal damage. HP,
+MP, Golpe, and MP costs stay.

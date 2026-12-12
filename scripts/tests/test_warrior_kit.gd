@@ -1,6 +1,6 @@
 extends RefCounted
-## Warrior kit locked to the 2026-12-05 addendum: Charge, War Stomp,
-## Crushing Leap, Second Wind, Keen Edge, Crescent Cut.
+## Warrior kit locked to the 2026-12-12 numbers: Charge, War Stomp,
+## Crushing Leap, Second Wind, Keen Edge, Unbreakable.
 
 
 static func run() -> Dictionary:
@@ -12,6 +12,7 @@ static func run() -> Dictionary:
 	var charge: Dictionary = kit[0]
 	if str(charge.get("key")) != "charge" or int(charge.get("mp")) != 16 or not is_equal_approx(float(charge.get("cooldown")), 20.0) \
 			or not is_equal_approx(float(charge.get("stun")), 3.0) or not is_equal_approx(float(charge.get("range")), 12.0) \
+			or not is_equal_approx(float(charge.get("dash_stop")), 1.6) \
 			or not (charge.get("damage") == Vector2i(20, 20)) or str(charge.get("target")) != "dash":
 		failures.append("Charge does not match the brief")
 	if SkillData.get_class_slot("warrior", 1)["key"] != "charge":
@@ -19,12 +20,13 @@ static func run() -> Dictionary:
 
 	var stomp: Dictionary = kit[1]
 	if str(stomp.get("key")) != "war_stomp" or int(stomp.get("mp")) != 22 or not is_equal_approx(float(stomp.get("cooldown")), 60.0) \
-			or not is_equal_approx(float(stomp.get("radius")), 4.0) or not is_equal_approx(float(stomp.get("stun")), 3.0):
+			or not is_equal_approx(float(stomp.get("radius")), 5.0) or not is_equal_approx(float(stomp.get("stun")), 3.0) \
+			or not (stomp.get("damage") == Vector2i(25, 25)):
 		failures.append("War Stomp does not match the brief")
 
 	var leap: Dictionary = kit[2]
 	if str(leap.get("key")) != "crushing_leap" or int(leap.get("mp")) != 24 or not is_equal_approx(float(leap.get("cooldown")), 40.0) \
-			or not is_equal_approx(float(leap.get("range")), 12.0) or not is_equal_approx(float(leap.get("radius")), 3.5) \
+			or not is_equal_approx(float(leap.get("range")), 12.0) or not is_equal_approx(float(leap.get("radius")), 5.0) \
 			or not (leap.get("damage") == Vector2i(35, 35)):
 		failures.append("Crushing Leap does not match the brief")
 
@@ -39,21 +41,21 @@ static func run() -> Dictionary:
 			or not is_equal_approx(float(edge.get("crit_mult")), 1.5):
 		failures.append("Keen Edge does not match the brief")
 
-	var cut: Dictionary = kit[5]
-	if str(cut.get("key")) != "crescent_cut" or int(cut.get("mp")) != 30 or not is_equal_approx(float(cut.get("cooldown")), 120.0) \
-			or not is_equal_approx(float(cut.get("range")), 14.0) or not is_equal_approx(float(cut.get("blast_radius")), 3.0) \
-			or not (cut.get("damage") == Vector2i(45, 45)):
-		failures.append("Crescent Cut does not match the brief")
-	if SkillData.get_class_slot("warrior", 6)["key"] != "crescent_cut":
-		failures.append("Crescent Cut is not slot 7")
+	var ward: Dictionary = kit[5]
+	if str(ward.get("key")) != "unbreakable" or int(ward.get("mp")) != 30 or not is_equal_approx(float(ward.get("cooldown")), 120.0) \
+			or not is_equal_approx(float(ward.get("radius")), 6.0) or not is_equal_approx(float(ward.get("immune_time")), 10.0) \
+			or str(ward.get("target")) != "self" or ward.has("damage"):
+		failures.append("Unbreakable does not match the brief")
+	if SkillData.get_class_slot("warrior", 6)["key"] != "unbreakable":
+		failures.append("Unbreakable is not slot 7")
 
 	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 1, "charge=range").get("range")), 16.0) \
 			or not is_equal_approx(float(SkillData.get_class_slot("warrior", 1, "charge=duration").get("stun")), 5.0):
 		failures.append("Charge evolutions did not apply")
-	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 2, "war_stomp=area").get("radius")), 6.0) \
+	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 2, "war_stomp=area").get("radius")), 7.0) \
 			or not is_equal_approx(float(SkillData.get_class_slot("warrior", 2, "war_stomp=duration").get("stun")), 5.0):
 		failures.append("War Stomp evolutions did not apply")
-	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 3, "crushing_leap=area").get("radius")), 5.5) \
+	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 3, "crushing_leap=area").get("radius")), 7.0) \
 			or not (SkillData.get_class_slot("warrior", 3, "crushing_leap=damage").get("damage") == Vector2i(55, 55)):
 		failures.append("Crushing Leap evolutions did not apply")
 	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 4, "second_wind=duration").get("hot_time")), 90.0) \
@@ -62,9 +64,9 @@ static func run() -> Dictionary:
 	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 5, "keen_edge=damage").get("crit_mult")), 2.0) \
 			or not is_equal_approx(float(SkillData.get_class_slot("warrior", 5, "keen_edge=crit").get("crit_chance")), 0.40):
 		failures.append("Keen Edge evolutions did not apply")
-	if not (SkillData.get_class_slot("warrior", 6, "crescent_cut=damage").get("damage") == Vector2i(70, 70)) \
-			or not is_equal_approx(float(SkillData.get_class_slot("warrior", 6, "crescent_cut=slow").get("slow")), 0.40):
-		failures.append("Crescent Cut evolutions did not apply")
+	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 6, "unbreakable=area").get("radius")), 8.0) \
+			or not is_equal_approx(float(SkillData.get_class_slot("warrior", 6, "unbreakable=duration").get("immune_time")), 15.0):
+		failures.append("Unbreakable evolutions did not apply")
 
 	# Charge's stun blocks movement and the Golpe for its full 3 seconds.
 	var stunned := {}
@@ -73,5 +75,24 @@ static func run() -> Dictionary:
 		failures.append("Charge stun did not block act and move")
 	if not StatusEffects.can_act(stunned, 3.0):
 		failures.append("Charge stun lasted past 3 s")
+
+	# Unbreakable clears a stun, refuses a new one, and still takes a direct hit.
+	var immune := {}
+	StatusEffects.apply(immune, "stun", 0.0, 3.0)
+	StatusEffects.cleanse(immune, 0.0, true)
+	if StatusEffects.has(immune, "stun", 0.0):
+		failures.append("Unbreakable cleanse left the stun")
+	StatusEffects.apply(immune, "unbreakable", 0.0, 10.0)
+	StatusEffects.apply(immune, "stun", 1.0, 3.0)
+	if StatusEffects.has(immune, "stun", 1.0):
+		failures.append("Unbreakable let a stun land")
+	var roll := RandomNumberGenerator.new()
+	var body := {
+		"id": 1, "hp": 130, "mp": 50.0, "max_hp": 130, "max_mp": 50,
+		"alive": true, "invuln_until": -1.0, "statuses": immune, "next_cast": {},
+	}
+	var hit: Dictionary = SkillEngine.damage(roll, {}, 9, body, 25, "physical", 1.0, true)
+	if int(hit.get("dealt", 0)) != 25 or int(body["hp"]) != 105:
+		failures.append("Unbreakable blocked a direct 25 hit")
 
 	return {"pass": failures.is_empty(), "failures": failures}

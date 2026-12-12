@@ -5,7 +5,7 @@ extends RefCounted
 ## silhouettes, and overhead HP bars clearly readable in busy PvP fights.
 
 const SUPPORTED_STATUSES := [
-	"aegis", "leech", "skill_ward", "blade_storm", "crit_buff", "regen", "hot",
+	"aegis", "leech", "skill_ward", "blade_storm", "crit_buff", "unbreakable", "regen", "hot",
 	"absorb", "bless", "damage_buff", "haste", "sanctuary", "mana_shield",
 	"stealth", "stun", "root", "silence", "blind", "sleep", "slow", "shrink",
 	"dot", "vulnerability", "provoke",
@@ -52,6 +52,8 @@ static func _build_status(key: String) -> Node3D:
 			return _shell_aura(Color(0.96, 1.0, 1.0), Color(0.68, 0.9, 1.0), Color(0.96, 0.88, 0.52), 1.08, 0.36, 7.0)
 		"crit_buff":
 			return _mote_aura(Color(1.0, 0.48, 0.16), 18, 0.75, 0.75, Vector3.UP, 0.8, 2.2, true, 4.2)
+		"unbreakable":
+			return _shell_aura(Color(1.0, 0.86, 0.72), Color(0.92, 0.28, 0.16), Color(0.45, 0.08, 0.06), 1.2, 0.4, 8.0)
 		"damage_buff", "bless":
 			return _halo_and_motes(Color(1.0, 0.98, 0.85), Color(1.0, 0.84, 0.35), Color(0.95, 0.62, 0.18), 2.15, 12)
 		"haste":

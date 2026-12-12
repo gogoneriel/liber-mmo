@@ -118,7 +118,7 @@ const _KITS := {
 		{
 			"key": "charge", "name": "Charge", "mp": 16, "cooldown": 20.0,
 			"target": "dash", "range": 12.0, "delivery": "instant",
-			"damage": Vector2i(20, 20), "damage_type": "physical", "stun": 3.0, "dash_stop": 2.0,
+			"damage": Vector2i(20, 20), "damage_type": "physical", "stun": 3.0, "dash_stop": 1.6,
 			"evolutions": {
 				"range": {"label": "Reach 16 m", "range": 16.0},
 				"duration": {"label": "Stun 5 s", "stun": 5.0},
@@ -126,19 +126,19 @@ const _KITS := {
 		},
 		{
 			"key": "war_stomp", "name": "War Stomp", "mp": 22, "cooldown": 60.0,
-			"target": "self", "range": 0.0, "delivery": "instant", "radius": 4.0,
-			"damage": Vector2i(18, 18), "damage_type": "physical", "stun": 3.0,
+			"target": "self", "range": 0.0, "delivery": "instant", "radius": 5.0,
+			"damage": Vector2i(25, 25), "damage_type": "physical", "stun": 3.0,
 			"evolutions": {
-				"area": {"label": "Radius 6 m", "radius": 6.0},
+				"area": {"label": "Radius 7 m", "radius": 7.0},
 				"duration": {"label": "Stun 5 s", "stun": 5.0},
 			},
 		},
 		{
 			"key": "crushing_leap", "name": "Crushing Leap", "mp": 24, "cooldown": 40.0,
-			"target": "dash", "range": 12.0, "delivery": "instant", "radius": 3.5,
+			"target": "dash", "range": 12.0, "delivery": "instant", "radius": 5.0,
 			"damage": Vector2i(35, 35), "damage_type": "physical", "dash_stop": 2.0, "leap": true,
 			"evolutions": {
-				"area": {"label": "Radius 5.5 m", "radius": 5.5},
+				"area": {"label": "Radius 7 m", "radius": 7.0},
 				"damage": {"label": "55 damage", "damage": Vector2i(55, 55)},
 			},
 		},
@@ -161,13 +161,12 @@ const _KITS := {
 			},
 		},
 		{
-			"key": "crescent_cut", "name": "Crescent Cut", "mp": 30, "cooldown": 120.0,
-			"target": "enemy", "range": 14.0, "delivery": "projectile", "projectile": "bolt",
-			"damage": Vector2i(45, 45), "damage_type": "physical",
-			"blast_damage": Vector2i(45, 45), "blast_radius": 3.0,
+			"key": "unbreakable", "name": "Unbreakable", "mp": 30, "cooldown": 120.0,
+			"target": "self", "range": 0.0, "delivery": "instant", "radius": 6.0,
+			"cleanse": 99, "immune_time": 10.0,
 			"evolutions": {
-				"damage": {"label": "70 damage", "damage": Vector2i(70, 70), "blast_damage": Vector2i(70, 70)},
-				"slow": {"label": "Slow 40% for 3 s", "slow": 0.40, "slow_time": 3.0},
+				"area": {"label": "Radius 8 m", "radius": 8.0},
+				"duration": {"label": "15 s", "immune_time": 15.0},
 			},
 		},
 	],

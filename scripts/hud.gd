@@ -1700,6 +1700,8 @@ func _tooltip_lines(skill: Dictionary) -> Array:
 		lines.append("Armadilha de %d por %s s" % [int(skill.get("trap_damage", 0)), _fmt_secs(float(skill["trap_time"]))])
 	if skill.has("cleanse"):
 		lines.append("Remove debuffs")
+	if skill.has("immune_time"):
+		lines.append("Imune a efeitos por %s s" % _fmt_secs(float(skill["immune_time"])))
 	if skill.has("sanctuary_hp"):
 		lines.append("Aliados ganham %d de HP e %d de MP por segundo" % [int(skill["sanctuary_hp"]), int(skill["sanctuary_mp"])])
 	if bool(skill.get("ground", false)):

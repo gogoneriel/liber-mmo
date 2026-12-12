@@ -307,11 +307,11 @@ class SkillEmblem:
 					c + Vector2(-s * 0.68, s * 0.25),
 				])
 				draw_colored_polygon(drop, col)
-			"still_field", "war_stomp", "sanctuary":
+			"still_field", "war_stomp", "sanctuary", "unbreakable":
 				draw_arc(c, s * 0.95, 0.0, TAU, 24, col, 2.0, true)
 				draw_arc(c, s * 0.52, 0.0, TAU, 18, col, 1.8, true)
 				draw_circle(c, s * 0.18, col)
-			"blade_storm", "crescent_cut":
+			"blade_storm":
 				draw_arc(c, s * 0.92, -0.4, 2.5, 20, col, 2.6, true)
 				draw_arc(c, s * 0.58, 2.6, 5.5, 18, col, 2.0, true)
 			"charge", "shadow_blink", "adrenaline":

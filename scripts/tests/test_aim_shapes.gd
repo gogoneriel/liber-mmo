@@ -29,12 +29,11 @@ static func run() -> Dictionary:
 			or pinning.has("blast_radius"):
 		failures.append("Pinning Shot did not map to an 18 m lane")
 
-	# Crescent Cut -> 14 m lane with a 3 m burst.
-	var crescent := AimShapes.shape_for(SkillData.get_class_slot("warrior", 6))
-	if str(crescent.get("kind", "")) != "lane" \
-			or not is_equal_approx(float(crescent.get("range", 0.0)), 14.0) \
-			or not is_equal_approx(float(crescent.get("blast_radius", 0.0)), 3.0):
-		failures.append("Crescent Cut did not map to a 14 m lane + 3 m blast")
+	# Unbreakable -> 6 m circle on the caster.
+	var unbreakable := AimShapes.shape_for(SkillData.get_class_slot("warrior", 6))
+	if str(unbreakable.get("kind", "")) != "circle" \
+			or not is_equal_approx(float(unbreakable.get("radius", 0.0)), 6.0):
+		failures.append("Unbreakable did not map to a 6 m circle")
 
 	# Dark Bolt -> 16 m lane without blast_radius.
 	var bolt := AimShapes.shape_for(SkillData.get_class_slot("black_mage", 4))
