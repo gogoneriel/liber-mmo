@@ -60,11 +60,11 @@ const _KITS := {
 	"paladin": [
 		{
 			"key": "hook", "name": "Hook", "mp": 18, "cooldown": 40.0,
-			"target": "enemy", "range": 8.0, "delivery": "instant",
-			"pull": 2.0, "root": 6.0,
+			"target": "enemy", "range": 12.0, "delivery": "instant",
+			"pull": 1.6, "root": 6.0,
 			"evolutions": {
 				"duration": {"label": "Root 9 s", "root": 9.0},
-				"range": {"label": "Reach 12 m", "range": 12.0},
+				"range": {"label": "Reach 16 m", "range": 16.0},
 			},
 		},
 		{
@@ -88,10 +88,10 @@ const _KITS := {
 		{
 			"key": "still_field", "name": "Still Field", "mp": 16, "cooldown": 15.0,
 			"target": "self", "range": 0.0, "delivery": "instant", "radius": 4.0,
-			"damage": Vector2i(22, 22), "damage_type": "physical", "silence": 3.0,
+			"damage": Vector2i(22, 22), "damage_type": "physical", "silence": 4.0,
 			"evolutions": {
 				"area": {"label": "Radius 6 m", "radius": 6.0},
-				"duration": {"label": "Silence 5 s", "silence": 5.0},
+				"duration": {"label": "Silence 6 s", "silence": 6.0},
 			},
 		},
 		{
@@ -106,10 +106,10 @@ const _KITS := {
 		},
 		{
 			"key": "blade_storm", "name": "Blade Storm", "mp": 35, "cooldown": 120.0,
-			"target": "self", "range": 0.0, "delivery": "instant", "radius": 3.0,
+			"target": "self", "range": 0.0, "delivery": "instant", "radius": 4.0,
 			"pulse": 5.0, "pulse_time": 30.0, "pulse_interval": 1.0, "damage_type": "physical",
 			"evolutions": {
-				"area": {"label": "Radius 5 m", "radius": 5.0},
+				"area": {"label": "Radius 6 m", "radius": 6.0},
 				"duration": {"label": "40 s", "pulse_time": 40.0},
 			},
 		},
@@ -117,10 +117,10 @@ const _KITS := {
 	"warrior": [
 		{
 			"key": "charge", "name": "Charge", "mp": 16, "cooldown": 20.0,
-			"target": "dash", "range": 8.0, "delivery": "instant",
+			"target": "dash", "range": 12.0, "delivery": "instant",
 			"damage": Vector2i(20, 20), "damage_type": "physical", "stun": 3.0, "dash_stop": 2.0,
 			"evolutions": {
-				"range": {"label": "Reach 12 m", "range": 12.0},
+				"range": {"label": "Reach 16 m", "range": 16.0},
 				"duration": {"label": "Stun 5 s", "stun": 5.0},
 			},
 		},
@@ -135,7 +135,7 @@ const _KITS := {
 		},
 		{
 			"key": "crushing_leap", "name": "Crushing Leap", "mp": 24, "cooldown": 40.0,
-			"target": "dash", "range": 10.0, "delivery": "instant", "radius": 3.5,
+			"target": "dash", "range": 12.0, "delivery": "instant", "radius": 3.5,
 			"damage": Vector2i(35, 35), "damage_type": "physical", "dash_stop": 2.0, "leap": true,
 			"evolutions": {
 				"area": {"label": "Radius 5.5 m", "radius": 5.5},
@@ -174,10 +174,10 @@ const _KITS := {
 	"assassin": [
 		{
 			"key": "shadow_blink", "name": "Shadow Blink", "mp": 18, "cooldown": 20.0,
-			"target": "enemy", "range": 8.0, "delivery": "instant",
+			"target": "enemy", "range": 12.0, "delivery": "instant",
 			"damage": Vector2i(15, 15), "damage_type": "physical", "stun": 3.0, "teleport_behind": 1.2,
 			"evolutions": {
-				"range": {"label": "Reach 12 m", "range": 12.0},
+				"range": {"label": "Reach 16 m", "range": 16.0},
 				"duration": {"label": "Stun 5 s", "stun": 5.0},
 			},
 		},

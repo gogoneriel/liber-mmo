@@ -45,11 +45,11 @@ static func run() -> Dictionary:
 
 	# Instant enemy & dash skills -> range ring (not ally).
 	var hook := AimShapes.shape_for(SkillData.get_class_slot("paladin", 1))
-	if str(hook.get("kind", "")) != "ring" or not is_equal_approx(float(hook.get("radius", 0.0)), 8.0) or bool(hook.get("ally", false)):
-		failures.append("Hook did not map to 8 m enemy ring")
+	if str(hook.get("kind", "")) != "ring" or not is_equal_approx(float(hook.get("radius", 0.0)), 12.0) or bool(hook.get("ally", false)):
+		failures.append("Hook did not map to 12 m enemy ring")
 	var charge := AimShapes.shape_for(SkillData.get_class_slot("warrior", 1))
-	if str(charge.get("kind", "")) != "ring" or not is_equal_approx(float(charge.get("radius", 0.0)), 8.0) or bool(charge.get("ally", false)):
-		failures.append("Charge did not map to 8 m dash ring")
+	if str(charge.get("kind", "")) != "ring" or not is_equal_approx(float(charge.get("radius", 0.0)), 12.0) or bool(charge.get("ally", false)):
+		failures.append("Charge did not map to 12 m dash ring")
 
 	# Ally skill -> ally ring. Cure stays the ally example; Paladin no longer has one.
 	var cure := AimShapes.shape_for(SkillData.get_class_slot("white_mage", 2))

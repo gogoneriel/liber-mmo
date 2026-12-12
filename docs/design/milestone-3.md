@@ -117,12 +117,12 @@ Invulnerável ignora o puxão inteiro.
 
 | Tecla | Habilidade | Efeito | MP | Alvo | Recarga | Evolução |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2 | Hook | puxa para 2 m à frente + root 6 s; dano 0 | 18 | enemy 8 m | 40 s | root 9 s **ou** alcance 12 m |
+| 2 | Hook | puxa para 1,6 m à frente + root 6 s; dano 0 | 18 | enemy 12 m | 40 s | root 9 s **ou** alcance 16 m |
 | 3 | Aegis | próximos 3 acertos diretos −35%, janela 10 s | 15 | self | 20 s | −50% **ou** o primeiro reflete 40% |
 | 4 | Blood Pact | 50% do dano causado volta como HP por 60 s (Golpe cura 13) | 25 | self | 120 s | 90 s **ou** 70% |
-| 5 | Still Field | 22 físico + silêncio 3 s, raio 4 m | 16 | self (raio 4) | 15 s | raio 6 m **ou** silêncio 5 s |
+| 5 | Still Field | 22 físico + silêncio 4 s, raio 4 m | 16 | self (raio 4) | 15 s | raio 6 m **ou** silêncio 6 s |
 | 6 | Sanctum | 300 s: anula os próximos 6 conjuro inimigos e absorve 50 de dano físico | 40 | self | 120 s | 9 cargas **ou** absorve 90 |
-| 7 | Blade Storm | 5 físico a cada 1 s por 30 s, raio 3 m; não é acerto direto | 35 | self (raio 3) | 120 s | raio 5 m **ou** 40 s |
+| 7 | Blade Storm | 5 físico a cada 1 s por 30 s, raio 4 m; não é acerto direto | 35 | self (raio 4) | 120 s | raio 6 m **ou** 40 s |
 
 ### Warrior — `warrior`
 
@@ -133,9 +133,9 @@ habilidade, no menu, travada na conexão. Sem escolha, vale a base.
 
 | Tecla | Habilidade | Efeito | MP | Alvo | Recarga | Evolução |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2 | Charge | avança até 2 m do alvo + 20 físico + stun 3 s | 16 | enemy 8 m | 20 s | alcance 12 m **ou** stun 5 s |
+| 2 | Charge | avança até 2 m do alvo + 20 físico + stun 3 s | 16 | enemy 12 m | 20 s | alcance 16 m **ou** stun 5 s |
 | 3 | War Stomp | 18 físico + stun 3 s, raio 4 m | 22 | self (raio 4) | 60 s | raio 6 m **ou** stun 5 s |
-| 4 | Crushing Leap | pousa até 10 m na direção do alvo + 35 físico, raio 3,5 m | 24 | enemy 10 m | 40 s | raio 5,5 m **ou** 55 de dano |
+| 4 | Crushing Leap | pousa até 12 m na direção do alvo + 35 físico, raio 3,5 m | 24 | enemy 12 m | 40 s | raio 5,5 m **ou** 55 de dano |
 | 5 | Second Wind | 4 de HP por segundo durante 60 s | 20 | self | 120 s | 90 s **ou** 6 de HP/s |
 | 6 | Keen Edge | por 600 s: +20% de chance de crítico e crítico ×1,5 | 18 | self | 120 s | crítico ×2 **ou** +40% de chance |
 | 7 | Crescent Cut | projétil a 14 m, explosão de 45 físico em 3 m | 30 | enemy 14 m | 120 s | 70 de dano **ou** slow 40% por 3 s |
@@ -151,7 +151,7 @@ Cegueira faz o acerto direto do alvo cego valer 0. Os ecos não são jogadores: 
 
 | Tecla | Habilidade | Efeito | MP | Alvo | Recarga | Evolução |
 | --- | --- | --- | --- | --- | --- | --- |
-| 2 | Shadow Blink | aparece a 1,2 m atrás + 15 físico + stun 3 s | 18 | enemy 8 m | 20 s | alcance 12 m **ou** stun 5 s |
+| 2 | Shadow Blink | aparece a 1,2 m atrás + 15 físico + stun 3 s | 18 | enemy 12 m | 20 s | alcance 16 m **ou** stun 5 s |
 | 3 | Vanish | furtivo 20 s; dano recebido quebra | 22 | self | 40 s | +30% de velocidade nesses 20 s **ou** 30 s |
 | 4 | Blinding Powder | cegueira 5 s em raio 4 m e recuo de 4 m | 20 | self (raio 4) | 50 s | raio 6 m **ou** cegueira 8 s |
 | 5 | Killer Instinct | +40% de chance de crítico por 120 s | 25 | self | 120 s | +60% **ou** 180 s |
@@ -498,6 +498,22 @@ adendo de mira de 2026-12-03 para quem joga no teclado.
   frente quando não há alvo travado, para que `combat`, `aim` e `mob`
   sigam nas linhas de sempre. O jogador no teclado não tem esse recurso.
 
+## Alcance corpo a corpo — adendo de 2026-12-12
+
+O dono manteve os seis ofícios de cada classe e mudou só estes números.
+HP, MP, Golpe e os custos de MP ficam. Aegis, Blood Pact e Sanctum ficam
+na linha de 2026-12-05.
+
+- Hook puxa para 1,6 m, alcance 12 m, evolução de alcance 16 m. Root 6 s,
+  dano 0.
+- Still Field silencia por 4 s. A evolução de silêncio passa a 6 s. Dano
+  22 e raio 4 m ficam.
+- Blade Storm fica com raio 4 m. A evolução de área passa a 6 m. O tick
+  de 5 e os 30 s ficam.
+- Charge e Shadow Blink passam a 12 m, com evolução de alcance 16 m.
+  Crushing Leap pousa até 12 m. O raio e o dano do salto ficam.
+- Arqueiro, White Mage e Black Mage não entram neste passe.
+
 ## Fora do escopo do milestone 3
 
 - Malhas, animações e VFX novos de artistas; sons.
@@ -627,3 +643,11 @@ the chat shows `Sem alvo travado (TAB)`. The plus is gone; the lock keeps
 the overhead mark, a feet ring, and the target plate. Headless `--scenario=`
 rows still mark with the forward ray when nothing is locked, so `combat`,
 `aim`, and `mob` keep their pass lines.
+
+The 2026-12-12 melee-reach addendum keeps every skill's job. Hook lands
+the enemy at 1.6 m from 12 m (reach evolution 16 m), root 6 s, no damage.
+Still Field silences for 4 s (silence evolution 6 s). Blade Storm's radius
+is 4 m (area evolution 6 m); the 5-damage tick and 30 s stay. Charge and
+Shadow Blink reach 12 m (reach evolution 16 m). Crushing Leap lands out to
+12 m. Archer, White Mage, and Black Mage ranges stay. HP, MP, Golpe, and
+MP costs stay.
