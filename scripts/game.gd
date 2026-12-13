@@ -148,6 +148,8 @@ var sleth_staker_pool := 0
 var castle_box := 0
 ## War of Nations on the unified server (WarScheduleRules): the war zone opens on
 ## Sunday 12:00 Brasilia only. The kills of the round decide who gets the box.
+## Round robin cursor of the party loot, by the lowest peer id of the group.
+var _party_loot_cursor := {}
 var _mmo_war_active := false
 var _mmo_war_kills := {"aethor": 0, "drakhar": 0}
 var _mmo_war_notice_slot := 0
@@ -3295,6 +3297,32 @@ func grant_tower_clear_to_floor(floor_n: int, exp_amount: int, gold_amount: int)
 ## pawn, pushes their new state and saves the slot.
 func add_tower_exp_for_peer(peer_id: int, amount: int) -> void:
 	add_exp_for_peer(peer_id, amount)
+
+
+## Server: death in the Abismo do Olho, the PvP hunting zone. Same rule as the
+## PvP Tower: the victim loses 1% of total XP (it can cost a level) and the
+## killer banks half of what was lost. Nothing else drops: no gold, no items.
+func apply_abyss_pvp_death(victim_id: int, killer_id: int) -> void:
+	if not (is_server and multiplayer.is_server() and mmorpg) or preview:
+		return
+	if victim_id == killer_id or not players.has(victim_id) or not players.has(killer_id):
+		return
+	var cur := peer_level_state(victim_id)
+	var res := TowerData.pvp_death_penalty(int(cur["level"]), int(cur["exp"]))
+	var lost := int(res["lost"])
+	if lost <= 0:
+		return
+	_peer_levels[victim_id] = {"level": int(res["level"]), "exp": int(res["exp"])}
+	players[victim_id]["level"] = int(res["level"])
+	if bool(res["deleveled"]):
+		_refresh_peer_pawn_growth(victim_id, false)
+		_sync_players()
+	_push_wallet(victim_id)
+	_srv_persist_peer_character(victim_id, true)
+	var killer_name := str((players[killer_id] as Dictionary).get("name", "?"))
+	var victim_name := str((players[victim_id] as Dictionary).get("name", "?"))
+	_send_mmorpg_feedback(victim_id, "Derrotado por %s no Abismo: -%d EXP" % [killer_name, lost])
+	grant_character_exp(killer_id, int(res["killer_gain"]), "PvP: %s" % victim_name, false)
 
 
 ## Server: PvP Tower death. The victim loses 1% of their total XP (this can
@@ -7477,12 +7505,12 @@ func _refresh_peer_pawn_growth(peer_id: int, heal_full: bool = false) -> void:
 			pawn._sync_vitals(sim_clock)
 
 
-func grant_character_exp(peer_id: int, amount: int, reason: String = "") -> void:
+func grant_character_exp(peer_id: int, amount: int, reason: String = "", buffed: bool = true) -> void:
 	if amount <= 0:
 		return
 	var now_unix := int(Time.get_unix_time_from_system())
 	if preview:
-		var eff_xp := DailyRules.apply_buff(amount, xp_buff_until, now_unix)
+		var eff_xp := DailyRules.apply_buff(amount, xp_buff_until, now_unix) if buffed else amount
 		var prev_lv := my_level
 		var granted := LevelRules.grant(my_level, my_exp, eff_xp)
 		my_level = int(granted["level"])
@@ -7499,7 +7527,7 @@ func grant_character_exp(peer_id: int, amount: int, reason: String = "") -> void
 	if not (is_server and multiplayer.is_server()) or not players.has(peer_id):
 		return
 	var w := _server_wallet(peer_id)
-	var eff_xp := DailyRules.apply_buff(amount, int(w.get("xp_buff_until", 0)), now_unix)
+	var eff_xp := DailyRules.apply_buff(amount, int(w.get("xp_buff_until", 0)), now_unix) if buffed else amount
 	var cur_lv := player_level(peer_id)
 	var cur_xp := player_exp(peer_id)
 	var granted := LevelRules.grant(cur_lv, cur_xp, eff_xp)
@@ -7695,9 +7723,11 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 	var zone_id := ZoneRules.normalize_zone(str(minfo.get("zone_id", ZoneRules.zone_for_y(mob_pawn.position.y))))
 
 	if preview:
-		var loot_p := LootRules.roll_mob_loot(creature_code, mob_level, is_boss, _loot_rng, "pdrop")
+		var loot_p := LootRules.roll_mob_loot(creature_code, mob_level, is_boss, _loot_rng, "pdrop", zone_id)
 		_apply_loot_to_local_preview(loot_p)
 		var xp_p := LevelRules.mob_kill_exp(mob_level, my_level, is_boss, 1)
+		if zone_id == ZoneRules.ZONE_HUNT_ABYSS:
+			xp_p *= TowerData.PVP_XP_MULT
 		grant_character_exp(1, xp_p)
 		var qres_p := QuestRules.record_npc_kill(my_npc_quests, creature_code, zone_id, is_boss)
 		if bool(qres_p["changed"]):
@@ -7720,6 +7750,8 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 	var psize := maxi(1, recipients.size())
 	for pid in recipients:
 		var xp := LevelRules.mob_kill_exp(mob_level, player_level(pid), is_boss, psize)
+		if zone_id == ZoneRules.ZONE_HUNT_ABYSS:
+			xp *= TowerData.PVP_XP_MULT  # The PvP zone pays double, like the PvP Tower.
 		grant_character_exp(pid, xp, str(minfo.get("name", creature_code)))
 		var cur_q: Dictionary = _peer_npc_quests.get(pid, QuestRules.default_npc_state())
 		var qres := QuestRules.record_npc_kill(cur_q, creature_code, zone_id, is_boss)
@@ -7731,9 +7763,28 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 				_send_mmorpg_feedback(pid, "Missao pronta para entrega: %s" % str((QuestRules.NPC_CATALOG[str(ready_qid)] as Dictionary)["title"]))
 
 	# Spawn authoritative ground loot drop for killer.
-	var loot := LootRules.roll_mob_loot(creature_code, mob_level, is_boss, _loot_rng, "drop_%d" % _next_drop_id)
+	var loot := LootRules.roll_mob_loot(creature_code, mob_level, is_boss, _loot_rng, "drop_%d" % _next_drop_id, zone_id)
+	# Party: members near the mob split the gold and take turns on the rest.
+	var near: Array = []
+	for pid in recipients:
+		var pw := _pawn_by_id(int(pid))
+		if pw != null and pw.global_position.distance_to(mob_pawn.global_position) <= LootRules.PARTY_SHARE_RADIUS:
+			near.append(int(pid))
+	var drop_owner := killer_id
+	if near.size() > 1:
+		var gold_shares := LootRules.split_gold(int(loot.get("gold", 0)), near.size())
+		for i in near.size():
+			var gw := _server_wallet(int(near[i]))
+			gw["gold"] = mini(GOLD_CAP, int(gw.get("gold", 0)) + int(gold_shares[i]))
+			_push_wallet(int(near[i]))
+			_send_mmorpg_feedback(int(near[i]), "+%d Ouro (grupo)" % int(gold_shares[i]))
+		loot["gold"] = 0
+		var cursor_key := int(near.min())
+		var turn := LootRules.next_owner(near, int(_party_loot_cursor.get(cursor_key, 0)))
+		_party_loot_cursor[cursor_key] = int(turn["cursor"])
+		drop_owner = int(turn["owner"])
 	if not LootRules.is_loot_empty(loot):
-		_srv_spawn_ground_drop(zone_id, mob_pawn.global_position, killer_id, loot)
+		_srv_spawn_ground_drop(zone_id, mob_pawn.global_position, drop_owner, loot)
 
 
 func _apply_loot_to_local_preview(loot: Dictionary) -> void:

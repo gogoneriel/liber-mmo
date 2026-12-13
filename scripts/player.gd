@@ -3497,6 +3497,9 @@ func _server_die(killer_name: String, killer_player_id: int = 0) -> void:
 	elif Game.tower and not is_mob and killer_player_id > 0 and Game.is_server and multiplayer.is_server():
 		# PvP Tower: the victim loses 1% of total XP, the killer banks half of it.
 		Game.apply_tower_pvp_death(owner_id, killer_player_id)
+	elif Game.mmorpg and not is_mob and killer_player_id > 0 and Game.is_server and multiplayer.is_server() and Game.player_zone(owner_id) == ZoneRules.ZONE_HUNT_ABYSS:
+		# Abismo do Olho plays like the PvP Tower: 1% of total XP lost, half to the killer.
+		Game.apply_abyss_pvp_death(owner_id, killer_player_id)
 	elif Game.tower and Game.preview:
 		# Shared Tower: players respawn at the floor entrance; preview no longer soft-locks.
 		pass
