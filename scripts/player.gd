@@ -3611,15 +3611,12 @@ func sync_eth_companion() -> void:
 		_eth_companion.update_relic(eth_relic)
 
 
-## Crit chance this hero adds to every hit: the level's own steps plus the
-## relic's. Level 1 with no relic is 0, so a fresh hero never crits.
+## Crit chance this hero adds to every hit: the level's own steps. Refining
+## no longer adds crit. Level 1 is 0, so a fresh hero never crits.
 func _eth_crit_bonus() -> float:
 	if is_mob or is_clone:
 		return 0.0
-	var bonus := LevelRules.crit_chance(_hero_level())
-	if EthRelicRules.has_relic(eth_relic):
-		bonus += EthRelicRules.crit_bonus(eth_relic)
-	return bonus
+	return LevelRules.crit_chance(_hero_level())
 
 
 ## Extra crit damage multiplier: +5 points per level, plus the lightning

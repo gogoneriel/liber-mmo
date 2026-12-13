@@ -126,7 +126,11 @@ var potion_ready_at := 0.0
 var eth_shards := 0
 var eth_equipped: Dictionary = {}
 var eth_spares: Array = []
+## SLETH the player holds. It is a counter inside the game, nothing more.
 var safeguards := 0
+## SLETH the stakers (the nodes) received in this server run, in hundredths. A
+## simulated counter; nothing leaves the game.
+var sleth_staker_pool := 0
 ## Daily Ethereum quest: the Brasilia day number of the last claim (0 = never)
 ## and the unix second the +50% XP buff runs out.
 var daily_day := 0
@@ -2418,13 +2422,14 @@ func refine_eth_relic(use_safeguard: bool = false) -> String:
 		return "gold"
 	if eth_shards < s_cost:
 		return "shards"
-	var protect := use_safeguard and EthRelicRules.refine_band(cur) == "break" and safeguards > 0
+	var protect := use_safeguard and EthRelicRules.refine_band(cur) == "break" and safeguards >= EthRelicRules.SLETH_PER_PROTECTION
 	if preview:
 		gold -= g_cost
 		eth_shards -= s_cost
 		var res := EthRelicRules.resolve_refine(eth_equipped, _eth_rng.randf(), protect)
 		if bool(res["safeguard_used"]):
-			safeguards = maxi(0, safeguards - 1)
+			safeguards = maxi(0, safeguards - EthRelicRules.SLETH_PER_PROTECTION)
+		sleth_staker_pool += int(res["to_pool"])
 		eth_equipped = res["relic"]
 		_refresh_local_pawn_eth()
 		wallet_changed.emit()
@@ -2460,12 +2465,13 @@ func server_refine_eth(use_safeguard: bool = false) -> void:
 	if int(w["gold"]) < g_cost or int(w["eth_shards"]) < s_cost:
 		_push_wallet(sender)
 		return
-	var protect := use_safeguard and EthRelicRules.refine_band(cur) == "break" and int(w["safeguards"]) > 0
+	var protect := use_safeguard and EthRelicRules.refine_band(cur) == "break" and int(w["safeguards"]) >= EthRelicRules.SLETH_PER_PROTECTION
 	w["gold"] = int(w["gold"]) - g_cost
 	w["eth_shards"] = int(w["eth_shards"]) - s_cost
 	var res := EthRelicRules.resolve_refine(eq, _eth_rng.randf(), protect)
 	if bool(res["safeguard_used"]):
-		w["safeguards"] = maxi(0, int(w["safeguards"]) - 1)
+		w["safeguards"] = maxi(0, int(w["safeguards"]) - EthRelicRules.SLETH_PER_PROTECTION)
+	sleth_staker_pool += int(res["to_pool"])
 	w["eth_equipped"] = res["relic"]
 	_refresh_server_pawn_eth(sender, w["eth_equipped"])
 	_push_wallet(sender)
@@ -2478,6 +2484,61 @@ func server_refine_eth(use_safeguard: bool = false) -> void:
 		outcome = "awakened"
 	if is_peer_live(sender):
 		sync_eth_refine_result.rpc_id(sender, outcome, cur, new_refine)
+
+
+## Melt an ETH Relic (spare index, or -1 for the equipped one). It is destroyed
+## and the SLETH stored inside comes back to the wallet.
+func melt_eth_relic(spare_index: int = -1) -> String:
+	if spare_index >= eth_spares.size() or (spare_index < 0 and not EthRelicRules.has_relic(eth_equipped)):
+		return "none"
+	var src: Dictionary = eth_equipped if spare_index < 0 else eth_spares[spare_index]
+	var back := EthRelicRules.melt(src)
+	if safeguards + int(back["sleth"]) > EthRelicRules.SAFEGUARD_CAP:
+		return "cap"
+	if preview:
+		safeguards += int(back["sleth"])
+		sleth_staker_pool += int(back["to_pool"])
+		if spare_index < 0:
+			eth_equipped = EthRelicRules.empty_relic()
+			_refresh_local_pawn_eth()
+		else:
+			eth_spares.remove_at(spare_index)
+		wallet_changed.emit()
+		_save_active_to_local_roster()
+		return ""
+	if (tower or is_peacetime_castle()) and is_client_connected():
+		server_melt_eth.rpc_id(1, spare_index)
+		return ""
+	return "closed"
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_melt_eth(spare_index: int) -> void:
+	if not (is_server and multiplayer.is_server() and (tower or is_peacetime_castle())):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var w := _server_wallet(sender)
+	var eq: Dictionary = w.get("eth_equipped", {})
+	var sp: Array = w.get("eth_spares", [])
+	if spare_index >= sp.size() or (spare_index < 0 and not EthRelicRules.has_relic(eq)):
+		_push_wallet(sender)
+		return
+	var src: Dictionary = eq if spare_index < 0 else sp[spare_index]
+	var back := EthRelicRules.melt(src)
+	if int(w["safeguards"]) + int(back["sleth"]) > EthRelicRules.SAFEGUARD_CAP:
+		_push_wallet(sender)
+		return
+	w["safeguards"] = int(w["safeguards"]) + int(back["sleth"])
+	sleth_staker_pool += int(back["to_pool"])
+	if spare_index < 0:
+		w["eth_equipped"] = EthRelicRules.empty_relic()
+		_refresh_server_pawn_eth(sender, w["eth_equipped"])
+	else:
+		sp.remove_at(spare_index)
+	_push_wallet(sender)
+	_srv_persist_peer_character(sender)
 
 
 @rpc("authority", "call_remote", "reliable")

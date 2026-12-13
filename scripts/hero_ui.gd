@@ -207,7 +207,7 @@ func refresh() -> void:
 	var eff_hp := int(round(float(LevelRules.max_hp(Game.my_class, hero_level)) * hp_mult))
 	var eff_mp := int(round(float(LevelRules.max_mp(Game.my_class, hero_level)) * mp_mult))
 	var eff_atk := int(round(float(LevelRules.atk(hero_level)) * EthRelicRules.damage_multiplier(Game.eth_equipped)))
-	var crit_pct := (LevelRules.crit_chance(hero_level) + float(refine) * EthRelicRules.CRIT_PER_REFINE) * 100.0
+	var crit_pct := LevelRules.crit_chance(hero_level) * 100.0
 	var crit_dmg_pct := (1.5 + LevelRules.crit_damage_bonus(hero_level)) * 100.0
 	_stats_box.add_child(MenuTheme.make_label("HP: %d   ·   MP: %d" % [eff_hp, eff_mp], 13, MenuTheme.TEXT_PRIMARY))
 	_stats_box.add_child(MenuTheme.make_label("%s: %d" % [Locale.line(lang, "hero_atk"), eff_atk], 12, Color(1.0, 0.78, 0.45)))

@@ -63,8 +63,8 @@ chat. Nations, colors and classes stay exactly as in `vision.md`.
 - +1 to +4 cannot fail.
 - From +5 on, a failure destroys the item. With SLETH protection on, the item
   stays at the same level.
-- At +5 the Ethereum is an NFT (a flag on the item, and the point where it can
-  hold SLETH). At +7 it becomes elemental (Fire, Ice, Lightning, Ether).
+- At +5 the Ethereum is an NFT (a flag on the item). An item can hold SLETH from
+  its first protected attempt, which is the one from +4 to +5. At +7 it becomes elemental (Fire, Ice, Lightning, Ether).
 - Equipped bonus: +10% HP, MP and ATK per refine level (+200% at +20), applied
   as `(class base + level growth) * (1 + 0.10 * refine)`. The old crit bonus is
   gone; the elemental on-hit procs stay.
@@ -74,7 +74,11 @@ chat. Nations, colors and classes stay exactly as in `vision.md`.
 - A protected attempt costs 1 SLETH (1 USD in the design).
 - Failure: 80% stays inside the item, 20% goes to the stakers (the nodes).
 - Success: 80% goes to the stakers, 20% stays inside the item.
-- Melting the Ethereum destroys it and returns the SLETH stored inside.
+- Melting the Ethereum destroys it and returns the whole SLETH stored inside to
+  the wallet. The part under 1 SLETH goes to the stakers, so nothing is lost
+  or made up. If the item breaks, the SLETH it held goes to the stakers.
+- The player gets SLETH in the game for 60 gold each (a stand-in price; there is
+  no purchase). SLETH can still be traded and auctioned as a count.
 - The game keeps the wallet balance, the item stock and a staker pool counter.
   Nothing leaves the game.
 
