@@ -382,6 +382,9 @@ meshes stay untouched.
 
 ## Changelog
 
+- 2026-12-12 — owner override: economy and progression pack (contract
+  `economy.md`): global level, tower +25% per floor, daily quest, new refine
+  odds, simulated SLETH ledger, gold sink and castle box. Six pull requests.
 - 2026-12-08 — owner override: Torre Infinita dungeon pack (contract
   `tower-dungeon.md`); creatures replace class clones in the tower, an
   arena of set pieces, no rule or harness changes.
