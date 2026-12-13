@@ -55,6 +55,14 @@ static func run() -> Dictionary:
 		failures.append("trade must be disabled with menu_reason_castle_only during war")
 	if bool(duel_war.get("enabled", true)) or str(duel_war.get("reason_key", "")) != "menu_reason_castle_only":
 		failures.append("duel must be disabled with menu_reason_castle_only during war")
+	# A hunting camp (safe zone) allows trade but not duels; the War stays shut.
+	var camp_ctx := war_ctx.duplicate(true)
+	camp_ctx["safe_zone"] = true
+	var camp := PlayerMenuRules.build_actions(camp_ctx)
+	if not bool(_find(camp, "trade").get("enabled", false)):
+		failures.append("trade must be enabled inside a safe zone")
+	if bool(_find(camp, "duel").get("enabled", true)):
+		failures.append("duels stay castle only")
 	var guild_diff := _find(war, "guild_invite")
 	if bool(guild_diff.get("enabled", true)) or str(guild_diff.get("reason_key", "")) != "menu_reason_wrong_nation":
 		failures.append("guild_invite must explain wrong nation across factions")

@@ -322,6 +322,7 @@ func _build_ctx(info: Dictionary) -> Dictionary:
 		"online": bool(info.get("online", false)),
 		"in_world": bool(info.get("in_world", false)),
 		"peacetime_castle": Game.is_peacetime_castle(),
+		"safe_zone": Game.local_can_trade(),
 		"is_friend": is_friend,
 		"pending_in": pending_in,
 		"pending_out": pending_out,

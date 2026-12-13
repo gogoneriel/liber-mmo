@@ -84,7 +84,16 @@ static func build_actions(ctx: Dictionary) -> Array:
 		castle_reason = "menu_reason_castle_only"
 	elif not in_world:
 		castle_reason = "menu_reason_not_nearby"
-	actions.append(_item("trade", "menu_action_trade", castle_ok, castle_reason, "default", true))
+	# Trade also works in any safe zone (hunting camps), never during the War.
+	var trade_ok := (peacetime_castle or bool(ctx.get("safe_zone", false))) and in_world and not either_blocked
+	var trade_reason := ""
+	if either_blocked:
+		trade_reason = "friend_blocked"
+	elif not (peacetime_castle or bool(ctx.get("safe_zone", false))):
+		trade_reason = "menu_reason_castle_only"
+	elif not in_world:
+		trade_reason = "menu_reason_not_nearby"
+	actions.append(_item("trade", "menu_action_trade", trade_ok, trade_reason, "default", true))
 	actions.append(_item("duel", "menu_action_duel", castle_ok, castle_reason, "default", false))
 
 	# 5. Inspect (requires target in world)

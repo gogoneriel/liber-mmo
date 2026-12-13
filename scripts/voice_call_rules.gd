@@ -140,6 +140,9 @@ static func proximity_gain(distance: float) -> float:
 static func recipients(kind: int, sender: Dictionary, candidates: Array, in_war: bool) -> Array[int]:
 	var out: Array[int] = []
 	var sid := int(sender.get("id", 0))
+	# On the unified server the War is a zone: whoever stands in it is at war.
+	var sender_zone := str(sender.get("zone", ""))
+	var war_here := in_war or sender_zone == "war"
 	for c in candidates:
 		var cand: Dictionary = c
 		var cid := int(cand.get("id", 0))
@@ -156,11 +159,13 @@ static func recipients(kind: int, sender: Dictionary, candidates: Array, in_war:
 			KIND_DIRECT:
 				ok = int(sender.get("call_peer", 0)) == cid and int(cand.get("call_peer", 0)) == sid
 			KIND_PROXIMITY:
+				# Proximity is strictly the same zone. Party and direct calls are global.
+				var same_zone := sender_zone == str(cand.get("zone", ""))
 				var near := (sender.get("pos", Vector3.ZERO) as Vector3).distance_to(cand.get("pos", Vector3.ZERO) as Vector3) <= PROX_RADIUS
-				var nation_ok := (not in_war) or str(sender.get("nation", "")) == str(cand.get("nation", "x"))
-				ok = near and nation_ok
+				var nation_ok := (not war_here) or str(sender.get("nation", "")) == str(cand.get("nation", "x"))
+				ok = same_zone and near and nation_ok
 			KIND_NATION:
-				ok = in_war and not str(sender.get("nation", "")).is_empty() \
+				ok = war_here and str(cand.get("zone", "")) == sender_zone and not str(sender.get("nation", "")).is_empty() \
 					and str(sender.get("nation", "")) == str(cand.get("nation", "x"))
 		if ok:
 			out.append(cid)

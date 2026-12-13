@@ -67,6 +67,7 @@ signal roster_feedback(message: String)
 signal quests_changed
 signal quest_feedback(message: String)
 signal guild_changed
+signal trade_chat_received(sender_name: String, faction: String, text: String)
 signal guild_feedback(message: String)
 signal guild_chat_received(sender_name: String, guild_tag: String, text: String)
 signal social_changed
@@ -150,6 +151,10 @@ var castle_box := 0
 ## Sunday 12:00 Brasilia only. The kills of the round decide who gets the box.
 ## Round robin cursor of the party loot, by the lowest peer id of the group.
 var _party_loot_cursor := {}
+## Server: per sender spam history for ChatRules.
+var _chat_history := {}
+## Client: the last 30 chat lines (BBCode), kept across zone changes and scene reloads.
+var chat_scrollback: Array = []
 var _mmo_war_active := false
 var _mmo_war_kills := {"aethor": 0, "drakhar": 0}
 var _mmo_war_notice_slot := 0
@@ -843,6 +848,7 @@ func _on_peer_disconnected(id: int) -> void:
 	_peer_zones.erase(id)
 	_peer_duel_stats.erase(id)
 	_guild_invites.erase(id)
+	_chat_history.erase(id)
 	_voice_peer_left(id)
 	_social_snap_hash.erase(id)
 	_on_peer_left_castle_systems(id)
@@ -1745,6 +1751,11 @@ func submit_chat(text: String, to_nation: bool) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if not players.has(sender) or text.strip_edges().is_empty():
 		return
+	if not _chat_allowed(sender, text):
+		return
+	text = ChatRules.clean_line(text)
+	if text.is_empty():
+		return
 	var info: Dictionary = players[sender]
 	var sender_key := _guild_member_key(sender)
 	for id in live_peers():
@@ -1753,6 +1764,54 @@ func submit_chat(text: String, to_nation: bool) -> void:
 		if int(id) != sender and FriendRules.is_blocked(_friend_books, _guild_member_key(int(id)), sender_key):
 			continue
 		receive_chat.rpc_id(id, str(info["name"]), str(info["faction"]), text.strip_edges(), to_nation)
+
+
+## Server: spam limit shared by every chat line of a sender. Tells the sender
+## when a line is dropped.
+func _chat_allowed(sender: int, text: String) -> bool:
+	var res := ChatRules.check_rate(_chat_history.get(sender, []), text, Time.get_ticks_msec() / 1000.0)
+	_chat_history[sender] = res["history"]
+	if bool(res["ok"]):
+		return true
+	if is_peer_live(sender):
+		var why := "Você está enviando mensagens rápido demais." if str(res["reason"]) == "too_fast" else "Mensagem repetida: aguarde um instante."
+		receive_chat.rpc_id(sender, "", "", why, false)
+	return false
+
+
+## Client: send a line to the Trade/LFG channel, heard in every zone.
+func send_trade_chat(text: String) -> void:
+	var clean := ChatRules.clean_line(text)
+	if clean.is_empty():
+		return
+	if preview:
+		trade_chat_received.emit(my_name, my_faction, clean)
+		return
+	if is_client_connected():
+		submit_trade_chat.rpc_id(1, clean)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func submit_trade_chat(text: String) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender) or not _chat_allowed(sender, text):
+		return
+	var clean := ChatRules.clean_line(text)
+	if clean.is_empty():
+		return
+	var info: Dictionary = players[sender]
+	var sender_key := _guild_member_key(sender)
+	for id in live_peers():
+		if int(id) != sender and FriendRules.is_blocked(_friend_books, _guild_member_key(int(id)), sender_key):
+			continue
+		receive_trade_chat.rpc_id(id, str(info["name"]), str(info["faction"]), clean)
+
+
+@rpc("authority", "call_remote", "reliable")
+func receive_trade_chat(sender_name: String, faction: String, text: String) -> void:
+	trade_chat_received.emit(sender_name, faction, text)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -4371,8 +4430,31 @@ func sync_duel_feedback(msg: String) -> void:
 
 ## --- 2-Step Player Trade (Phase 3) ------------------------------------------
 
+## Trade is allowed in the Castle and in any safe zone of the unified world, never
+## in the War or in the open field. The legacy War server keeps the Castle rule.
+func local_can_trade() -> bool:
+	if is_peacetime_castle() and not c_server_mmorpg and not mmorpg:
+		return true
+	if not (mmorpg or c_server_mmorpg):
+		return false
+	if my_zone_id == ZoneRules.ZONE_WAR:
+		return false
+	var me := _pawn_by_id(local_peer_id())
+	return me != null and ZoneRules.in_safe_zone(my_zone_id, me.position)
+
+
+func _srv_peer_can_trade(peer_id: int) -> bool:
+	if not mmorpg:
+		return is_peacetime_castle()
+	var z := player_zone(peer_id)
+	if z == ZoneRules.ZONE_WAR:
+		return false
+	var pawn := _pawn_by_id(peer_id)
+	return pawn != null and pawn.alive and ZoneRules.in_safe_zone(z, pawn.position)
+
+
 func send_trade_request(target_id: int) -> void:
-	if is_client_connected() and is_peacetime_castle():
+	if is_client_connected() and local_can_trade():
 		server_request_trade.rpc_id(1, target_id)
 
 
@@ -4382,6 +4464,12 @@ func server_request_trade(target_id: int) -> void:
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if sender == target_id or not players.has(sender) or not players.has(target_id):
+		return
+	if not (_srv_peer_can_trade(sender) and _srv_peer_can_trade(target_id)):
+		_send_trade_feedback(sender, "Troca só em Zona Segura e fora da Guerra.")
+		return
+	if mmorpg and player_zone(sender) != player_zone(target_id):
+		_send_trade_feedback(sender, "O jogador está em outra zona.")
 		return
 	if FriendRules.either_blocked(_friend_books, _guild_member_key(sender), _guild_member_key(target_id)):
 		_send_trade_feedback(sender, Locale.line(lang, "friend_blocked"))
@@ -4402,7 +4490,7 @@ func sync_trade_invite(from_id: int, from_name: String) -> void:
 
 
 func send_trade_response(from_id: int, accept: bool) -> void:
-	if is_client_connected() and is_peacetime_castle():
+	if is_client_connected() and (local_can_trade() or is_peacetime_castle()):
 		server_respond_trade.rpc_id(1, from_id, accept)
 
 
@@ -4422,6 +4510,9 @@ func server_respond_trade(from_id: int, accept: bool) -> void:
 		return
 	if not is_peacetime_castle() or not players.has(from_id) or not players.has(target):
 		return
+	if not (_srv_peer_can_trade(from_id) and _srv_peer_can_trade(target)) or (mmorpg and player_zone(from_id) != player_zone(target)):
+		_send_trade_feedback(from_id, "Troca cancelada: os dois precisam estar na mesma Zona Segura.")
+		return
 	if _peer_trade.has(from_id) or _peer_trade.has(target) or _peer_duel.has(from_id) or _peer_duel.has(target):
 		return
 	var tid := _next_trade_id
@@ -4439,7 +4530,7 @@ func server_respond_trade(from_id: int, accept: bool) -> void:
 
 
 func send_trade_offer(offer: Dictionary) -> void:
-	if is_client_connected() and is_peacetime_castle():
+	if is_client_connected() and (local_can_trade() or is_peacetime_castle()):
 		server_trade_set_offer.rpc_id(1, offer)
 
 
@@ -4553,6 +4644,13 @@ func _step_trade_invites() -> void:
 	for tid in _trade_invites.keys():
 		if float((_trade_invites[tid] as Dictionary).get("expires_at", 0.0)) <= sim_clock:
 			_trade_invites.erase(tid)
+	if not mmorpg:
+		return
+	# A trade ends the moment a side leaves the safe zone, dies or enters the War.
+	for tid in _active_trades.keys():
+		var tr: Dictionary = _active_trades[tid]
+		if not (_srv_peer_can_trade(int(tr["a"])) and _srv_peer_can_trade(int(tr["b"]))) or player_zone(int(tr["a"])) != player_zone(int(tr["b"])):
+			_cancel_trade(int(tid), "Troca cancelada: saiu da Zona Segura.")
 
 
 func _cancel_trade(trade_id: int, msg: String) -> void:
@@ -5932,7 +6030,7 @@ func submit_guild_chat(text: String) -> void:
 	if not players.has(sender):
 		return
 	var clean := text.strip_edges().substr(0, 200)
-	if clean.is_empty():
+	if clean.is_empty() or not _chat_allowed(sender, clean):
 		return
 	var gid := str((players[sender] as Dictionary).get("guild_id", ""))
 	if gid.is_empty():
@@ -6891,7 +6989,7 @@ func submit_party_chat(text: String) -> void:
 	if not players.has(sender):
 		return
 	var clean := text.strip_edges().substr(0, 200)
-	if clean.is_empty():
+	if clean.is_empty() or not _chat_allowed(sender, clean):
 		return
 	_srv_reload_parties()
 	var pid := PartyRules.find_member_party_id(_parties, _guild_member_key(sender))
@@ -7102,6 +7200,9 @@ func voice_ui_flags() -> Dictionary:
 
 
 func voice_in_war() -> bool:
+	if mmorpg or c_server_mmorpg:
+		# The server routes by each sender's zone; a client is at war in the War zone.
+		return (not is_server) and my_zone_id == ZoneRules.ZONE_WAR
 	return not tower and match_phase == "em_jogo"
 
 
@@ -7305,6 +7406,7 @@ func _voice_member_rows() -> Array:
 			"call_peer": int(_voice_call.get(pid, 0)),
 			"deaf": _voice_deaf.has(pid),
 			"pos": pawn.global_position if pawn != null else Vector3.ZERO,
+			"zone": player_zone(pid) if mmorpg else "",
 		}
 	_voice_members_at = now
 	return _voice_members.values()

@@ -37,6 +37,7 @@ var chat_nation_tab := false
 var chat_guild_tab := false
 var chat_party_tab := false
 var chat_dm_tab := false
+var chat_trade_tab := false
 var _chat_dm_target := ""
 var minimap: Minimap
 var score_blue: Label
@@ -57,6 +58,7 @@ var chat_tab_nation: Button
 var chat_tab_guild: Button
 var chat_tab_party: Button
 var chat_tab_dm: Button
+var chat_tab_trade: Button
 var hp_bar: ProgressBar
 var hp_text: Label
 var mp_bar: ProgressBar
@@ -175,6 +177,8 @@ func _ready() -> void:
 	set_anchors_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_IGNORE
 	Game.chat_received.connect(_on_chat)
+	if not Game.trade_chat_received.is_connected(_on_trade_chat):
+		Game.trade_chat_received.connect(_on_trade_chat)
 	if not Game.guild_chat_received.is_connected(_on_guild_chat):
 		Game.guild_chat_received.connect(_on_guild_chat)
 	if not Game.party_chat_received.is_connected(_on_party_chat):
@@ -272,6 +276,8 @@ func _mouse_only_buttons(node: Node) -> void:
 
 
 func _exit_tree() -> void:
+	if Game.trade_chat_received.is_connected(_on_trade_chat):
+		Game.trade_chat_received.disconnect(_on_trade_chat)
 	if Game.guild_chat_received.is_connected(_on_guild_chat):
 		Game.guild_chat_received.disconnect(_on_guild_chat)
 	if Game.party_chat_received.is_connected(_on_party_chat):
@@ -1301,7 +1307,12 @@ func _build_chat() -> void:
 	tabs.add_child(chat_tab_nation)
 	tabs.add_child(chat_tab_guild)
 	tabs.add_child(chat_tab_party)
+	chat_tab_trade = Button.new()
+	chat_tab_trade.text = ChatRules.TRADE_TAG
+	chat_tab_trade.toggle_mode = true
+	chat_tab_trade.pressed.connect(func() -> void: _set_chat_mode("trade"))
 	tabs.add_child(chat_tab_dm)
+	tabs.add_child(chat_tab_trade)
 	box.add_child(tabs)
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 6)
@@ -1328,6 +1339,23 @@ func _build_chat() -> void:
 	chat_block.add_child(panel)
 	add_child(chat_block)
 	_bind_block(chat_block, _place_chat, Vector2(CHAT_SIZE.x - GRIP_SIZE - 4.0, 4.0))
+	_replay_chat_scrollback()
+
+
+## Add one BBCode line to the chat and keep it in the 30 line scrollback that
+## survives zone changes and scene reloads.
+func _chat_add(bbcode: String) -> void:
+	if chat_log == null:
+		return
+	chat_log.append_text(bbcode)
+	Game.chat_scrollback = ChatRules.push_scrollback(Game.chat_scrollback, bbcode)
+
+
+func _replay_chat_scrollback() -> void:
+	if chat_log == null:
+		return
+	for line in Game.chat_scrollback:
+		chat_log.append_text(str(line))
 
 
 func _set_chat_mode(mode: String) -> void:
@@ -1335,6 +1363,9 @@ func _set_chat_mode(mode: String) -> void:
 	chat_guild_tab = (mode == "guild")
 	chat_party_tab = (mode == "party")
 	chat_dm_tab = (mode == "dm")
+	chat_trade_tab = (mode == "trade")
+	if chat_tab_trade != null:
+		chat_tab_trade.button_pressed = chat_trade_tab
 	chat_tab_all.button_pressed = (mode == "all")
 	chat_tab_nation.button_pressed = chat_nation_tab
 	if chat_tab_guild != null:
@@ -1352,6 +1383,8 @@ func _set_chat_mode(mode: String) -> void:
 				chat_input.placeholder_text = Locale.line(Game.lang, "chat_dm_placeholder_to") % who
 			else:
 				chat_input.placeholder_text = Locale.line(Game.lang, "chat_dm_placeholder")
+		elif chat_trade_tab:
+			chat_input.placeholder_text = "Troca / procurando grupo (todas as zonas)…"
 		else:
 			chat_input.placeholder_text = "Diga algo ao reino…"
 
@@ -1390,7 +1423,7 @@ func _on_voice_note(channel: String, who: String, duration: float, note_id: Stri
 	var tag := Locale.line(Game.lang, "chat_mode_party") if channel == "party" else Locale.line(Game.lang, "chat_whisper")
 	var arrow := "→ " if outgoing else ""
 	var color := "d2b4ff" if channel == "party" else "f0c8de"
-	chat_log.append_text("[color=#%s][%s][/color] %s[color=#f7e4ef]%s[/color] [url=note:%s][color=#9ee6ff]▶ %s %d:%02d[/color][/url]\n" % [
+	_chat_add("[color=#%s][%s][/color] %s[color=#f7e4ef]%s[/color] [url=note:%s][color=#9ee6ff]▶ %s %d:%02d[/color][/url]\n" % [
 		color, tag, arrow, who.xml_escape(), note_id, wave, int(duration) / 60, int(duration) % 60,
 	])
 	if channel == "dm" and not who.strip_edges().is_empty():
@@ -1406,7 +1439,7 @@ func _on_chat_meta(meta: Variant) -> void:
 	var note_id := m.substr(5)
 	AudioDirector.play_ui("ui_click")
 	if not Game.voice_peer.play_note(note_id):
-		chat_log.append_text("[color=#ebd287][%s][/color] [color=#d8dce6]%s[/color]\n" % [Locale.line(Game.lang, "social_title"), Locale.line(Game.lang, "voice_note_gone").xml_escape()])
+		_chat_add("[color=#ebd287][%s][/color] [color=#d8dce6]%s[/color]\n" % [Locale.line(Game.lang, "social_title"), Locale.line(Game.lang, "voice_note_gone").xml_escape()])
 
 
 func _on_chat_submit(text: String) -> void:
@@ -1417,6 +1450,8 @@ func _on_chat_submit(text: String) -> void:
 		Game.send_guild_chat(trimmed)
 	elif chat_party_tab and not trimmed.begins_with("/"):
 		Game.send_party_chat(trimmed)
+	elif chat_trade_tab and not trimmed.begins_with("/"):
+		Game.send_trade_chat(trimmed)
 	elif chat_dm_tab and not trimmed.begins_with("/"):
 		var target := _chat_dm_target if not _chat_dm_target.is_empty() else Game.last_whisper_name
 		if not target.is_empty():
@@ -1430,11 +1465,11 @@ func _on_chat_submit(text: String) -> void:
 
 func _on_chat(sender_name: String, faction: String, text: String, to_nation: bool) -> void:
 	if sender_name.is_empty():
-		chat_log.append_text("[color=#d8dce6]%s[/color]\n" % text.xml_escape())
+		_chat_add("[color=#d8dce6]%s[/color]\n" % text.xml_escape())
 		return
 	var color := Game.nation_color(faction) if Game.NATIONS.has(faction) else Color(0.9, 0.9, 0.95)
 	var channel := "[color=#ffdd88][Nação][/color] " if to_nation else ""
-	chat_log.append_text(
+	_chat_add(
 		"%s[color=#%s]%s[/color]: %s\n" % [channel, color.to_html(false), sender_name, text.xml_escape()]
 	)
 
@@ -1450,11 +1485,16 @@ func focus_whisper(p_name: String) -> void:
 	chat_input.caret_column = chat_input.text.length()
 
 
+func _on_trade_chat(sender_name: String, faction: String, text: String) -> void:
+	var color := Game.nation_color(faction) if Game.NATIONS.has(faction) else Color(0.9, 0.9, 0.95)
+	_chat_add("[color=#8fe3b0][%s][/color] [color=#%s]%s[/color]: %s\n" % [ChatRules.TRADE_TAG, color.to_html(false), sender_name.xml_escape(), text.xml_escape()])
+
+
 func _on_party_chat(sender_name: String, text: String) -> void:
 	if chat_log == null:
 		return
 	var prefix := "[color=#d2b4ff][%s][/color] " % Locale.line(Game.lang, "chat_mode_party")
-	chat_log.append_text("%s[color=#ead8ff]%s[/color]: %s\n" % [prefix, sender_name.xml_escape(), text.xml_escape()])
+	_chat_add("%s[color=#ead8ff]%s[/color]: %s\n" % [prefix, sender_name.xml_escape(), text.xml_escape()])
 
 
 func _on_whisper(who: String, text: String, outgoing: bool) -> void:
@@ -1466,7 +1506,7 @@ func _on_whisper(who: String, text: String, outgoing: bool) -> void:
 		AudioDirector.play_ui("ui_click")
 	var label := Locale.line(Game.lang, "chat_whisper")
 	var arrow := "→ " if outgoing else ""
-	chat_log.append_text("[color=#f0c8de][%s][/color] %s[color=#f7e4ef]%s[/color]: %s\n" % [label, arrow, who.xml_escape(), text.xml_escape()])
+	_chat_add("[color=#f0c8de][%s][/color] %s[color=#f7e4ef]%s[/color]: %s\n" % [label, arrow, who.xml_escape(), text.xml_escape()])
 	if chat_dm_tab:
 		_set_chat_mode("dm")
 
@@ -1477,7 +1517,7 @@ func _on_social_feedback(code: String) -> void:
 	var line := Locale.line(Game.lang, code)
 	if line.is_empty():
 		line = code
-	chat_log.append_text("[color=#ebd287][%s][/color] [color=#d8dce6]%s[/color]\n" % [Locale.line(Game.lang, "social_title"), line.xml_escape()])
+	_chat_add("[color=#ebd287][%s][/color] [color=#d8dce6]%s[/color]\n" % [Locale.line(Game.lang, "social_title"), line.xml_escape()])
 
 
 func _on_social_changed() -> void:
@@ -1491,7 +1531,7 @@ func _on_guild_chat(sender_name: String, guild_tag: String, text: String) -> voi
 	var tag := GuildRules.format_tag(guild_tag)
 	var prefix := "[color=#58e69a][%s][/color] " % Locale.line(Game.lang, "chat_mode_guild")
 	var who := ("%s %s" % [tag, sender_name]).strip_edges()
-	chat_log.append_text("%s[color=#9ef5c0]%s[/color]: %s\n" % [prefix, who.xml_escape(), text.xml_escape()])
+	_chat_add("%s[color=#9ef5c0]%s[/color]: %s\n" % [prefix, who.xml_escape(), text.xml_escape()])
 
 
 ## ---------------------------------------------------------------- skill bar --
@@ -1921,7 +1961,7 @@ func _on_auto_toggled(on: bool) -> void:
 
 ## A dim advisory line in the chat log (e.g. the no-target hint).
 func hint(text: String) -> void:
-	chat_log.append_text("[color=#9aa3b2]%s[/color]\n" % text.xml_escape())
+	_chat_add("[color=#9aa3b2]%s[/color]\n" % text.xml_escape())
 
 
 func _refresh_skill_bar() -> void:
