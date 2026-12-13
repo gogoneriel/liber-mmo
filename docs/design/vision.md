@@ -25,6 +25,7 @@ São três nações fixas. O menu, o placar e a tag mostram Rocket, Arbone e Uni
 - Seis classes iniciais: Assassin, Archer, Warrior, Paladin, White Mage, Black Mage. Silhuetas, cenários e malhas em [`classes.md`](classes.md). Todas as seis têm malha própria hoje.
 - Hierarquia de honra: o nome está decidido; os degraus não.
 - Economia SLETH/LETH: o nome está decidido; nenhum valor, contrato ou divisão de receita entra num brief. Nodes recebem só pontos.
+- Exceção do dono, 2026-12-12: [`economy.md`](economy.md) fixa as regras de nível, Torre, missão diária, refino e SLETH simulado. O jogo só roda um contador SLETH dentro do jogo: sem blockchain, sem contrato, sem dinheiro real. Os briefs dos nodes continuam só com pontos.
 
 ## English
 
