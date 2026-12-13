@@ -90,4 +90,17 @@ static func run() -> Dictionary:
 	if SkillData.get_kit("druid").size() != 6:
 		failures.append("druid fallback kit is not the paladin kit")
 
+	# The ultimate (slot 6, key 7) of every class costs one ETH Shard; nothing else does.
+	var ults := {"paladin": "blade_storm", "warrior": "unbreakable", "assassin": "shadow_clones",
+		"archer": "predator", "white_mage": "sanctuary", "black_mage": "meteor"}
+	for code in SkillData.CLASSES:
+		for idx in range(0, 10):
+			var row := SkillData.get_class_slot(code, idx)
+			var cost := int(row.get("shards", 0))
+			if idx == SkillData.ULTIMATE_SLOT:
+				if cost != 1 or str(row.get("key", "")) != str(ults[code]):
+					failures.append("%s slot 6 is not the ultimate %s at 1 shard" % [code, ults[code]])
+			elif cost != 0:
+				failures.append("%s slot %d costs shards" % [code, idx])
+
 	return {"pass": failures.is_empty(), "failures": failures}

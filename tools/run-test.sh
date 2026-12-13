@@ -191,7 +191,7 @@ run_scenarios() {
     "selftest: jump double_ok=1 landed_ok=1" || failed=1
   run_scenario sprint 20 "" "-" \
     "selftest: sprint ok" || failed=1
-  run_scenario mob 45 "--class=black_mage" "-" \
+  run_scenario mob 45 "--class=black_mage --shards=3" "-" \
     "selftest: mob kill=1 hitback=1 respawn=1" --mobs || failed=1
 
   # The basic-arrow addendum: the marked enemy takes the archer's basic

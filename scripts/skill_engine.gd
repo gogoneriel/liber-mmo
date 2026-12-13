@@ -36,6 +36,10 @@ static func can_cast(caster: Dictionary, skill: Dictionary, slot: int, now: floa
 		return "silence"
 	if float(caster.get("mp", 0.0)) < float(skill.get("mp", 0.0)):
 		return "mp"
+	# ETH Shards are checked only when the caller knows the bag (the local
+	# pawn and the tests). The server reads the wallet itself before it commits.
+	if caster.has("shards") and int(skill.get("shards", 0)) > int(caster["shards"]):
+		return "shards"
 	var next_cast: Dictionary = caster.get("next_cast", {})
 	if now < float(next_cast.get(slot, 0.0)):
 		return "cooldown"

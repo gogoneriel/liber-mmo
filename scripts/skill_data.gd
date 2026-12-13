@@ -12,6 +12,10 @@ const ATTACK_RANGE := 2.5
 const ATTACK_ARC_DOT := 0.5
 const ATTACK_COOLDOWN := 0.8
 const SLOT_COUNT := 10
+## The sixth class skill, on key 7, is the ultimate of every class. Each cast
+## spends one ETH Shard from the character's bag (docs/design/economy.md).
+const ULTIMATE_SLOT := 6
+const ULTIMATE_SHARD_COST := 1
 
 ## Classless milestone-2 view. Index 0 is the Golpe; 1 to 9 are inactive.
 static func get_slot(index: int) -> Dictionary:
@@ -432,6 +436,8 @@ static func get_class_slot(class_code: String, index: int, evolutions: String = 
 	var slot: Dictionary = apply_evolution(kit[index - 1], _branch_for(evolutions, str((kit[index - 1] as Dictionary).get("key", ""))))
 	slot["active"] = true
 	slot["slot"] = index
+	if index == ULTIMATE_SLOT:
+		slot["shards"] = ULTIMATE_SHARD_COST
 	return slot
 
 

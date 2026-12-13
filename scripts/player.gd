@@ -1782,7 +1782,14 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 		if fx_target != null and fx_target != self:
 			fx_ctx["target_pos"] = fx_target.position
 			fx_ctx["has_target"] = true
+	# The ultimate costs ETH Shards from the bag. A cast the bag cannot pay
+	# is refused before it spends anything. Mobs and clones never pay.
+	var shard_cost := 0 if (is_mob or is_clone) else int(skill.get("shards", 0))
+	if shard_cost > 0 and Game.shards_of(owner_id) < shard_cost:
+		return
 	SkillEngine.commit(state, skill, slot, now)
+	if shard_cost > 0:
+		Game.spend_shards(owner_id, shard_cost)
 	# Align body facing with the cast target or ground point so animations and
 	# projectiles always launch along the pawn's visual front.
 	if has_point:
@@ -4050,6 +4057,8 @@ func engage_skill(slot: int) -> void:
 		return
 	var block := _skill_block_reason(slot, skill)
 	if not block.is_empty():
+		if block == "shards":
+			_hint_no_shard()
 		if block == "cooldown" or block == "cc":
 			_buffered_slot = slot
 			_buffered_until = Game.clock() + BattleMotion.INPUT_BUFFER_WINDOW
@@ -4286,6 +4295,7 @@ func _skill_block_reason(slot: int, skill: Dictionary) -> String:
 		"mp": float(state.get("mp", 0.0)),
 		"statuses": statuses,
 		"next_cast": next_cast,
+		"shards": Game.eth_shards,
 	}
 	return SkillEngine.can_cast(caster, skill, slot, Game.clock(), Game.c_phase != "encerrada")
 
@@ -4714,6 +4724,12 @@ func _pawn_on_screen(other: CharacterBody3D) -> bool:
 	if cam.is_position_behind(point) or not cam.is_position_in_frustum(point):
 		return false
 	return get_viewport().get_visible_rect().has_point(cam.unproject_position(point))
+
+
+func _hint_no_shard() -> void:
+	var hud := get_tree().get_first_node_in_group("hud")
+	if hud != null and hud.has_method("hint"):
+		hud.hint(Locale.line(Game.lang, "ult_need_shard"))
 
 
 func _hint_no_target() -> void:

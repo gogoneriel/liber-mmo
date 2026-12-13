@@ -203,6 +203,8 @@ func _make_skill_card(key: String, slot_num: int, skill: Dictionary, is_special:
 	var stat_bits: PackedStringArray = []
 	if mp > 0:
 		stat_bits.append("MP %d" % mp)
+	if int(skill.get("shards", 0)) > 0:
+		stat_bits.append("%d ETH" % int(skill["shards"]))
 	if cd > 0.0:
 		stat_bits.append("%ss" % _fmt_num(cd))
 	var rng := float(skill.get("range", 0.0))
