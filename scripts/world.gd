@@ -838,9 +838,9 @@ func on_tower_player_joined(peer_id: int) -> void:
 		_server_card_mode = "enter"
 		_server_card_left = TowerCard.HOLD
 		Game.push_tower_state()
-		Game.broadcast_tower_card("enter", 1, false, Game.tower_level, 0, Game.tower_perfect_party, TowerCard.HOLD, peer_id)
+		Game.broadcast_tower_card("enter", 1, false, Game.pawn_level(peer_id), 0, Game.tower_perfect_party, TowerCard.HOLD, peer_id)
 	elif _server_card_left > 0.25:
-		Game.broadcast_tower_card(_server_card_mode, Game.tower_floor, false, Game.tower_level, 0, Game.tower_perfect_party, _server_card_left, peer_id)
+		Game.broadcast_tower_card(_server_card_mode, Game.tower_floor, false, Game.pawn_level(peer_id), 0, Game.tower_perfect_party, _server_card_left, peer_id)
 
 
 func on_tower_player_left(peer_id: int) -> void:
@@ -864,8 +864,6 @@ func _reset_multiplayer_tower(respawn_if_present: bool = true) -> void:
 	_floor_portal_until.clear()
 	_spawned_floors.clear()
 	Game.tower_floor = 1
-	Game.tower_level = 1
-	Game.tower_exp = 0
 	Game.tower_hold = false
 	Game.tower_stairs_open = false
 	Game.tower_portal_until = 0.0
@@ -1041,7 +1039,7 @@ func _ascend_player(peer_id: int, from_floor: int) -> void:
 			pawn.apply_tower_growth()
 	Game.sync_peer_tower_floor.rpc_id(peer_id, next_floor, float(_floor_portal_until.get(next_floor, 0.0)))
 	var bonus := GoldRules.clear_gold(from_floor)
-	Game.broadcast_tower_card("clear", next_floor, false, Game.tower_level, bonus, Game.tower_perfect_party, TowerCard.HOLD * 0.55, peer_id)
+	Game.broadcast_tower_card("clear", next_floor, false, Game.pawn_level(peer_id), bonus, Game.tower_perfect_party, TowerCard.HOLD * 0.55, peer_id)
 	Game.push_tower_state()
 
 

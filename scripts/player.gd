@@ -3548,14 +3548,22 @@ func absi(value: int) -> int:
 ## Level, Perfect Party, and ETH Relic growth for a player pawn. Active across
 ## Infinity Tower, Solo Field, and War of Nations (base stats untouched when no
 ## ETH Relic is equipped).
+## The level this pawn fights with. A clone borrows its owner's level.
+func _hero_level() -> int:
+	if is_clone and clone_owner_id > 0:
+		return Game.pawn_level(clone_owner_id)
+	return Game.pawn_level(owner_id)
+
+
 func apply_hero_growth(sync_now: bool = true) -> void:
 	if is_mob or is_clone or _is_bystander():
 		return
-	var base_hp := ClassData.max_hp(class_code)
-	var base_mp := ClassData.max_mp(class_code)
+	var hero_level := _hero_level()
+	var base_hp := LevelRules.max_hp(class_code, hero_level)
+	var base_mp := LevelRules.max_mp(class_code, hero_level)
 	if Game.tower:
-		base_hp = TowerData.scaled_stat(base_hp, Game.tower_level, Game.tower_perfect_party)
-		base_mp = TowerData.scaled_stat(base_mp, Game.tower_level, Game.tower_perfect_party)
+		base_hp = TowerData.scaled_stat(base_hp, Game.tower_perfect_party)
+		base_mp = TowerData.scaled_stat(base_mp, Game.tower_perfect_party)
 	var new_hp := EthRelicRules.scale_stat(base_hp, eth_relic, false)
 	var new_mp := EthRelicRules.scale_stat(base_mp, eth_relic, true)
 	var old_hp := maxi(1, int(state["max_hp"]))
@@ -3600,17 +3608,27 @@ func sync_eth_companion() -> void:
 		_eth_companion.update_relic(eth_relic)
 
 
+## Crit chance this hero adds to every hit: the level's own steps plus the
+## relic's. Level 1 with no relic is 0, so a fresh hero never crits.
 func _eth_crit_bonus() -> float:
-	if is_mob or is_clone or not EthRelicRules.has_relic(eth_relic):
+	if is_mob or is_clone:
 		return 0.0
-	return EthRelicRules.crit_bonus(eth_relic)
+	var bonus := LevelRules.crit_chance(_hero_level())
+	if EthRelicRules.has_relic(eth_relic):
+		bonus += EthRelicRules.crit_bonus(eth_relic)
+	return bonus
 
 
+## Extra crit damage multiplier: +5 points per level, plus the lightning
+## relic's bonus.
 func _eth_crit_mult_bonus() -> float:
-	if is_mob or is_clone or not EthRelicRules.is_elemental(eth_relic):
+	if is_mob or is_clone:
 		return 0.0
-	var proc := EthRelicRules.element_proc_spec(eth_relic)
-	return float(proc.get("crit_mult_bonus", 0.0))
+	var bonus := LevelRules.crit_damage_bonus(_hero_level())
+	if EthRelicRules.is_elemental(eth_relic):
+		var proc := EthRelicRules.element_proc_spec(eth_relic)
+		bonus += float(proc.get("crit_mult_bonus", 0.0))
+	return bonus
 
 
 func _trigger_eth_element_proc(target_pawn: CharacterBody3D, result: Dictionary, now: float) -> void:
@@ -3705,14 +3723,13 @@ func apply_sync_tower_entrance() -> void:
 	_apply_camera_rig()
 
 
-## Outgoing damage scaling: Tower level (+5%/lvl) plus equipped ETH Relic
-## damage & elemental floor-weakness multiplier (active across all modes).
+## Outgoing damage scaling: ATK from the character level (25 + 5 per level,
+## relative to today's 25) plus equipped ETH Relic damage & elemental
+## floor-weakness multiplier. Active in every mode.
 func tower_outgoing(amount: int) -> int:
 	if is_mob or amount <= 0:
 		return amount
-	var out := amount
-	if Game.tower:
-		out = TowerData.scale_outgoing(out, Game.tower_level)
+	var out := LevelRules.scale_damage(amount, _hero_level())
 	if EthRelicRules.has_relic(eth_relic):
 		var weakness := str(TowerFloors.spec(Game.tower_floor).get("weakness", "")) if Game.tower else ""
 		out = EthRelicRules.scale_damage(out, eth_relic, weakness)
