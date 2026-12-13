@@ -457,7 +457,13 @@ func _fill_war_herald() -> void:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
 	var status_line := Label.new()
-	if Game.castle_lock:
+	if Game.is_mmorpg_active() and not Game.preview:
+		if Game.c_war_open:
+			status_line.text = "A Guerra das Nações está ABERTA. Entre na Arena pelo botão abaixo."
+		else:
+			var left := Game.c_war_next_in
+			status_line.text = "Próxima Guerra das Nações: domingo 12:00 (Brasília), em %dd %02dh %02dm." % [left / 86400, (left % 86400) / 3600, (left % 3600) / 60]
+	elif Game.castle_lock:
 		status_line.text = "Modo Praça Permanente: a guerra está suspensa neste servidor."
 	elif Game.c_peacetime_left > 0.0:
 		var secs := int(ceil(Game.c_peacetime_left))
@@ -490,6 +496,16 @@ func _fill_war_herald() -> void:
 	card.add_child(v)
 	_body.add_child(card)
 
+	if Game.is_mmorpg_active() and not Game.preview:
+		var box_lbl := Label.new()
+		box_lbl.text = "Caixa do castelo: %d Ouro. O vencedor leva a caixa, dividida por abates e mortes." % Game.c_castle_box
+		box_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		box_lbl.add_theme_font_size_override("font_size", 13)
+		box_lbl.add_theme_color_override("font_color", MenuTheme.GOLD)
+		_body.add_child(box_lbl)
+		_add_war_portal_button()
+		return
+
 	var votes := Game.c_war_ready_count
 	var needed := maxi(2, Game.players.size()) if not Game.preview else 2
 	var vote_info := Label.new()
@@ -500,16 +516,7 @@ func _fill_war_herald() -> void:
 	_body.add_child(vote_info)
 
 	if Game.is_mmorpg_active():
-		var war_portal_btn := Button.new()
-		war_portal_btn.text = "Entrar na Arena da Guerra das Nações"
-		war_portal_btn.custom_minimum_size = Vector2(0, 42)
-		war_portal_btn.focus_mode = Control.FOCUS_NONE
-		MenuTheme.apply_cta(war_portal_btn, GOLD)
-		war_portal_btn.pressed.connect(func() -> void:
-			close_modal()
-			Game.request_zone_travel("war")
-		)
-		_body.add_child(war_portal_btn)
+		_add_war_portal_button()
 
 	var ready_btn := Button.new()
 	var is_ready := Game.c_my_war_ready
@@ -523,6 +530,20 @@ func _fill_war_herald() -> void:
 		_hint_lbl.text = "Voto de prontidão enviado ao servidor."
 	)
 	_body.add_child(ready_btn)
+
+
+func _add_war_portal_button() -> void:
+	var war_portal_btn := Button.new()
+	war_portal_btn.text = "Entrar na Arena da Guerra das Nações"
+	war_portal_btn.custom_minimum_size = Vector2(0, 42)
+	war_portal_btn.focus_mode = Control.FOCUS_NONE
+	war_portal_btn.disabled = not Game.preview and not Game.c_war_open
+	MenuTheme.apply_cta(war_portal_btn, GOLD)
+	war_portal_btn.pressed.connect(func() -> void:
+		close_modal()
+		Game.request_zone_travel("war")
+	)
+	_body.add_child(war_portal_btn)
 
 
 func _fill_tower_guardian() -> void:

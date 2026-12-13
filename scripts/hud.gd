@@ -1145,7 +1145,15 @@ func _refresh_clock_and_scores() -> void:
 		# The unified MMORPG has no nation match clock; zones replace it.
 		score_center.visible = false
 		if peacetime_war_center != null:
-			peacetime_war_center.visible = false
+			var war_text := ""
+			if not Game.preview:
+				if Game.c_war_open:
+					war_text = "GUERRA DAS NAÇÕES ABERTA"
+				elif Game.c_war_next_in > 0 and Game.c_war_next_in <= WarScheduleRules.COUNTDOWN_SECONDS:
+					war_text = "Guerra começa em %02d:%02d" % [Game.c_war_next_in / 60, Game.c_war_next_in % 60]
+			peacetime_war_center.visible = not war_text.is_empty()
+			if peacetime_war_label != null and not war_text.is_empty():
+				peacetime_war_label.text = war_text
 		if coords_label != null:
 			coords_label.text = str(ZoneRules.zone_spec(Game.my_zone_id).get("name", "Castelo Central"))
 		_refresh_banner()

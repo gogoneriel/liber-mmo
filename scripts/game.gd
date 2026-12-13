@@ -146,6 +146,16 @@ var sleth_staker_pool := 0
 ## The castle box: 20% of the gold spent at NPCs and the system, in this War
 ## server run. Paid to the winning nation at the end of a round.
 var castle_box := 0
+## War of Nations on the unified server (WarScheduleRules): the war zone opens on
+## Sunday 12:00 Brasilia only. The kills of the round decide who gets the box.
+var _mmo_war_active := false
+var _mmo_war_kills := {"aethor": 0, "drakhar": 0}
+var _mmo_war_notice_slot := 0
+var _mmo_war_accum := 0.0
+## Client copy of the schedule, pushed with the castle state.
+var c_war_open := false
+var c_war_next_in := 0
+var c_castle_box := 0
 ## peer id -> {"kills", "deaths"} for the round in play.
 var _war_stats := {}
 ## Daily Ethereum quest: the Brasilia day number of the last claim (0 = never)
@@ -637,9 +647,13 @@ func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool =
 		ServerStore.DEFAULT_ROSTER_PATH,
 		ServerStore.DEFAULT_AUCTION_PATH,
 		ServerStore.DEFAULT_NAMES_PATH,
-		not autotest
+		not autotest,
+		ServerStore.DEFAULT_ECONOMY_PATH if not tower else "user://server_economy_tower.cfg"
 	)
 	_store.load_all()
+	var saved_economy := _store.get_economy()
+	castle_box = int(saved_economy["castle_box"])
+	sleth_staker_pool = int(saved_economy["sleth_staker_pool"])
 	players.clear()
 	npcs.clear()
 	_wallets.clear()
@@ -2010,6 +2024,8 @@ func _server_frame(capped: float) -> void:
 		return
 	if match_phase == "aguardando":
 		_step_castle_systems(capped)
+		if mmorpg:
+			_step_mmo_war(capped)
 		if _should_start_war_from_peacetime(capped):
 			_begin_war_round()
 	else:
@@ -2678,6 +2694,7 @@ func server_refine_eth(use_safeguard: bool = false) -> void:
 	if bool(res["safeguard_used"]):
 		w["safeguards"] = maxi(0, int(w["safeguards"]) - EthRelicRules.SLETH_PER_PROTECTION)
 	sleth_staker_pool += int(res["to_pool"])
+	_srv_sync_economy()
 	w["eth_equipped"] = res["relic"]
 	_refresh_server_pawn_eth(sender, w["eth_equipped"])
 	_push_wallet(sender)
@@ -2738,6 +2755,7 @@ func server_melt_eth(spare_index: int) -> void:
 		return
 	w["safeguards"] = int(w["safeguards"]) + int(back["sleth"])
 	sleth_staker_pool += int(back["to_pool"])
+	_srv_sync_economy()
 	if spare_index < 0:
 		w["eth_equipped"] = EthRelicRules.empty_relic()
 		_refresh_server_pawn_eth(sender, w["eth_equipped"])
@@ -2869,6 +2887,13 @@ func client_ascend_tower() -> void:
 		world.server_try_ascend_tower(sender)
 
 
+## Hand the castle box and the staker pool to the store. It writes them on its
+## next flush (15 s), or at once when `flush_now` is set.
+func _srv_sync_economy(flush_now: bool = false) -> void:
+	if is_server and _store != null:
+		_store.set_economy(castle_box, sleth_staker_pool, flush_now)
+
+
 ## Gold spent at an NPC or the system: the wallet pays it, 80% is destroyed and
 ## 20% goes to the castle box. The box lives on the War server; the Tower is a
 ## separate process with no box to pay into, so there the whole spend is destroyed.
@@ -2877,11 +2902,16 @@ func _sink_gold(w: Dictionary, amount: int) -> void:
 	w["gold"] = int(w["gold"]) - paid
 	if not tower:
 		castle_box += int(GoldSinkRules.split(paid)["box"])
+		_srv_sync_economy()
 
 
 ## Count a death and a kill for the War round payout. Names are how the
 ## kill feed identifies players, as it does for the quest events.
 func _record_war_kill(killer_name: String, victim_name: String) -> void:
+	if mmorpg:
+		if _mmo_war_active:
+			_record_mmo_war_kill(killer_name, victim_name)
+		return
 	if tower or is_peacetime_castle() or match_phase != "em_jogo":
 		return
 	var killer := -1
@@ -2902,15 +2932,41 @@ func _record_war_kill(killer_name: String, victim_name: String) -> void:
 		_war_stats[killer] = k
 
 
+func _record_mmo_war_kill(killer_name: String, victim_name: String) -> void:
+	var killer := -1
+	var victim := -1
+	for pid in players.keys():
+		var pname := str((players[pid] as Dictionary).get("name", ""))
+		if killer < 0 and pname == killer_name:
+			killer = int(pid)
+		if victim < 0 and pname == victim_name:
+			victim = int(pid)
+	if killer < 0 or victim < 0 or killer == victim:
+		return
+	if player_zone(killer) != ZoneRules.ZONE_WAR or player_zone(victim) != ZoneRules.ZONE_WAR:
+		return
+	var v: Dictionary = _war_stats.get(victim, {"kills": 0, "deaths": 0})
+	v["deaths"] = int(v["deaths"]) + 1
+	_war_stats[victim] = v
+	var k: Dictionary = _war_stats.get(killer, {"kills": 0, "deaths": 0})
+	k["kills"] = int(k["kills"]) + 1
+	_war_stats[killer] = k
+	var kf := str((players[killer] as Dictionary).get("faction", ""))
+	if _mmo_war_kills.has(kf):
+		_mmo_war_kills[kf] = int(_mmo_war_kills[kf]) + 1
+
+
 ## War round over: the castle box goes to the winning nation's citizens who are
 ## in the battle, by kills and deaths. A draw or an empty side keeps the box for
 ## the next round.
-func _pay_castle_box(winner: String) -> void:
+func _pay_castle_box(winner: String, fought_only: bool = false) -> void:
 	if castle_box <= 0 or not score.has(winner):
 		return
 	var entries: Array = []
 	for pid in players.keys():
 		if str((players[pid] as Dictionary).get("faction", "")) != winner:
+			continue
+		if fought_only and not _war_stats.has(int(pid)):
 			continue
 		var st: Dictionary = _war_stats.get(int(pid), {})
 		entries.append({"id": int(pid), "kills": int(st.get("kills", 0)), "deaths": int(st.get("deaths", 0))})
@@ -2919,6 +2975,7 @@ func _pay_castle_box(winner: String) -> void:
 	var total := castle_box
 	var shares := GoldSinkRules.payout(total, entries)
 	castle_box = 0
+	_srv_sync_economy(true)
 	for pid in shares:
 		var w := _server_wallet(int(pid))
 		w["gold"] = mini(GOLD_CAP, int(w["gold"]) + int(shares[pid]))
@@ -3802,6 +3859,64 @@ func _war_ready_quorum_met() -> bool:
 	return aethor_r >= 1 and drakhar_r >= 1
 
 
+## True while players may enter the war zone. Autotest keeps it open so the
+## headless scenarios do not depend on the calendar.
+func _mmo_war_open_now() -> bool:
+	return autotest or WarScheduleRules.is_open(unix_now())
+
+
+## Open and close the war window, with a five minute call before it.
+func _step_mmo_war(capped: float) -> void:
+	_mmo_war_accum += capped
+	if _mmo_war_accum < 1.0:
+		return
+	_mmo_war_accum = 0.0
+	if autotest:
+		return
+	var now := unix_now()
+	var open := WarScheduleRules.is_open(now)
+	if open and not _mmo_war_active:
+		_mmo_begin_war()
+	elif not open and _mmo_war_active:
+		_mmo_end_war()
+	elif not open and WarScheduleRules.in_countdown(now):
+		var slot := WarScheduleRules.next_start(now)
+		if slot != _mmo_war_notice_slot:
+			_mmo_war_notice_slot = slot
+			system_chat("A Guerra das Nações começa em %d minutos! Preparem-se no Arauto do Castelo." % (WarScheduleRules.seconds_until_open(now) / 60 + 1))
+
+
+func _mmo_begin_war() -> void:
+	_mmo_war_active = true
+	_war_stats.clear()
+	_mmo_war_kills = {"aethor": 0, "drakhar": 0}
+	system_chat("A Guerra das Nações começou! A Arena está aberta por %d minutos." % (WarScheduleRules.DURATION_SECONDS / 60))
+	_castle_sync_dirty = true
+
+
+## The window is over: the nation with more kills takes the castle box, and
+## everybody still in the arena goes back to the castle.
+func _mmo_end_war() -> void:
+	_mmo_war_active = false
+	var a := int(_mmo_war_kills["aethor"])
+	var d := int(_mmo_war_kills["drakhar"])
+	var winner := "draw"
+	if a > d:
+		winner = "aethor"
+	elif d > a:
+		winner = "drakhar"
+	if winner == "draw":
+		system_chat("A Guerra das Nações terminou empatada (%d x %d). A caixa do castelo fica para a próxima." % [a, d])
+	else:
+		system_chat("A Guerra das Nações terminou: vitória do %s (%d x %d)." % [nation_name(winner), maxi(a, d), mini(a, d)])
+		_pay_castle_box(winner, true)
+	for pid in players.keys():
+		if player_zone(int(pid)) == ZoneRules.ZONE_WAR:
+			_srv_travel_peer(int(pid), ZoneRules.ZONE_CASTLE, 1)
+	_war_stats.clear()
+	_castle_sync_dirty = true
+
+
 func _begin_war_round() -> void:
 	_cancel_all_trades("Guerra iniciada: troca cancelada com segurança.")
 	_refund_all_duels("Guerra iniciada: duelos encerrados e apostas reembolsadas.")
@@ -3843,6 +3958,8 @@ func _push_castle_state(target_peer: int = 0) -> void:
 	for pid in peers:
 		if is_peer_live(int(pid)):
 			sync_castle_state.rpc_id(int(pid), peacetime_left, ready_count, _war_ready_peers.has(int(pid)), castle_lock, is_peacetime_castle(), war_counting)
+			if mmorpg:
+				sync_war_schedule.rpc_id(int(pid), WarScheduleRules.seconds_until_open(unix_now()), _mmo_war_open_now(), castle_box)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -3857,6 +3974,14 @@ func sync_castle_state(p_peacetime_left: float, p_ready_count: int, p_my_ready: 
 	castle_state_changed.emit()
 
 
+@rpc("authority", "call_remote", "reliable")
+func sync_war_schedule(p_next_in: int, p_open: bool, p_box: int) -> void:
+	c_war_next_in = p_next_in
+	c_war_open = p_open
+	c_castle_box = p_box
+	castle_state_changed.emit()
+
+
 func send_war_ready(ready: bool) -> void:
 	if is_client_connected() and is_peacetime_castle():
 		server_set_war_ready.rpc_id(1, ready)
@@ -3866,6 +3991,8 @@ func send_war_ready(ready: bool) -> void:
 func server_set_war_ready(ready: bool) -> void:
 	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
 		return
+	if mmorpg:
+		return  # The unified server opens the war on its Sunday schedule, no votes.
 	var sender := multiplayer.get_remote_sender_id()
 	if not players.has(sender):
 		return
@@ -7783,7 +7910,14 @@ func server_travel_zone(target_zone: String, tower_floor_n: int = 1) -> void:
 		# the client reaches them through the Guardiao da Torre buttons.
 		_send_mmorpg_feedback(sender, "A Torre Infinita abre pelo Guardiao da Torre.")
 		return
-	var fn := maxi(1, tower_floor_n)
+	if z == ZoneRules.ZONE_WAR and not _mmo_war_open_now():
+		_send_mmorpg_feedback(sender, "A Arena da Guerra das Nações só abre no domingo às 12:00 (Brasília). %s" % WarScheduleRules.describe(unix_now()))
+		return
+	_srv_travel_peer(sender, z, maxi(1, tower_floor_n))
+
+
+## Move a peer to a zone on the unified server and sync it.
+func _srv_travel_peer(sender: int, z: String, fn: int) -> void:
 	var pawn := _pawn_by_id(sender)
 	if pawn == null:
 		return

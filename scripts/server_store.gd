@@ -9,17 +9,23 @@ extends RefCounted
 const DEFAULT_ROSTER_PATH := "user://server_roster.cfg"
 const DEFAULT_AUCTION_PATH := "user://server_auction.cfg"
 const DEFAULT_NAMES_PATH := "user://server_names.cfg"
+const DEFAULT_ECONOMY_PATH := "user://server_economy.cfg"
 const FLUSH_INTERVAL_SECONDS := 15.0
 
 var roster_path := DEFAULT_ROSTER_PATH
 var auction_path := DEFAULT_AUCTION_PATH
 var names_path := DEFAULT_NAMES_PATH
+var economy_path := DEFAULT_ECONOMY_PATH
 
 var _rosters := {}         # account_key -> Array[slot_dict]
 var _name_index := {}      # lower(name) -> {"account": String, "char_id": String, "name": String}
 var _auction_state := {}   # AuctionRules state dict
 
+## Server wide pools that must survive a restart: {"castle_box": int, "sleth_staker_pool": int}.
+var _economy := {"castle_box": 0, "sleth_staker_pool": 0}
+
 var _loaded := false
+var _dirty_economy := false
 var _dirty_roster := false
 var _dirty_accounts := {}  # accounts this process changed since its last flush
 var _dirty_auction := false
@@ -32,11 +38,13 @@ func _init(
 	p_roster_path: String = DEFAULT_ROSTER_PATH,
 	p_auction_path: String = DEFAULT_AUCTION_PATH,
 	p_names_path: String = DEFAULT_NAMES_PATH,
-	p_enabled: bool = true
+	p_enabled: bool = true,
+	p_economy_path: String = DEFAULT_ECONOMY_PATH
 ) -> void:
 	roster_path = p_roster_path
 	auction_path = p_auction_path
 	names_path = p_names_path
+	economy_path = p_economy_path
 	_enabled = p_enabled
 	_auction_state = AuctionRules.create_state()
 
@@ -91,10 +99,19 @@ func load_all() -> void:
 		if typeof(raw_state) == TYPE_DICTIONARY:
 			_auction_state = _sanitize_auction_state(raw_state)
 
+	_economy = {"castle_box": 0, "sleth_staker_pool": 0}
+	var ecfg := _load_cfg_with_backup(economy_path)
+	if ecfg.has_section("economy"):
+		_economy = sanitize_economy({
+			"castle_box": ecfg.get_value("economy", "castle_box", 0),
+			"sleth_staker_pool": ecfg.get_value("economy", "sleth_staker_pool", 0),
+		})
+
 	_loaded = true
 	_dirty_roster = false
 	_dirty_auction = false
 	_dirty_names = false
+	_dirty_economy = false
 
 
 func _ensure_loaded() -> void:
@@ -221,6 +238,30 @@ func mark_auction_dirty(state: Dictionary, flush_now: bool = false) -> void:
 		flush(true)
 
 
+static func sanitize_economy(raw: Variant) -> Dictionary:
+	var d: Dictionary = raw if typeof(raw) == TYPE_DICTIONARY else {}
+	return {
+		"castle_box": clampi(int(d.get("castle_box", 0)), 0, 2_000_000_000),
+		"sleth_staker_pool": clampi(int(d.get("sleth_staker_pool", 0)), 0, 2_000_000_000),
+	}
+
+
+func get_economy() -> Dictionary:
+	_ensure_loaded()
+	return _economy.duplicate()
+
+
+## Store the castle box and the staker pool. Skips the write when nothing changed.
+func set_economy(castle_box: int, sleth_staker_pool: int, flush_now: bool = false) -> void:
+	_ensure_loaded()
+	var next := sanitize_economy({"castle_box": castle_box, "sleth_staker_pool": sleth_staker_pool})
+	if next != _economy:
+		_economy = next
+		_dirty_economy = true
+	if flush_now and _dirty_economy:
+		flush(false)
+
+
 func all_account_keys() -> Array:
 	_ensure_loaded()
 	return _rosters.keys()
@@ -229,7 +270,7 @@ func all_account_keys() -> Array:
 func tick(delta: float) -> void:
 	if not _enabled:
 		return
-	if not (_dirty_roster or _dirty_auction or _dirty_names):
+	if not (_dirty_roster or _dirty_auction or _dirty_names or _dirty_economy):
 		_flush_accum = 0.0
 		return
 	_flush_accum += delta
@@ -278,6 +319,12 @@ func flush(force: bool = false) -> void:
 		acfg.set_value("auction", "state", _auction_state)
 		if _save_cfg_with_backup(auction_path, acfg) == OK:
 			_dirty_auction = false
+	if _dirty_economy or force:
+		var ecfg := ConfigFile.new()
+		ecfg.set_value("economy", "castle_box", int(_economy["castle_box"]))
+		ecfg.set_value("economy", "sleth_staker_pool", int(_economy["sleth_staker_pool"]))
+		if _save_cfg_with_backup(economy_path, ecfg) == OK:
+			_dirty_economy = false
 
 
 static func _sanitize_auction_state(raw: Dictionary) -> Dictionary:
