@@ -139,13 +139,18 @@ static func element_palette(element: String) -> Dictionary:
 	return ELEMENT_COLORS[""]
 
 
-## Hardcore rare drop probability: ~2% regular mobs (+0.15%/floor, cap 6%),
-## ~10% floor bosses (+0.5%/floor, cap 25%), no guaranteed handouts.
+## Trash drop chance: the per-floor step is 1, 1, 2, 2, 3, 3 ... percent, added
+## up, so floors 1 to 4 read 1, 2, 4, 6 and floor 19 reaches 100%. Bosses roll
+## double. Both stop at 100% (docs/design/economy.md, section 2).
+static func shard_drop_percent(floor_n: int) -> int:
+	var n := maxi(floor_n, 1)
+	var half := n / 2
+	return half * (half + 1) + (half + 1 if n % 2 == 1 else 0)
+
+
 static func shard_drop_chance(floor_n: int, is_boss: bool) -> float:
-	var step := float(maxi(floor_n, 1) - 1)
-	if is_boss:
-		return minf(0.25, 0.10 + 0.005 * step)
-	return minf(0.06, 0.02 + 0.0015 * step)
+	var pct := shard_drop_percent(floor_n) * (2 if is_boss else 1)
+	return minf(1.0, float(pct) / 100.0)
 
 
 static func roll_shard_drop(rng: RandomNumberGenerator, floor_n: int, is_boss: bool) -> int:

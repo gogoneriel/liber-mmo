@@ -14,13 +14,15 @@ const BUNDLE_COUNTS := [1, 5, 10]
 const BUNDLE_KEEP := {1: 1.0, 5: 0.9, 10: 0.8}
 
 
-static func kill_gold(boss: bool) -> int:
-	return BOSS_GOLD if boss else ENEMY_GOLD
+## Tower floors pay `floor_factor` times the floor 1 gold; the war field is floor 1.
+static func kill_gold(boss: bool, floor: int = 1) -> int:
+	var base := BOSS_GOLD if boss else ENEMY_GOLD
+	return maxi(1, int(round(float(base) * TowerData.floor_factor(floor))))
 
 
-## Floor 1 pays 3, and each later floor adds 1.
+## Floor 1 pays 3, and each later floor adds 25% of that.
 static func clear_gold(floor: int) -> int:
-	return CLEAR_BASE + CLEAR_PER_FLOOR * maxi(floor, 1)
+	return int(round(float(CLEAR_BASE + CLEAR_PER_FLOOR) * TowerData.floor_factor(floor)))
 
 
 ## The last person who hit the mob. Zero means nobody, so the drop is lost.

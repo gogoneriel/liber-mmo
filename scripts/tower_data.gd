@@ -21,6 +21,9 @@ const PERFECT_PARTY_MULT := 1.20
 ## Solo starts tougher so grouping up is rewarded; each extra player adds
 ## sub-linear enemy HP so a full 6-player party has the best efficiency.
 const SOLO_HP_MULT := 1.5
+## Every floor above 1 adds this much of the floor 1 value to a mob's HP, MP
+## and ATK and to the XP and gold it pays (docs/design/economy.md, section 2).
+const FLOOR_STEP := 0.25
 const PARTY_HP_STEP := 0.55
 const SOLO_STRIKE_MULT := 1.5
 const BOSS_HP_MULT := 2
@@ -138,8 +141,15 @@ static func scaled_stat(base: int, perfect_party: bool = false) -> int:
 
 
 ## Trash pays kill EXP. The boss pays nothing here (clear EXP on portal open).
-static func kill_exp(boss: bool) -> int:
-	return 0 if boss else KILL_EXP
+static func kill_exp(boss: bool, floor: int = 1) -> int:
+	if boss:
+		return 0
+	return maxi(1, int(round(float(KILL_EXP) * floor_factor(floor))))
+
+
+## XP for clearing a floor.
+static func clear_exp(floor: int) -> int:
+	return maxi(1, int(round(float(CLEAR_EXP) * floor_factor(floor))))
 
 
 ## World Y for floor N so multiple floors coexist in one process.
@@ -160,9 +170,25 @@ static func entrance_on_floor(slot: int, floor_n: int) -> Vector3:
 	return entrance_position(slot) + floor_offset(floor_n)
 
 
+## 1.0 on floor 1, then +0.25 per floor, linear and without a ceiling.
+static func floor_factor(floor: int) -> float:
+	return 1.0 + FLOOR_STEP * float(maxi(floor, 1) - 1)
+
+
 static func enemy_hp(class_code: String, floor: int, party_size: int = 1) -> int:
-	var base := float(ClassData.max_hp(class_code) * maxi(floor, 1))
+	var base := float(ClassData.max_hp(class_code)) * floor_factor(floor)
 	return maxi(1, int(round(base * party_hp_multiplier(party_size))))
+
+
+static func enemy_mp(class_code: String, floor: int) -> int:
+	return maxi(1, int(round(float(ClassData.max_mp(class_code)) * floor_factor(floor))))
+
+
+## Mob skill damage follows the floor's ATK factor.
+static func scale_mob_damage(amount: int, floor: int) -> int:
+	if amount <= 0:
+		return amount
+	return maxi(1, int(round(float(amount) * floor_factor(floor))))
 
 
 static func boss_hp(class_code: String, floor: int, party_size: int = 1) -> int:
@@ -170,7 +196,7 @@ static func boss_hp(class_code: String, floor: int, party_size: int = 1) -> int:
 
 
 static func enemy_strike(floor: int) -> int:
-	return maxi(1, int(ceil(float(MobData.STRIKE_DAMAGE * maxi(floor, 1)) * SOLO_STRIKE_MULT)))
+	return maxi(1, int(ceil(float(MobData.STRIKE_DAMAGE) * floor_factor(floor) * SOLO_STRIKE_MULT)))
 
 
 static func boss_strike(floor: int) -> int:

@@ -74,18 +74,29 @@ static func run() -> Dictionary:
 	if TowerData.party_hp_multiplier(6) / 6.0 >= TowerData.party_hp_multiplier(1):
 		failures.append("6-player party is not more efficient per player than solo")
 
-	if TowerData.enemy_hp("warrior", 1) != 195 or TowerData.enemy_hp("warrior", 2) != 390:
-		failures.append("solo warrior enemy HP is not 1.5x class HP times the floor")
+	if not is_equal_approx(TowerData.floor_factor(1), 1.0) or not is_equal_approx(TowerData.floor_factor(2), 1.25) \
+			or not is_equal_approx(TowerData.floor_factor(21), 6.0):
+		failures.append("the floor factor is not 1 + 0.25 per floor above 1")
+	if TowerData.enemy_hp("warrior", 1) != 195 or TowerData.enemy_hp("warrior", 2) != 244 or TowerData.enemy_hp("warrior", 3) != 293:
+		failures.append("solo warrior enemy HP is not 1.5x class HP times the floor factor")
 	if TowerData.enemy_hp("archer", 1) != 135 or TowerData.enemy_hp("black_mage", 1) != 120:
 		failures.append("floor 1 solo does not scale archer and black mage HP by 1.5x")
 	if TowerData.enemy_hp("warrior", 1, 6) != 553:
 		failures.append("6-player warrior enemy HP is not scaled by 4.25x")
 	if TowerData.boss_hp("warrior", 1) != 390 or TowerData.boss_hp("warrior", 1, 6) != 1106:
 		failures.append("the boss is not double the party-scaled enemy HP")
-	if TowerData.enemy_strike(1) != 3 or TowerData.enemy_strike(3) != 9:
-		failures.append("enemy strike is not 1.5x the training hit times the floor")
-	if TowerData.boss_strike(1) != 6 or TowerData.boss_strike(2) != 12:
+	if TowerData.enemy_mp("warrior", 1) != 50 or TowerData.enemy_mp("warrior", 3) != 75 or TowerData.enemy_mp("black_mage", 5) != 300:
+		failures.append("enemy MP does not follow the floor factor")
+	if TowerData.enemy_strike(1) != 3 or TowerData.enemy_strike(2) != 4 or TowerData.enemy_strike(3) != 5:
+		failures.append("enemy strike is not 1.5x the training hit times the floor factor")
+	if TowerData.boss_strike(1) != 6 or TowerData.boss_strike(2) != 8:
 		failures.append("boss strike is not double the floor strike")
+	if TowerData.scale_mob_damage(40, 1) != 40 or TowerData.scale_mob_damage(40, 5) != 80 or TowerData.scale_mob_damage(0, 5) != 0:
+		failures.append("mob skill damage does not follow the floor factor")
+	if TowerData.kill_exp(false, 1) != 8 or TowerData.kill_exp(false, 2) != 10 or TowerData.kill_exp(false, 5) != 16:
+		failures.append("kill EXP does not follow the floor factor")
+	if TowerData.clear_exp(1) != 16 or TowerData.clear_exp(2) != 20 or TowerData.clear_exp(5) != 32:
+		failures.append("clear EXP does not follow the floor factor")
 
 	if not is_equal_approx(TowerData.BOSS_VISUAL, 1.5):
 		failures.append("the boss mesh scale is not 1.5")

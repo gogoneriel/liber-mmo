@@ -11,8 +11,10 @@ static func run() -> Dictionary:
 	if GoldRules.kill_gold(false) != 1 or GoldRules.kill_gold(true) != 3:
 		failures.append("kill_gold does not follow the boss flag")
 
-	if GoldRules.clear_gold(1) != 3 or GoldRules.clear_gold(2) != 4 or GoldRules.clear_gold(5) != 7:
-		failures.append("the clear bonus is not 2 plus 1 per floor")
+	if GoldRules.clear_gold(1) != 3 or GoldRules.clear_gold(2) != 4 or GoldRules.clear_gold(5) != 6 or GoldRules.clear_gold(9) != 9:
+		failures.append("the clear bonus is not 3 plus 25% of that per floor")
+	if GoldRules.kill_gold(false, 5) != 2 or GoldRules.kill_gold(true, 5) != 6 or GoldRules.kill_gold(false, 3) != 2:
+		failures.append("tower kill gold does not follow the floor factor")
 	if GoldRules.clear_gold(0) != 3:
 		failures.append("a floor below 1 does not pay the floor 1 clear")
 

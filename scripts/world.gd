@@ -972,7 +972,7 @@ func _unlock_tower_stairs(floor_n: int = -1) -> void:
 	if cleared == Game.tower_floor or Game.preview:
 		Game.tower_portal_until = float(_floor_portal_until[cleared])
 	if not Game.preview:
-		Game.grant_tower_clear_to_floor(cleared, TowerData.CLEAR_EXP, bonus)
+		Game.grant_tower_clear_to_floor(cleared, TowerData.clear_exp(cleared), bonus)
 	_pending_clear_gold = bonus
 	_pending_clear_leveled = Game.tower_level > started
 	_sync_local_portal_flag()
@@ -980,7 +980,7 @@ func _unlock_tower_stairs(floor_n: int = -1) -> void:
 	if Game.preview:
 		AudioDirector.play_ui("floor_reward")
 		Game.chat_received.emit("", "", msg, false)
-		Game.add_tower_exp(TowerData.CLEAR_EXP)
+		Game.add_tower_exp(TowerData.clear_exp(cleared))
 		Game.grant_tower_clear_gold(TowerData.PLAYER_SPAWN + TowerData.floor_offset(cleared), bonus)
 	elif Game.is_server and multiplayer.is_server():
 		Game.system_chat(msg)
