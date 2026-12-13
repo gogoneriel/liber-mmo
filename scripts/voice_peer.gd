@@ -223,7 +223,7 @@ func _send_chunk(chunk: PackedFloat32Array, want: bool) -> void:
 	_set_transmitting(not frames.is_empty())
 	if frames.is_empty():
 		return
-	send_kind = VoiceCallRules.pick_kind(radio_held, Game.voice_in_war(), Game.voice_call_peer != 0, party_voice)
+	send_kind = VoiceCallRules.pick_kind(radio_held, Game.voice_in_war(), Game.voice_call_state == "active", party_voice)
 	for f in frames:
 		var data := VoiceCodec.encode(f, _enc_state)
 		_seq = (_seq + 1) & 0xFFFF

@@ -50,6 +50,7 @@ static func run() -> Dictionary:
 	_loudness_and_clarity(failures)
 	_jitter(failures)
 	_routing(failures)
+	_cross_map(failures)
 	_limits_and_notes(failures)
 	_copy(failures)
 	return {"pass": failures.is_empty(), "failures": failures}
@@ -352,6 +353,94 @@ static func _routing(failures: Array[String]) -> void:
 		failures.append("an online mutual friend can ring")
 	if VoiceCallRules.room_id_for_direct("b", "a") != VoiceCallRules.room_id_for_direct("a", "b"):
 		failures.append("direct room ids are order independent")
+	var castle := _peer(2, "aethor", near, {"call_peer": 3, "zone": "castle"})
+	var tower := _peer(3, "uni", far, {"call_peer": 2, "zone": "tower"})
+	var heard_zones := VoiceCallRules.recipients(VoiceCallRules.KIND_DIRECT, castle, [castle, tower], false)
+	if heard_zones != [3]:
+		failures.append("a 1:1 call still connects when the two peers are on different maps")
+
+
+static func _cross_map(failures: Array[String]) -> void:
+	var room := VoiceCallRules.room_id_for_direct("acct:b", "acct:a")
+	if room != VoiceCallRules.room_id_for_direct("acct:a", "acct:b") or room.is_empty():
+		failures.append("a call is the direct room of the two social keys")
+	var made := VoiceCallRules.make_call("acct:b", "Bea", "acct:a", "Ada")
+	if str(made.get("a", "")) != "acct:a" or str(made.get("b", "")) != "acct:b":
+		failures.append("call keys are stored in a stable order")
+	if VoiceCallRules.partner_of(made, "acct:a") != "acct:b" or VoiceCallRules.name_of(made, "acct:b") != "Bea":
+		failures.append("the partner and their name follow the call")
+	var found := VoiceCallRules.find_call({room: made}, "acct:b")
+	if str(found.get("room", "")) != room:
+		failures.append("find_call returns the direct room, not an ENet id")
+	var sid := VoiceCallRules.remote_speaker_id("acct:a")
+	if sid < VoiceCallRules.REMOTE_SPEAKER_BASE or sid != VoiceCallRules.remote_speaker_id("acct:a") or VoiceCallRules.remote_speaker_id("") != 0:
+		failures.append("a remote speaker id is stable and stays out of the ENet range")
+	var fresh := {"port": 7778, "seen_at": 1000}
+	if VoiceCallRules.relay_port(fresh, 7777, 1010, 45) != 7778:
+		failures.append("relay_port is the other server while presence is fresh")
+	if VoiceCallRules.relay_port(fresh, 7778, 1010, 45) != 0:
+		failures.append("relay_port is 0 when the partner is already on this server")
+	if VoiceCallRules.relay_port(fresh, 7777, 1060, 45) != 0 or VoiceCallRules.relay_port({}, 7777, 1010, 45) != 0:
+		failures.append("relay_port is 0 when presence is stale or missing")
+	if not VoiceCallRules.call_open(made, 100):
+		failures.append("a new call is open")
+	var held := VoiceCallRules.begin_hold(made, "acct:a", 100)
+	if not VoiceCallRules.call_open(held, 119) or VoiceCallRules.call_open(held, 120):
+		failures.append("leaving a map holds the call for %d seconds" % VoiceCallRules.HOLD_SECONDS)
+	if str(held.get("hold_key", "")) != "acct:a" or int(held.get("rev", 0)) <= int(made.get("rev", 0)):
+		failures.append("a hold names the traveler and bumps the rev")
+	var back := VoiceCallRules.clear_hold(held)
+	if not VoiceCallRules.call_open(back, 200) or not str(back.get("hold_key", "")).is_empty():
+		failures.append("returning clears the hold")
+	var dead := VoiceCallRules.kill_entry(made, 100)
+	if VoiceCallRules.call_open(dead, 100):
+		failures.append("hangup, block, decline, and an expired hold end the call")
+	var replaced := VoiceCallRules.with_rev(made, int(dead.get("rev", 0)) + 1)
+	if int(replaced.get("rev", 0)) <= int(dead.get("rev", 0)):
+		failures.append("a new call must outrank the tombstone it replaces")
+	var calls := {room: made}
+	var rings := {"acct:c": VoiceCallRules.make_ring("acct:a", "Ada", "Cid", 5000)}
+	if not VoiceCallRules.key_busy(calls, {}, "acct:a", 100, 5000):
+		failures.append("someone in a call is busy")
+	if not VoiceCallRules.key_busy({}, rings, "acct:c", 100, 5000) or not VoiceCallRules.key_busy({}, rings, "acct:a", 100, 5000):
+		failures.append("either end of a ring is busy")
+	var ring_until := int((rings["acct:c"] as Dictionary).get("until", 0))
+	if VoiceCallRules.key_busy({}, rings, "acct:a", 100, ring_until):
+		failures.append("a ring that has timed out is not busy")
+	var disk := {"calls": {room: held}, "rings": {}}
+	var local := {"calls": {room: made}, "rings": {}}
+	var merged := VoiceCallRules.merge_books(disk, local, 110)
+	if str((merged["calls"][room] as Dictionary).get("hold_key", "")) != "acct:a":
+		failures.append("the higher rev wins a book merge")
+	var tie_dead := VoiceCallRules.kill_entry(made, 100)
+	tie_dead["rev"] = int(held.get("rev", 1))
+	var tied := VoiceCallRules.merge_books({"calls": {room: tie_dead}, "rings": {}}, {"calls": {room: held}, "rings": {}}, 110)
+	if not bool((tied["calls"][room] as Dictionary).get("dead", false)):
+		failures.append("a dead row wins a rev tie so hangup is not undone")
+	var buried := VoiceCallRules.merge_books({"calls": {room: dead}, "rings": {}}, {"calls": {}, "rings": {}}, int(dead.get("tomb_until", 0)))
+	if not (buried["calls"] as Dictionary).is_empty():
+		failures.append("a tombstone drops once it expires")
+	if not VoiceCallRules.seq_newer(0, 65535) or VoiceCallRules.seq_newer(5, 5) or not VoiceCallRules.seq_newer(3, -1):
+		failures.append("bus sequence numbers wrap and do not replay")
+	var last := {"acct:a": 2}
+	var frames := [
+		{"from": "acct:a", "seq": 2},
+		{"from": "acct:a", "seq": 3},
+		{"from": "acct:b", "seq": 1},
+	]
+	var fresh_frames := VoiceCallRules.fresh_bus_frames(frames, last)
+	if fresh_frames.size() != 2 or int(fresh_frames[0].get("seq", 0)) != 3:
+		failures.append("the bus plays only frames newer than the last one heard")
+	var piled: Array = []
+	for i in 10:
+		piled.append(i)
+	var trimmed: Array = VoiceCallRules.trim_bus(piled)
+	if trimmed.size() != VoiceCallRules.BUS_KEEP_FRAMES or int(trimmed[0]) != 4:
+		failures.append("the bus file keeps the latest frames")
+	var dirty := {"calls": {"nope": {"a": "acct:a", "b": "acct:a", "rev": 3}}, "rings": {"acct:b": {"from": "", "rev": 1}}}
+	var clean := VoiceCallRules.sanitize_book(dirty)
+	if not (clean["calls"] as Dictionary).is_empty() or not (clean["rings"] as Dictionary).is_empty():
+		failures.append("a call book drops a pair that is not two distinct keys")
 
 
 static func _limits_and_notes(failures: Array[String]) -> void:

@@ -129,7 +129,7 @@ func _refresh() -> void:
 	var lang := Game.lang
 	var vp := Game.voice_peer
 	var in_war := Game.voice_in_war()
-	var kind := VoiceCallRules.pick_kind(vp.radio_held, in_war, Game.voice_call_peer != 0, vp.party_voice)
+	var kind := VoiceCallRules.pick_kind(vp.radio_held, in_war, Game.voice_call_state == "active", vp.party_voice)
 	var channel := Locale.line(lang, VoiceCallRules.kind_label_key(kind))
 	var in_voice := vp.party_voice or Game.voice_call_state != ""
 	var wants := vp.is_wanting_to_talk()
@@ -171,8 +171,11 @@ func _refresh() -> void:
 		c.queue_free()
 	for pid in vp.speaking_peers():
 		var info: Dictionary = Game.players.get(pid, {})
+		var who := str(info.get("name", ""))
+		if who.is_empty():
+			who = Game.voice_call_name if Game.voice_call_state == "active" and not Game.voice_call_name.is_empty() else "?"
 		var lbl := Label.new()
-		lbl.text = "▸ %s" % str(info.get("name", "?"))
+		lbl.text = "▸ %s" % who
 		lbl.add_theme_font_size_override("font_size", 12)
 		lbl.add_theme_color_override("font_color", Game.nation_color(str(info.get("faction", "aethor"))))
 		_speakers.add_child(lbl)
