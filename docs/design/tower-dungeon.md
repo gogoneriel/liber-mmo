@@ -19,9 +19,12 @@ meshes stay player-only, untouched under `assets/characters/`.
 
 Open shared rules (owner, 2026-12-11):
 
-- One Tower process on UDP 7778; soft cap ~40. Solo entry allowed;
-  parties are optional and formable inside. All climbers share the same
-  world and see each other on the same floor.
+- Two Tower processes: **PvE on UDP 7778** and **PvP on UDP 7779**
+  (`--server --tower --tower-pvp --port=7779`); soft cap ~40 each. Solo
+  entry allowed; parties are optional and formable inside. All climbers on
+  a server share the same world and see each other on the same floor. The
+  player picks PvE or PvP in the Main Menu and at the Castle's Guardião da
+  Torre; the HUD shows the mode badge.
 - Floors are separate zones in that process (Y isolation). Ascend is
   personal: walking the portal moves that player to floor N+1 without
   wiping others still on N.
@@ -29,9 +32,27 @@ Open shared rules (owner, 2026-12-11):
   extra elite). Trash and boss respawn in **120 s**. Boss death opens a
   **floor-wide portal for 120 s**; expiry does not kick climbers.
 - Aggro on proximity (`MobData.SIGHT_RANGE`) or damage. Vanish / Fade /
-  Predator clear aggro immediately. No PvP in Tower. Player death respawns
-  at that floor’s entrance. Ranking stays personal best floor.
+  Predator clear aggro immediately. No PvP on the PvE server (every nation
+  fights as one side). Player death respawns at that floor’s entrance.
+  Ranking stays personal best floor; PvP entries carry a `[PvP]` badge.
 - Clear EXP/gold: damagers and their party members on that floor.
+- Tower level and EXP are per player (server tables, saved to the character
+  slot), not one pool for the whole room.
+
+PvP server rules (owner, 2026-12-13):
+
+- Rocket, Arbone and Uni are mutually hostile; same-nation players are
+  allies and can heal and buff each other. Parties are same-nation only.
+- **Safe Zone**: a 9 m radius around the Alquimista, on every floor (each
+  floor has its own Alquimista). Nobody inside deals or takes PvP damage
+  (attacker or victim inside = no hit), and mobs do not aggro players
+  standing in it. Floor entrances and respawns sit inside it.
+- Mobs and floor clears give **2x EXP** on PvP (kill 16, clear 32); PvE
+  stays 1x.
+- Dying to a player costs **1% of that player’s total cumulative XP** (can
+  lose a level, never below level 1). **50% of the loss goes to the
+  killer.** Dying to a mob or a hazard costs nothing. The victim respawns
+  at the current floor’s entrance, invulnerable for a moment.
 
 Never changes:
 
@@ -63,7 +84,8 @@ purple, never the nation colors. Mesh ids follow the class pattern
 ## Floors
 
 A floor fields eight regular enemies plus one boss (or twin elites on
-milestone floors). Kill EXP and clear EXP still follow `TowerData`; level
+milestone floors). Kill EXP and clear EXP still follow `TowerData` (doubled
+on the PvP server through `TowerData.xp_multiplier`); level
 cost rises the same way. Creature class echoes stay one-for-one with the
 roster above. The boss is the elite of its role at `BOSS_VISUAL` 1.5x with
 boss multipliers: `floor_warden` for melee boss classes, `tower_eye` for

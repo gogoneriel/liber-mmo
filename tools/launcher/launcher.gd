@@ -94,6 +94,7 @@ var _auth_state := ""
 var _waiting_callback := false
 var _auth_timeout := 0.0
 var _auth_ticket := ""
+var _auth_friends_claim := ""
 var _auth_server_host := ""
 var _game_pid := 0
 var _watching_game := false
@@ -1041,6 +1042,7 @@ func _on_ticket_response(result: int, response_code: int, body: PackedByteArray)
 		return
 	_auth_ticket = str(data.get("ticket", "")).strip_edges()
 	_auth_server_host = str(data.get("serverHost", "")).strip_edges()
+	_auth_friends_claim = str(data.get("friends", data.get("friendsClaim", ""))).strip_edges()
 	_set_step(2)
 	_headline_lbl.text = "LiberPass verificado!"
 	_status.text = "Iniciando LiberEther MMO…"
@@ -1113,6 +1115,8 @@ func _pass_child_env() -> void:
 	OS.set_environment("LIBER_AUTH_TICKET", _auth_ticket)
 	OS.set_environment("LIBER_LAUNCHER_ACTIVE", "1")
 	OS.set_environment("LIBER_UPDATE_STATE", _build_update_state_json())
+	if not _auth_friends_claim.is_empty():
+		OS.set_environment("LIBER_WALLET_FRIENDS", _auth_friends_claim)
 	if not _auth_server_host.is_empty():
 		OS.set_environment("LIBER_MMO_SERVER_HOST", _auth_server_host)
 
@@ -1121,6 +1125,7 @@ func _clear_child_env() -> void:
 	OS.set_environment("LIBER_AUTH_TICKET", "")
 	OS.set_environment("LIBER_LAUNCHER_ACTIVE", "")
 	OS.set_environment("LIBER_UPDATE_STATE", "")
+	OS.set_environment("LIBER_WALLET_FRIENDS", "")
 
 
 func _launch_and_watch(path: String, args: PackedStringArray) -> void:

@@ -17,8 +17,11 @@ var _body: VBoxContainer
 var _hint_lbl: Label
 
 var _open_kind := ""
+var _open_npc_spec: Dictionary = {}
 var _inspect_peer_id := 0
 var _nearest_npc: Dictionary = {}
+var _nearest_portal: Dictionary = {}
+var _nearest_drop: Dictionary = {}
 
 
 func _ready() -> void:
@@ -31,6 +34,10 @@ func _ready() -> void:
 		Game.players_changed.connect(_refresh_if_open)
 	if not Game.tower_rank_changed.is_connected(_refresh_if_open):
 		Game.tower_rank_changed.connect(_refresh_if_open)
+	if not Game.quests_changed.is_connected(_refresh_if_open):
+		Game.quests_changed.connect(_refresh_if_open)
+	if not Game.wallet_changed.is_connected(_refresh_if_open):
+		Game.wallet_changed.connect(_refresh_if_open)
 	if Game.has_signal("castle_state_changed") and not Game.castle_state_changed.is_connected(_refresh_if_open):
 		Game.castle_state_changed.connect(_refresh_if_open)
 
@@ -147,15 +154,33 @@ func _build_modal() -> void:
 
 
 func _process(_delta: float) -> void:
-	if not Game.is_peacetime_castle():
+	var active := Game.is_peacetime_castle() or Game.is_mmorpg_active()
+	if not active:
 		_prompt_pill.visible = false
 		if not _open_kind.is_empty():
 			close_modal()
 		return
+	_nearest_drop = _find_nearest_drop() if Game.is_mmorpg_active() else {}
 	_nearest_npc = _find_nearest_npc()
+	_nearest_portal = _find_nearest_portal() if Game.is_mmorpg_active() else {}
 	var any_open := Game.ui_modal_open or not _open_kind.is_empty()
-	if not _nearest_npc.is_empty() and not any_open:
-		_prompt_lbl.text = "E  ·  %s" % str(_nearest_npc["name"])
+	if any_open:
+		_prompt_pill.visible = false
+	elif not _nearest_drop.is_empty():
+		_prompt_lbl.text = "E  ·  Pegar %s" % _describe_drop(_nearest_drop)
+		_prompt_pill.visible = true
+	elif not _nearest_npc.is_empty():
+		var marker := ""
+		if str(_nearest_npc.get("role", "")) == "quest_giver":
+			var m := QuestRules.npc_marker_for(str(_nearest_npc.get("code", _nearest_npc.get("key", ""))), Game.my_npc_quests, Game.my_level, Game.my_materials)
+			if m == "turnin":
+				marker = " [?]"
+			elif m == "available" or m == "repeatable":
+				marker = " [!]"
+		_prompt_lbl.text = "E  ·  %s%s" % [str(_nearest_npc["name"]), marker]
+		_prompt_pill.visible = true
+	elif not _nearest_portal.is_empty():
+		_prompt_lbl.text = "E  ·  %s" % str(_nearest_portal.get("label", "Portal"))
 		_prompt_pill.visible = true
 	else:
 		_prompt_pill.visible = false
@@ -180,7 +205,7 @@ func _layout() -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if not Game.is_peacetime_castle():
+	if not (Game.is_peacetime_castle() or Game.is_mmorpg_active()):
 		return
 	if not (event is InputEventKey):
 		return
@@ -192,25 +217,48 @@ func _unhandled_input(event: InputEvent) -> void:
 		get_viewport().set_input_as_handled()
 		return
 	if k.keycode == KEY_E and not Game.ui_modal_open and _open_kind.is_empty():
+		if Game.is_mmorpg_active():
+			var drop := _find_nearest_drop()
+			if not drop.is_empty():
+				AudioDirector.play_ui("ui_confirm")
+				Game.pickup_ground_drop(int(drop.get("id", 0)))
+				get_viewport().set_input_as_handled()
+				return
 		var npc := _find_nearest_npc()
 		if not npc.is_empty():
-			open_npc_by_role(str(npc["role"]))
+			open_npc_spec(npc)
 			get_viewport().set_input_as_handled()
+			return
+		if Game.is_mmorpg_active():
+			var portal := _find_nearest_portal()
+			if not portal.is_empty():
+				AudioDirector.play_ui("ui_confirm")
+				Game.request_zone_travel(str(portal.get("to_zone", "castle")))
+				get_viewport().set_input_as_handled()
 
 
 func open_npc_by_id(pawn_id: int) -> bool:
 	var spec := CastleLayout.npc_by_id(pawn_id)
 	if spec.is_empty():
+		spec = ZoneRules.npc_by_id(pawn_id)
+	if spec.is_empty():
 		return false
-	open_npc_by_role(str(spec["role"]))
+	open_npc_spec(spec)
 	return true
 
 
+func open_npc_spec(spec: Dictionary) -> void:
+	_open_npc_spec = spec
+	open_npc_by_role(str(spec.get("role", "")))
+
+
 func open_npc_by_role(role: String) -> void:
-	if not Game.is_peacetime_castle():
+	if not (Game.is_peacetime_castle() or Game.is_mmorpg_active()):
 		return
 	_close_sibling_modals()
 	match role:
+		"quest_giver":
+			_open_custom("quest_giver")
 		"shop":
 			var shop := get_tree().get_first_node_in_group("shop_ui")
 			if shop == null and get_parent() != null:
@@ -286,6 +334,8 @@ func _rebuild_body() -> void:
 	for child in _body.get_children():
 		child.queue_free()
 	match _open_kind:
+		"quest_giver":
+			_fill_quest_giver()
 		"war":
 			_fill_war_herald()
 		"tower":
@@ -295,6 +345,99 @@ func _rebuild_body() -> void:
 		_:
 			_title_lbl.text = "Praça do Castelo"
 			_sub_lbl.text = "Santuário de paz entre guerras"
+
+
+func _fill_quest_giver() -> void:
+	var npc_key := str(_open_npc_spec.get("key", "comandante_guarda"))
+	_title_lbl.text = str(_open_npc_spec.get("name", "Missões"))
+	_sub_lbl.text = str(_open_npc_spec.get("title", "Missões de Aventura"))
+	var qids := QuestRules.npc_quests_for_giver(npc_key)
+	if qids.is_empty():
+		_body.add_child(MenuTheme.make_label("Nenhuma missão disponível no momento.", 13, MenuTheme.TEXT_MUTED))
+		return
+	for qid in qids:
+		var def: Dictionary = QuestRules.NPC_CATALOG[qid]
+		var st := QuestRules.npc_quest_status(Game.my_npc_quests, qid, Game.my_level, Game.my_materials)
+		var prog := QuestRules.npc_quest_progress(Game.my_npc_quests, qid, Game.my_materials)
+		var target := int(def.get("target", 1))
+		var card := _info_card()
+		var v := VBoxContainer.new()
+		v.add_theme_constant_override("separation", 6)
+
+		var status_text := ""
+		var status_col := MenuTheme.TEXT_MUTED
+		match st:
+			"ready_to_turn_in":
+				status_text = "[?] PRONTA PARA ENTREGAR"
+				status_col = GOLD_BRIGHT
+			"available":
+				status_text = "[!] DISPONÍVEL" + (" (Repetível)" if bool(def.get("repeatable", false)) else "")
+				status_col = Color(0.45, 0.92, 1.0) if bool(def.get("repeatable", false)) else GOLD_BRIGHT
+			"active":
+				status_text = "• EM ANDAMENTO (%d/%d)" % [prog, target]
+				status_col = Color(0.75, 0.88, 1.0)
+			"completed":
+				status_text = "✓ CONCLUÍDA"
+				status_col = Color(0.45, 0.92, 0.58)
+			_:
+				status_text = "Bloqueada (Nv.%d)" % int(def.get("min_level", 1))
+		v.add_child(MenuTheme.make_label("%s  —  %s" % [str(def.get("title", qid)), status_text], 14, status_col))
+		var desc := MenuTheme.make_label(str(def.get("desc", "")), 12, MenuTheme.TEXT_PRIMARY)
+		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(desc)
+
+		var rw_parts: Array[String] = []
+		if int(def.get("reward_exp", 0)) > 0:
+			rw_parts.append("+%d EXP" % int(def["reward_exp"]))
+		if int(def.get("reward_gold", 0)) > 0:
+			rw_parts.append("+%d Ouro" % int(def["reward_gold"]))
+		if int(def.get("reward_shards", 0)) > 0:
+			rw_parts.append("+%d ETH" % int(def["reward_shards"]))
+		var rgear: Dictionary = def.get("reward_gear", {})
+		if not rgear.is_empty():
+			var sample := ItemRules.make_item(str(rgear.get("id", "")), str(rgear.get("rarity", "common")))
+			rw_parts.append("Item: " + ItemRules.item_name(sample))
+		v.add_child(MenuTheme.make_label("Recompensa: " + " · ".join(rw_parts), 11, GOLD))
+
+		var act_row := HBoxContainer.new()
+		act_row.add_theme_constant_override("separation", 8)
+		if st == "available":
+			var abtn := Button.new()
+			abtn.text = "Aceitar Missão"
+			abtn.custom_minimum_size = Vector2(140, 32)
+			abtn.focus_mode = Control.FOCUS_NONE
+			MenuTheme.apply_cta(abtn, GOLD)
+			abtn.pressed.connect(func() -> void:
+				AudioDirector.play_ui("ui_confirm")
+				Game.accept_npc_quest(qid)
+			)
+			act_row.add_child(abtn)
+		elif st == "ready_to_turn_in":
+			var tbtn := Button.new()
+			tbtn.text = "Entregar e Receber Recompensa"
+			tbtn.custom_minimum_size = Vector2(220, 34)
+			tbtn.focus_mode = Control.FOCUS_NONE
+			MenuTheme.apply_cta(tbtn, Color(0.32, 0.85, 0.50))
+			tbtn.pressed.connect(func() -> void:
+				AudioDirector.play_ui("ui_confirm")
+				Game.turnin_npc_quest(qid)
+			)
+			act_row.add_child(tbtn)
+		elif st == "active":
+			var xbtn := Button.new()
+			xbtn.text = "Abandonar"
+			xbtn.custom_minimum_size = Vector2(110, 28)
+			xbtn.focus_mode = Control.FOCUS_NONE
+			MenuTheme.apply_button(xbtn, MenuTheme.DANGER, 6, 10, 4)
+			xbtn.pressed.connect(func() -> void:
+				AudioDirector.play_ui("ui_click")
+				Game.abandon_npc_quest(qid)
+			)
+			act_row.add_child(xbtn)
+		if act_row.get_child_count() > 0:
+			v.add_child(act_row)
+		card.add_child(v)
+		_body.add_child(card)
 
 
 func _fill_war_herald() -> void:
@@ -356,6 +499,18 @@ func _fill_war_herald() -> void:
 	vote_info.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
 	_body.add_child(vote_info)
 
+	if Game.is_mmorpg_active():
+		var war_portal_btn := Button.new()
+		war_portal_btn.text = "Entrar na Arena da Guerra das Nações"
+		war_portal_btn.custom_minimum_size = Vector2(0, 42)
+		war_portal_btn.focus_mode = Control.FOCUS_NONE
+		MenuTheme.apply_cta(war_portal_btn, GOLD)
+		war_portal_btn.pressed.connect(func() -> void:
+			close_modal()
+			Game.request_zone_travel("war")
+		)
+		_body.add_child(war_portal_btn)
+
 	var ready_btn := Button.new()
 	var is_ready := Game.c_my_war_ready
 	ready_btn.text = "Cancelar Prontidão" if is_ready else "Declarar Prontidão para Guerra"
@@ -371,18 +526,25 @@ func _fill_war_herald() -> void:
 
 
 func _fill_tower_guardian() -> void:
-	_title_lbl.text = "Guardião da Torre"
-	_sub_lbl.text = "Torre Infinita · Recordes da sessão e acesso rápido"
+	_title_lbl.text = Locale.line(Game.lang, "tower_guardian_title")
+	_sub_lbl.text = Locale.line(Game.lang, "tower_guardian_sub")
 
 	var card := _info_card()
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
 	var intro := Label.new()
-	intro.text = "Desafie os andares da Torre Infinita para coletar Ouro, Fragmentos ETH e forjar Relíquias com o Alquimista."
+	intro.text = Locale.line(Game.lang, "tower_guardian_intro")
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.add_theme_font_size_override("font_size", 13)
 	intro.add_theme_color_override("font_color", Color(0.86, 0.90, 0.96))
 	v.add_child(intro)
+	for rules_key in ["tower_pve_rules", "tower_pvp_rules"]:
+		var rules := Label.new()
+		rules.text = Locale.line(Game.lang, rules_key)
+		rules.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rules.add_theme_font_size_override("font_size", 12)
+		rules.add_theme_color_override("font_color", Color(1.0, 0.62, 0.52) if rules_key == "tower_pvp_rules" else Color(0.62, 0.90, 1.0))
+		v.add_child(rules)
 
 	var entries := TowerRank.sorted_entries(Game.tower_records)
 	if entries.is_empty():
@@ -395,10 +557,13 @@ func _fill_tower_guardian() -> void:
 		for i in mini(8, entries.size()):
 			var row: Dictionary = entries[i]
 			var line := Label.new()
-			line.text = "#%d  %s  ·  %s  ·  Andar %d" % [
+			var pvp_tag := (Locale.line(Game.lang, "rank_pvp_badge") + " ") if bool(row.get("pvp", false)) else ""
+			line.text = "#%d  %s%s  ·  %s  ·  %s %d" % [
 				i + 1,
+				pvp_tag,
 				str(row.get("name", "?")),
 				SkillData.display_name(str(row.get("class", "paladin"))),
+				Locale.line(Game.lang, "floor"),
 				int(row.get("floor", 1)),
 			]
 			line.add_theme_font_size_override("font_size", 13)
@@ -407,10 +572,27 @@ func _fill_tower_guardian() -> void:
 	card.add_child(v)
 	_body.add_child(card)
 
+	var server_btns := HBoxContainer.new()
+	server_btns.add_theme_constant_override("separation", 10)
+	for pvp in [false, true]:
+		var enter_btn := Button.new()
+		enter_btn.text = Locale.line(Game.lang, "tower_enter_pvp" if pvp else "tower_enter_pve")
+		enter_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		enter_btn.custom_minimum_size = Vector2(0, 40)
+		enter_btn.focus_mode = Control.FOCUS_NONE
+		enter_btn.disabled = Game.preview or Game.is_server
+		MenuTheme.apply_button(enter_btn, Color(1.0, 0.45, 0.38) if pvp else Color(0.62, 0.90, 1.0), 10, 12, 8)
+		enter_btn.pressed.connect(func() -> void:
+			close_modal()
+			Game.enter_tower_server(pvp)
+		)
+		server_btns.add_child(enter_btn)
+	_body.add_child(server_btns)
+
 	var row_btns := HBoxContainer.new()
 	row_btns.add_theme_constant_override("separation", 10)
 	var solo_btn := Button.new()
-	solo_btn.text = "Entrar na Torre (Solo)"
+	solo_btn.text = Locale.line(Game.lang, "tower_enter_solo")
 	solo_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	solo_btn.custom_minimum_size = Vector2(0, 40)
 	solo_btn.focus_mode = Control.FOCUS_NONE
@@ -426,7 +608,7 @@ func _fill_tower_guardian() -> void:
 	row_btns.add_child(solo_btn)
 
 	var menu_btn := Button.new()
-	menu_btn.text = "Voltar ao Menu Principal"
+	menu_btn.text = Locale.line(Game.lang, "tower_back_menu")
 	menu_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	menu_btn.custom_minimum_size = Vector2(0, 40)
 	menu_btn.focus_mode = Control.FOCUS_NONE
@@ -510,7 +692,11 @@ func _find_nearest_npc() -> Dictionary:
 		var p := node as CharacterBody3D
 		if p == null or str(p.info.get("faction", "")) != "npc":
 			continue
+		if absf(me.position.y - p.position.y) > 25.0:
+			continue
 		var spec := CastleLayout.npc_by_id(int(p.owner_id))
+		if spec.is_empty():
+			spec = ZoneRules.npc_by_id(int(p.owner_id))
 		if spec.is_empty():
 			continue
 		var d := Vector2(me.position.x - p.position.x, me.position.z - p.position.z).length()
@@ -518,6 +704,49 @@ func _find_nearest_npc() -> Dictionary:
 			best_d = d
 			best = spec
 	return best
+
+
+func _find_nearest_portal() -> Dictionary:
+	var me := _local_pawn()
+	if me == null:
+		return {}
+	return ZoneRules.nearest_portal(Game.my_zone_id, me.position)
+
+
+func _find_nearest_drop() -> Dictionary:
+	var me := _local_pawn()
+	if me == null:
+		return {}
+	var best: Dictionary = {}
+	var best_d := LootRules.PICKUP_REACH
+	for drop_v in Game.c_ground_drops.values():
+		if not (drop_v is Dictionary):
+			continue
+		var drop: Dictionary = drop_v
+		if str(drop.get("zone_id", "")) != Game.my_zone_id:
+			continue
+		var pos: Vector3 = drop.get("pos", Vector3.ZERO)
+		if absf(me.position.y - pos.y) > 25.0:
+			continue
+		var d := Vector2(me.position.x - pos.x, me.position.z - pos.z).length()
+		if d <= best_d:
+			best_d = d
+			best = drop
+	return best
+
+
+func _describe_drop(drop: Dictionary) -> String:
+	match str(drop.get("kind", "")):
+		"gear":
+			return ItemRules.item_name(drop.get("gear", {}))
+		"material":
+			return "%s x%d" % [ItemRules.material_name(str(drop.get("material_id", ""))), int(drop.get("qty", 1))]
+		"potion":
+			return "Poção x%d" % int(drop.get("qty", 1))
+		"eth_shard":
+			return "Fragmento ETH x%d" % int(drop.get("qty", 1))
+		_:
+			return "Espólio"
 
 
 func _local_pawn() -> CharacterBody3D:

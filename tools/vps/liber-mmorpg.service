@@ -1,5 +1,5 @@
 [Unit]
-Description=LiberEther MMO War Server (UDP 7777)
+Description=LiberEther MMO Unified MMORPG Server (UDP 7777: Castle + Hunting Zones + War field)
 After=network-online.target
 Wants=network-online.target
 
@@ -9,7 +9,7 @@ User=liber
 Group=liber
 WorkingDirectory=/opt/liber-mmo
 EnvironmentFile=/etc/liber-mmo/auth.env
-ExecStart=/usr/local/bin/godot46 --headless --path /opt/liber-mmo -- --server --castle --require-auth --port=7777
+ExecStart=/usr/local/bin/godot46 --headless --path /opt/liber-mmo -- --server --mmorpg --require-auth --port=7777
 Restart=always
 RestartSec=2
 Nice=-10

@@ -262,14 +262,18 @@ def percentile(vals, p):
     return s[idx]
 
 
-def measure_cranium(unit_pts, rgbs):
+def measure_cranium(unit_pts, rgbs, likeness=False, eye_y_override=None):
     """Measure eye_y, chin_y, and cheek_width in unit (+Z forward, height=1) space.
 
-    Returns (eye_y, cranium_h, face_cx, face_cz) so all heads scale to identical
+    Returns (eye_y, cranium_h, face_cx) so all heads scale to identical
     anatomical cranium proportions regardless of tall hair or bust length.
+
+    likeness=True also treats brown/hazel irises as eye landmarks (true-photo
+    heads without synthetic sapphire eyes). eye_y_override pins the unit-space
+    eye line when albedo landmarks are unreliable.
     """
-    blue_ys = []
-    blue_xs = []
+    iris_ys = []
+    iris_xs = []
     front_skin_ys = []
     cheek_xs = []
     front_zs = []
@@ -277,11 +281,18 @@ def measure_cranium(unit_pts, rgbs):
     for (x, y, z), (r, g, b) in zip(unit_pts, rgbs):
         h_frac, s, v = colorsys.rgb_to_hsv(r, g, b)
         h_deg = h_frac * 360.0
-        # Blue iris landmark in upper-front face
+        # Iris landmark in upper-front face (sapphire curated heads + brown likeness)
         if z > 0.06 and abs(x) < 0.22 and -0.08 < y < 0.28:
-            if 185.0 <= h_deg <= 255.0 and s > 0.16 and v > 0.18:
-                blue_ys.append(y)
-                blue_xs.append(x)
+            blue_iris = 185.0 <= h_deg <= 255.0 and s > 0.16 and v > 0.18
+            brown_iris = (
+                likeness
+                and ((h_deg <= 55.0) or (h_deg >= 330.0))
+                and 0.18 < s < 0.72
+                and 0.12 < v < 0.55
+            )
+            if blue_iris or brown_iris:
+                iris_ys.append(y)
+                iris_xs.append(x)
         # Warm skin landmark on front face
         warm_hue = (h_deg <= 52.0) or (h_deg >= 332.0)
         if warm_hue and s > 0.11 and v > 0.20 and z > 0.02:
@@ -289,8 +300,13 @@ def measure_cranium(unit_pts, rgbs):
                 front_zs.append(z)
 
     z_front_mid = percentile(front_zs, 0.55) if front_zs else 0.12
-    eye_y = percentile(blue_ys, 0.50) if len(blue_ys) >= 6 else 0.075
-    face_cx = percentile(blue_xs, 0.50) if len(blue_xs) >= 6 else 0.0
+    if eye_y_override is not None:
+        eye_y = float(eye_y_override)
+    elif len(iris_ys) >= 6:
+        eye_y = percentile(iris_ys, 0.50)
+    else:
+        eye_y = 0.075
+    face_cx = percentile(iris_xs, 0.50) if len(iris_xs) >= 6 else 0.0
 
     for (x, y, z), (r, g, b) in zip(unit_pts, rgbs):
         h_frac, s, v = colorsys.rgb_to_hsv(r, g, b)
@@ -545,7 +561,18 @@ def append_buffer_accessor(gltf, bin_chunk, data_bytes, comp_type, acc_type, cou
     return len(gltf["accessors"]) - 1, bin_chunk
 
 
-def prep_head(in_path, out_path, yaw_deg=-90.0, cranium_height=0.112, y_offset=0.0, is_bearded=False, gender="male"):
+def prep_head(
+    in_path,
+    out_path,
+    yaw_deg=-90.0,
+    cranium_height=0.112,
+    y_offset=0.0,
+    is_bearded=False,
+    gender="male",
+    likeness=False,
+    eye_y_unit=None,
+    cranium_ratio=None,
+):
     gltf, bin_chunk = read_glb(in_path)
     used_ext = gltf.get("extensionsRequired", []) + gltf.get("extensionsUsed", [])
     if "EXT_meshopt_compression" in used_ext:
@@ -620,7 +647,12 @@ def prep_head(in_path, out_path, yaw_deg=-90.0, cranium_height=0.112, y_offset=0
             unit_pts_all.append(to_unit(p))
             rgbs_all.append(sample_rgb(img, uvs[i][0], uvs[i][1]) if uvs is not None else (0.8, 0.7, 0.6))
 
-    eye_y_u, cranium_h_u, face_cx_u = measure_cranium(unit_pts_all, rgbs_all)
+    eye_y_u, cranium_h_u, face_cx_u = measure_cranium(
+        unit_pts_all, rgbs_all, likeness=likeness, eye_y_override=eye_y_unit
+    )
+    if cranium_ratio is not None:
+        # Force unit-space cranium height as a fraction of the unit bust span.
+        cranium_h_u = max(0.40, min(0.85, float(cranium_ratio)))
     # Scale so canonical cranium height == cranium_height (e.g. 0.112 rig units)
     unit_to_rig = cranium_height / cranium_h_u
     # Shift vertical origin so eye-line always sits at y = +0.012 (+ y_offset)
@@ -646,8 +678,16 @@ def prep_head(in_path, out_path, yaw_deg=-90.0, cranium_height=0.112, y_offset=0
             raw_masks.append(classify_vertex_mask(p, rgb, is_bearded=is_bearded))
         smooth = smooth_masks(raw_masks, kept_tris, passes=2)
 
-        # Taper flared lower bust/collar vertices cleanly into an anatomical neck column
-        npos = taper_neck_geometry(npos_raw, smooth, is_female=is_female)
+        # Taper flared lower bust/collar vertices cleanly into an anatomical neck column.
+        # True-likeness photo busts skip radial taper — it flattens the chin shelf.
+        if likeness:
+            npos = []
+            for (x, y, z) in npos_raw:
+                if y < -0.096:
+                    y = -0.096 + (y + 0.096) * 0.15
+                npos.append((x, y, z))
+        else:
+            npos = taper_neck_geometry(npos_raw, smooth, is_female=is_female)
 
         # Drop any degenerate triangles strictly below y = -0.095
         final_tris = [
@@ -730,8 +770,22 @@ def main():
     ap.add_argument("--y-offset", type=float, default=0.0, help="Vertical eye-line shift in rig units")
     ap.add_argument("--gender", choices=["male", "female"], default="male", help="Neck taper profile (male vs female)")
     ap.add_argument("--bearded", action="store_true", help="Enable lower-jaw beard mask cue (e.g. male_3)")
+    ap.add_argument("--likeness", action="store_true", help="True-photo likeness mode (brown iris landmarks)")
+    ap.add_argument("--eye-y", type=float, default=None, help="Optional unit-space eye-line override before cranium scale")
+    ap.add_argument("--cranium-ratio", type=float, default=None, help="Optional unit-space cranium height fraction override")
     args = ap.parse_args()
-    prep_head(args.input_glb, args.output_glb, args.yaw, args.cranium, args.y_offset, args.bearded, args.gender)
+    prep_head(
+        args.input_glb,
+        args.output_glb,
+        args.yaw,
+        args.cranium,
+        args.y_offset,
+        args.bearded,
+        args.gender,
+        args.likeness,
+        args.eye_y,
+        args.cranium_ratio,
+    )
 
 
 if __name__ == "__main__":

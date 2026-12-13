@@ -93,9 +93,22 @@ static func run() -> Dictionary:
 				"map_future_north_name", "map_future_east_name", "map_future_west_name", "map_future_south_name",
 				"auth_required", "auth_invalid", "auth_expired", "pass_expired", "already_online", "all_towers_full",
 				"tower_room_label", "tower_room_auto", "tower_room_num", "auth_badge_active", "auth_gate_notice", "btn_update",
-				"loading_connecting", "loading_world", "loading_tower", "loading_reconnecting", "status_connection_lost"]:
+				"loading_connecting", "loading_world", "loading_tower", "loading_reconnecting", "status_connection_lost",
+				"tower_mode_pve", "tower_mode_pvp", "tower_badge_pve", "tower_badge_pvp", "rank_pvp_badge", "tower_safe_zone",
+				"tower_guardian_title", "tower_guardian_sub", "tower_guardian_intro", "tower_pve_rules", "tower_pvp_rules",
+				"tower_enter_pve", "tower_enter_pvp", "tower_enter_solo", "tower_back_menu", "tower_pvp_xp_lost", "tower_pvp_xp_gain",
+				"party_pvp_same_nation", "tower_pvp_mixed_party", "party_enter_tower_pvp"]:
 			if Locale.line(code, mp_key).is_empty():
 				failures.append("%s is missing %s" % [code, mp_key])
+		# The XP lines take (amount, other player name) in that order.
+		for xp_key in ["tower_pvp_xp_lost", "tower_pvp_xp_gain"]:
+			var xp_line := Locale.line(code, xp_key)
+			if not xp_line.contains("%d") or not xp_line.contains("%s") or xp_line.find("%d") > xp_line.find("%s"):
+				failures.append("%s %s does not format as amount then name" % [code, xp_key])
+		for pvp_key in ["tower_pvp_rules", "tower_pve_rules", "tower_pvp_xp_lost"]:
+			var pvp_line := Locale.line(code, pvp_key)
+			if pvp_key == "tower_pvp_rules" and (not pvp_line.contains("2x") or not pvp_line.contains("1 %") and not pvp_line.contains("1%")):
+				failures.append("%s PvP rules text drops the 2x or the 1%% rule" % code)
 		if Locale.short_name(code).is_empty():
 			failures.append("%s has no short button name" % code)
 	if Locale.line("es-AR", "fell") != "Te caiste":

@@ -273,6 +273,9 @@ func _populate_friends() -> void:
 			continue
 		shown += 1
 		var line := _person_row(list, d)
+		if FriendRules.is_wallet_origin(d):
+			var badge := MenuTheme.make_label(Locale.line(lang, "social_wallet_badge"), 10, MenuTheme.GOLD)
+			line.add_child(badge)
 		var whisper := _small_button(Locale.line(lang, "social_whisper"), false)
 		whisper.pressed.connect(func() -> void:
 			AudioDirector.play_ui("ui_click")
@@ -293,10 +296,14 @@ func _populate_friends() -> void:
 		)
 		line.add_child(invite)
 		var remove := _small_button(Locale.line(lang, "social_remove"), false)
-		remove.pressed.connect(func() -> void:
-			AudioDirector.play_ui("ui_click")
-			Game.request_friend_remove(friend_key)
-		)
+		if FriendRules.can_remove(d):
+			remove.pressed.connect(func() -> void:
+				AudioDirector.play_ui("ui_click")
+				Game.request_friend_remove(friend_key)
+			)
+		else:
+			remove.disabled = true
+			remove.tooltip_text = Locale.line(lang, "friend_wallet_managed")
 		line.add_child(remove)
 	if Game.my_friends.is_empty():
 		list.add_child(MenuTheme.make_label(Locale.line(lang, "social_no_friends"), 12, MenuTheme.TEXT_MUTED))
@@ -534,6 +541,13 @@ func _tower_button(box: VBoxContainer, is_leader: bool) -> void:
 			Game.request_party_enter_tower()
 		)
 		box.add_child(go)
+		var go_pvp := _small_button(Locale.line(Game.lang, "party_enter_tower_pvp"), true)
+		go_pvp.custom_minimum_size = Vector2(200, 36)
+		go_pvp.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_confirm")
+			Game.request_party_enter_tower(true)
+		)
+		box.add_child(go_pvp)
 
 
 func _zone_label(zone: String, room: int) -> String:
@@ -543,6 +557,8 @@ func _zone_label(zone: String, room: int) -> String:
 		"war":
 			return Locale.line(Game.lang, "zone_war")
 		"tower":
+			if room == PartyRules.room_number(PartyRules.PVP_PORT):
+				return "%s · %s" % [Locale.line(Game.lang, "zone_tower"), Locale.line(Game.lang, "tower_badge_pvp")]
 			if room > 0:
 				return Locale.line(Game.lang, "zone_tower_room") % room
 			return Locale.line(Game.lang, "zone_tower")

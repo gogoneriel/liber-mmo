@@ -9,7 +9,15 @@ extends RefCounted
 
 const MAX_PLAYERS := 6
 const SERVER_CAP := 40
-const SHARED_PORT := 7778
+const PVE_PORT := 7778
+const SHARED_PORT := PVE_PORT
+const PVP_PORT := 7779
+const PVP_XP_MULT := 2
+const PVP_LOSS_RATE := 0.01
+const PVP_KILLER_SHARE := 0.50
+const SAFE_ZONE_RADIUS := 9.0
+const ALQUIMISTA_ID_BASE := 1900000000
+const ALQUIMISTA_FLOOR_ID_BASE := 1970000000
 const PORTAL_SECONDS := 120.0
 const MOB_RESPAWN_SECONDS := 120.0
 const FLOOR_Y_GAP := 200.0
@@ -147,9 +155,92 @@ static func scale_outgoing(amount: int, level: int) -> int:
 	return maxi(1, int(round(float(amount) * stat_multiplier(level))))
 
 
-## Trash pays kill EXP. The boss pays nothing here (clear EXP on portal open).
-static func kill_exp(boss: bool) -> int:
-	return 0 if boss else KILL_EXP
+static func port_for_mode(pvp: bool) -> int:
+	return PVP_PORT if pvp else PVE_PORT
+
+
+static func xp_multiplier(pvp: bool) -> int:
+	return PVP_XP_MULT if pvp else 1
+
+
+## Trash pays kill EXP (2x on PvP Tower). The boss pays clear EXP on portal open.
+static func kill_exp(boss: bool, pvp: bool = false) -> int:
+	return 0 if boss else KILL_EXP * xp_multiplier(pvp)
+
+
+static func clear_exp(pvp: bool = false) -> int:
+	return CLEAR_EXP * xp_multiplier(pvp)
+
+
+## Total cumulative EXP earned across all prior levels plus current level bank.
+static func total_xp(level: int, exp: int) -> int:
+	var lvl := maxi(level, 1)
+	var prior := LEVEL_STEP * (lvl - 1) * lvl / 2
+	return prior + maxi(exp, 0)
+
+
+## Convert cumulative EXP back into {level, exp}, flooring at level 1 / 0 EXP.
+static func from_total_xp(total: int) -> Dictionary:
+	var rem := maxi(total, 0)
+	var lvl := 1
+	while rem >= xp_to_next(lvl):
+		rem -= xp_to_next(lvl)
+		lvl += 1
+	return {"level": lvl, "exp": rem}
+
+
+## PvP Tower death penalty: victim loses 1% of total cumulative EXP (can de-level)
+## and the killer receives 50% of the exact EXP lost.
+static func pvp_death_penalty(level: int, exp: int) -> Dictionary:
+	var cur_lvl := maxi(level, 1)
+	var cur_exp := maxi(exp, 0)
+	var tot := total_xp(cur_lvl, cur_exp)
+	if tot <= 0:
+		return {
+			"lost": 0,
+			"killer_gain": 0,
+			"level": cur_lvl,
+			"exp": cur_exp,
+			"deleveled": false,
+		}
+	var lost := clampi(maxi(1, int(floor(float(tot) * PVP_LOSS_RATE + 0.5))), 1, tot)
+	var killer_gain := maxi(1, int(floor(float(lost) * PVP_KILLER_SHARE + 0.5)))
+	var after := from_total_xp(tot - lost)
+	var next_lvl := int(after["level"])
+	return {
+		"lost": lost,
+		"killer_gain": killer_gain,
+		"level": next_lvl,
+		"exp": int(after["exp"]),
+		"deleveled": next_lvl < cur_lvl,
+	}
+
+
+static func safe_zone_center(floor_n: int = 1) -> Vector3:
+	return Vector3(TowerFloors.ALQUIMISTA_POS.x, floor_y(floor_n), TowerFloors.ALQUIMISTA_POS.z)
+
+
+## True when `pos` stands inside the Alquimista sanctuary ring (XZ plane, any floor).
+static func is_in_safe_zone(pos: Vector3) -> bool:
+	var dx := pos.x - TowerFloors.ALQUIMISTA_POS.x
+	var dz := pos.z - TowerFloors.ALQUIMISTA_POS.z
+	return (dx * dx + dz * dz) <= (SAFE_ZONE_RADIUS * SAFE_ZONE_RADIUS)
+
+
+## Deterministic NPC id for the per-floor Alquimista. Floor 1 keeps the
+## original 1900000001; floors 2+ get their own band so they never reuse a
+## Castle NPC id (1900000001..1900000005) or a Shadow Clone id.
+static func alquimista_id(floor_n: int) -> int:
+	var f := maxi(floor_n, 1)
+	if f == 1:
+		return ALQUIMISTA_ID_BASE + 1
+	return ALQUIMISTA_FLOOR_ID_BASE + f
+
+
+static func is_alquimista_id(pawn_id: int) -> bool:
+	if pawn_id == ALQUIMISTA_ID_BASE + 1:
+		return true
+	return pawn_id > ALQUIMISTA_FLOOR_ID_BASE and pawn_id < ALQUIMISTA_FLOOR_ID_BASE + 1000000
 
 
 ## World Y for floor N so multiple floors coexist in one process.

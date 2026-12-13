@@ -5,6 +5,9 @@ extends RefCounted
 
 const PATH := "user://settings.cfg"
 const SHADOW_QUALITIES := ["low", "medium", "high"]
+const RECORD_DURATIONS := [60, 180, 300, 600]
+const WEBCAM_SHAPES := ["rect", "circle"]
+const WEBCAM_SIZES := ["small", "medium", "large"]
 
 
 static func defaults() -> Dictionary:
@@ -22,6 +25,16 @@ static func defaults() -> Dictionary:
 		"cam_sensitivity": 1.0,
 		"invert_y": false,
 		"hud_hints": true,
+		"show_capture_buttons": true,
+		"hide_hud_in_captures": false,
+		"record_max_sec": 300,
+		"show_rec_indicator": true,
+		"record_mic": false,
+		"webcam_enabled": false,
+		"webcam_device": "",
+		"webcam_shape": "rect",
+		"webcam_size": "medium",
+		"webcam_mirror": true,
 		"voice_volume": 0.9,
 		"voice_sensitivity": 1.0,
 		"voice_input": "",
@@ -47,6 +60,19 @@ static func sanitize(raw: Variant) -> Dictionary:
 	out["cam_sensitivity"] = clampf(float(d.get("cam_sensitivity", out["cam_sensitivity"])), 0.25, 2.5)
 	out["invert_y"] = bool(d.get("invert_y", out["invert_y"]))
 	out["hud_hints"] = bool(d.get("hud_hints", out["hud_hints"]))
+	out["show_capture_buttons"] = bool(d.get("show_capture_buttons", out["show_capture_buttons"]))
+	out["hide_hud_in_captures"] = bool(d.get("hide_hud_in_captures", out["hide_hud_in_captures"]))
+	var dur := int(d.get("record_max_sec", out["record_max_sec"]))
+	out["record_max_sec"] = dur if RECORD_DURATIONS.has(dur) else 300
+	out["show_rec_indicator"] = bool(d.get("show_rec_indicator", out["show_rec_indicator"]))
+	out["record_mic"] = bool(d.get("record_mic", out["record_mic"]))
+	out["webcam_enabled"] = bool(d.get("webcam_enabled", out["webcam_enabled"]))
+	out["webcam_device"] = str(d.get("webcam_device", out["webcam_device"])).substr(0, 120)
+	var ws := str(d.get("webcam_shape", out["webcam_shape"])).to_lower()
+	out["webcam_shape"] = ws if WEBCAM_SHAPES.has(ws) else "rect"
+	var wz := str(d.get("webcam_size", out["webcam_size"])).to_lower()
+	out["webcam_size"] = wz if WEBCAM_SIZES.has(wz) else "medium"
+	out["webcam_mirror"] = bool(d.get("webcam_mirror", out["webcam_mirror"]))
 	out["voice_volume"] = clampf(float(d.get("voice_volume", out["voice_volume"])), 0.0, 2.0)
 	out["voice_sensitivity"] = clampf(float(d.get("voice_sensitivity", out["voice_sensitivity"])), 0.25, 4.0)
 	out["voice_input"] = str(d.get("voice_input", out["voice_input"])).substr(0, 120)

@@ -365,6 +365,17 @@ func _fill_sell() -> void:
 
 	# Listable items from local wallet
 	var any_item := false
+	for idx in Game.my_inventory.size():
+		any_item = true
+		var gitem: Dictionary = Game.my_inventory[idx]
+		var glabel := _describe_item({"kind": "gear", "gear": gitem})
+		_add_sell_row(glabel, {"kind": "gear", "bag_index": idx})
+	for mid in Game.my_materials.keys():
+		var mhave := int(Game.my_materials.get(mid, 0))
+		if mhave > 0:
+			any_item = true
+			var mqty := mini(5, mhave)
+			_add_sell_row("%s (anunciar x%d de %d)" % [ItemRules.material_name(str(mid)), mqty, mhave], {"kind": "material", "material_id": str(mid), "qty": mqty})
 	for idx in Game.eth_spares.size():
 		any_item = true
 		var rel: Dictionary = Game.eth_spares[idx]
@@ -466,6 +477,11 @@ func _describe_item(item: Dictionary) -> String:
 			return "Fragmentos ETH x%d" % int(item.get("qty", 1))
 		"safeguards":
 			return "Selo SLETH x%d" % int(item.get("qty", 1))
+		"gear":
+			var g: Dictionary = item.get("gear", {})
+			return "%s (%s)" % [ItemRules.item_name(g), ItemRules.describe_stats(g)]
+		"material":
+			return "%s x%d" % [ItemRules.material_name(str(item.get("material_id", ""))), int(item.get("qty", 1))]
 		_:
 			return "Item"
 

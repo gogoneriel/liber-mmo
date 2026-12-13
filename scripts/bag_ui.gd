@@ -95,7 +95,7 @@ func _build_ui() -> void:
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
 	col.add_child(tabs)
-	for tab_id in ["all", "potions", "relics", "materials"]:
+	for tab_id in ["all", "gear", "potions", "relics", "materials"]:
 		var tb := Button.new()
 		tb.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		tb.custom_minimum_size = Vector2(0, 32)
@@ -128,29 +128,34 @@ func refresh() -> void:
 		return
 	var lang := Game.lang
 	_title_lbl.text = "%s  [B]" % Locale.line(lang, "bag_title")
-	_stats_lbl.text = "%s: %d/%d   ·   ETH Shards: %d   ·   Safeguards: %d   ·   %s" % [
+	_stats_lbl.text = "%s: %d/%d   ·   ETH Shards: %d   ·   Bag: %d/%d   ·   Relics: %d/%d" % [
 		Locale.line(lang, "gold_name"),
 		Game.gold,
 		Game.GOLD_CAP,
 		Game.eth_shards,
-		Game.safeguards,
-		Locale.line(lang, "bag_capacity") % [Game.eth_spares.size(), EthRelicRules.MAX_SPARES],
+		Game.my_inventory.size(),
+		ItemRules.MAX_BAG_ITEMS,
+		Game.eth_spares.size(),
+		EthRelicRules.MAX_SPARES,
 	]
 	var tab_keys := {
 		"all": "bag_tab_all",
+		"gear": "Equipamentos",
 		"potions": "bag_tab_potions",
 		"relics": "bag_tab_relics",
 		"materials": "bag_tab_materials",
 	}
 	for tid in _tab_buttons.keys():
 		var btn := _tab_buttons[tid] as Button
-		btn.text = Locale.line(lang, str(tab_keys[tid]))
+		btn.text = "Equipamentos" if str(tid) == "gear" else Locale.line(lang, str(tab_keys[tid]))
 		MenuTheme.apply_pill(btn, str(tid) == _active_tab, MenuTheme.GOLD)
 
 	for child in _list_box.get_children():
 		child.queue_free()
 
 	var count_rows := 0
+	if _active_tab == "all" or _active_tab == "gear":
+		count_rows += _populate_gear()
 	if _active_tab == "all" or _active_tab == "potions":
 		count_rows += _populate_potions()
 	if _active_tab == "all" or _active_tab == "relics":
@@ -280,6 +285,80 @@ func _populate_relics() -> int:
 	return added
 
 
+func _populate_gear() -> int:
+	var added := 0
+	for slot in ItemRules.EQUIP_SLOTS:
+		var eq_item: Dictionary = Game.my_equipment.get(slot, {})
+		if eq_item.is_empty():
+			continue
+		added += 1
+		var rcol := ItemRules.rarity_color(str(eq_item.get("rarity", "common")))
+		var card := _item_card(rcol)
+		var hbox := HBoxContainer.new()
+		hbox.add_theme_constant_override("separation", 8)
+		hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+		card.add_child(hbox)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_child(MenuTheme.make_label("[%s] %s  (Equipado)" % [str(slot).to_upper(), ItemRules.item_name(eq_item)], 13, rcol))
+		info.add_child(MenuTheme.make_label(ItemRules.describe_stats(eq_item), 11, MenuTheme.TEXT_MUTED))
+		hbox.add_child(info)
+		var uneq := Button.new()
+		uneq.text = "Desequipar"
+		uneq.custom_minimum_size = Vector2(92, 30)
+		uneq.focus_mode = Control.FOCUS_NONE
+		MenuTheme.apply_button(uneq)
+		uneq.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_click")
+			Game.unequip_gear(str(slot))
+		)
+		hbox.add_child(uneq)
+		_list_box.add_child(card)
+
+	for i in Game.my_inventory.size():
+		var item: Dictionary = Game.my_inventory[i]
+		if item.is_empty():
+			continue
+		added += 1
+		var rcol := ItemRules.rarity_color(str(item.get("rarity", "common")))
+		var spec := ItemRules.item_spec(item)
+		var req_lv := int(spec.get("req_level", 1))
+		var card := _item_card(rcol)
+		var hbox := HBoxContainer.new()
+		hbox.add_theme_constant_override("separation", 8)
+		hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+		card.add_child(hbox)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_child(MenuTheme.make_label("[%s] %s  (Nv.%d)" % [str(item.get("slot", "")).to_upper(), ItemRules.item_name(item), req_lv], 13, rcol))
+		info.add_child(MenuTheme.make_label("%s  ·  Venda: %d Ouro" % [ItemRules.describe_stats(item), ItemRules.sell_price(item)], 11, MenuTheme.TEXT_MUTED))
+		hbox.add_child(info)
+		var can_eq := ItemRules.can_equip(item, Game.my_class, Game.my_level)
+		var eq_btn := Button.new()
+		eq_btn.text = "Equipar"
+		eq_btn.disabled = not bool(can_eq["ok"])
+		eq_btn.custom_minimum_size = Vector2(80, 30)
+		eq_btn.focus_mode = Control.FOCUS_NONE
+		MenuTheme.apply_cta(eq_btn, MenuTheme.GOLD)
+		eq_btn.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_confirm")
+			Game.equip_gear(i)
+		)
+		hbox.add_child(eq_btn)
+		var sell_btn := Button.new()
+		sell_btn.text = "Vender (%dg)" % ItemRules.sell_price(item)
+		sell_btn.custom_minimum_size = Vector2(96, 30)
+		sell_btn.focus_mode = Control.FOCUS_NONE
+		MenuTheme.apply_button(sell_btn)
+		sell_btn.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_click")
+			Game.sell_gear(i)
+		)
+		hbox.add_child(sell_btn)
+		_list_box.add_child(card)
+	return added
+
+
 func _populate_materials() -> int:
 	var lang := Game.lang
 	var added := 0
@@ -298,6 +377,34 @@ func _populate_materials() -> int:
 	safe_card.add_child(fbox)
 	_list_box.add_child(safe_card)
 	added += 1
+
+	for mid in ItemRules.MATERIAL_CATALOG.keys():
+		var qty := int(Game.my_materials.get(mid, 0))
+		if qty <= 0:
+			continue
+		added += 1
+		var unit := ItemRules.material_sell_price(str(mid))
+		var mcard := _item_card(Color(0.42, 0.78, 0.62, 0.55))
+		var hbox := HBoxContainer.new()
+		hbox.add_theme_constant_override("separation", 8)
+		hbox.alignment = BoxContainer.ALIGNMENT_CENTER
+		mcard.add_child(hbox)
+		var info := VBoxContainer.new()
+		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		info.add_child(MenuTheme.make_label("%s  x%d" % [ItemRules.material_name(str(mid)), qty], 13, MenuTheme.TEXT_PRIMARY))
+		info.add_child(MenuTheme.make_label("Material de missao / venda (%d Ouro cada)" % unit, 11, MenuTheme.TEXT_MUTED))
+		hbox.add_child(info)
+		var sbtn := Button.new()
+		sbtn.text = "Vender x1 (%dg)" % unit
+		sbtn.custom_minimum_size = Vector2(110, 30)
+		sbtn.focus_mode = Control.FOCUS_NONE
+		MenuTheme.apply_button(sbtn)
+		sbtn.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_click")
+			Game.sell_material(str(mid), 1)
+		)
+		hbox.add_child(sbtn)
+		_list_box.add_child(mcard)
 	return added
 
 

@@ -331,6 +331,28 @@ static func _extract_item(wallet: Dictionary, spec: Dictionary) -> Dictionary:
 				return {"ok": false, "reason": "insufficient_safeguards"}
 			wallet["safeguards"] = have - qty
 			return {"ok": true, "item": {"kind": "safeguards", "qty": qty}}
+		"gear":
+			var idx := int(spec.get("bag_index", -1))
+			var inv: Array = wallet.get("inventory", [])
+			if idx < 0 or idx >= inv.size():
+				return {"ok": false, "reason": "invalid_gear"}
+			var gear_item: Dictionary = (inv[idx] as Dictionary).duplicate(true)
+			inv.remove_at(idx)
+			return {"ok": true, "item": {"kind": "gear", "gear": gear_item}}
+		"material":
+			var mid := str(spec.get("material_id", ""))
+			var qty := int(spec.get("qty", 0))
+			if not ItemRules.known_material(mid) or qty <= 0:
+				return {"ok": false, "reason": "invalid_material"}
+			var mats: Dictionary = wallet.get("materials", {})
+			var have := int(mats.get(mid, 0))
+			if have < qty:
+				return {"ok": false, "reason": "insufficient_materials"}
+			if have == qty:
+				mats.erase(mid)
+			else:
+				mats[mid] = have - qty
+			return {"ok": true, "item": {"kind": "material", "material_id": mid, "qty": qty}}
 		_:
 			return {"ok": false, "reason": "unknown_item"}
 
@@ -349,6 +371,14 @@ static func _can_grant_item(wallet: Dictionary, item: Dictionary) -> bool:
 			return int(wallet.get("eth_shards", 0)) + int(item.get("qty", 0)) <= EthRelicRules.SHARDS_CAP
 		"safeguards":
 			return int(wallet.get("safeguards", 0)) + int(item.get("qty", 0)) <= EthRelicRules.SAFEGUARD_CAP
+		"gear":
+			var inv: Array = wallet.get("inventory", [])
+			return inv.size() < ItemRules.MAX_BAG_ITEMS
+		"material":
+			var mid := str(item.get("material_id", ""))
+			var qty := int(item.get("qty", 0))
+			var mats: Dictionary = wallet.get("materials", {})
+			return ItemRules.known_material(mid) and int(mats.get(mid, 0)) + qty <= ItemRules.MAX_MATERIAL_STACK
 		_:
 			return true
 
@@ -369,3 +399,15 @@ static func _grant_item(wallet: Dictionary, item: Dictionary) -> void:
 			wallet["eth_shards"] = int(wallet.get("eth_shards", 0)) + int(item.get("qty", 0))
 		"safeguards":
 			wallet["safeguards"] = int(wallet.get("safeguards", 0)) + int(item.get("qty", 0))
+		"gear":
+			if not (wallet.get("inventory") is Array):
+				wallet["inventory"] = []
+			var clean := ItemRules.sanitize_item(item.get("gear", {}))
+			if not clean.is_empty():
+				(wallet["inventory"] as Array).append(clean)
+		"material":
+			if not (wallet.get("materials") is Dictionary):
+				wallet["materials"] = {}
+			var mid := str(item.get("material_id", ""))
+			var mats: Dictionary = wallet["materials"]
+			mats[mid] = int(mats.get(mid, 0)) + int(item.get("qty", 0))

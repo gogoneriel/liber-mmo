@@ -85,6 +85,13 @@ static func default_slot(
 		"evolutions": "",
 		"tower_level": 1,
 		"tower_exp": 0,
+		"level": 1,
+		"exp": 0,
+		"stat_points": 0,
+		"stats": ProgressionRules.default_stats(),
+		"equipment": ItemRules.empty_equipment(),
+		"inventory": [],
+		"materials": {},
 		"best_floor": 0,
 		"gold": 0,
 		"potions": {},
@@ -94,7 +101,9 @@ static func default_slot(
 		"eth_spares": [],
 		"safeguards": 0,
 		"quests": QuestRules.default_state(),
+		"npc_quests": QuestRules.default_npc_state(),
 		"pinned_quests": QuestRules.default_pinned(),
+		"zone_id": ZoneRules.ZONE_CASTLE,
 		"guild_id": "",
 		"duel_wins": 0,
 		"duel_losses": 0,
@@ -118,8 +127,23 @@ static func sanitize_slot(raw: Variant, fallback_id: String = "c1") -> Dictionar
 		int(d.get("created_at", 0))
 	)
 	base["evolutions"] = str(d.get("evolutions", "")).substr(0, 128)
-	base["tower_level"] = clampi(int(d.get("tower_level", 1)), 1, 99)
-	base["tower_exp"] = maxi(0, int(d.get("tower_exp", 0)))
+	var raw_lvl := int(d.get("level", d.get("tower_level", 1)))
+	var raw_exp := int(d.get("exp", d.get("tower_exp", 0)))
+	var clean_lvl := clampi(raw_lvl, 1, ProgressionRules.MAX_LEVEL)
+	var clean_exp := maxi(0, raw_exp)
+	base["level"] = clean_lvl
+	base["exp"] = clean_exp
+	base["tower_level"] = clean_lvl
+	base["tower_exp"] = clean_exp
+	var clean_stats := ProgressionRules.sanitize_stats(d.get("stats", {}))
+	var spent_pts := int(clean_stats["vit"]) + int(clean_stats["str"]) + int(clean_stats["int"]) + int(clean_stats["agi"])
+	var max_earned := maxi(0, (clean_lvl - 1) * ProgressionRules.STAT_POINTS_PER_LEVEL)
+	var default_unspent := maxi(0, max_earned - spent_pts)
+	base["stats"] = clean_stats
+	base["stat_points"] = clampi(int(d.get("stat_points", default_unspent)), 0, 999)
+	base["equipment"] = ItemRules.sanitize_equipment(d.get("equipment", {}))
+	base["inventory"] = ItemRules.sanitize_inventory(d.get("inventory", []))
+	base["materials"] = ItemRules.sanitize_materials(d.get("materials", {}))
 	base["best_floor"] = clampi(int(d.get("best_floor", 0)), 0, 999)
 	base["gold"] = clampi(int(d.get("gold", 0)), 0, 99999)
 	var clean_potions := {}
@@ -149,7 +173,9 @@ static func sanitize_slot(raw: Variant, fallback_id: String = "c1") -> Dictionar
 				spares.append(r)
 	base["eth_spares"] = spares
 	base["quests"] = QuestRules.sanitize_state(d.get("quests", {}))
+	base["npc_quests"] = QuestRules.sanitize_npc_state(d.get("npc_quests", {}))
 	base["pinned_quests"] = QuestRules.sanitize_pinned(d.get("pinned_quests", []))
+	base["zone_id"] = ZoneRules.normalize_zone(str(d.get("zone_id", ZoneRules.ZONE_CASTLE)))
 	base["guild_id"] = _alnum_only(str(d.get("guild_id", ""))).substr(0, 32)
 	base["duel_wins"] = maxi(0, int(d.get("duel_wins", 0)))
 	base["duel_losses"] = maxi(0, int(d.get("duel_losses", 0)))

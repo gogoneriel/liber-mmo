@@ -148,4 +148,63 @@ static func run() -> Dictionary:
 	if MobData.NAME != "Boneco" or MobData.CLASS != "warrior" or MobData.POSTS.size() != 3:
 		failures.append("tower data changed the war mob contract")
 
+	# Two servers: PvE on 7778, PvP on 7779.
+	if TowerData.PVE_PORT != 7778 or TowerData.PVP_PORT != 7779:
+		failures.append("tower ports are not 7778 (PvE) and 7779 (PvP)")
+	if TowerData.port_for_mode(false) != 7778 or TowerData.port_for_mode(true) != 7779:
+		failures.append("port_for_mode does not map PvE/PvP to 7778/7779")
+	# PvP doubles mob and clear EXP; PvE stays 1x.
+	if TowerData.kill_exp(false, true) != 16 or TowerData.clear_exp(true) != 32:
+		failures.append("PvP kill/clear EXP is not 2x (16/32)")
+	if TowerData.kill_exp(false) != 8 or TowerData.clear_exp() != 16 or TowerData.kill_exp(true, true) != 0:
+		failures.append("PvE EXP changed or a boss pays kill EXP")
+	# Cumulative EXP round-trips through levels.
+	for lvl in [1, 2, 3, 7, 12]:
+		for xp in [0, 1, TowerData.xp_to_next(lvl) - 1]:
+			var back := TowerData.from_total_xp(TowerData.total_xp(lvl, xp))
+			if int(back["level"]) != lvl or int(back["exp"]) != xp:
+				failures.append("total_xp round trip broke at level %d exp %d" % [lvl, xp])
+	# Dying to a player: lose 1% of total XP, killer gets half the loss.
+	var pen := TowerData.pvp_death_penalty(10, 0)
+	var total_10 := TowerData.total_xp(10, 0)
+	var want_lost := int(round(float(total_10) * 0.01))
+	if int(pen["lost"]) != want_lost or int(pen["killer_gain"]) != int(round(float(want_lost) * 0.5)):
+		failures.append("PvP penalty is not 1%% lost / 50%% to the killer (%s)" % str(pen))
+	if TowerData.total_xp(int(pen["level"]), int(pen["exp"])) != total_10 - int(pen["lost"]):
+		failures.append("PvP penalty does not subtract exactly the lost EXP")
+	# A level is lost when the bank is below the loss.
+	var tiny := TowerData.pvp_death_penalty(30, 0)
+	if int(tiny["level"]) != 29 or not bool(tiny["deleveled"]):
+		failures.append("1%% of a high level with 0 bank does not delevel")
+	var fresh := TowerData.pvp_death_penalty(1, 0)
+	if int(fresh["lost"]) != 0 or int(fresh["level"]) != 1:
+		failures.append("level 1 with no EXP loses EXP")
+	var floor_one := TowerData.pvp_death_penalty(1, 3)
+	if int(floor_one["level"]) != 1 or int(floor_one["lost"]) < 1:
+		failures.append("level 1 never drops below level 1 and still loses EXP")
+	# Safe Zone: 9 m around the Alquimista on the XZ plane, any floor.
+	var keeper := TowerFloors.ALQUIMISTA_POS
+	if not TowerData.is_in_safe_zone(keeper):
+		failures.append("the Alquimista is not inside its Safe Zone")
+	if not TowerData.is_in_safe_zone(keeper + Vector3(8.9, 0.0, 0.0)):
+		failures.append("8.9 m from the Alquimista is outside the Safe Zone")
+	if TowerData.is_in_safe_zone(keeper + Vector3(9.2, 0.0, 0.0)):
+		failures.append("9.2 m from the Alquimista is inside the Safe Zone")
+	if not TowerData.is_in_safe_zone(keeper + TowerData.floor_offset(7)):
+		failures.append("the Safe Zone does not apply on every floor")
+	for slot in TowerData.ENTRANCE_OFFSETS.size():
+		if not TowerData.is_in_safe_zone(TowerData.entrance_position(slot)):
+			failures.append("entrance slot %d spawns outside the Safe Zone" % slot)
+	# Alquimista ids never reuse Castle NPC or clone ids.
+	var alq_seen := {}
+	for fl in range(1, 60):
+		var aid := TowerData.alquimista_id(fl)
+		if alq_seen.has(aid) or not TowerData.is_alquimista_id(aid):
+			failures.append("Alquimista id for floor %d repeats or is not recognised" % fl)
+		alq_seen[aid] = true
+		if fl > 1 and (CastleLayout.is_castle_npc_id(aid) or aid >= CloneRules.CLONE_ID_BASE and aid < MobData.MOB_ID_BASE and aid < TowerData.ALQUIMISTA_FLOOR_ID_BASE):
+			failures.append("Alquimista id %d collides with another pawn band" % aid)
+	if TowerData.alquimista_id(1) != 1900000001:
+		failures.append("Floor 1 Alquimista lost its original id")
+
 	return {"pass": failures.is_empty(), "failures": failures}

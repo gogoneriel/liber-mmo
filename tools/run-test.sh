@@ -3,6 +3,8 @@
 #
 #   tools/run-test.sh              -> legacy players_seen=2 check + unit runner
 #   tools/run-test.sh scenarios    -> the twelve headless scenarios (M2 + class)
+#   tools/run-test.sh tower-pvp    -> only the Infinity Tower PvP scenario
+#   tools/run-test.sh mmorpg       -> only the unified MMORPG server scenario
 #   tools/run-test.sh all          -> everything
 #
 #   GODOT=/path/to/Godot tools/run-test.sh
@@ -217,9 +219,24 @@ run_scenarios() {
   run_scenario chat-voice-ui 20 "" "-" \
     "selftest: chat-voice-ui ok voice_notes=1 voice_ui=1 codec=1" || failed=1
 
+  # Infinity Tower PvP (UDP 7779): Rocket-style and Arbone-style pawns spawn
+  # inside the Alquimista Safe Zone, cannot harm each other there, and can
+  # once both are outside it. Needs its own server flags and --tower clients.
+  run_scenario tower-pvp 60 "--tower --tower-pvp" "--tower --tower-pvp" \
+    "selftest: tower-pvp ok mode=pvp safe=1 hostile=1" --tower --tower-pvp || failed=1
+
+  # Unified MMORPG server (--mmorpg): castle -> NPC quest -> hunting-zone
+  # portal -> mob kill (XP + quest kill + loot drop) -> pickup -> back home.
+  run_mmorpg || failed=1
+
   if [ "$failed" -ne 0 ]; then
     exit 1
   fi
+}
+
+run_mmorpg() {
+  run_scenario mmorpg 120 "--class=warrior" "-" \
+    "selftest: mmorpg ok" --mmorpg
 }
 
 case "$MODE" in
@@ -230,13 +247,20 @@ case "$MODE" in
   scenarios)
     run_scenarios
     ;;
+  mmorpg)
+    run_mmorpg
+    ;;
+  tower-pvp)
+    run_scenario tower-pvp 60 "--tower --tower-pvp" "--tower --tower-pvp" \
+      "selftest: tower-pvp ok mode=pvp safe=1 hostile=1" --tower --tower-pvp
+    ;;
   all)
     run_legacy
     run_units
     run_scenarios
     ;;
   *)
-    echo "usage: tools/run-test.sh [default|scenarios|all]"
+    echo "usage: tools/run-test.sh [default|scenarios|tower-pvp|mmorpg|all]"
     exit 2
     ;;
 esac

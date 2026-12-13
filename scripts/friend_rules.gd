@@ -11,18 +11,33 @@ const PRESENCE_TTL := 45
 const NATIONS := ["aethor", "drakhar", "uni"]
 
 
-static func profile(key: String, p_name: String, nation: String, class_code: String) -> Dictionary:
+const ORIGIN_GAME := "game"
+const ORIGIN_WALLET := "wallet"
+
+
+static func profile(key: String, p_name: String, nation: String, class_code: String, origin: String = ORIGIN_GAME) -> Dictionary:
 	var clean_key := key.strip_edges()
 	var clean_name := CharacterRosterRules.sanitize_name(p_name)
 	if clean_name.length() < CharacterRosterRules.MIN_NAME_LEN:
 		clean_name = "Hero"
 	var clean_nation := nation if NATIONS.has(nation) else "aethor"
+	var clean_origin := ORIGIN_WALLET if origin == ORIGIN_WALLET else ORIGIN_GAME
 	return {
 		"key": clean_key,
 		"name": clean_name,
 		"nation": clean_nation,
 		"class": SkillData.normalize_class(class_code),
+		"origin": clean_origin,
 	}
+
+
+static func is_wallet_origin(entry: Dictionary) -> bool:
+	return str(entry.get("origin", ORIGIN_GAME)) == ORIGIN_WALLET
+
+
+static func can_remove(entry: Dictionary) -> bool:
+	## LiberWallet rows are managed in the wallet, not via in-game Remove.
+	return not is_wallet_origin(entry)
 
 
 static func sanitize(raw: Variant) -> Dictionary:
@@ -163,7 +178,10 @@ static func remove(books: Dictionary, actor_key: String, other_key: String) -> D
 	var ok := other_key.strip_edges()
 	if copy.has(ak):
 		var actor: Dictionary = copy[ak]
-		(actor["friends"] as Dictionary).erase(ok)
+		var friends: Dictionary = actor["friends"]
+		if friends.has(ok) and is_wallet_origin(friends[ok] as Dictionary):
+			return _fail(copy, "friend_wallet_managed")
+		friends.erase(ok)
 		(actor["incoming"] as Dictionary).erase(ok)
 		(actor["outgoing"] as Dictionary).erase(ok)
 	if copy.has(ok):
@@ -173,6 +191,42 @@ static func remove(books: Dictionary, actor_key: String, other_key: String) -> D
 		(other["outgoing"] as Dictionary).erase(ak)
 	_prune(copy)
 	return {"ok": true, "error": "", "books": copy}
+
+
+## Seed a mutual LiberWallet friendship when both characters exist on roster.
+## Idempotent. Skips if either side blocked. Caps still apply for brand-new links.
+static func seed_wallet_friend(
+	books: Dictionary,
+	key_a: String,
+	key_b: String,
+	name_a: String,
+	nation_a: String,
+	class_a: String,
+	name_b: String,
+	nation_b: String,
+	class_b: String
+) -> Dictionary:
+	var copy := sanitize(books)
+	var ak := key_a.strip_edges()
+	var bk := key_b.strip_edges()
+	if ak.is_empty() or bk.is_empty() or ak == bk:
+		return _fail(copy, "friend_unknown")
+	if either_blocked(copy, ak, bk):
+		return _fail(copy, "friend_blocked")
+	var book_a := _ensure(copy, ak)
+	var book_b := _ensure(copy, bk)
+	_drop_pending(copy, ak, bk)
+	_drop_pending(copy, bk, ak)
+	var friends_a: Dictionary = book_a["friends"]
+	var friends_b: Dictionary = book_b["friends"]
+	var already := friends_a.has(bk) and friends_b.has(ak)
+	if not already:
+		if friends_a.size() >= MAX_FRIENDS or friends_b.size() >= MAX_FRIENDS:
+			return _fail(copy, "friend_full")
+	friends_a[bk] = profile(bk, name_b, nation_b, class_b, ORIGIN_WALLET)
+	friends_b[ak] = profile(ak, name_a, nation_a, class_a, ORIGIN_WALLET)
+	_prune(copy)
+	return {"ok": true, "error": "", "books": copy, "changed": not already}
 
 
 static func are_friends(books: Dictionary, key_a: String, key_b: String) -> bool:
@@ -303,7 +357,13 @@ static func _sanitize_entries(raw: Variant, cap: int) -> Dictionary:
 		if key.is_empty() or typeof(val) != TYPE_DICTIONARY:
 			continue
 		var d: Dictionary = val
-		out[key] = profile(key, str(d.get("name", "Hero")), str(d.get("nation", "aethor")), str(d.get("class", "paladin")))
+		out[key] = profile(
+			key,
+			str(d.get("name", "Hero")),
+			str(d.get("nation", "aethor")),
+			str(d.get("class", "paladin")),
+			str(d.get("origin", ORIGIN_GAME))
+		)
 	return out
 
 

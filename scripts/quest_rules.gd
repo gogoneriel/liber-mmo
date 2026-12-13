@@ -296,3 +296,383 @@ static func claim(state: Dictionary, qid: String) -> Dictionary:
 			"exp": int(def["reward_exp"]),
 		},
 	}
+
+
+## ============================================================================
+## Interactive NPC Quest Givers (Accept -> Track -> Turn-In + Repeatables)
+## ============================================================================
+
+const NPC_QUEST_ORDER := [
+	"npc_welcome_patrol",
+	"npc_meadow_stones",
+	"npc_stalker_hunt",
+	"npc_meadow_boss",
+	"npc_ruins_cinders",
+	"npc_ruins_warden",
+	"npc_abyss_eye",
+	"npc_bounty_meadow",
+	"npc_bounty_ruins",
+	"npc_alquimista_shards",
+]
+
+const NPC_CATALOG := {
+	"npc_welcome_patrol": {
+		"giver": "comandante_guarda",
+		"title": "Patrulha do Prado",
+		"desc": "Derrote 3 Brutos de Sepulcro no Prado do Ether para proteger os portoes do Castelo.",
+		"min_level": 1,
+		"prereq": "",
+		"repeatable": false,
+		"kind": "kill_mob",
+		"target_code": "crypt_brute",
+		"zone_id": "hunt_meadow",
+		"target": 3,
+		"reward_exp": 65,
+		"reward_gold": 45,
+		"reward_shards": 1,
+		"reward_item": "scout_cuirass",
+		"reward_rarity": "uncommon",
+	},
+	"npc_meadow_stones": {
+		"giver": "batedor_prado",
+		"title": "Pedras da Cripta",
+		"desc": "Colete 3 Crypt Stones derrubadas pelos Brutos de Sepulcro e entregue ao Batedor.",
+		"min_level": 2,
+		"prereq": "npc_welcome_patrol",
+		"repeatable": false,
+		"kind": "gather_item",
+		"target_code": "crypt_stone",
+		"zone_id": "hunt_meadow",
+		"target": 3,
+		"reward_exp": 90,
+		"reward_gold": 60,
+		"reward_shards": 1,
+		"reward_item": "iron_cap",
+		"reward_rarity": "uncommon",
+	},
+	"npc_stalker_hunt": {
+		"giver": "batedor_prado",
+		"title": "Caca aos Espreitadores",
+		"desc": "Elimine 4 Espreitadores de Obsidiana no acampamento oeste do Prado.",
+		"min_level": 4,
+		"prereq": "npc_meadow_stones",
+		"repeatable": false,
+		"kind": "kill_mob",
+		"target_code": "obsidian_stalker",
+		"zone_id": "hunt_meadow",
+		"target": 4,
+		"reward_exp": 140,
+		"reward_gold": 90,
+		"reward_shards": 2,
+		"reward_item": "wanderer_boots",
+		"reward_rarity": "uncommon",
+	},
+	"npc_meadow_boss": {
+		"giver": "comandante_guarda",
+		"title": "Vulto do Prado",
+		"desc": "Derrote o mini-chefe Vulto do Andar (Nv. 10) no norte do Prado do Ether.",
+		"min_level": 7,
+		"prereq": "npc_stalker_hunt",
+		"repeatable": false,
+		"kind": "clear_boss",
+		"target_code": "hunt_meadow",
+		"zone_id": "hunt_meadow",
+		"target": 1,
+		"reward_exp": 280,
+		"reward_gold": 180,
+		"reward_shards": 3,
+		"reward_item": "teal_crystal_band",
+		"reward_rarity": "rare",
+	},
+	"npc_ruins_cinders": {
+		"giver": "erudito_ruinas",
+		"title": "Cinzas das Ruinas",
+		"desc": "Colete 4 Ash Cinders dos Acolitos Cinereos nas Ruinas Cinereas.",
+		"min_level": 11,
+		"prereq": "",
+		"repeatable": false,
+		"kind": "gather_item",
+		"target_code": "ash_cinder",
+		"zone_id": "hunt_ruins",
+		"target": 4,
+		"reward_exp": 320,
+		"reward_gold": 200,
+		"reward_shards": 3,
+		"reward_item": "stoneguard_plate",
+		"reward_rarity": "rare",
+	},
+	"npc_ruins_warden": {
+		"giver": "erudito_ruinas",
+		"title": "Guardiao Caido",
+		"desc": "Derrote o mini-chefe das Ruinas Cinereas (Nv. 20) e retorne ao Erudito.",
+		"min_level": 15,
+		"prereq": "npc_ruins_cinders",
+		"repeatable": false,
+		"kind": "clear_boss",
+		"target_code": "hunt_ruins",
+		"zone_id": "hunt_ruins",
+		"target": 1,
+		"reward_exp": 520,
+		"reward_gold": 320,
+		"reward_shards": 5,
+		"reward_item": "crowned_helm",
+		"reward_rarity": "rare",
+	},
+	"npc_abyss_eye": {
+		"giver": "vigia_abismo",
+		"title": "O Olho do Abismo",
+		"desc": "Derrote o chefe Olho da Torre (Nv. 30) no Abismo do Olho.",
+		"min_level": 21,
+		"prereq": "",
+		"repeatable": false,
+		"kind": "clear_boss",
+		"target_code": "hunt_abyss",
+		"zone_id": "hunt_abyss",
+		"target": 1,
+		"reward_exp": 900,
+		"reward_gold": 550,
+		"reward_shards": 8,
+		"reward_item": "ether_heart_pendant",
+		"reward_rarity": "epic",
+	},
+	"npc_bounty_meadow": {
+		"giver": "batedor_prado",
+		"title": "[Repetivel] Limpeza do Prado",
+		"desc": "Derrote 5 criaturas quaisquer no Prado do Ether.",
+		"min_level": 1,
+		"prereq": "",
+		"repeatable": true,
+		"kind": "kill_mob",
+		"target_code": "any",
+		"zone_id": "hunt_meadow",
+		"target": 5,
+		"reward_exp": 80,
+		"reward_gold": 55,
+		"reward_shards": 1,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+	"npc_bounty_ruins": {
+		"giver": "erudito_ruinas",
+		"title": "[Repetivel] Expurgo das Ruinas",
+		"desc": "Derrote 5 criaturas quaisquer nas Ruinas Cinereas.",
+		"min_level": 11,
+		"prereq": "",
+		"repeatable": true,
+		"kind": "kill_mob",
+		"target_code": "any",
+		"zone_id": "hunt_ruins",
+		"target": 5,
+		"reward_exp": 220,
+		"reward_gold": 130,
+		"reward_shards": 2,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+	"npc_alquimista_shards": {
+		"giver": "alquimista",
+		"title": "[Repetivel] Estilhaços de Obsidiana",
+		"desc": "Traga 2 Obsidian Shards ao Alquimista para sintese de Ether.",
+		"min_level": 1,
+		"prereq": "",
+		"repeatable": true,
+		"kind": "gather_item",
+		"target_code": "obsidian_shard",
+		"zone_id": "hunt_meadow",
+		"target": 2,
+		"reward_exp": 70,
+		"reward_gold": 50,
+		"reward_shards": 2,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+}
+
+
+static func default_npc_state() -> Dictionary:
+	return {}
+
+
+static func sanitize_npc_state(raw: Variant) -> Dictionary:
+	var out := {}
+	if typeof(raw) != TYPE_DICTIONARY:
+		return out
+	var d: Dictionary = raw
+	for qid in NPC_QUEST_ORDER:
+		if not d.has(qid) or typeof(d[qid]) != TYPE_DICTIONARY:
+			continue
+		var row: Dictionary = d[qid]
+		var st := str(row.get("status", ""))
+		if st != "active" and st != "completed":
+			continue
+		var target := int((NPC_CATALOG[qid] as Dictionary)["target"])
+		var prog := clampi(int(row.get("progress", 0)), 0, target)
+		var comps := maxi(0, int(row.get("completions", 1 if st == "completed" else 0)))
+		out[qid] = {"status": st, "progress": prog, "completions": comps}
+	return out
+
+
+static func npc_quest_progress(npc_state: Dictionary, qid: String, materials: Dictionary = {}) -> int:
+	if not NPC_CATALOG.has(qid):
+		return 0
+	var def: Dictionary = NPC_CATALOG[qid]
+	var target := int(def["target"])
+	if str(def["kind"]) == "gather_item":
+		var mat_id := str(def["target_code"])
+		return clampi(int(materials.get(mat_id, 0)), 0, target)
+	var row: Dictionary = npc_state.get(qid, {})
+	return clampi(int(row.get("progress", 0)), 0, target)
+
+
+static func npc_quest_status(npc_state: Dictionary, qid: String, player_level: int = 1, materials: Dictionary = {}) -> String:
+	if not NPC_CATALOG.has(qid):
+		return "locked"
+	var def: Dictionary = NPC_CATALOG[qid]
+	var row: Dictionary = npc_state.get(qid, {})
+	var st := str(row.get("status", ""))
+	if st == "active":
+		var prog := npc_quest_progress(npc_state, qid, materials)
+		return "ready_to_turn_in" if prog >= int(def["target"]) else "active"
+	if st == "completed" and not bool(def.get("repeatable", false)):
+		return "completed"
+	if player_level < int(def.get("min_level", 1)):
+		return "locked"
+	var prereq := str(def.get("prereq", ""))
+	if not prereq.is_empty():
+		var prow: Dictionary = npc_state.get(prereq, {})
+		if str(prow.get("status", "")) != "completed" and int(prow.get("completions", 0)) <= 0:
+			return "locked"
+	return "available"
+
+
+static func npc_quests_for_giver(giver_code: String) -> Array:
+	var out: Array = []
+	for qid in NPC_QUEST_ORDER:
+		if str((NPC_CATALOG[qid] as Dictionary).get("giver", "")) == giver_code:
+			out.append(qid)
+	return out
+
+
+## Returns the highest-priority overhead marker for an NPC:
+## "turnin" (gold ?), "available" (gold !), "repeatable" (blue !), "active" (gray ?), or "".
+static func npc_marker_for(giver_code: String, npc_state: Dictionary, player_level: int = 1, materials: Dictionary = {}) -> String:
+	var has_available := false
+	var has_repeatable := false
+	var has_active := false
+	for qid in npc_quests_for_giver(giver_code):
+		var st := npc_quest_status(npc_state, qid, player_level, materials)
+		if st == "ready_to_turn_in":
+			return "turnin"
+		elif st == "available":
+			if bool((NPC_CATALOG[qid] as Dictionary).get("repeatable", false)):
+				has_repeatable = true
+			else:
+				has_available = true
+		elif st == "active":
+			has_active = true
+	if has_available:
+		return "available"
+	if has_repeatable:
+		return "repeatable"
+	if has_active:
+		return "active"
+	return ""
+
+
+static func accept_npc_quest(npc_state: Dictionary, qid: String, player_level: int = 1) -> Dictionary:
+	var next := sanitize_npc_state(npc_state)
+	if not NPC_CATALOG.has(qid):
+		return {"ok": false, "error": "unknown_quest", "state": next}
+	var st := npc_quest_status(next, qid, player_level)
+	if st != "available":
+		return {"ok": false, "error": "not_available", "state": next}
+	var prev_comps := int((next.get(qid, {}) as Dictionary).get("completions", 0))
+	next[qid] = {"status": "active", "progress": 0, "completions": prev_comps}
+	return {"ok": true, "error": "", "state": next}
+
+
+static func abandon_npc_quest(npc_state: Dictionary, qid: String) -> Dictionary:
+	var next := sanitize_npc_state(npc_state)
+	if not next.has(qid) or str((next[qid] as Dictionary).get("status", "")) != "active":
+		return {"ok": false, "error": "not_active", "state": next}
+	var comps := int((next[qid] as Dictionary).get("completions", 0))
+	if comps > 0:
+		next[qid] = {"status": "completed", "progress": 0, "completions": comps}
+	else:
+		next.erase(qid)
+	return {"ok": true, "error": "", "state": next}
+
+
+## Record a mob/boss kill across all active NPC quests.
+static func record_npc_kill(npc_state: Dictionary, creature_code: String, zone_id: String, is_boss: bool = false) -> Dictionary:
+	var next := sanitize_npc_state(npc_state)
+	var changed := false
+	var newly_ready: Array = []
+	for qid in NPC_QUEST_ORDER:
+		if not next.has(qid):
+			continue
+		var row: Dictionary = next[qid]
+		if str(row.get("status", "")) != "active":
+			continue
+		var def: Dictionary = NPC_CATALOG[qid]
+		var kind := str(def["kind"])
+		var target := int(def["target"])
+		var prev := int(row.get("progress", 0))
+		if prev >= target:
+			continue
+		var matched := false
+		if kind == "kill_mob":
+			var want_zone := str(def.get("zone_id", ""))
+			var want_code := str(def.get("target_code", ""))
+			if (want_zone.is_empty() or want_zone == zone_id) and (want_code == "any" or want_code == creature_code):
+				matched = true
+		elif kind == "clear_boss" and is_boss:
+			var want_code := str(def.get("target_code", ""))
+			if want_code.is_empty() or want_code == zone_id or want_code == creature_code:
+				matched = true
+		if matched:
+			row["progress"] = mini(target, prev + 1)
+			next[qid] = row
+			changed = true
+			if int(row["progress"]) >= target:
+				newly_ready.append(qid)
+	return {"changed": changed, "newly_ready": newly_ready, "state": next}
+
+
+## Turn in a ready NPC quest, deducting gather materials if required and returning rewards.
+static func turnin_npc_quest(npc_state: Dictionary, qid: String, materials: Dictionary = {}) -> Dictionary:
+	var next := sanitize_npc_state(npc_state)
+	var mats := ItemRules.sanitize_materials(materials)
+	if not NPC_CATALOG.has(qid):
+		return {"ok": false, "error": "unknown_quest", "state": next, "materials": mats, "reward": {}}
+	var def: Dictionary = NPC_CATALOG[qid]
+	var row: Dictionary = next.get(qid, {})
+	if str(row.get("status", "")) != "active":
+		return {"ok": false, "error": "not_active", "state": next, "materials": mats, "reward": {}}
+	var target := int(def["target"])
+	var prog := npc_quest_progress(next, qid, mats)
+	if prog < target:
+		return {"ok": false, "error": "not_complete", "state": next, "materials": mats, "reward": {}}
+	if str(def["kind"]) == "gather_item":
+		var mat_id := str(def["target_code"])
+		var left := int(mats.get(mat_id, 0)) - target
+		if left <= 0:
+			mats.erase(mat_id)
+		else:
+			mats[mat_id] = left
+	var comps := int(row.get("completions", 0)) + 1
+	next[qid] = {"status": "completed", "progress": target, "completions": comps}
+	return {
+		"ok": true,
+		"error": "",
+		"state": next,
+		"materials": mats,
+		"reward": {
+			"exp": int(def.get("reward_exp", 0)),
+			"gold": int(def.get("reward_gold", 0)),
+			"shards": int(def.get("reward_shards", 0)),
+			"item_id": str(def.get("reward_item", "")),
+			"item_rarity": str(def.get("reward_rarity", "common")),
+		},
+	}
+

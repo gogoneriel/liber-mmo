@@ -349,6 +349,33 @@ func _rebuild_columns(tr: Dictionary) -> void:
 			)
 			_my_col.add_child(btn)
 
+	var chosen_gear: Array = my_offer.get("gear_indices", [])
+	if not Game.my_inventory.is_empty():
+		var gh := Label.new()
+		gh.text = "Equipamentos na Bolsa (clique para incluir/remover):"
+		gh.add_theme_font_size_override("font_size", 12)
+		gh.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
+		_my_col.add_child(gh)
+		for gidx in Game.my_inventory.size():
+			var gitem: Dictionary = Game.my_inventory[gidx]
+			var gpicked := chosen_gear.has(gidx)
+			var gbtn := Button.new()
+			gbtn.text = "%s%s" % ["✓ " if gpicked else "+ ", ItemRules.item_name(gitem)]
+			gbtn.custom_minimum_size = Vector2(0, 30)
+			gbtn.focus_mode = Control.FOCUS_NONE
+			MenuTheme.apply_button(gbtn, ItemRules.rarity_color(str(gitem.get("rarity", "common"))) if gpicked else MenuTheme.TEXT_MUTED, 6, 8, 4)
+			gbtn.pressed.connect(func() -> void:
+				var next := _copy_offer(my_offer)
+				var arr: Array = (next["gear_indices"] as Array).duplicate()
+				if arr.has(gidx):
+					arr.erase(gidx)
+				else:
+					arr.append(gidx)
+				next["gear_indices"] = arr
+				Game.send_trade_offer(next)
+			)
+			_my_col.add_child(gbtn)
+
 	# Right column: partner read-only offer
 	var ohdr := Label.new()
 	ohdr.text = "OFERTA DE %s (%s)" % [partner_name.to_upper(), "TRAVADA" if other_locked else "EDITANDO"]
@@ -373,6 +400,16 @@ func _rebuild_columns(tr: Dictionary) -> void:
 		var rel: Dictionary = entry.get("relic", {})
 		var el := str(rel.get("element", ""))
 		_add_summary_line(_other_col, "Relíquia ETH +%d%s" % [int(rel.get("refine", 0)), "" if el.is_empty() else " · " + el.capitalize()], Color(0.45, 0.94, 1.0))
+	var ogear: Array = other_offer.get("gear", [])
+	for entry_v in ogear:
+		var entry: Dictionary = entry_v
+		var gitem: Dictionary = entry.get("item", {})
+		_add_summary_line(_other_col, ItemRules.item_name(gitem), ItemRules.rarity_color(str(gitem.get("rarity", "common"))))
+	var omats: Dictionary = other_offer.get("materials", {})
+	for mid in omats.keys():
+		var mq := int(omats.get(mid, 0))
+		if mq > 0:
+			_add_summary_line(_other_col, "%s x%d" % [ItemRules.material_name(str(mid)), mq], Color(0.55, 0.92, 0.72))
 
 	_lock_btn.text = "Destravar Oferta" if my_locked else "1. Travar Oferta"
 	var both_locked := my_locked and other_locked
@@ -440,6 +477,8 @@ func _copy_offer(offer: Dictionary) -> Dictionary:
 		"safeguards": int(offer.get("safeguards", 0)),
 		"potions": (offer.get("potions", {}) as Dictionary).duplicate(true),
 		"spare_indices": (offer.get("spare_indices", []) as Array).duplicate(),
+		"gear_indices": (offer.get("gear_indices", []) as Array).duplicate(),
+		"materials": (offer.get("materials", {}) as Dictionary).duplicate(true),
 	}
 
 

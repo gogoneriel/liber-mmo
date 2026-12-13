@@ -6,9 +6,10 @@ extends RefCounted
 
 const MAX_MEMBERS := 6
 const SHARED_PORT := 7778
+const PVP_PORT := 7779
 ## Legacy aliases so older callers and tests still compile.
 const PORT_START := SHARED_PORT
-const PORT_COUNT := 1
+const PORT_COUNT := 2
 const NATIONS := ["aethor", "drakhar", "uni"]
 
 
@@ -19,11 +20,32 @@ static func frames_visible(in_tower: bool, phase: String) -> bool:
 
 
 static func room_number(port: int) -> int:
-	return 1 if port == SHARED_PORT else 0
+	if port == SHARED_PORT:
+		return 1
+	if port == PVP_PORT:
+		return 2
+	return 0
 
 
 static func valid_port(port: int) -> bool:
-	return port == SHARED_PORT
+	return port == SHARED_PORT or port == PVP_PORT
+
+
+static func is_pvp_port(port: int) -> bool:
+	return port == PVP_PORT
+
+
+static func is_same_nation(party: Dictionary) -> bool:
+	var members: Dictionary = party.get("members", {})
+	var seen := ""
+	for k in members.keys():
+		var m: Dictionary = members[k]
+		var nat := str(m.get("nation", "aethor"))
+		if seen.is_empty():
+			seen = nat
+		elif nat != seen:
+			return false
+	return true
 
 
 static func sanitize(raw: Variant) -> Dictionary:
@@ -68,7 +90,8 @@ static func invite(
 	target_name: String,
 	target_nation: String,
 	target_class: String,
-	now_unix: int = 0
+	now_unix: int = 0,
+	same_nation_only: bool = false
 ) -> Dictionary:
 	var copy := sanitize(parties)
 	var ak := actor_key.strip_edges()
@@ -77,6 +100,11 @@ static func invite(
 		return {"ok": false, "error": "friend_unknown", "parties": copy}
 	if ak == tk:
 		return {"ok": false, "error": "party_self", "parties": copy}
+	if same_nation_only:
+		var an := actor_nation if NATIONS.has(actor_nation) else "aethor"
+		var tn := target_nation if NATIONS.has(target_nation) else "aethor"
+		if an != tn:
+			return {"ok": false, "error": "party_pvp_same_nation", "parties": copy}
 	if not find_member_party_id(copy, tk).is_empty():
 		return {"ok": false, "error": "already_in_party", "parties": copy}
 	var pid := find_member_party_id(copy, ak)
@@ -116,7 +144,8 @@ static func accept(
 	actor_name: String,
 	actor_nation: String,
 	actor_class: String,
-	now_unix: int = 0
+	now_unix: int = 0,
+	same_nation_only: bool = false
 ) -> Dictionary:
 	var copy := sanitize(parties)
 	var ak := actor_key.strip_edges()
@@ -131,6 +160,11 @@ static func accept(
 	var members: Dictionary = party["members"]
 	if members.size() >= MAX_MEMBERS:
 		return {"ok": false, "error": "party_full", "parties": copy}
+	if same_nation_only:
+		var an := actor_nation if NATIONS.has(actor_nation) else "aethor"
+		for mk in members.keys():
+			if str((members[mk] as Dictionary).get("nation", "aethor")) != an:
+				return {"ok": false, "error": "party_pvp_same_nation", "parties": copy}
 	invites.erase(ak)
 	_clear_invites_for(copy, ak)
 	party = copy[party_id]
@@ -220,18 +254,22 @@ static func disband(parties: Dictionary, actor_key: String) -> Dictionary:
 	return {"ok": true, "error": "", "parties": copy, "former_members": former_members}
 
 
-## Leader marks the party ready for the shared Tower (UDP 7778). Solo leaders OK.
-static func reserve_room(parties: Dictionary, actor_key: String) -> Dictionary:
+## Leader marks the party ready for the PvE (7778) or PvP (7779) Tower. Solo leaders OK.
+static func reserve_room(parties: Dictionary, actor_key: String, port: int = SHARED_PORT) -> Dictionary:
 	var copy := sanitize(parties)
 	var ak := actor_key.strip_edges()
 	var pid := find_member_party_id(copy, ak)
 	if pid.is_empty():
 		return {"ok": false, "error": "no_party", "parties": copy, "port": 0}
+	if not valid_port(port):
+		return {"ok": false, "error": "tower_closed", "parties": copy, "port": 0}
 	var party: Dictionary = copy[pid]
 	if str(party.get("leader_key", "")) != ak:
 		return {"ok": false, "error": "no_permission", "parties": copy, "port": 0}
-	party["room_port"] = SHARED_PORT
-	return {"ok": true, "error": "", "parties": copy, "port": SHARED_PORT, "party": party}
+	if is_pvp_port(port) and not is_same_nation(party):
+		return {"ok": false, "error": "party_pvp_same_nation", "parties": copy, "port": 0}
+	party["room_port"] = port
+	return {"ok": true, "error": "", "parties": copy, "port": port, "party": party}
 
 
 static func release_port(parties: Dictionary, port: int) -> Dictionary:
@@ -245,7 +283,8 @@ static func release_port(parties: Dictionary, port: int) -> Dictionary:
 	return copy
 
 
-## Shared Tower register gate: open entry on UDP 7778 (party optional).
+## Shared Tower register gate: open entry on PvE (7778) or PvP (7779).
+## PvP Tower enforces same-nation parties; solo climbers enter freely.
 static func admission(parties: Dictionary, port: int, member_key: String) -> Dictionary:
 	var copy := sanitize(parties)
 	if not valid_port(port):
@@ -255,10 +294,12 @@ static func admission(parties: Dictionary, port: int, member_key: String) -> Dic
 	if pid.is_empty():
 		return {"ok": true, "error": "", "parties": copy, "claim": false}
 	var party: Dictionary = copy[pid]
+	if is_pvp_port(port) and not is_same_nation(party):
+		return {"ok": false, "error": "tower_pvp_mixed_party", "parties": copy, "claim": false}
 	var reserved := int(party.get("room_port", 0))
 	var is_leader := str(party.get("leader_key", "")) == key
-	if not valid_port(reserved) and is_leader:
-		party["room_port"] = SHARED_PORT
+	if reserved != port and is_leader:
+		party["room_port"] = port
 		return {"ok": true, "error": "", "parties": copy, "claim": true}
 	return {"ok": true, "error": "", "parties": copy, "claim": false}
 

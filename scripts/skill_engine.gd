@@ -130,6 +130,9 @@ static func damage(
 		dmg *= 1.0 + StatusEffects.value(statuses, "vulnerability", "value")
 	if StatusEffects.has(statuses, "guardian", now):
 		dmg *= GUARDIAN_MULT
+	var rpg_def := int(target.get("rpg_def", 0))
+	if rpg_def > 0 and dmg > 0.0:
+		dmg = float(ProgressionRules.apply_defense(int(round(dmg)), rpg_def))
 	if is_direct:
 		dmg = _apply_aegis(statuses, now, dmg, result)
 	if damage_type == "physical" and StatusEffects.has(statuses, "absorb", now):

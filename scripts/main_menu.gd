@@ -112,7 +112,7 @@ func _ready() -> void:
 		elif arg.begins_with("--gold=") and (Game.autotest or "--preview" in args) and not OS.has_feature("template"):
 			Game.gold = clampi(int(arg.substr(7)), 0, Game.GOLD_CAP)
 	if "--server" in args:
-		_start_server("--tower" in args)
+		_start_server("--tower" in args, "--tower-pvp" in args, "--mmorpg" in args)
 		return
 	if "--preview" in args and not Game.is_strict_online_build():
 		Game.castle_preview = "--castle" in args
@@ -125,6 +125,8 @@ func _ready() -> void:
 	if "--client" in args and not returning:
 		var address := "127.0.0.1"
 		var port := Game.PORT
+		if "--tower" in args:
+			port = TowerData.port_for_mode("--tower-pvp" in args)
 		for arg in args:
 			if arg.begins_with("--address="):
 				address = arg.substr(10)
@@ -142,11 +144,13 @@ func _ready() -> void:
 	_build_menu()
 
 
-func _start_server(tower_mode: bool = false) -> void:
+func _start_server(tower_mode: bool = false, pvp_mode: bool = false, mmorpg_mode: bool = false) -> void:
 	Game.match_seconds = MatchRules.MATCH_SECONDS
-	Game.castle_lock = false
+	Game.castle_lock = mmorpg_mode
 	Game.peacetime_seconds = CastleLayout.PEACETIME_DEFAULT_SECONDS
 	var port := Game.PORT
+	if tower_mode:
+		port = TowerData.port_for_mode(pvp_mode)
 	var force_auth := false
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--match-seconds=") and Game.autotest:
@@ -159,6 +163,9 @@ func _start_server(tower_mode: bool = false) -> void:
 				Game.peacetime_seconds = float(pt)
 		elif arg == "--castle":
 			Game.castle_lock = true
+		elif arg == "--mmorpg":
+			mmorpg_mode = true
+			Game.castle_lock = true
 		elif arg.begins_with("--port="):
 			var parsed_p := int(arg.substr(7))
 			if parsed_p >= 1024 and parsed_p <= 65535:
@@ -166,7 +173,7 @@ func _start_server(tower_mode: bool = false) -> void:
 		elif arg == "--require-auth":
 			force_auth = true
 	Game.seconds_left = Game.match_seconds
-	var err := Game.start_tower_server(port, force_auth) if tower_mode else Game.start_server(false, port, force_auth)
+	var err := Game.start_tower_server(port, force_auth, pvp_mode) if tower_mode else Game.start_server(false, port, force_auth, false, mmorpg_mode)
 	if err != OK:
 		print("[menu] could not start server: %s" % err)
 		get_tree().quit(1)
@@ -681,16 +688,16 @@ func _build_play_bar(parent: VBoxContainer) -> void:
 	_server_box.add_child(_address_edit)
 	_mode_actions_host.add_child(_server_box)
 
-	# Shared Tower joins UDP 7778 only (open climb; no private rooms).
+	# Two Tower servers: PvE on UDP 7778, PvP on UDP 7779 (open climb; no private rooms).
 	_tower_room_box = HBoxContainer.new()
 	_tower_room_box.add_theme_constant_override("separation", 6)
 	_lbl_tower_room_hdr = MenuTheme.make_label("Torre", 11, MenuTheme.TEXT_MUTED)
 	_tower_room_box.add_child(_lbl_tower_room_hdr)
 	_tower_room_opt = OptionButton.new()
-	_tower_room_opt.custom_minimum_size = Vector2(128, 36)
-	_tower_room_opt.add_item("Compartilhada", 0)
+	_tower_room_opt.custom_minimum_size = Vector2(150, 36)
+	_tower_room_opt.add_item("PvE · XP 1x", 0)
+	_tower_room_opt.add_item("PvP · XP 2x", 1)
 	_tower_room_opt.selected = 0
-	_tower_room_opt.disabled = true
 	MenuTheme.apply_button(_tower_room_opt, Color(0.76, 0.56, 1.0), 8, 10, 6)
 	_tower_room_box.add_child(_tower_room_opt)
 	_mode_actions_host.add_child(_tower_room_box)
@@ -1018,11 +1025,9 @@ func _apply_language() -> void:
 		_lbl_server_hdr.text = Locale.line(lang, "label_server")
 	if _lbl_tower_room_hdr != null:
 		_lbl_tower_room_hdr.text = Locale.line(lang, "tower_room_label")
-	if _tower_room_opt != null and _tower_room_opt.item_count > 0:
-		_tower_room_opt.set_item_text(0, Locale.line(lang, "tower_room_auto"))
-		var room_fmt := Locale.line(lang, "tower_room_num")
-		for idx in range(1, _tower_room_opt.item_count):
-			_tower_room_opt.set_item_text(idx, room_fmt % idx)
+	if _tower_room_opt != null and _tower_room_opt.item_count >= 2:
+		_tower_room_opt.set_item_text(0, Locale.line(lang, "tower_mode_pve"))
+		_tower_room_opt.set_item_text(1, Locale.line(lang, "tower_mode_pvp"))
 	if _auth_badge_lbl != null:
 		_auth_badge_lbl.text = "● " + Locale.line(lang, "auth_badge_active")
 	for code in _class_cards:
@@ -1127,6 +1132,8 @@ func _refresh_rank() -> void:
 		name_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		row.add_child(name_lbl)
 		var badge := "★ " if is_perfect else ""
+		if bool(entry.get("pvp", false)):
+			badge = Locale.line(Game.lang, "rank_pvp_badge") + " " + badge
 		var stat_lbl := MenuTheme.make_label(
 			"%s%s %d  (%d/%d)" % [badge, floor_short, int(entry.get("floor", 1)), int(entry.get("party_size", 1)), TowerData.MAX_PLAYERS],
 			14,
@@ -1195,7 +1202,7 @@ func _on_serve_pressed() -> void:
 
 func _on_tower_host_pressed() -> void:
 	AudioDirector.play_ui("ui_confirm")
-	_start_server(true)
+	_start_server(true, _selected_tower_pvp())
 
 
 func _on_tower_join_pressed() -> void:
@@ -1223,9 +1230,14 @@ func _begin_menu_join(tower_mode: bool) -> void:
 	_tower_auto_scan = false
 	_tower_scan_offset = 0
 	if tower_mode:
-		port = TowerData.SHARED_PORT
+		port = TowerData.port_for_mode(_selected_tower_pvp())
 		_tower_auto_scan = false
 	_start_menu_connect(address, tower_mode, port)
+
+
+## True when the PvE / PvP selector sits on the PvP Tower (UDP 7779).
+func _selected_tower_pvp() -> bool:
+	return _tower_room_opt != null and _tower_room_opt.get_selected_id() == 1
 
 
 func _start_menu_connect(address: String, tower_mode: bool, port: int) -> void:
@@ -1339,6 +1351,9 @@ func _start_tower() -> void:
 					Game.tower_floor = parsed_f
 			elif arg.begins_with("--eth-preview=") and not Game.autotest:
 				_apply_eth_preview_arg(arg.substr(14))
+			elif arg == "--tower-pvp":
+				# Dev-only look at the PvP rules (2x XP, Safe Zone ring, badges).
+				Game.tower_pvp = true
 	if Game.my_name.is_empty():
 		Game.my_name = "Ralph"
 	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
@@ -1682,7 +1697,7 @@ func _on_roster_feedback(err_code: String) -> void:
 		key = "roster_full_notice"
 	elif err_code == "name_too_short" or err_code == "name_invalid":
 		key = "roster_name_short"
-	elif err_code == "name_duplicate":
+	elif err_code == "name_duplicate" or err_code == "name_taken":
 		key = "roster_name_dup"
 	elif err_code == "name_mismatch":
 		key = "roster_delete_mismatch"
