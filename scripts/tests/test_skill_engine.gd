@@ -213,4 +213,18 @@ static func run() -> Dictionary:
 	if int(SkillEngine.resolve_ally(me, 99, allies, 12.0)["id"]) != 2:
 		failures.append("unknown ally did not fall back to self")
 
+	# The ultimate is refused with no shard when the caller knows the bag.
+	var ult := {"mp": 10, "cooldown": 1.0, "shards": 1}
+	var rich := {"alive": true, "mp": 100.0, "statuses": {}, "next_cast": {}, "shards": 1}
+	var poor := {"alive": true, "mp": 100.0, "statuses": {}, "next_cast": {}, "shards": 0}
+	if SkillEngine.can_cast(rich, ult, 6, 10.0, true) != "":
+		failures.append("an ultimate with 1 shard was refused")
+	if SkillEngine.can_cast(poor, ult, 6, 10.0, true) != "shards":
+		failures.append("an ultimate with 0 shards was accepted")
+	if SkillEngine.can_cast(poor, {"mp": 10, "cooldown": 1.0}, 1, 10.0, true) != "":
+		failures.append("a skill without a shard cost was refused for shards")
+	var no_bag := {"alive": true, "mp": 100.0, "statuses": {}, "next_cast": {}}
+	if SkillEngine.can_cast(no_bag, ult, 6, 10.0, true) != "":
+		failures.append("the engine refused on shards without being told the bag")
+
 	return {"pass": failures.is_empty(), "failures": failures}

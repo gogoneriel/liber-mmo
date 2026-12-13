@@ -295,7 +295,7 @@ func _rebuild_columns(tr: Dictionary) -> void:
 		next["eth_shards"] = val
 		Game.send_trade_offer(next)
 	)
-	_add_qty_row(_my_col, "Selos SLETH (saldo %d)" % Game.safeguards, int(my_offer.get("safeguards", 0)), Game.safeguards, func(val: int) -> void:
+	_add_qty_row(_my_col, "SLETH (saldo %d)" % Game.safeguards, int(my_offer.get("safeguards", 0)), Game.safeguards, func(val: int) -> void:
 		var next := _copy_offer(my_offer)
 		next["safeguards"] = val
 		Game.send_trade_offer(next)
@@ -387,7 +387,7 @@ func _rebuild_columns(tr: Dictionary) -> void:
 	if int(other_offer.get("eth_shards", 0)) > 0:
 		_add_summary_line(_other_col, "Fragmentos ETH: %d" % int(other_offer.get("eth_shards", 0)), Color(0.45, 0.94, 1.0))
 	if int(other_offer.get("safeguards", 0)) > 0:
-		_add_summary_line(_other_col, "Selos SLETH: %d" % int(other_offer.get("safeguards", 0)), Color(0.86, 0.72, 1.0))
+		_add_summary_line(_other_col, "SLETH: %d" % int(other_offer.get("safeguards", 0)), Color(0.86, 0.72, 1.0))
 	var opots: Dictionary = other_offer.get("potions", {})
 	for sku in PotionRules.ORDER:
 		var q := int(opots.get(sku, 0))

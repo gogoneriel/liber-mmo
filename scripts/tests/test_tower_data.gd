@@ -44,8 +44,8 @@ static func run() -> Dictionary:
 	if TowerData.floor_y(1) != 0.0 or not is_equal_approx(TowerData.floor_y(2), TowerData.FLOOR_Y_GAP):
 		failures.append("floor Y isolation gap drifted")
 
-	if TowerData.xp_to_next(1) != 50 or TowerData.xp_to_next(2) != 100 or TowerData.xp_to_next(3) != 150:
-		failures.append("level cost is not 50 times the current level")
+	if TowerData.xp_to_next(1) != 50 or TowerData.xp_to_next(2) != 57 or TowerData.xp_to_next(10) != 176:
+		failures.append("the tower level cost is not the global 15% curve")
 
 	var after_floor := TowerData.grant(1, 0, 40)
 	if int(after_floor["level"]) != 1 or int(after_floor["exp"]) != 40:
@@ -53,24 +53,6 @@ static func run() -> Dictionary:
 	var ding := TowerData.grant(1, 40, 40)
 	if int(ding["level"]) != 2 or int(ding["exp"]) != 30:
 		failures.append("floor 2 does not reach level 2 with 30 left")
-	var jumped := TowerData.grant(1, 0, 200)
-	if int(jumped["level"]) != 3 or int(jumped["exp"]) != 50:
-		failures.append("a 200 EXP grant does not stop at level 3 with 50")
-
-	if not is_equal_approx(TowerData.stat_multiplier(1), 1.0):
-		failures.append("level 1 has a stat bonus")
-	if not is_equal_approx(TowerData.stat_multiplier(2), 1.05):
-		failures.append("level 2 is not +5%")
-	if not is_equal_approx(TowerData.stat_multiplier(3), 1.10):
-		failures.append("level 3 is not +10%")
-	if TowerData.scaled_stat(100, 1) != 100 or TowerData.scaled_stat(100, 2) != 105:
-		failures.append("HP does not gain 5% per level above 1")
-	if TowerData.scaled_stat(130, 2) != 137:
-		failures.append("warrior HP at level 2 is not 137")
-	if TowerData.scale_outgoing(25, 1) != 25 or TowerData.scale_outgoing(25, 2) != 26:
-		failures.append("outgoing damage does not follow the level multiplier")
-	if TowerData.scale_outgoing(0, 4) != 0:
-		failures.append("a zero hit grew")
 
 	if TowerData.MAX_PLAYERS != 6:
 		failures.append("tower cap is not 6 players")
@@ -82,8 +64,8 @@ static func run() -> Dictionary:
 		failures.append("duplicate classes triggered Perfect Party")
 	if TowerData.is_perfect_party(["paladin", "warrior", "assassin", "archer", "white_mage"]):
 		failures.append("5 players triggered Perfect Party")
-	if TowerData.scaled_stat(100, 1, true) != 120 or TowerData.scaled_stat(100, 2, true) != 126:
-		failures.append("Perfect Party +20% HP/MP does not multiply cleanly with tower level")
+	if TowerData.scaled_stat(100) != 100 or TowerData.scaled_stat(100, true) != 120:
+		failures.append("Perfect Party is not +20% on the level-grown stat")
 
 	if not is_equal_approx(TowerData.party_hp_multiplier(1), 1.50):
 		failures.append("solo HP multiplier is not 1.50")
@@ -92,18 +74,29 @@ static func run() -> Dictionary:
 	if TowerData.party_hp_multiplier(6) / 6.0 >= TowerData.party_hp_multiplier(1):
 		failures.append("6-player party is not more efficient per player than solo")
 
-	if TowerData.enemy_hp("warrior", 1) != 195 or TowerData.enemy_hp("warrior", 2) != 390:
-		failures.append("solo warrior enemy HP is not 1.5x class HP times the floor")
+	if not is_equal_approx(TowerData.floor_factor(1), 1.0) or not is_equal_approx(TowerData.floor_factor(2), 1.25) \
+			or not is_equal_approx(TowerData.floor_factor(21), 6.0):
+		failures.append("the floor factor is not 1 + 0.25 per floor above 1")
+	if TowerData.enemy_hp("warrior", 1) != 195 or TowerData.enemy_hp("warrior", 2) != 244 or TowerData.enemy_hp("warrior", 3) != 293:
+		failures.append("solo warrior enemy HP is not 1.5x class HP times the floor factor")
 	if TowerData.enemy_hp("archer", 1) != 135 or TowerData.enemy_hp("black_mage", 1) != 120:
 		failures.append("floor 1 solo does not scale archer and black mage HP by 1.5x")
 	if TowerData.enemy_hp("warrior", 1, 6) != 553:
 		failures.append("6-player warrior enemy HP is not scaled by 4.25x")
 	if TowerData.boss_hp("warrior", 1) != 390 or TowerData.boss_hp("warrior", 1, 6) != 1106:
 		failures.append("the boss is not double the party-scaled enemy HP")
-	if TowerData.enemy_strike(1) != 3 or TowerData.enemy_strike(3) != 9:
-		failures.append("enemy strike is not 1.5x the training hit times the floor")
-	if TowerData.boss_strike(1) != 6 or TowerData.boss_strike(2) != 12:
+	if TowerData.enemy_mp("warrior", 1) != 50 or TowerData.enemy_mp("warrior", 3) != 75 or TowerData.enemy_mp("black_mage", 5) != 300:
+		failures.append("enemy MP does not follow the floor factor")
+	if TowerData.enemy_strike(1) != 3 or TowerData.enemy_strike(2) != 4 or TowerData.enemy_strike(3) != 5:
+		failures.append("enemy strike is not 1.5x the training hit times the floor factor")
+	if TowerData.boss_strike(1) != 6 or TowerData.boss_strike(2) != 8:
 		failures.append("boss strike is not double the floor strike")
+	if TowerData.scale_mob_damage(40, 1) != 40 or TowerData.scale_mob_damage(40, 5) != 80 or TowerData.scale_mob_damage(0, 5) != 0:
+		failures.append("mob skill damage does not follow the floor factor")
+	if TowerData.kill_exp(false, 1) != 8 or TowerData.kill_exp(false, 2) != 10 or TowerData.kill_exp(false, 5) != 16:
+		failures.append("kill EXP does not follow the floor factor")
+	if TowerData.clear_exp(1) != 16 or TowerData.clear_exp(2) != 20 or TowerData.clear_exp(5) != 32:
+		failures.append("clear EXP does not follow the floor factor")
 
 	if not is_equal_approx(TowerData.BOSS_VISUAL, 1.5):
 		failures.append("the boss mesh scale is not 1.5")
@@ -154,9 +147,9 @@ static func run() -> Dictionary:
 	if TowerData.port_for_mode(false) != 7778 or TowerData.port_for_mode(true) != 7779:
 		failures.append("port_for_mode does not map PvE/PvP to 7778/7779")
 	# PvP doubles mob and clear EXP; PvE stays 1x.
-	if TowerData.kill_exp(false, true) != 16 or TowerData.clear_exp(true) != 32:
+	if TowerData.kill_exp(false, 1, true) != 16 or TowerData.clear_exp(1, true) != 32:
 		failures.append("PvP kill/clear EXP is not 2x (16/32)")
-	if TowerData.kill_exp(false) != 8 or TowerData.clear_exp() != 16 or TowerData.kill_exp(true, true) != 0:
+	if TowerData.kill_exp(false) != 8 or TowerData.clear_exp(1) != 16 or TowerData.kill_exp(true, 1, true) != 0:
 		failures.append("PvE EXP changed or a boss pays kill EXP")
 	# Cumulative EXP round-trips through levels.
 	for lvl in [1, 2, 3, 7, 12]:

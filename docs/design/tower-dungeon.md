@@ -47,7 +47,7 @@ PvP server rules (owner, 2026-12-13):
   floor has its own Alquimista). Nobody inside deals or takes PvP damage
   (attacker or victim inside = no hit), and mobs do not aggro players
   standing in it. Floor entrances and respawns sit inside it.
-- Mobs and floor clears give **2x EXP** on PvP (kill 16, clear 32); PvE
+- Mobs and floor clears give **2x EXP** on PvP (floor 1: kill 16, clear 32; higher floors keep the +25% per floor on top); PvE
   stays 1x.
 - Dying to a player costs **1% of that player’s total cumulative XP** (can
   lose a level, never below level 1). **50% of the loss goes to the

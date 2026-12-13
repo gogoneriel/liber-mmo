@@ -1,5 +1,65 @@
 [
   {
+    "build": "18",
+    "date": "2026-12-13",
+    "title": {
+      "pt-BR": "Torre Infinita PvE e PvP",
+      "en": "Infinity Tower PvE and PvP"
+    },
+    "summary": {
+      "pt-BR": "A Torre Infinita agora tem dois servidores: PvE (porta 7778) e PvP (porta 7779). No PvP as nações lutam entre si, fora da Zona Segura do Alquimista, e os monstros dão o dobro de XP.",
+      "en": "The Infinity Tower now has two servers: PvE (port 7778) and PvP (port 7779). On PvP the nations fight each other outside the Alquimista Safe Zone, and mobs pay double XP."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Escolha PvE ou PvP no menu principal e no Guardião da Torre do castelo",
+        "PvP: nações diferentes se atacam; aliados da mesma nação não",
+        "Zona Segura de 9 m ao redor do Alquimista em todos os andares: sem dano PvP e sem agro de monstros",
+        "PvP: monstros e andares limpos dão 2x XP",
+        "Morrer para um jogador custa 1% do XP total (pode perder nível) e 50% disso vai para quem matou",
+        "PvP: grupos só da mesma nação; ranking da Torre marca [PvP]"
+      ],
+      "en": [
+        "Pick PvE or PvP in the main menu and at the castle Tower Guardian",
+        "PvP: different nations attack each other; same-nation allies do not",
+        "9 m Safe Zone around the Alquimista on every floor: no PvP damage and no mob aggro",
+        "PvP: mobs and floor clears pay 2x XP",
+        "Dying to a player costs 1% of total XP (can lose a level) and 50% of it goes to the killer",
+        "PvP: parties are same-nation only; the Tower rank shows a [PvP] badge"
+      ]
+    }
+  },
+  {
+    "build": "17",
+    "date": "2026-12-13",
+    "title": {
+      "pt-BR": "Nova Economia e Ultimate com Fragmento ETH",
+      "en": "New Economy and Ultimates Cost an ETH Shard"
+    },
+    "summary": {
+      "pt-BR": "Nível global até 99, Torre mais forte a cada andar, missão diária do Ethereum, refino com SLETH e cofre do castelo. A habilidade suprema de cada classe agora gasta 1 Fragmento ETH da mochila.",
+      "en": "Global level up to 99, a Tower that grows every floor, the daily Ethereum quest, SLETH-protected refining, and the castle box. Each class's ultimate now spends 1 ETH Shard from your bag."
+    },
+    "highlights": {
+      "pt-BR": [
+        "A habilidade suprema (tecla 7) gasta 1 Fragmento ETH; sem fragmento, ela não dispara",
+        "Nível global até 99: mais HP, MP, ATK e crítico a cada nível",
+        "Torre: +25% de HP, MP e ATK por andar, com mais XP, ouro e chance de Fragmento",
+        "Missão diária: 10 Fragmentos por 1 Ethereum, XP e +50% de XP por 2 horas",
+        "Refino: falha destrói a partir de +5, SLETH protege, e a Relíquia dá +10% HP/MP/ATK por nível",
+        "80% do ouro gasto em NPCs é destruído e 20% vai ao cofre do castelo, pago à nação vencedora"
+      ],
+      "en": [
+        "The ultimate (key 7) spends 1 ETH Shard; with no shard it will not fire",
+        "Global level up to 99: more HP, MP, ATK and crit every level",
+        "Tower: +25% HP, MP and ATK per floor, with more XP, gold and Shard drops",
+        "Daily quest: 10 Shards for 1 Ethereum, XP and +50% XP for 2 hours",
+        "Refining: a failure destroys from +5, SLETH protects, and the Relic gives +10% HP/MP/ATK per level",
+        "80% of the gold spent at NPCs is destroyed and 20% goes to the castle box, paid to the winning nation"
+      ]
+    }
+  },
+  {
     "build": "16",
     "date": "2026-12-12",
     "title": {

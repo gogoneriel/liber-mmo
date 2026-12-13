@@ -12,6 +12,9 @@ const SERVER_CAP := 40
 const PVE_PORT := 7778
 const SHARED_PORT := PVE_PORT
 const PVP_PORT := 7779
+## PvP Tower rules (docs/design/tower-dungeon.md): mob and clear XP double,
+## a player who dies to another player loses 1% of total XP and 50% of that
+## loss goes to the killer. The Safe Zone is the ring around the Alquimista.
 const PVP_XP_MULT := 2
 const PVP_LOSS_RATE := 0.01
 const PVP_KILLER_SHARE := 0.50
@@ -24,13 +27,14 @@ const FLOOR_Y_GAP := 200.0
 const TRASH_PER_FLOOR := 8
 const KILL_EXP := 8
 const CLEAR_EXP := 16
-const LEVEL_STEP := 50
-const STAT_BONUS := 0.05
 const PERFECT_PARTY_BONUS := 0.20
 const PERFECT_PARTY_MULT := 1.20
 ## Solo starts tougher so grouping up is rewarded; each extra player adds
 ## sub-linear enemy HP so a full 6-player party has the best efficiency.
 const SOLO_HP_MULT := 1.5
+## Every floor above 1 adds this much of the floor 1 value to a mob's HP, MP
+## and ATK and to the XP and gold it pays (docs/design/economy.md, section 2).
+const FLOOR_STEP := 0.25
 const PARTY_HP_STEP := 0.55
 const SOLO_STRIKE_MULT := 1.5
 const BOSS_HP_MULT := 2
@@ -115,12 +119,9 @@ static func creature_mesh(code: String) -> String:
 	return "tripo_" + code
 
 
+## The level curve is global now (scripts/level_rules.gd).
 static func xp_to_next(level: int) -> int:
-	return LEVEL_STEP * maxi(level, 1)
-
-
-static func stat_multiplier(level: int) -> float:
-	return 1.0 + STAT_BONUS * float(maxi(level, 1) - 1)
+	return LevelRules.xp_to_next(level)
 
 
 static func party_hp_multiplier(party_size: int) -> float:
@@ -144,15 +145,10 @@ static func entrance_position(slot: int) -> Vector3:
 	return PLAYER_SPAWN + ENTRANCE_OFFSETS[idx]
 
 
-static func scaled_stat(base: int, level: int, perfect_party: bool = false) -> int:
-	var mult := stat_multiplier(level) * (PERFECT_PARTY_MULT if perfect_party else 1.0)
+## Perfect Party on top of a stat that already carries the level growth.
+static func scaled_stat(base: int, perfect_party: bool = false) -> int:
+	var mult := PERFECT_PARTY_MULT if perfect_party else 1.0
 	return maxi(1, int(round(float(base) * mult)))
-
-
-static func scale_outgoing(amount: int, level: int) -> int:
-	if amount <= 0:
-		return amount
-	return maxi(1, int(round(float(amount) * stat_multiplier(level))))
 
 
 static func port_for_mode(pvp: bool) -> int:
@@ -163,46 +159,40 @@ static func xp_multiplier(pvp: bool) -> int:
 	return PVP_XP_MULT if pvp else 1
 
 
-## Trash pays kill EXP (2x on PvP Tower). The boss pays clear EXP on portal open.
-static func kill_exp(boss: bool, pvp: bool = false) -> int:
-	return 0 if boss else KILL_EXP * xp_multiplier(pvp)
+## Trash pays kill EXP (2x on the PvP Tower). The boss pays nothing here
+## (clear EXP on portal open).
+static func kill_exp(boss: bool, floor: int = 1, pvp: bool = false) -> int:
+	if boss:
+		return 0
+	return maxi(1, int(round(float(KILL_EXP) * floor_factor(floor)))) * xp_multiplier(pvp)
 
 
-static func clear_exp(pvp: bool = false) -> int:
-	return CLEAR_EXP * xp_multiplier(pvp)
+## XP for clearing a floor (2x on the PvP Tower).
+static func clear_exp(floor: int, pvp: bool = false) -> int:
+	return maxi(1, int(round(float(CLEAR_EXP) * floor_factor(floor)))) * xp_multiplier(pvp)
 
 
-## Total cumulative EXP earned across all prior levels plus current level bank.
+## Total XP earned across every finished level plus the current bank.
 static func total_xp(level: int, exp: int) -> int:
-	var lvl := maxi(level, 1)
-	var prior := LEVEL_STEP * (lvl - 1) * lvl / 2
-	return prior + maxi(exp, 0)
+	var total := maxi(exp, 0)
+	for lv in range(1, LevelRules.clamp_level(level)):
+		total += LevelRules.xp_to_next(lv)
+	return total
 
 
-## Convert cumulative EXP back into {level, exp}, flooring at level 1 / 0 EXP.
+## Turn a total back into {level, exp}, flooring at level 1 with 0 XP.
 static func from_total_xp(total: int) -> Dictionary:
-	var rem := maxi(total, 0)
-	var lvl := 1
-	while rem >= xp_to_next(lvl):
-		rem -= xp_to_next(lvl)
-		lvl += 1
-	return {"level": lvl, "exp": rem}
+	return LevelRules.grant(1, 0, maxi(total, 0))
 
 
-## PvP Tower death penalty: victim loses 1% of total cumulative EXP (can de-level)
-## and the killer receives 50% of the exact EXP lost.
+## PvP Tower death penalty: the victim loses 1% of total XP (this can cost a
+## level) and the killer gets 50% of the XP actually lost.
 static func pvp_death_penalty(level: int, exp: int) -> Dictionary:
-	var cur_lvl := maxi(level, 1)
+	var cur_lvl := LevelRules.clamp_level(level)
 	var cur_exp := maxi(exp, 0)
 	var tot := total_xp(cur_lvl, cur_exp)
 	if tot <= 0:
-		return {
-			"lost": 0,
-			"killer_gain": 0,
-			"level": cur_lvl,
-			"exp": cur_exp,
-			"deleveled": false,
-		}
+		return {"lost": 0, "killer_gain": 0, "level": cur_lvl, "exp": cur_exp, "deleveled": false}
 	var lost := clampi(maxi(1, int(floor(float(tot) * PVP_LOSS_RATE + 0.5))), 1, tot)
 	var killer_gain := maxi(1, int(floor(float(lost) * PVP_KILLER_SHARE + 0.5)))
 	var after := from_total_xp(tot - lost)
@@ -214,10 +204,6 @@ static func pvp_death_penalty(level: int, exp: int) -> Dictionary:
 		"exp": int(after["exp"]),
 		"deleveled": next_lvl < cur_lvl,
 	}
-
-
-static func safe_zone_center(floor_n: int = 1) -> Vector3:
-	return Vector3(TowerFloors.ALQUIMISTA_POS.x, floor_y(floor_n), TowerFloors.ALQUIMISTA_POS.z)
 
 
 ## True when `pos` stands inside the Alquimista sanctuary ring (XZ plane, any floor).
@@ -261,9 +247,25 @@ static func entrance_on_floor(slot: int, floor_n: int) -> Vector3:
 	return entrance_position(slot) + floor_offset(floor_n)
 
 
+## 1.0 on floor 1, then +0.25 per floor, linear and without a ceiling.
+static func floor_factor(floor: int) -> float:
+	return 1.0 + FLOOR_STEP * float(maxi(floor, 1) - 1)
+
+
 static func enemy_hp(class_code: String, floor: int, party_size: int = 1) -> int:
-	var base := float(ClassData.max_hp(class_code) * maxi(floor, 1))
+	var base := float(ClassData.max_hp(class_code)) * floor_factor(floor)
 	return maxi(1, int(round(base * party_hp_multiplier(party_size))))
+
+
+static func enemy_mp(class_code: String, floor: int) -> int:
+	return maxi(1, int(round(float(ClassData.max_mp(class_code)) * floor_factor(floor))))
+
+
+## Mob skill damage follows the floor's ATK factor.
+static func scale_mob_damage(amount: int, floor: int) -> int:
+	if amount <= 0:
+		return amount
+	return maxi(1, int(round(float(amount) * floor_factor(floor))))
 
 
 static func boss_hp(class_code: String, floor: int, party_size: int = 1) -> int:
@@ -271,7 +273,7 @@ static func boss_hp(class_code: String, floor: int, party_size: int = 1) -> int:
 
 
 static func enemy_strike(floor: int) -> int:
-	return maxi(1, int(ceil(float(MobData.STRIKE_DAMAGE * maxi(floor, 1)) * SOLO_STRIKE_MULT)))
+	return maxi(1, int(ceil(float(MobData.STRIKE_DAMAGE) * floor_factor(floor) * SOLO_STRIKE_MULT)))
 
 
 static func boss_strike(floor: int) -> int:
@@ -280,9 +282,4 @@ static func boss_strike(floor: int) -> int:
 
 ## Bank EXP and climb while the bank covers the current level's cost.
 static func grant(level: int, exp: int, amount: int) -> Dictionary:
-	var next_level := maxi(level, 1)
-	var bank := maxi(exp, 0) + maxi(amount, 0)
-	while bank >= xp_to_next(next_level):
-		bank -= xp_to_next(next_level)
-		next_level += 1
-	return {"level": next_level, "exp": bank}
+	return LevelRules.grant(level, exp, amount)

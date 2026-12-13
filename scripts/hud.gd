@@ -1571,7 +1571,7 @@ func _build_skill_bar() -> void:
 		slot.add_child(name_label)
 		slot_name_labels.append(name_label)
 
-		var cost_text := "%d MP" % int(skill.get("mp", 0)) if active else ""
+		var cost_text := _cost_text(skill) if active else ""
 		var cost_label := _label(cost_text, 8, COST_OK)
 		cost_label.anchor_left = 0.0
 		cost_label.anchor_right = 1.0
@@ -1745,6 +1745,8 @@ func _tooltip_lines(skill: Dictionary) -> Array:
 	var bits: Array = []
 	if skill.has("mp") or skill.has("cooldown"):
 		bits = ["MP %d" % int(skill.get("mp", 0)), "recarga %s s" % _fmt_secs(float(skill.get("cooldown", 0.0)))]
+		if int(skill.get("shards", 0)) > 0:
+			bits.insert(1, "%d ETH" % int(skill["shards"]))
 		lines.append(" · ".join(bits))
 	if skill.has("damage"):
 		var bounds: Vector2i = skill["damage"]
@@ -1962,7 +1964,7 @@ func _refresh_skill_bar() -> void:
 			remain_label.text = "%.0f" % ceil(remaining) if remaining >= 10.0 else "%.1f" % remaining
 		else:
 			style.border_color = READY_BORDER
-		if my_mp < float(skill.get("mp", 0.0)):
+		if my_mp < float(skill.get("mp", 0.0)) or Game.eth_shards < int(skill.get("shards", 0)):
 			cost_label.add_theme_color_override("font_color", NO_MP)
 		if held == i and remaining <= 0.0:
 			# The key is being held for aiming: light the slot up.
@@ -1997,6 +1999,14 @@ func _potion_on_slot(index: int) -> String:
 	return id if PotionRules.known(id) else ""
 
 
+## Cost under a skill slot: "40 MP", plus "· 1 ETH" for the ultimate.
+func _cost_text(skill: Dictionary) -> String:
+	var text := "%d MP" % int(skill.get("mp", 0))
+	if int(skill.get("shards", 0)) > 0:
+		text += " · %d ETH" % int(skill["shards"])
+	return text
+
+
 func _restore_skill_caption(index: int, skill: Dictionary, active: bool) -> void:
 	if index >= slot_name_labels.size():
 		return
@@ -2006,7 +2016,7 @@ func _restore_skill_caption(index: int, skill: Dictionary, active: bool) -> void
 	name_label.offset_bottom = 48.0
 	name_label.visible = active
 	var cost_label: Label = slot_cost_labels[index]
-	cost_label.text = "%d MP" % int(skill.get("mp", 0)) if active else ""
+	cost_label.text = _cost_text(skill) if active else ""
 	cost_label.visible = active
 	if index < slot_potion_marks.size():
 		(slot_potion_marks[index] as PotionMark).visible = false

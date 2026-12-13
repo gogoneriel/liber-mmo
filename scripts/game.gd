@@ -15,7 +15,7 @@ const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 1
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "17"
+const BUILD_ID := "19"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
@@ -117,10 +117,6 @@ var tower_exp := 0
 ## True on the PvP Tower server (UDP 7779) and on its clients. Nations fight
 ## outside the Alquimista Safe Zone, mobs and floor clears pay 2x EXP.
 var tower_pvp := false
-## Server only: each climber keeps their own Tower level and banked EXP.
-## `tower_level` / `tower_exp` stay the local mirror (client, solo preview).
-var _peer_tower_levels := {}
-var _peer_tower_exps := {}
 var tower_perfect_party := false
 var tower_stairs_open := false
 var tower_portal_until := 0.0
@@ -142,7 +138,20 @@ var potion_ready_at := 0.0
 var eth_shards := 0
 var eth_equipped: Dictionary = {}
 var eth_spares: Array = []
+## SLETH the player holds. It is a counter inside the game, nothing more.
 var safeguards := 0
+## SLETH the stakers (the nodes) received in this server run, in hundredths. A
+## simulated counter; nothing leaves the game.
+var sleth_staker_pool := 0
+## The castle box: 20% of the gold spent at NPCs and the system, in this War
+## server run. Paid to the winning nation at the end of a round.
+var castle_box := 0
+## peer id -> {"kills", "deaths"} for the round in play.
+var _war_stats := {}
+## Daily Ethereum quest: the Brasilia day number of the last claim (0 = never)
+## and the unix second the +50% XP buff runs out.
+var daily_day := 0
+var xp_buff_until := 0
 var _wallets := {}
 var _eth_rng := RandomNumberGenerator.new()
 ## True while a tower card covers the fight. Pawns do not move or swing.
@@ -285,6 +294,7 @@ var _peer_char_ids := {}       # peer_id -> char_id
 var _peer_quests := {}         # peer_id -> quest state dict
 var _peer_pinned := {}         # peer_id -> Array[String]
 var _peer_best_floor := {}     # peer_id -> int
+var _peer_levels := {}         # peer_id -> {level, exp}; the server's own copy per player
 var _peer_duel_stats := {}     # peer_id -> {wins, losses}
 var _guilds := {}              # guild_id -> guild dict (persisted in SERVER_GUILDS_PATH)
 var _guild_invites := {}       # peer_id -> Array[{guild_id, guild_name, guild_tag, nation, from_name}]
@@ -326,8 +336,6 @@ var my_zone_id := ZoneRules.ZONE_CASTLE
 var auto_loot := true
 var c_ground_drops := {}       # drop_id -> drop dict visible in my current zone
 ## Server-side per-peer MMORPG state
-var _peer_levels := {}         # peer_id -> int
-var _peer_exps := {}           # peer_id -> int
 var _peer_stat_points := {}    # peer_id -> int
 var _peer_stats := {}          # peer_id -> {vit, str, int, agi}
 var _peer_npc_quests := {}     # peer_id -> npc_quests state dict
@@ -614,10 +622,7 @@ func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool =
 	tower_pvp = tower_mode and pvp_mode
 	if mmorpg:
 		castle_lock = true
-	_peer_tower_levels.clear()
-	_peer_tower_exps.clear()
 	_peer_levels.clear()
-	_peer_exps.clear()
 	_peer_stat_points.clear()
 	_peer_stats.clear()
 	_peer_npc_quests.clear()
@@ -662,8 +667,6 @@ func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool =
 	_pawn_sync_accum = 0.0
 	if tower_mode:
 		tower_floor = 1
-		tower_level = 1
-		tower_exp = 0
 		tower_hold = false
 		tower_stairs_open = false
 		tower_perfect_party = false
@@ -824,10 +827,7 @@ func _on_peer_disconnected(id: int) -> void:
 	_peer_quests.erase(id)
 	_peer_pinned.erase(id)
 	_peer_best_floor.erase(id)
-	_peer_tower_levels.erase(id)
-	_peer_tower_exps.erase(id)
 	_peer_levels.erase(id)
-	_peer_exps.erase(id)
 	_peer_stat_points.erase(id)
 	_peer_stats.erase(id)
 	_peer_npc_quests.erase(id)
@@ -1062,17 +1062,12 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 	_peer_npc_quests[sender] = QuestRules.sanitize_npc_state(saved_slot.get("npc_quests", {}))
 	_peer_pinned[sender] = QuestRules.sanitize_pinned(saved_slot.get("pinned_quests", QuestRules.default_pinned()))
 	_peer_best_floor[sender] = int(saved_slot.get("best_floor", 0))
-	_peer_levels[sender] = start_level
-	_peer_exps[sender] = start_exp
+	_peer_levels[sender] = {"level": start_level, "exp": start_exp}
 	_peer_stats[sender] = ProgressionRules.sanitize_stats(saved_slot.get("stats", {}))
 	var spent_pts := int((_peer_stats[sender] as Dictionary)["vit"]) + int((_peer_stats[sender] as Dictionary)["str"]) + int((_peer_stats[sender] as Dictionary)["int"]) + int((_peer_stats[sender] as Dictionary)["agi"])
 	var default_unspent := maxi(0, (start_level - 1) * ProgressionRules.STAT_POINTS_PER_LEVEL - spent_pts)
 	_peer_stat_points[sender] = maxi(0, int(saved_slot.get("stat_points", default_unspent)))
 	_peer_zones[sender] = start_zone
-	if tower:
-		var granted_start := TowerData.grant(maxi(1, int(saved_slot.get("tower_level", 1))), maxi(0, int(saved_slot.get("tower_exp", 0))), 0)
-		_peer_tower_levels[sender] = int(granted_start["level"])
-		_peer_tower_exps[sender] = int(granted_start["exp"])
 	_peer_duel_stats[sender] = {
 		"wins": int(saved_slot.get("duel_wins", 0)),
 		"losses": int(saved_slot.get("duel_losses", 0)),
@@ -1089,6 +1084,8 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 			"equipment": saved_slot.get("equipment", {}),
 			"inventory": saved_slot.get("inventory", []),
 			"materials": saved_slot.get("materials", {}),
+			"daily_day": int(saved_slot.get("daily_day", 0)),
+			"xp_buff_until": int(saved_slot.get("xp_buff_until", 0)),
 		})
 		if is_peer_live(sender):
 			_push_wallet(sender)
@@ -2181,6 +2178,7 @@ func _end_round(winner: String, reason: String) -> void:
 	else:
 		system_chat("Fim de rodada: vitória do %s (%s)."
 			% [nation_name(winner), REASON_TEXT.get(reason, reason)])
+		_pay_castle_box(winner)
 	_match_dirty = true
 
 
@@ -2233,6 +2231,8 @@ func wallet_payload() -> Dictionary:
 		"equipment": my_equipment.duplicate(true),
 		"inventory": my_inventory.duplicate(true),
 		"materials": my_materials.duplicate(true),
+		"daily_day": daily_day,
+		"xp_buff_until": xp_buff_until,
 	}
 
 
@@ -2270,6 +2270,8 @@ func _sanitize_wallet(raw: Dictionary) -> Dictionary:
 		"equipment": ItemRules.sanitize_equipment(raw.get("equipment", {})),
 		"inventory": ItemRules.sanitize_inventory(raw.get("inventory", [])),
 		"materials": ItemRules.sanitize_materials(raw.get("materials", {})),
+		"daily_day": maxi(0, int(raw.get("daily_day", 0))),
+		"xp_buff_until": maxi(0, int(raw.get("xp_buff_until", 0))),
 	}
 
 
@@ -2323,6 +2325,8 @@ func _push_wallet(peer_id: int) -> void:
 		"zone_id": player_zone(peer_id),
 		"npc_quests": QuestRules.sanitize_npc_state(_peer_npc_quests.get(peer_id, {})),
 		"mmorpg": mmorpg,
+		"daily_day": int(w.get("daily_day", 0)),
+		"xp_buff_until": int(w.get("xp_buff_until", 0)),
 	}
 	sync_wallet.rpc_id(peer_id, int(w["gold"]), (w["potions"] as Dictionary).duplicate(true), (w["slots"] as Array).duplicate(), left, eth_bag)
 
@@ -2377,6 +2381,8 @@ func sync_wallet(p_gold: int, p_potions: Dictionary, p_slots: Array, cooldown_le
 				zone_changed.emit(z)
 		progression_changed.emit()
 		quests_changed.emit()
+		daily_day = maxi(0, int(eth_bag.get("daily_day", daily_day)))
+		xp_buff_until = maxi(0, int(eth_bag.get("xp_buff_until", xp_buff_until)))
 	wallet_changed.emit()
 
 
@@ -2462,7 +2468,7 @@ func server_forge_eth() -> void:
 		_push_wallet(sender)
 		return
 	w["eth_shards"] = int(w["eth_shards"]) - EthRelicRules.SHARDS_TO_FORGE
-	w["gold"] = int(w["gold"]) - EthRelicRules.FORGE_GOLD
+	_sink_gold(w, EthRelicRules.FORGE_GOLD)
 	var forged := EthRelicRules.new_relic(0, "")
 	if not EthRelicRules.has_relic(eq):
 		w["eth_equipped"] = forged
@@ -2471,6 +2477,95 @@ func server_forge_eth() -> void:
 		sp.append(forged)
 	_push_wallet(sender)
 	record_quest_event(sender, "eth_forge", 1)
+	_srv_persist_peer_character(sender)
+
+
+## ETH Shards this peer holds. The server reads the wallet; a preview or a
+## client reads its own bag.
+func shards_of(peer_id: int) -> int:
+	if not preview and is_server and multiplayer.is_server():
+		return int(_server_wallet(peer_id)["eth_shards"])
+	return eth_shards
+
+
+## Take shards for an ultimate cast. The caller checked `shards_of` first.
+func spend_shards(peer_id: int, amount: int) -> void:
+	if amount <= 0:
+		return
+	if not preview and is_server and multiplayer.is_server():
+		var w := _server_wallet(peer_id)
+		w["eth_shards"] = maxi(0, int(w["eth_shards"]) - amount)
+		_push_wallet(peer_id)
+		_srv_persist_peer_character(peer_id)
+		return
+	eth_shards = maxi(0, eth_shards - amount)
+	wallet_changed.emit()
+	if preview:
+		_save_active_to_local_roster()
+
+
+## Wall clock in unix seconds. The daily quest and its buff run on real time.
+func unix_now() -> int:
+	return int(Time.get_unix_time_from_system())
+
+
+func daily_claimed_today() -> bool:
+	return DailyRules.claimed_today(daily_day, unix_now())
+
+
+## Daily Ethereum quest: hand in 10 pieces for one +0 Ethereum, level XP and
+## the 2 h +50% XP buff. Returns "" when sent or done, else the refusal.
+func claim_daily_quest() -> String:
+	var bag_full := EthRelicRules.has_relic(eth_equipped) and eth_spares.size() >= EthRelicRules.MAX_SPARES
+	var res := DailyRules.claim(daily_day, xp_buff_until, unix_now(), eth_shards, tower_level, bag_full)
+	if not bool(res["ok"]):
+		return str(res["error"])
+	if preview:
+		eth_shards = int(res["shards"])
+		daily_day = int(res["day"])
+		xp_buff_until = int(res["buff_until"])
+		var forged := EthRelicRules.new_relic(0, "")
+		if not EthRelicRules.has_relic(eth_equipped):
+			eth_equipped = forged
+			_refresh_local_pawn_eth()
+		else:
+			eth_spares.append(forged)
+		add_tower_exp(int(res["xp"]), false)
+		wallet_changed.emit()
+		_save_active_to_local_roster()
+		return ""
+	if (tower or is_peacetime_castle()) and is_client_connected():
+		server_claim_daily.rpc_id(1)
+		return ""
+	return "closed"
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_claim_daily() -> void:
+	if not (is_server and multiplayer.is_server() and (tower or is_peacetime_castle())):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var w := _server_wallet(sender)
+	var eq: Dictionary = w.get("eth_equipped", {})
+	var sp: Array = w.get("eth_spares", [])
+	var bag_full := EthRelicRules.has_relic(eq) and sp.size() >= EthRelicRules.MAX_SPARES
+	var res := DailyRules.claim(int(w.get("daily_day", 0)), int(w.get("xp_buff_until", 0)), unix_now(), int(w["eth_shards"]), pawn_level(sender), bag_full)
+	if not bool(res["ok"]):
+		_push_wallet(sender)
+		return
+	w["eth_shards"] = int(res["shards"])
+	w["daily_day"] = int(res["day"])
+	w["xp_buff_until"] = int(res["buff_until"])
+	var forged := EthRelicRules.new_relic(0, "")
+	if not EthRelicRules.has_relic(eq):
+		w["eth_equipped"] = forged
+		_refresh_server_pawn_eth(sender, forged)
+	else:
+		sp.append(forged)
+	_push_wallet(sender)
+	add_exp_for_peer(sender, int(res["xp"]), false)
 	_srv_persist_peer_character(sender)
 
 
@@ -2558,7 +2653,7 @@ func server_buy_safeguard() -> void:
 	if int(w["gold"]) < EthRelicRules.SAFEGUARD_GOLD or int(w["safeguards"]) >= EthRelicRules.SAFEGUARD_CAP:
 		_push_wallet(sender)
 		return
-	w["gold"] = int(w["gold"]) - EthRelicRules.SAFEGUARD_GOLD
+	_sink_gold(w, EthRelicRules.SAFEGUARD_GOLD)
 	w["safeguards"] = mini(EthRelicRules.SAFEGUARD_CAP, int(w["safeguards"]) + 1)
 	_push_wallet(sender)
 
@@ -2576,13 +2671,14 @@ func refine_eth_relic(use_safeguard: bool = false) -> String:
 		return "gold"
 	if eth_shards < s_cost:
 		return "shards"
-	var protect := use_safeguard and EthRelicRules.refine_band(cur) == "break" and safeguards > 0
+	var protect := use_safeguard and EthRelicRules.refine_band(cur) == "break" and safeguards >= EthRelicRules.SLETH_PER_PROTECTION
 	if preview:
 		gold -= g_cost
 		eth_shards -= s_cost
 		var res := EthRelicRules.resolve_refine(eth_equipped, _eth_rng.randf(), protect)
 		if bool(res["safeguard_used"]):
-			safeguards = maxi(0, safeguards - 1)
+			safeguards = maxi(0, safeguards - EthRelicRules.SLETH_PER_PROTECTION)
+		sleth_staker_pool += int(res["to_pool"])
 		eth_equipped = res["relic"]
 		_refresh_local_pawn_eth()
 		wallet_changed.emit()
@@ -2618,12 +2714,13 @@ func server_refine_eth(use_safeguard: bool = false) -> void:
 	if int(w["gold"]) < g_cost or int(w["eth_shards"]) < s_cost:
 		_push_wallet(sender)
 		return
-	var protect := use_safeguard and EthRelicRules.refine_band(cur) == "break" and int(w["safeguards"]) > 0
-	w["gold"] = int(w["gold"]) - g_cost
+	var protect := use_safeguard and EthRelicRules.refine_band(cur) == "break" and int(w["safeguards"]) >= EthRelicRules.SLETH_PER_PROTECTION
+	_sink_gold(w, g_cost)
 	w["eth_shards"] = int(w["eth_shards"]) - s_cost
 	var res := EthRelicRules.resolve_refine(eq, _eth_rng.randf(), protect)
 	if bool(res["safeguard_used"]):
-		w["safeguards"] = maxi(0, int(w["safeguards"]) - 1)
+		w["safeguards"] = maxi(0, int(w["safeguards"]) - EthRelicRules.SLETH_PER_PROTECTION)
+	sleth_staker_pool += int(res["to_pool"])
 	w["eth_equipped"] = res["relic"]
 	_refresh_server_pawn_eth(sender, w["eth_equipped"])
 	_push_wallet(sender)
@@ -2636,6 +2733,61 @@ func server_refine_eth(use_safeguard: bool = false) -> void:
 		outcome = "awakened"
 	if is_peer_live(sender):
 		sync_eth_refine_result.rpc_id(sender, outcome, cur, new_refine)
+
+
+## Melt an ETH Relic (spare index, or -1 for the equipped one). It is destroyed
+## and the SLETH stored inside comes back to the wallet.
+func melt_eth_relic(spare_index: int = -1) -> String:
+	if spare_index >= eth_spares.size() or (spare_index < 0 and not EthRelicRules.has_relic(eth_equipped)):
+		return "none"
+	var src: Dictionary = eth_equipped if spare_index < 0 else eth_spares[spare_index]
+	var back := EthRelicRules.melt(src)
+	if safeguards + int(back["sleth"]) > EthRelicRules.SAFEGUARD_CAP:
+		return "cap"
+	if preview:
+		safeguards += int(back["sleth"])
+		sleth_staker_pool += int(back["to_pool"])
+		if spare_index < 0:
+			eth_equipped = EthRelicRules.empty_relic()
+			_refresh_local_pawn_eth()
+		else:
+			eth_spares.remove_at(spare_index)
+		wallet_changed.emit()
+		_save_active_to_local_roster()
+		return ""
+	if (tower or is_peacetime_castle()) and is_client_connected():
+		server_melt_eth.rpc_id(1, spare_index)
+		return ""
+	return "closed"
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_melt_eth(spare_index: int) -> void:
+	if not (is_server and multiplayer.is_server() and (tower or is_peacetime_castle())):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var w := _server_wallet(sender)
+	var eq: Dictionary = w.get("eth_equipped", {})
+	var sp: Array = w.get("eth_spares", [])
+	if spare_index >= sp.size() or (spare_index < 0 and not EthRelicRules.has_relic(eq)):
+		_push_wallet(sender)
+		return
+	var src: Dictionary = eq if spare_index < 0 else sp[spare_index]
+	var back := EthRelicRules.melt(src)
+	if int(w["safeguards"]) + int(back["sleth"]) > EthRelicRules.SAFEGUARD_CAP:
+		_push_wallet(sender)
+		return
+	w["safeguards"] = int(w["safeguards"]) + int(back["sleth"])
+	sleth_staker_pool += int(back["to_pool"])
+	if spare_index < 0:
+		w["eth_equipped"] = EthRelicRules.empty_relic()
+		_refresh_server_pawn_eth(sender, w["eth_equipped"])
+	else:
+		sp.remove_at(spare_index)
+	_push_wallet(sender)
+	_srv_persist_peer_character(sender)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -2693,7 +2845,7 @@ func server_set_eth_element(element: String) -> void:
 		if int(w["gold"]) < EthRelicRules.REROLL_GOLD or int(w["eth_shards"]) < EthRelicRules.REROLL_SHARDS:
 			_push_wallet(sender)
 			return
-		w["gold"] = int(w["gold"]) - EthRelicRules.REROLL_GOLD
+		_sink_gold(w, EthRelicRules.REROLL_GOLD)
 		w["eth_shards"] = int(w["eth_shards"]) - EthRelicRules.REROLL_SHARDS
 	eq["element"] = element
 	w["eth_equipped"] = eq
@@ -2760,6 +2912,65 @@ func client_ascend_tower() -> void:
 		world.server_try_ascend_tower(sender)
 
 
+## Gold spent at an NPC or the system: the wallet pays it, 80% is destroyed and
+## 20% goes to the castle box. The box lives on the War server; the Tower is a
+## separate process with no box to pay into, so there the whole spend is destroyed.
+func _sink_gold(w: Dictionary, amount: int) -> void:
+	var paid := clampi(amount, 0, int(w["gold"]))
+	w["gold"] = int(w["gold"]) - paid
+	if not tower:
+		castle_box += int(GoldSinkRules.split(paid)["box"])
+
+
+## Count a death and a kill for the War round payout. Names are how the
+## kill feed identifies players, as it does for the quest events.
+func _record_war_kill(killer_name: String, victim_name: String) -> void:
+	if tower or is_peacetime_castle() or match_phase != "em_jogo":
+		return
+	var killer := -1
+	var victim := -1
+	for pid in players.keys():
+		var pname := str((players[pid] as Dictionary).get("name", ""))
+		if killer < 0 and pname == killer_name:
+			killer = int(pid)
+		if victim < 0 and pname == victim_name:
+			victim = int(pid)
+	if victim > 0:
+		var v: Dictionary = _war_stats.get(victim, {"kills": 0, "deaths": 0})
+		v["deaths"] = int(v["deaths"]) + 1
+		_war_stats[victim] = v
+	if killer > 0 and killer != victim:
+		var k: Dictionary = _war_stats.get(killer, {"kills": 0, "deaths": 0})
+		k["kills"] = int(k["kills"]) + 1
+		_war_stats[killer] = k
+
+
+## War round over: the castle box goes to the winning nation's citizens who are
+## in the battle, by kills and deaths. A draw or an empty side keeps the box for
+## the next round.
+func _pay_castle_box(winner: String) -> void:
+	if castle_box <= 0 or not score.has(winner):
+		return
+	var entries: Array = []
+	for pid in players.keys():
+		if str((players[pid] as Dictionary).get("faction", "")) != winner:
+			continue
+		var st: Dictionary = _war_stats.get(int(pid), {})
+		entries.append({"id": int(pid), "kills": int(st.get("kills", 0)), "deaths": int(st.get("deaths", 0))})
+	if entries.is_empty():
+		return
+	var total := castle_box
+	var shares := GoldSinkRules.payout(total, entries)
+	castle_box = 0
+	for pid in shares:
+		var w := _server_wallet(int(pid))
+		w["gold"] = mini(GOLD_CAP, int(w["gold"]) + int(shares[pid]))
+		_push_wallet(int(pid))
+		_srv_persist_peer_character(int(pid))
+	system_chat("Cofre do castelo: %d de ouro dividido entre %d cidadãos do %s."
+		% [total, entries.size(), nation_name(winner)])
+
+
 ## Preview spends locally; multiplayer Tower routes through the server.
 func buy_potion(sku: String, count: int) -> String:
 	if not PotionRules.known(sku) or not (count in GoldRules.BUNDLE_COUNTS):
@@ -2797,7 +3008,7 @@ func server_buy_potion(sku: String, count: int) -> void:
 	if int(wallet["gold"]) < price:
 		_push_wallet(sender)
 		return
-	wallet["gold"] = int(wallet["gold"]) - price
+	_sink_gold(wallet, price)
 	var pots: Dictionary = wallet["potions"]
 	pots[sku] = mini(POTION_CAP, int(pots.get(sku, 0)) + count)
 	var slots: Array = wallet["slots"]
@@ -3066,62 +3277,35 @@ func grant_tower_clear_to_floor(floor_n: int, exp_amount: int, gold_amount: int)
 			sync_tower_clear_gold.rpc_id(pid, TowerData.entrance_on_floor(0, floor_n), gold_amount)
 
 
-## Tower level of one climber. The server reads its per-peer table; clients and
-## the solo preview read their own mirror.
-func player_tower_level(peer_id: int) -> int:
-	if is_server and not preview:
-		return maxi(1, int(_peer_tower_levels.get(peer_id, 1)))
-	return maxi(1, tower_level)
-
-
-func player_tower_exp(peer_id: int) -> int:
-	if is_server and not preview:
-		return maxi(0, int(_peer_tower_exps.get(peer_id, 0)))
-	return maxi(0, tower_exp)
-
-
 ## Server: bank EXP for one climber. A level change rescales that climber's
 ## pawn, pushes their new state and saves the slot.
 func add_tower_exp_for_peer(peer_id: int, amount: int) -> void:
-	if amount <= 0 or not players.has(peer_id):
-		return
-	if not (is_server and multiplayer.is_server()) or preview:
-		add_tower_exp(amount)
-		return
-	var before := player_tower_level(peer_id)
-	var granted := TowerData.grant(before, player_tower_exp(peer_id), amount)
-	_set_peer_tower_progress(peer_id, int(granted["level"]), int(granted["exp"]), before)
+	add_exp_for_peer(peer_id, amount)
 
 
-## Server: store one climber's level and EXP, then refresh their pawn and client.
-func _set_peer_tower_progress(peer_id: int, level: int, exp: int, before_level: int) -> void:
-	_peer_tower_levels[peer_id] = maxi(1, level)
-	_peer_tower_exps[peer_id] = maxi(0, exp)
-	if maxi(1, level) != before_level:
-		var world := _world_node()
-		if world != null and world.has_method("refresh_tower_player"):
-			world.refresh_tower_player()
-		_srv_persist_peer_character(peer_id)
-	if is_peer_live(peer_id):
-		push_tower_state(peer_id)
-
-
-## Server: PvP Tower death. The victim loses 1% of their total EXP (this can
-## cost a level) and the killer banks half of what was lost.
+## Server: PvP Tower death. The victim loses 1% of their total XP (this can
+## cost a level) and the killer banks half of what was lost. The transfer
+## skips the daily XP buff so the killer never gets more than half the loss.
 func apply_tower_pvp_death(victim_id: int, killer_id: int) -> void:
 	if not (is_server and multiplayer.is_server() and tower and tower_pvp) or preview:
 		return
 	if victim_id == killer_id or not players.has(victim_id) or not players.has(killer_id):
 		return
-	var v_level := player_tower_level(victim_id)
-	var res := TowerData.pvp_death_penalty(v_level, player_tower_exp(victim_id))
+	var cur: Dictionary = peer_level_state(victim_id)
+	var res := TowerData.pvp_death_penalty(int(cur["level"]), int(cur["exp"]))
 	var lost := int(res["lost"])
 	if lost <= 0:
 		return
-	_set_peer_tower_progress(victim_id, int(res["level"]), int(res["exp"]), v_level)
+	_peer_levels[victim_id] = {"level": int(res["level"]), "exp": int(res["exp"])}
+	_tower_sync_dirty = true
+	if bool(res["deleveled"]):
+		var world := _world_node()
+		if world != null and world.has_method("refresh_tower_player"):
+			world.refresh_tower_player()
+	push_hero_level(victim_id)
 	_srv_persist_peer_character(victim_id)
 	var gain := int(res["killer_gain"])
-	add_tower_exp_for_peer(killer_id, gain)
+	add_exp_for_peer(killer_id, gain, false)
 	_srv_persist_peer_character(killer_id)
 	var victim_name := str((players[victim_id] as Dictionary).get("name", "?"))
 	var killer_name := str((players[killer_id] as Dictionary).get("name", "?"))
@@ -3175,8 +3359,6 @@ func begin_tower() -> void:
 	tower_stairs_open = false
 	tower_portal_until = 0.0
 	tower_floor = 1
-	tower_level = 1
-	tower_exp = 0
 	tower_perfect_party = false
 	_peer_tower_floors.clear()
 	record_party_floor()
@@ -3200,8 +3382,6 @@ func end_tower() -> void:
 	tower_stairs_open = false
 	tower_portal_until = 0.0
 	tower_floor = 1
-	tower_level = 1
-	tower_exp = 0
 	tower_perfect_party = false
 	_peer_tower_floors.clear()
 	var tree := get_tree()
@@ -3293,7 +3473,8 @@ func _push_tower_state_to(pid: int) -> void:
 	if world != null and world.has_method("floor_portal_deadline"):
 		until = float(world.floor_portal_deadline(floor_n))
 	var open := sim_clock < until
-	sync_tower_state.rpc_id(pid, floor_n, player_tower_level(pid), player_tower_exp(pid), tower_hold, tower_perfect_party, sim_clock, open, until, tower_pvp)
+	var lv := peer_level_state(pid)
+	sync_tower_state.rpc_id(pid, floor_n, int(lv["level"]), int(lv["exp"]), tower_hold, tower_perfect_party, sim_clock, open, until, tower_pvp)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -3344,24 +3525,79 @@ func sync_tower_rank(entries: Array) -> void:
 		tower_rank_changed.emit()
 
 
-## Bank EXP. A level-up rescales every Tower pawn and leaves the remainder.
-func add_tower_exp(amount: int) -> void:
-	if not tower or amount <= 0:
+## Level and XP of one peer. The server keeps its own copy per player; a
+## client or the solo field reads the local fields.
+func peer_level_state(peer_id: int) -> Dictionary:
+	if is_server and _peer_levels.has(peer_id):
+		return _peer_levels[peer_id]
+	return {"level": tower_level, "exp": tower_exp}
+
+
+## The level a pawn fights with. Server: that player's own level. Anything
+## else (client, solo field, a mob id): the local level.
+func pawn_level(peer_id: int) -> int:
+	return int(peer_level_state(peer_id)["level"])
+
+
+## Bank EXP locally (solo field, preview, a connected client's own mirror).
+## A level-up rescales every player pawn and leaves the remainder.
+func add_tower_exp(amount: int, buffed: bool = true) -> void:
+	if amount <= 0 or (is_server and multiplayer.is_server()):
 		return
+	if buffed:
+		amount = DailyRules.apply_buff(amount, xp_buff_until, unix_now())
 	var before := tower_level
-	var granted := TowerData.grant(tower_level, tower_exp, amount)
+	var granted := LevelRules.grant(tower_level, tower_exp, amount)
 	tower_level = int(granted["level"])
 	tower_exp = int(granted["exp"])
 	_tower_sync_dirty = true
 	if tower_level == before:
-		if is_server and multiplayer.is_server():
-			push_tower_state()
 		return
 	var world := _world_node()
 	if world != null and world.has_method("refresh_tower_player"):
 		world.refresh_tower_player()
-	if is_server and multiplayer.is_server():
-		push_tower_state()
+
+
+## Server: bank EXP on one player's own level, rescale and push it to them.
+func add_exp_for_peer(peer_id: int, amount: int, buffed: bool = true) -> void:
+	if amount <= 0 or not players.has(peer_id):
+		return
+	if buffed:
+		amount = DailyRules.apply_buff(amount, int(_server_wallet(peer_id).get("xp_buff_until", 0)), unix_now())
+	var cur: Dictionary = peer_level_state(peer_id)
+	var granted := LevelRules.grant(int(cur["level"]), int(cur["exp"]), amount)
+	var leveled := int(granted["level"]) != int(cur["level"])
+	_peer_levels[peer_id] = {"level": int(granted["level"]), "exp": int(granted["exp"])}
+	_tower_sync_dirty = true
+	if leveled:
+		var world := _world_node()
+		if world != null and world.has_method("refresh_tower_player"):
+			world.refresh_tower_player()
+	push_hero_level(peer_id)
+
+
+## Server: tell one client its own level and XP.
+func push_hero_level(peer_id: int) -> void:
+	if not (is_server and multiplayer.is_server()) or not is_peer_live(peer_id):
+		return
+	if tower:
+		_push_tower_state_to(peer_id)
+		return
+	var lv := peer_level_state(peer_id)
+	sync_hero_level.rpc_id(peer_id, int(lv["level"]), int(lv["exp"]))
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_hero_level(p_level: int, p_exp: int) -> void:
+	var before := tower_level
+	tower_level = LevelRules.clamp_level(p_level)
+	tower_exp = maxi(0, p_exp)
+	if tower_level != before:
+		var world := _world_node()
+		if world != null and world.has_method("refresh_tower_player"):
+			world.refresh_tower_player()
+	wallet_changed.emit()
+	tower_state_changed.emit()
 
 
 func report_kill(killer_name: String, victim_name: String) -> void:
@@ -3370,6 +3606,7 @@ func report_kill(killer_name: String, victim_name: String) -> void:
 		return
 	if not multiplayer.is_server():
 		return
+	_record_war_kill(killer_name, victim_name)
 	if not tower and not is_peacetime_castle():
 		for pid in players.keys():
 			if str((players[pid] as Dictionary).get("name", "")) == killer_name:
@@ -3613,6 +3850,7 @@ func _begin_war_round() -> void:
 	_refund_all_duels("Guerra iniciada: duelos encerrados e apostas reembolsadas.")
 	_war_ready_peers.clear()
 	match_phase = "em_jogo"
+	_war_stats.clear()
 	print("match: start seconds=%d score_cap=%d" % [int(match_seconds), MatchRules.SCORE_TO_WIN])
 	system_chat("A guerra começou! Todos os guerreiros foram convocados ao campo.")
 	var world := _world_node()
@@ -4552,6 +4790,8 @@ func _save_active_to_local_roster() -> void:
 	slot["eth_equipped"] = eth_equipped.duplicate(true)
 	slot["eth_spares"] = eth_spares.duplicate(true)
 	slot["safeguards"] = safeguards
+	slot["daily_day"] = daily_day
+	slot["xp_buff_until"] = xp_buff_until
 	slot["quests"] = my_quests.duplicate(true)
 	slot["npc_quests"] = QuestRules.sanitize_npc_state(my_npc_quests)
 	slot["pinned_quests"] = my_pinned_quests.duplicate()
@@ -4588,6 +4828,8 @@ func apply_character_slot(slot: Dictionary) -> void:
 	eth_equipped = (clean["eth_equipped"] as Dictionary).duplicate(true)
 	eth_spares = (clean["eth_spares"] as Array).duplicate(true)
 	safeguards = int(clean["safeguards"])
+	daily_day = int(clean["daily_day"])
+	xp_buff_until = int(clean["xp_buff_until"])
 	my_quests = QuestRules.sanitize_state(clean["quests"])
 	my_npc_quests = QuestRules.sanitize_npc_state(clean["npc_quests"])
 	my_pinned_quests = QuestRules.sanitize_pinned(clean["pinned_quests"])
@@ -4665,6 +4907,8 @@ func _srv_persist_peer_character(peer_id: int, flush_now: bool = false) -> void:
 		slot["eth_equipped"] = (w.get("eth_equipped", {}) as Dictionary).duplicate(true)
 		slot["eth_spares"] = (w.get("eth_spares", []) as Array).duplicate(true)
 		slot["safeguards"] = int(w.get("safeguards", 0))
+		slot["daily_day"] = int(w.get("daily_day", 0))
+		slot["xp_buff_until"] = int(w.get("xp_buff_until", 0))
 		slot["equipment"] = ItemRules.sanitize_equipment(w.get("equipment", {}))
 		slot["inventory"] = ItemRules.sanitize_inventory(w.get("inventory", []))
 		slot["materials"] = ItemRules.sanitize_materials(w.get("materials", {}))
@@ -4676,17 +4920,14 @@ func _srv_persist_peer_character(peer_id: int, flush_now: bool = false) -> void:
 		slot["pinned_quests"] = QuestRules.sanitize_pinned(_peer_pinned[peer_id])
 	slot["best_floor"] = maxi(int(slot.get("best_floor", 0)), int(_peer_best_floor.get(peer_id, 0)))
 	if _peer_levels.has(peer_id):
-		slot["level"] = player_level(peer_id)
-		slot["exp"] = player_exp(peer_id)
-		slot["stat_points"] = player_stat_points(peer_id)
-		slot["stats"] = player_stats(peer_id)
-		slot["tower_level"] = slot["level"]
-		slot["tower_exp"] = slot["exp"]
-	elif tower and _peer_tower_levels.has(peer_id):
-		slot["tower_level"] = player_tower_level(peer_id)
-		slot["tower_exp"] = player_tower_exp(peer_id)
+		var lvl_state := peer_level_state(peer_id)
+		slot["tower_level"] = int(lvl_state["level"])
+		slot["tower_exp"] = int(lvl_state["exp"])
 		slot["level"] = slot["tower_level"]
 		slot["exp"] = slot["tower_exp"]
+		if mmorpg:
+			slot["stat_points"] = player_stat_points(peer_id)
+			slot["stats"] = player_stats(peer_id)
 	if _peer_zones.has(peer_id):
 		slot["zone_id"] = ZoneRules.normalize_zone(str(_peer_zones[peer_id]))
 	var ds: Dictionary = _peer_duel_stats.get(peer_id, {})
@@ -5059,7 +5300,7 @@ func claim_quest(qid: String) -> void:
 			var rw: Dictionary = res["reward"]
 			gold = mini(GOLD_CAP, gold + int(rw.get("gold", 0)))
 			eth_shards = mini(EthRelicRules.SHARDS_CAP, eth_shards + int(rw.get("shards", 0)))
-			tower_exp += int(rw.get("exp", 0))
+			add_tower_exp(int(rw.get("exp", 0)))
 			_save_active_to_local_roster()
 			wallet_changed.emit()
 			quests_changed.emit()
@@ -5087,6 +5328,7 @@ func server_claim_quest(qid: String) -> void:
 	w["eth_shards"] = mini(EthRelicRules.SHARDS_CAP, int(w["eth_shards"]) + int(rw.get("shards", 0)))
 	_push_wallet(sender)
 	_push_quests(sender)
+	add_exp_for_peer(sender, int(rw.get("exp", 0)))
 	_srv_persist_peer_character(sender)
 	if is_peer_live(sender):
 		sync_quest_feedback.rpc_id(sender, "+%d Ouro  +%d ETH  +%d EXP" % [int(rw["gold"]), int(rw["shards"]), int(rw["exp"])])
@@ -5255,7 +5497,7 @@ func server_guild_create(gname: String, gtag: String) -> void:
 		if is_peer_live(sender):
 			sync_guild_feedback.rpc_id(sender, str(res["error"]))
 		return
-	w["gold"] = maxi(0, int(w["gold"]) - GuildRules.CREATE_FEE)
+	_sink_gold(w, GuildRules.CREATE_FEE)
 	_guilds = res["guilds"]
 	_srv_save_guilds()
 	_push_wallet(sender)
@@ -7102,17 +7344,13 @@ func is_mmorpg_active() -> bool:
 
 func player_level(peer_id: int) -> int:
 	if is_server and not preview:
-		if _peer_levels.has(peer_id):
-			return clampi(int(_peer_levels[peer_id]), 1, ProgressionRules.MAX_LEVEL)
-		return player_tower_level(peer_id)
+		return clampi(int(peer_level_state(peer_id)["level"]), 1, ProgressionRules.MAX_LEVEL)
 	return clampi(my_level, 1, ProgressionRules.MAX_LEVEL)
 
 
 func player_exp(peer_id: int) -> int:
 	if is_server and not preview:
-		if _peer_exps.has(peer_id):
-			return maxi(0, int(_peer_exps[peer_id]))
-		return player_tower_exp(peer_id)
+		return maxi(0, int(peer_level_state(peer_id)["exp"]))
 	return maxi(0, my_exp)
 
 
@@ -7199,11 +7437,8 @@ func grant_character_exp(peer_id: int, amount: int, reason: String = "") -> void
 	var new_lv := int(res["level"])
 	var new_xp := int(res["exp"])
 	var new_pts := int(res["stat_points"])
-	_peer_levels[peer_id] = new_lv
-	_peer_exps[peer_id] = new_xp
+	_peer_levels[peer_id] = {"level": new_lv, "exp": new_xp}
 	_peer_stat_points[peer_id] = new_pts
-	_peer_tower_levels[peer_id] = new_lv
-	_peer_tower_exps[peer_id] = new_xp
 	players[peer_id]["level"] = new_lv
 	var leveled := bool(res["leveled"])
 	if leveled:

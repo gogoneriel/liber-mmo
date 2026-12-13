@@ -132,6 +132,11 @@ func _ready() -> void:
 	if not Game.eth_refine_feedback.is_connected(_on_refine_feedback):
 		Game.eth_refine_feedback.connect(_on_refine_feedback)
 	_rebuild()
+	# Preview only: `-- --preview --shop-tab=quest` opens that tab for a screenshot.
+	if Game.preview and not OS.has_feature("template"):
+		for arg in OS.get_cmdline_user_args():
+			if arg.begins_with("--shop-tab="):
+				open_shop.call_deferred(arg.substr(11))
 
 
 func _exit_tree() -> void:
@@ -526,6 +531,27 @@ func _forge_eth() -> void:
 	_rebuild()
 
 
+func _claim_daily() -> void:
+	var err := Game.claim_daily_quest()
+	if err == "":
+		AudioDirector.play_ui("floor_reward")
+		_hint_color = MenuTheme.SUCCESS
+		_hint.text = Locale.line(Game.lang, "daily_ok")
+	else:
+		AudioDirector.play_ui("ui_fail")
+		_hint_color = MenuTheme.DANGER
+		match err:
+			"shards":
+				_hint.text = Locale.line(Game.lang, "eth_forge_need_shards")
+			"bag_full":
+				_hint.text = Locale.line(Game.lang, "eth_forge_bag_full")
+			"claimed":
+				_hint.text = Locale.line(Game.lang, "daily_claimed")
+			_:
+				_hint.text = Locale.line(Game.lang, "shop_poor")
+	_rebuild()
+
+
 func _equip_spare(index: int) -> void:
 	Game.equip_eth_relic(index)
 	AudioDirector.play_ui("ui_confirm")
@@ -577,10 +603,6 @@ func _on_refine_feedback(outcome: String, from_refine: int, to_refine: int) -> v
 				_hint.text = Locale.line(Game.lang, "eth_refine_awakened") % to_refine
 			else:
 				_hint.text = Locale.line(Game.lang, "eth_refine_ok") % to_refine
-		"downgrade":
-			AudioDirector.play_ui("ui_fail")
-			_hint_color = Color(1.0, 0.68, 0.32)
-			_hint.text = Locale.line(Game.lang, "eth_refine_down") % to_refine
 		"protected":
 			AudioDirector.play_ui("ui_confirm")
 			_hint_color = Color(0.75, 0.85, 1.0)
@@ -818,6 +840,50 @@ func _build_quest_tab() -> void:
 	quest_card.add_child(qrow)
 	_tab_body.add_child(quest_card)
 
+	# --- Daily Ethereum quest card ---
+	var daily_card := PanelContainer.new()
+	daily_card.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.075, 0.108, 0.112, 0.96), Color(0.55, 0.96, 0.72, 0.55), 12, 1, 16, 12
+	))
+	var drow := HBoxContainer.new()
+	drow.add_theme_constant_override("separation", 14)
+	var dinfo := VBoxContainer.new()
+	dinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dinfo.add_theme_constant_override("separation", 4)
+	var dtitle := Label.new()
+	dtitle.text = Locale.line(Game.lang, "daily_title")
+	dtitle.add_theme_font_size_override("font_size", 17)
+	dtitle.add_theme_color_override("font_color", Color(0.70, 1.0, 0.82))
+	dinfo.add_child(dtitle)
+	var ddesc := Label.new()
+	ddesc.text = Locale.line(Game.lang, "daily_desc") % DailyRules.PIECES_COST
+	ddesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ddesc.add_theme_font_size_override("font_size", 13)
+	ddesc.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
+	dinfo.add_child(ddesc)
+	var dbuff := Label.new()
+	var now_s := Game.unix_now()
+	if DailyRules.buff_active(Game.xp_buff_until, now_s):
+		var left := DailyRules.buff_seconds_left(Game.xp_buff_until, now_s)
+		dbuff.text = Locale.line(Game.lang, "daily_buff_on") % ("%d:%02d" % [left / 3600, (left % 3600) / 60])
+		dbuff.add_theme_color_override("font_color", MenuTheme.SUCCESS)
+	else:
+		dbuff.text = Locale.line(Game.lang, "daily_buff_off")
+		dbuff.add_theme_color_override("font_color", MenuTheme.TEXT_SUBTLE)
+	dbuff.add_theme_font_size_override("font_size", 12)
+	dinfo.add_child(dbuff)
+	drow.add_child(dinfo)
+	var daily_btn := Button.new()
+	daily_btn.text = Locale.line(Game.lang, "daily_btn") % DailyRules.PIECES_COST
+	daily_btn.custom_minimum_size = Vector2(180, 54)
+	daily_btn.focus_mode = Control.FOCUS_NONE
+	daily_btn.disabled = Game.daily_claimed_today() or Game.eth_shards < DailyRules.PIECES_COST
+	MenuTheme.apply_button(daily_btn, Color(0.55, 0.96, 0.72), 10, 10, 8)
+	daily_btn.pressed.connect(_claim_daily)
+	drow.add_child(daily_btn)
+	daily_card.add_child(drow)
+	_tab_body.add_child(daily_card)
+
 	# --- SLETH Safeguard Seal Card ---
 	var sg_card := PanelContainer.new()
 	sg_card.add_theme_stylebox_override("panel", MenuTheme.flat_box(
@@ -874,6 +940,32 @@ func _build_quest_tab() -> void:
 		_tab_body.add_child(_relic_bag_row(Game.eth_spares[i], i, false))
 
 
+func _melt_button(relic: Dictionary, spare_index: int) -> Button:
+	var back := EthRelicRules.melt(relic)
+	var btn := Button.new()
+	btn.text = Locale.line(Game.lang, "eth_melt_btn") % str(int(back["sleth"]))
+	btn.custom_minimum_size = Vector2(120, 36)
+	btn.focus_mode = Control.FOCUS_NONE
+	MenuTheme.apply_button(btn, Color(1.0, 0.55, 0.35), 8, 10, 5)
+	btn.pressed.connect(_melt_relic.bind(spare_index))
+	return btn
+
+
+func _melt_relic(spare_index: int) -> void:
+	var src: Dictionary = Game.eth_equipped if spare_index < 0 else Game.eth_spares[spare_index]
+	var back := EthRelicRules.melt(src)
+	var err := Game.melt_eth_relic(spare_index)
+	if err == "":
+		AudioDirector.play_ui("ui_confirm")
+		_hint_color = MenuTheme.SUCCESS
+		_hint.text = Locale.line(Game.lang, "eth_melt_ok") % str(int(back["sleth"]))
+	else:
+		AudioDirector.play_ui("ui_fail")
+		_hint_color = MenuTheme.DANGER
+		_hint.text = Locale.line(Game.lang, "shop_poor")
+	_rebuild()
+
+
 func _relic_bag_row(relic: Dictionary, spare_index: int, is_equipped: bool) -> PanelContainer:
 	var r := EthRelicRules.refine_level(relic)
 	var el := EthRelicRules.relic_element(relic)
@@ -920,6 +1012,7 @@ func _relic_bag_row(relic: Dictionary, spare_index: int, is_equipped: bool) -> P
 		MenuTheme.apply_button(go_ref, GOLD, 8, 10, 5)
 		go_ref.pressed.connect(_select_tab.bind("refine"))
 		row.add_child(go_ref)
+		row.add_child(_melt_button(relic, -1))
 	else:
 		var eq_btn := Button.new()
 		eq_btn.text = Locale.line(Game.lang, "eth_equip_btn")
@@ -928,6 +1021,7 @@ func _relic_bag_row(relic: Dictionary, spare_index: int, is_equipped: bool) -> P
 		MenuTheme.apply_button(eq_btn, Color(0.45, 0.94, 1.0), 8, 10, 5)
 		eq_btn.pressed.connect(_equip_spare.bind(spare_index))
 		row.add_child(eq_btn)
+		row.add_child(_melt_button(relic, spare_index))
 
 	card.add_child(row)
 	return card
@@ -1020,7 +1114,7 @@ func _build_refine_tab() -> void:
 		var rate := int(round(EthRelicRules.refine_success_chance(r) * 100.0))
 		var gold_cost := EthRelicRules.refine_gold_cost(r)
 		var shard_cost := EthRelicRules.refine_shard_cost(r)
-		var band_color := Color(0.35, 0.92, 0.52) if band == "safe" else (Color(1.0, 0.78, 0.28) if band == "downgrade" else Color(1.0, 0.34, 0.32))
+		var band_color := Color(0.35, 0.92, 0.52) if band == "safe" else Color(1.0, 0.34, 0.32)
 
 		var risk_row := HBoxContainer.new()
 		risk_row.add_theme_constant_override("separation", 12)
@@ -1130,8 +1224,21 @@ func _build_refine_tab() -> void:
 func _relic_stats_line(relic: Dictionary) -> String:
 	var dmg_pct := int(round((EthRelicRules.damage_multiplier(relic, "") - 1.0) * 100.0))
 	var hp_pct := int(round((EthRelicRules.hp_multiplier(relic) - 1.0) * 100.0))
-	var crit_pct := EthRelicRules.crit_bonus(relic) * 100.0
-	return Locale.line(Game.lang, "eth_stat_summary") % [dmg_pct, hp_pct, crit_pct]
+	var line := Locale.line(Game.lang, "eth_stat_summary") % [dmg_pct, hp_pct]
+	if EthRelicRules.is_nft(relic):
+		line += "  ·  " + Locale.line(Game.lang, "eth_nft_tag")
+	if EthRelicRules.stored_sleth(relic) > 0:
+		line += "  ·  " + Locale.line(Game.lang, "eth_sleth_inside") % _sleth_text(EthRelicRules.stored_sleth(relic))
+	return line
+
+
+## Hundredths of SLETH as text: 80 reads 0.8, 300 reads 3.
+func _sleth_text(cents: int) -> String:
+	var whole := cents / EthRelicRules.SLETH_UNIT
+	var frac := cents % EthRelicRules.SLETH_UNIT
+	if frac == 0:
+		return str(whole)
+	return ("%d.%02d" % [whole, frac]).rstrip("0")
 
 
 func _sku_card(id: String) -> PanelContainer:

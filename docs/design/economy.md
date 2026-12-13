@@ -1,0 +1,105 @@
+# Economia e progressão — contrato do dono
+
+Owner decision, 2026-12-12: this pack enters scope by operator override while
+the wallet roadmap lists no `building` item for it (same precedent as
+[`tower-dungeon.md`](tower-dungeon.md) and [`castle-square.md`](castle-square.md)).
+It also overrides one line of [`vision.md`](vision.md): the SLETH rules below
+carry amounts and splits. They are a design contract. The game build only runs
+an in-game simulated SLETH counter: no chain, no contract, no real money, and
+nodes still receive points only. Work ships to `main` as pull requests merged
+after the required CI check.
+
+Source: the owner's paper sheet of 2026-12-12 and the questions answered in
+chat. Nations, colors and classes stay exactly as in `vision.md`.
+
+## 1. Level and attributes
+
+- One global character level for the Tower, the War of Nations and the solo
+  field. Level 1 start, cap 99.
+- XP needed from level L to L+1: `round(50 * 1.15^(L-1))`. Level 1 = 50,
+  level 10 = 176, level 20 = 712.
+- Attributes: HP, MP, ATK, Crit chance, Crit damage.
+- Gain per level:
+
+| Class group | HP | MP | ATK |
+| --- | --- | --- | --- |
+| Warrior, Paladin | +10 | +6 | +5 |
+| Assassin, Archer | +8 | +8 | +5 |
+| White Mage, Black Mage | +8 | +10 | +5 (magic ATK) |
+
+- Every class also gains +0.5 percentage points of crit chance and +5 points
+  of crit damage per level.
+- Level 1 ATK is 25 (today's Golpe). Golpe and skill damage scale by
+  `ATK / 25`.
+- All XP sources feed the same level: tower kills and clears, daily quest.
+
+## 2. Infinity Tower
+
+- Mob HP, MP and ATK: `base * (1 + 0.25 * (floor - 1))`. This replaces the old
+  `x floor`. The solo (x1.5) and party multipliers and the boss x2 stay.
+- Kill XP, clear XP and gold use the same `1 + 0.25 * (floor - 1)` factor.
+  It keeps going above floor 20.
+- Ethereum piece drop chance on trash is cumulative with steps
+  1, 1, 2, 2, 3, 3, ... percent per floor, capped at 100%:
+  floors 1..8 = 1, 2, 4, 6, 9, 12, 16, 20; floors 9..13 = 25, 30, 36, 42, 49;
+  floors 14..18 = 56, 64, 72, 81, 90; floor 19 and above = 100.
+- Bosses roll double the trash chance, capped at 100%.
+
+## 3. Daily quest
+
+- Free, once per server day (the day turns at 00:00 Brasilia time, 03:00 UTC).
+- Takes 10 ETH pieces, gives one +0 Ethereum.
+- Gives XP equal to 10% of the cost of the current level.
+- Gives a 2 h real-time buff, +50% XP. Claiming again refreshes the timer; it
+  never stacks. The deadline is saved with the character.
+- The paid forge (10 pieces + 20 gold, no limit) stays unchanged.
+
+## 4. Ethereum refining
+
+| Target | +1..+4 | +5 | +6 | +7 | +8 | +9 | +10..+20 |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Success | 100% | 80% | 50% | 20% | 10% | 5% | 1% |
+
+- +1 to +4 cannot fail.
+- From +5 on, a failure destroys the item. With SLETH protection on, the item
+  stays at the same level.
+- At +5 the Ethereum is an NFT (a flag on the item). An item can hold SLETH from
+  its first protected attempt, which is the one from +4 to +5. At +7 it becomes elemental (Fire, Ice, Lightning, Ether).
+- Equipped bonus: +10% HP, MP and ATK per refine level (+200% at +20), applied
+  as `(class base + level growth) * (1 + 0.10 * refine)`. The old crit bonus is
+  gone; the elemental on-hit procs stay.
+
+## 5. SLETH protection (simulated)
+
+- A protected attempt costs 1 SLETH (1 USD in the design).
+- Failure: 80% stays inside the item, 20% goes to the stakers (the nodes).
+- Success: 80% goes to the stakers, 20% stays inside the item.
+- Melting the Ethereum destroys it and returns the whole SLETH stored inside to
+  the wallet. The part under 1 SLETH goes to the stakers, so nothing is lost
+  or made up. If the item breaks, the SLETH it held goes to the stakers.
+- The player gets SLETH in the game for 60 gold each (a stand-in price; there is
+  no purchase). SLETH can still be traded and auctioned as a count.
+- The game keeps the wallet balance, the item stock and a staker pool counter.
+  Nothing leaves the game.
+
+## 6. Gold sink and castle box
+
+- Every gold spend at an NPC or system (potions, refining, rerolls, shop) is
+  split: 80% destroyed, 20% to one global castle box. Player trades, duel
+  wagers and auction proceeds are not taxed.
+- When a War round ends, the box pays the winning nation's citizens who were
+  in the battle. Weight per citizen: `max(1, 1 + kills - deaths)`. The box
+  resets to zero.
+- The box lives on the War server. The Tower is a separate process, so a spend
+  there destroys the whole amount until the two servers share state.
+- A draw, or a winning nation with nobody in the battle, keeps the box for the
+  next round. The guild creation fee counts as a system spend.
+
+## 7. Ultimate cost
+
+- The ultimate of every class (the sixth class skill, key 7) spends 1 ETH Shard
+  from the character's bag on each cast, on top of its MP cost and cooldown.
+- A cast that cannot pay is refused before anything is spent: no MP, no
+  cooldown, and a hint in chat. Clones and mobs never pay.
+- Ultimates: Blade Storm, Unbreakable, Shadow Clones, Predator, Sanctuary and
+  Meteor.

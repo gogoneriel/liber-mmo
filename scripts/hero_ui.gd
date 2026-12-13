@@ -232,17 +232,32 @@ func refresh() -> void:
 		c.queue_free()
 	_stats_box.add_child(MenuTheme.make_label(Locale.line(lang, "hero_stats"), 14, MenuTheme.GOLD))
 	var refine := EthRelicRules.refine_level(Game.eth_equipped) if EthRelicRules.has_relic(Game.eth_equipped) else 0
-	var derived := ProgressionRules.compute_derived_stats(Game.my_class, cur_lvl, Game.my_stats, Game.my_equipment)
-	var hp_mult := 1.0 + float(refine) * EthRelicRules.HP_PER_REFINE
-	var mp_mult := 1.0 + float(refine) * EthRelicRules.MP_PER_REFINE
-	var base_hp := int(derived["max_hp"]) if Game.is_mmorpg_active() else ClassData.max_hp(Game.my_class)
-	var base_mp := int(derived["max_mp"]) if Game.is_mmorpg_active() else ClassData.max_mp(Game.my_class)
-	var eff_hp := int(round(float(base_hp) * hp_mult))
-	var eff_mp := int(round(float(base_mp) * mp_mult))
-	var dmg_pct := int(round((float(derived["damage_mult"]) * (1.0 + float(refine) * EthRelicRules.DMG_PER_REFINE) - 1.0) * 100.0)) if Game.is_mmorpg_active() else int(round(float(refine) * EthRelicRules.DMG_PER_REFINE * 100.0))
-	var crit_pct := (float(derived["crit_bonus"]) + float(refine) * EthRelicRules.CRIT_PER_REFINE) * 100.0 if Game.is_mmorpg_active() else float(refine) * EthRelicRules.CRIT_PER_REFINE * 100.0
-	_stats_box.add_child(MenuTheme.make_label("HP: %d   ·   MP: %d   ·   DEF: %d" % [eff_hp, eff_mp, int(derived["def"])], 13, MenuTheme.TEXT_PRIMARY))
-	_stats_box.add_child(MenuTheme.make_label("ATK: %d (+%d%%)   ·   CRIT: +%.1f%%" % [int(derived["atk_bonus"]), dmg_pct, crit_pct], 12, Color(1.0, 0.78, 0.45)))
+	if Game.is_mmorpg_active():
+		var derived := ProgressionRules.compute_derived_stats(Game.my_class, cur_lvl, Game.my_stats, Game.my_equipment)
+		var hp_mult := 1.0 + float(refine) * EthRelicRules.HP_PER_REFINE
+		var mp_mult := 1.0 + float(refine) * EthRelicRules.MP_PER_REFINE
+		var base_hp := int(derived["max_hp"]) if Game.is_mmorpg_active() else ClassData.max_hp(Game.my_class)
+		var base_mp := int(derived["max_mp"]) if Game.is_mmorpg_active() else ClassData.max_mp(Game.my_class)
+		var eff_hp := int(round(float(base_hp) * hp_mult))
+		var eff_mp := int(round(float(base_mp) * mp_mult))
+		var dmg_pct := int(round((float(derived["damage_mult"]) * (1.0 + float(refine) * EthRelicRules.DMG_PER_REFINE) - 1.0) * 100.0)) if Game.is_mmorpg_active() else int(round(float(refine) * EthRelicRules.DMG_PER_REFINE * 100.0))
+		var crit_pct: float = float(derived["crit_bonus"]) * 100.0
+		_stats_box.add_child(MenuTheme.make_label("HP: %d   ·   MP: %d   ·   DEF: %d" % [eff_hp, eff_mp, int(derived["def"])], 13, MenuTheme.TEXT_PRIMARY))
+		_stats_box.add_child(MenuTheme.make_label("ATK: %d (+%d%%)   ·   CRIT: +%.1f%%" % [int(derived["atk_bonus"]), dmg_pct, crit_pct], 12, Color(1.0, 0.78, 0.45)))
+	else:
+		var hero_level := Game.tower_level
+		var hp_mult := 1.0 + float(refine) * EthRelicRules.HP_PER_REFINE
+		var mp_mult := 1.0 + float(refine) * EthRelicRules.MP_PER_REFINE
+		var eff_hp := int(round(float(LevelRules.max_hp(Game.my_class, hero_level)) * hp_mult))
+		var eff_mp := int(round(float(LevelRules.max_mp(Game.my_class, hero_level)) * mp_mult))
+		var eff_atk := int(round(float(LevelRules.atk(hero_level)) * EthRelicRules.damage_multiplier(Game.eth_equipped)))
+		var crit_pct := LevelRules.crit_chance(hero_level) * 100.0
+		var crit_dmg_pct := (1.5 + LevelRules.crit_damage_bonus(hero_level)) * 100.0
+		_stats_box.add_child(MenuTheme.make_label("HP: %d   ·   MP: %d" % [eff_hp, eff_mp], 13, MenuTheme.TEXT_PRIMARY))
+		_stats_box.add_child(MenuTheme.make_label("%s: %d" % [Locale.line(lang, "hero_atk"), eff_atk], 12, Color(1.0, 0.78, 0.45)))
+		_stats_box.add_child(MenuTheme.make_label("%s: %.1f%%" % [Locale.line(lang, "hero_crit"), crit_pct], 12, Color(1.0, 0.65, 0.50)))
+		_stats_box.add_child(MenuTheme.make_label("%s: %d%%" % [Locale.line(lang, "hero_crit_dmg"), int(round(crit_dmg_pct))], 12, Color(1.0, 0.65, 0.50)))
+		_stats_box.add_child(MenuTheme.make_label("%s: 6.5 m/s" % Locale.line(lang, "hero_speed"), 12, MenuTheme.TEXT_MUTED))
 	if EthRelicRules.has_relic(Game.eth_equipped):
 		var elem := str(Game.eth_equipped.get("element", ""))
 		_stats_box.add_child(MenuTheme.make_label(

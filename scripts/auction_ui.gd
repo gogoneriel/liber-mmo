@@ -225,7 +225,7 @@ func _fill_browse() -> void:
 		["relic", "Relíquias ETH"],
 		["potion", "Poções"],
 		["eth_shards", "Fragmentos"],
-		["safeguards", "Selos SLETH"],
+		["safeguards", "SLETH"],
 	]:
 		var fb := Button.new()
 		fb.text = str(kind_spec[1])
@@ -393,10 +393,10 @@ func _fill_sell() -> void:
 		_add_sell_row("Fragmentos ETH (anunciar x%d de %d)" % [qty, Game.eth_shards], {"kind": "eth_shards", "qty": qty})
 	if Game.safeguards > 0:
 		any_item = true
-		_add_sell_row("Selo SLETH (anunciar x1 de %d)" % Game.safeguards, {"kind": "safeguards", "qty": 1})
+		_add_sell_row("SLETH (anunciar x1 de %d)" % Game.safeguards, {"kind": "safeguards", "qty": 1})
 	if not any_item:
 		var none_lbl := Label.new()
-		none_lbl.text = "Você não possui Relíquias reservas, Poções, Fragmentos ou Selos para anunciar."
+		none_lbl.text = "Você não possui Relíquias reservas, Poções, Fragmentos ou SLETH para anunciar."
 		none_lbl.add_theme_font_size_override("font_size", 13)
 		none_lbl.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
 		_body.add_child(none_lbl)
@@ -476,7 +476,7 @@ func _describe_item(item: Dictionary) -> String:
 		"eth_shards":
 			return "Fragmentos ETH x%d" % int(item.get("qty", 1))
 		"safeguards":
-			return "Selo SLETH x%d" % int(item.get("qty", 1))
+			return "SLETH x%d" % int(item.get("qty", 1))
 		"gear":
 			var g: Dictionary = item.get("gear", {})
 			return "%s (%s)" % [ItemRules.item_name(g), ItemRules.describe_stats(g)]

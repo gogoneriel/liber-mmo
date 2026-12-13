@@ -348,6 +348,9 @@ func _ready() -> void:
 		var mob_hp := TowerData.boss_hp(class_code, floor_n, party_n) if bool(info.get("boss", false)) else TowerData.enemy_hp(class_code, floor_n, party_n)
 		state["hp"] = mob_hp
 		state["max_hp"] = mob_hp
+		var mob_mp := TowerData.enemy_mp(class_code, floor_n)
+		state["mp"] = float(mob_mp)
+		state["max_mp"] = mob_mp
 	elif not is_mob and not is_clone and not _is_bystander():
 		eth_relic = Game.pawn_eth_relic(owner_id)
 		apply_hero_growth(false)
@@ -1854,7 +1857,14 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 		if fx_target != null and fx_target != self:
 			fx_ctx["target_pos"] = fx_target.position
 			fx_ctx["has_target"] = true
+	# The ultimate costs ETH Shards from the bag. A cast the bag cannot pay
+	# is refused before it spends anything. Mobs and clones never pay.
+	var shard_cost := 0 if (is_mob or is_clone) else int(skill.get("shards", 0))
+	if shard_cost > 0 and Game.shards_of(owner_id) < shard_cost:
+		return
 	SkillEngine.commit(state, skill, slot, now)
+	if shard_cost > 0:
+		Game.spend_shards(owner_id, shard_cost)
 	# Align body facing with the cast target or ground point so animations and
 	# projectiles always launch along the pawn's visual front.
 	if has_point:
@@ -3464,13 +3474,14 @@ func _server_die(killer_name: String, killer_player_id: int = 0) -> void:
 	collision_shape.set_deferred("disabled", true)
 	_play_death_anim()
 	Game.report_kill(killer_name, str(info.get("name", "?")))
+	# Read the killer before the reset below: kill XP goes to who landed the hit.
 	var killer_id := last_hitter_id
 	if is_mob:
 		var is_boss := bool(info.get("boss", false))
 		if Game.mmorpg and Game.is_server and multiplayer.is_server():
 			Game.on_mmorpg_mob_killed(self, killer_id, killer_name)
 		else:
-			Game.grant_drop(global_position, GoldRules.kill_gold(is_boss), killer_id)
+			Game.grant_drop(global_position, GoldRules.kill_gold(is_boss, int(info.get("floor", 1)) if Game.tower else 1), killer_id)
 			if Game.tower and killer_id > 0:
 				var floor_n := int(info.get("floor", Game.tower_floor))
 				var shard_count := EthRelicRules.roll_shard_drop(rng, floor_n, is_boss)
@@ -3478,13 +3489,13 @@ func _server_die(killer_name: String, killer_player_id: int = 0) -> void:
 					Game.grant_eth_shard(global_position, shard_count, killer_id, killer_name)
 		last_hitter_id = 0
 	if Game.tower and is_mob:
-		var kill_xp := TowerData.kill_exp(bool(info.get("boss", false)), Game.tower_pvp)
+		var kill_xp := TowerData.kill_exp(bool(info.get("boss", false)), int(info.get("floor", Game.tower_floor)), Game.tower_pvp)
 		if kill_xp > 0 and killer_id > 0 and Game.is_server and multiplayer.is_server():
 			Game.add_tower_exp_for_peer(killer_id, kill_xp)
 		elif kill_xp > 0 and (Game.preview or not Game.is_server):
 			Game.add_tower_exp(kill_xp)
 	elif Game.tower and not is_mob and killer_player_id > 0 and Game.is_server and multiplayer.is_server():
-		# PvP Tower: -1% total EXP for the victim, half of it to the killer.
+		# PvP Tower: the victim loses 1% of total XP, the killer banks half of it.
 		Game.apply_tower_pvp_death(owner_id, killer_player_id)
 	elif Game.tower and Game.preview:
 		# Shared Tower: players respawn at the floor entrance; preview no longer soft-locks.
@@ -3668,11 +3679,19 @@ func absi(value: int) -> int:
 ## Level, Perfect Party, and ETH Relic growth for a player pawn. Active across
 ## Infinity Tower, Solo Field, and War of Nations (base stats untouched when no
 ## ETH Relic is equipped).
+## The level this pawn fights with. A clone borrows its owner's level.
+func _hero_level() -> int:
+	if is_clone and clone_owner_id > 0:
+		return Game.pawn_level(clone_owner_id)
+	return Game.pawn_level(owner_id)
+
+
 func apply_hero_growth(sync_now: bool = true) -> void:
 	if is_mob or is_clone or _is_bystander():
 		return
-	var base_hp := ClassData.max_hp(class_code)
-	var base_mp := ClassData.max_mp(class_code)
+	var hero_level := _hero_level()
+	var base_hp := LevelRules.max_hp(class_code, hero_level)
+	var base_mp := LevelRules.max_mp(class_code, hero_level)
 	var rpg_def := 0
 	if Game.is_mmorpg_active():
 		var derived := Game.player_rpg_derived(owner_id, class_code)
@@ -3680,9 +3699,8 @@ func apply_hero_growth(sync_now: bool = true) -> void:
 		base_mp = int(derived.get("max_mp", base_mp))
 		rpg_def = int(derived.get("def", 0))
 	elif Game.tower:
-		var growth_level := Game.player_tower_level(owner_id)
-		base_hp = TowerData.scaled_stat(base_hp, growth_level, Game.tower_perfect_party)
-		base_mp = TowerData.scaled_stat(base_mp, growth_level, Game.tower_perfect_party)
+		base_hp = TowerData.scaled_stat(base_hp, Game.tower_perfect_party)
+		base_mp = TowerData.scaled_stat(base_mp, Game.tower_perfect_party)
 	state["rpg_def"] = rpg_def
 	var new_hp := EthRelicRules.scale_stat(base_hp, eth_relic, false)
 	var new_mp := EthRelicRules.scale_stat(base_mp, eth_relic, true)
@@ -3728,21 +3746,29 @@ func sync_eth_companion() -> void:
 		_eth_companion.update_relic(eth_relic)
 
 
+## Crit chance this hero adds to every hit: the level's own steps. Refining
+## no longer adds crit. Level 1 is 0, so a fresh hero never crits.
 func _eth_crit_bonus() -> float:
 	if is_mob or is_clone:
 		return 0.0
-	var bonus := EthRelicRules.crit_bonus(eth_relic) if EthRelicRules.has_relic(eth_relic) else 0.0
+	var bonus := LevelRules.crit_chance(_hero_level())
 	if Game.is_mmorpg_active():
 		var derived := Game.player_rpg_derived(owner_id, class_code)
-		bonus += float(derived.get("crit_bonus", 0.0))
-	return clampf(bonus, 0.0, 0.75)
+		bonus = float(derived.get("crit_bonus", 0.0))
+		return clampf(bonus, 0.0, 0.75)
+	return bonus
 
 
+## Extra crit damage multiplier: +5 points per level, plus the lightning
+## relic's bonus.
 func _eth_crit_mult_bonus() -> float:
-	if is_mob or is_clone or not EthRelicRules.is_elemental(eth_relic):
+	if is_mob or is_clone:
 		return 0.0
-	var proc := EthRelicRules.element_proc_spec(eth_relic)
-	return float(proc.get("crit_mult_bonus", 0.0))
+	var bonus := LevelRules.crit_damage_bonus(_hero_level())
+	if EthRelicRules.is_elemental(eth_relic):
+		var proc := EthRelicRules.element_proc_spec(eth_relic)
+		bonus += float(proc.get("crit_mult_bonus", 0.0))
+	return bonus
 
 
 func _trigger_eth_element_proc(target_pawn: CharacterBody3D, result: Dictionary, now: float) -> void:
@@ -3837,18 +3863,21 @@ func apply_sync_tower_entrance() -> void:
 	_apply_camera_rig()
 
 
-## Outgoing damage scaling: Tower level (+5%/lvl) plus equipped ETH Relic
-## damage & elemental floor-weakness multiplier (active across all modes).
+## Outgoing damage scaling: ATK from the character level (25 + 5 per level,
+## relative to today's 25) plus equipped ETH Relic damage & elemental
+## floor-weakness multiplier. Active in every mode.
 func tower_outgoing(amount: int) -> int:
-	if is_mob or amount <= 0:
+	if is_mob:
+		if Game.tower and amount > 0:
+			return TowerData.scale_mob_damage(amount, int(info.get("floor", Game.tower_floor)))
 		return amount
-	var out := amount
-	var level_owner := clone_owner_id if (is_clone and clone_owner_id > 0) else owner_id
+	if amount <= 0:
+		return amount
+	var out := LevelRules.scale_damage(amount, _hero_level())
 	if Game.is_mmorpg_active():
+		var level_owner := clone_owner_id if (is_clone and clone_owner_id > 0) else owner_id
 		var derived := Game.player_rpg_derived(level_owner, class_code)
-		out = maxi(1, int(round(float(out) * float(derived.get("damage_mult", 1.0)))))
-	elif Game.tower:
-		out = TowerData.scale_outgoing(out, Game.player_tower_level(level_owner))
+		out = maxi(1, int(round(float(amount) * float(derived.get("damage_mult", 1.0)))))
 	if EthRelicRules.has_relic(eth_relic):
 		var weakness := str(TowerFloors.spec(Game.tower_floor).get("weakness", "")) if Game.tower else ""
 		out = EthRelicRules.scale_damage(out, eth_relic, weakness)
@@ -4165,6 +4194,8 @@ func engage_skill(slot: int) -> void:
 		return
 	var block := _skill_block_reason(slot, skill)
 	if not block.is_empty():
+		if block == "shards":
+			_hint_no_shard()
 		if block == "cooldown" or block == "cc":
 			_buffered_slot = slot
 			_buffered_until = Game.clock() + BattleMotion.INPUT_BUFFER_WINDOW
@@ -4401,6 +4432,7 @@ func _skill_block_reason(slot: int, skill: Dictionary) -> String:
 		"mp": float(state.get("mp", 0.0)),
 		"statuses": statuses,
 		"next_cast": next_cast,
+		"shards": Game.eth_shards,
 	}
 	return SkillEngine.can_cast(caster, skill, slot, Game.clock(), Game.c_phase != "encerrada")
 
@@ -4829,6 +4861,12 @@ func _pawn_on_screen(other: CharacterBody3D) -> bool:
 	if cam.is_position_behind(point) or not cam.is_position_in_frustum(point):
 		return false
 	return get_viewport().get_visible_rect().has_point(cam.unproject_position(point))
+
+
+func _hint_no_shard() -> void:
+	var hud := get_tree().get_first_node_in_group("hud")
+	if hud != null and hud.has_method("hint"):
+		hud.hint(Locale.line(Game.lang, "ult_need_shard"))
 
 
 func _hint_no_target() -> void:
