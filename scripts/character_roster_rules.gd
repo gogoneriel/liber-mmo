@@ -195,6 +195,18 @@ static func find_slot(roster: Array, char_id: String) -> Dictionary:
 	return roster[idx]
 
 
+## The class a saved character is bound to, or "" when the class is free to
+## pick (no active slot, an unknown id, or the create-character form is open).
+## The server plays the slot's class, so the menu must not offer another one.
+static func locked_class(roster: Array, char_id: String, creating: bool = false) -> String:
+	if creating or char_id.is_empty():
+		return ""
+	var slot := find_slot(roster, char_id)
+	if slot.is_empty():
+		return ""
+	return SkillData.normalize_class(str(slot.get("class", "paladin")))
+
+
 static func next_slot_id(roster: Array, now_unix: int = 0) -> String:
 	var used := {}
 	for slot in roster:

@@ -72,4 +72,18 @@ static func run() -> Dictionary:
 	if k1 != k2 or not k1.begins_with("w_"):
 		failures.append("account_key wallet normalization failed: %s vs %s" % [k1, k2])
 
+	# A saved character is bound to its class; create mode and an empty
+	# roster leave the class free.
+	var bound := CharacterRosterRules.create_slot([], "Fernando", "aethor", "assassin", {}, 4000)
+	var bound_roster: Array = bound["roster"]
+	var bound_id := str((bound["slot"] as Dictionary)["id"])
+	if CharacterRosterRules.locked_class(bound_roster, bound_id) != "assassin":
+		failures.append("locked_class should return the slot class")
+	if CharacterRosterRules.locked_class(bound_roster, bound_id, true) != "":
+		failures.append("locked_class should be free while creating a character")
+	if CharacterRosterRules.locked_class([], "") != "":
+		failures.append("locked_class should be free on an empty roster")
+	if CharacterRosterRules.locked_class(bound_roster, "nope") != "":
+		failures.append("locked_class should be free for an unknown id")
+
 	return {"pass": failures.is_empty(), "failures": failures}

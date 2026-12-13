@@ -108,6 +108,7 @@ var target_block: Control
 var chat_block: Control
 var chat_panel: PanelContainer
 var skill_block: Control
+var _bar_class := ""
 var score_center: CenterContainer
 var score_root: VBoxContainer
 var peacetime_war_center: CenterContainer
@@ -174,6 +175,8 @@ func _ready() -> void:
 		Game.quests_changed.connect(_refresh_quest_tracker)
 	if not Game.settings_changed.is_connected(_on_settings_changed):
 		Game.settings_changed.connect(_on_settings_changed)
+	if not Game.players_changed.is_connected(_reskin_skill_bar):
+		Game.players_changed.connect(_reskin_skill_bar)
 	_build_portrait()
 	_build_status_row()
 	_build_target_frame()
@@ -260,6 +263,8 @@ func _exit_tree() -> void:
 		Game.quests_changed.disconnect(_refresh_quest_tracker)
 	if Game.settings_changed.is_connected(_on_settings_changed):
 		Game.settings_changed.disconnect(_on_settings_changed)
+	if Game.players_changed.is_connected(_reskin_skill_bar):
+		Game.players_changed.disconnect(_reskin_skill_bar)
 
 
 func _process(_delta: float) -> void:
@@ -1571,8 +1576,40 @@ func _build_skill_bar() -> void:
 	# built in memory and never shown (the bug this fixed).
 	skill_block.add_child(bar)
 	add_child(skill_block)
+	_bar_class = Game.my_class
 	_bind_block(skill_block, _place_skill, Vector2(0, (SLOT_SIZE - GRIP_SIZE) * 0.5))
 	_build_tooltip()
+
+
+## The server owns the class. When the roster it syncs names another class
+## than the bar was built for, swap the slots in place so the shortcuts match
+## the pawn that is on screen.
+func _reskin_skill_bar() -> void:
+	if _bar_class == Game.my_class or slot_panels.is_empty():
+		return
+	_bar_class = Game.my_class
+	for i in slot_panels.size():
+		var skill := SkillData.get_class_slot(Game.my_class, i, Game.my_evolutions)
+		slot_skills[i] = skill
+		slot_cooldowns[i] = float(skill.get("cooldown", 0.0))
+		var panel := slot_panels[i] as Control
+		var icon: SkillIcon = null
+		for child in panel.get_children():
+			if child is SkillIcon:
+				icon = child as SkillIcon
+		if bool(skill.get("active", false)):
+			if icon == null:
+				icon = SkillIcon.new()
+				icon.slot_index = i
+				icon.position = Vector2.ZERO
+				icon.size = Vector2(SLOT_SIZE, SLOT_SIZE)
+				icon.mouse_filter = Control.MOUSE_FILTER_IGNORE
+				panel.add_child(icon)
+				panel.move_child(icon, 0)
+			icon.skill = skill
+			icon.queue_redraw()
+		elif icon != null:
+			icon.queue_free()
 
 
 ## The hover card: what the skill does, from the SkillData fields.
