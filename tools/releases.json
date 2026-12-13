@@ -1,5 +1,61 @@
 [
   {
+    "build": "20",
+    "date": "2026-12-13",
+    "title": {
+      "pt-BR": "Atualização corrigida: Praça e Torres",
+      "en": "Update fixed: Square and Towers"
+    },
+    "summary": {
+      "pt-BR": "O aviso 'Atualize o jogo' não volta mais depois de atualizar. Por enquanto você joga na Praça do Castelo (sem PvP), no Campo solo de teste e nas duas Torres, PvE e PvP.",
+      "en": "The 'Update the game' notice no longer returns after you update. For now you play in the Castle Square (no PvP), the solo test Field and the two Towers, PvE and PvP."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Servidores e jogo agora usam a mesma versão (Build 20)",
+        "Ao ser recusado por versão, o menu mostra sua versão e a do servidor e confere se a atualização já foi publicada",
+        "Áreas de caça (Prado, Ruínas, Abismo) guardadas, fechadas para os jogadores por enquanto",
+        "Praça do Castelo sempre sem PvP; Torre PvE e Torre PvP continuam como estão"
+      ],
+      "en": [
+        "Servers and game now run the same version (Build 20)",
+        "When a join is refused for its version, the menu shows your build and the server build and checks that the update is published",
+        "Hunting zones (Meadow, Ruins, Abyss) are built but closed to players for now",
+        "The Castle Square is always PvP-free; Tower PvE and Tower PvP stay as they are"
+      ]
+    }
+  },
+  {
+    "build": "19",
+    "date": "2026-12-13",
+    "title": {
+      "pt-BR": "Guildas, comércio e voz por zona",
+      "en": "Guilds, trade and zone voice"
+    },
+    "summary": {
+      "pt-BR": "Guildas ganham mensagem do dia, tesouro e ranking. Troca em qualquer zona segura, abas de chat Comércio e Procura de grupo, e voz de proximidade só na mesma zona.",
+      "en": "Guilds get a message of the day, a treasury and a ranking. Trade in any safe zone, Trade and Looking-for-group chat tabs, and proximity voice within the same zone only."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Progressão unificada nas regras de nível; sem equipamento RPG nesta fase",
+        "Caixa do castelo e fundo de stakers salvos no servidor",
+        "Guerra das Nações aos domingos às 12:00 (Brasília)",
+        "Loot em grupo em rodízio, com Gold e XP compartilhados",
+        "Gravador de tela com ffmpeg em Windows e Linux",
+        "Verificação assinada de NFT e SLETH da carteira"
+      ],
+      "en": [
+        "Progression unified on the level rules; no RPG gear in this phase",
+        "Castle box and staker pool saved on the server",
+        "War of Nations on Sundays at 12:00 (Brasilia)",
+        "Round-robin party loot with shared Gold and XP",
+        "Screen recorder via ffmpeg on Windows and Linux",
+        "Signed wallet NFT and SLETH verification"
+      ]
+    }
+  },
+  {
     "build": "18",
     "date": "2026-12-13",
     "title": {

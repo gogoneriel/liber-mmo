@@ -154,7 +154,7 @@ func refresh() -> void:
 
 	var shown := 0
 	# NPC Story / Hunting Quests section
-	for nqid in QuestRules.NPC_QUEST_ORDER:
+	for nqid in QuestRules.open_npc_quest_order():
 		var st := QuestRules.npc_quest_status(Game.my_npc_quests, nqid, Game.my_level, Game.my_materials)
 		var show_in_tab := false
 		if _active_tab == "active":

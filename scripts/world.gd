@@ -2453,10 +2453,13 @@ func _ensure_mmorpg_scenery() -> void:
 	if _war_arena_root != null:
 		_war_arena_root.position.y = ZoneRules.zone_y(ZoneRules.ZONE_WAR)
 	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, ZoneRules.zone_y(ZoneRules.ZONE_WAR) - 0.5, 0.0), Vector3(100.0, 1.0, 100.0), _mmorpg_root)
-	for zone_id in ZoneRules.HUNT_ZONES:
-		_build_hunt_zone(str(zone_id))
+	if ZoneRules.hunt_enabled:
+		for zone_id in ZoneRules.HUNT_ZONES:
+			_build_hunt_zone(str(zone_id))
 	for portal in ZoneRules.PORTALS:
 		var spec: Dictionary = portal
+		if not ZoneRules.portal_active(spec):
+			continue
 		var from_zone := str(spec["from_zone"])
 		if from_zone == ZoneRules.ZONE_CASTLE or from_zone == ZoneRules.ZONE_WAR:
 			_build_portal_visual(_mmorpg_root, spec)
@@ -2486,9 +2489,10 @@ func _boot_mmorpg_server() -> void:
 		return
 	_mmorpg_server_booted = true
 	_spawn_zone_npcs(ZoneRules.ZONE_CASTLE)
-	for zone_id in ZoneRules.HUNT_ZONES:
-		_spawn_zone_npcs(str(zone_id))
-		_spawn_hunt_mobs(str(zone_id))
+	if ZoneRules.hunt_enabled:
+		for zone_id in ZoneRules.HUNT_ZONES:
+			_spawn_zone_npcs(str(zone_id))
+			_spawn_hunt_mobs(str(zone_id))
 
 
 func ensure_mmorpg_zone_server(_zone_id: String, _floor_n: int = 1) -> void:
@@ -2509,9 +2513,10 @@ func _boot_mmorpg_preview() -> void:
 		return
 	_mmorpg_server_booted = true
 	_spawn_zone_npcs(ZoneRules.ZONE_CASTLE)
-	for zone_id in ZoneRules.HUNT_ZONES:
-		_spawn_zone_npcs(str(zone_id))
-		_spawn_hunt_mobs(str(zone_id))
+	if ZoneRules.hunt_enabled:
+		for zone_id in ZoneRules.HUNT_ZONES:
+			_spawn_zone_npcs(str(zone_id))
+			_spawn_hunt_mobs(str(zone_id))
 
 
 func _apply_zone_atmosphere(zone_id: String) -> void:

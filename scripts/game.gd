@@ -15,7 +15,7 @@ const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 1
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "19"
+const BUILD_ID := "20"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
@@ -994,7 +994,7 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 	if not is_peer_connected(sender):
 		return
 	if p_build != BUILD_ID:
-		_reject_peer(sender, "update_required")
+		_reject_peer(sender, ChangelogData.update_required_reason(p_build, BUILD_ID))
 		return
 	if expect_tower != tower:
 		_reject_peer(sender, "tower_wrong_mode" if expect_tower else "war_wrong_mode")
@@ -1058,7 +1058,7 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 			_srv_save_parties()
 	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
 	var gtag := str((_guilds.get(gid, {}) as Dictionary).get("tag", "")) if not gid.is_empty() else ""
-	var start_zone := ZoneRules.normalize_zone(str(saved_slot.get("zone_id", ZoneRules.ZONE_CASTLE))) if mmorpg else ZoneRules.ZONE_CASTLE
+	var start_zone := ZoneRules.playable_zone(str(saved_slot.get("zone_id", ZoneRules.ZONE_CASTLE))) if mmorpg else ZoneRules.ZONE_CASTLE
 	if start_zone == ZoneRules.ZONE_WAR or start_zone == ZoneRules.ZONE_TOWER:
 		start_zone = ZoneRules.ZONE_CASTLE
 	players[sender] = {
@@ -5057,7 +5057,7 @@ func apply_character_slot(slot: Dictionary) -> void:
 	my_quests = QuestRules.sanitize_state(clean["quests"])
 	my_npc_quests = QuestRules.sanitize_npc_state(clean["npc_quests"])
 	my_pinned_quests = QuestRules.sanitize_pinned(clean["pinned_quests"])
-	my_zone_id = ZoneRules.normalize_zone(str(clean["zone_id"]))
+	my_zone_id = ZoneRules.playable_zone(str(clean["zone_id"]))
 	my_guild_id = str(clean["guild_id"])
 	my_duel_wins = int(clean["duel_wins"])
 	my_duel_losses = int(clean["duel_losses"])
@@ -8124,7 +8124,7 @@ func sync_ground_drop_removed(drop_id: int) -> void:
 ## --- Unified Zone Travel & Sync ---------------------------------------------
 
 func request_zone_travel(target_zone: String, tower_floor_n: int = 1) -> void:
-	var z := ZoneRules.normalize_zone(target_zone)
+	var z := ZoneRules.playable_zone(target_zone)
 	if preview:
 		my_zone_id = z
 		var pawn := _pawn_by_id(1)
@@ -8148,6 +8148,9 @@ func server_travel_zone(target_zone: String, tower_floor_n: int = 1) -> void:
 	if not players.has(sender):
 		return
 	var z := ZoneRules.normalize_zone(target_zone)
+	if ZoneRules.is_hunt_zone(z) and not ZoneRules.hunt_enabled:
+		_send_mmorpg_feedback(sender, "As zonas de caça ainda estão fechadas.")
+		return
 	if z == ZoneRules.ZONE_TOWER:
 		# The Infinity Tower keeps its dedicated instanced servers (7778/7779);
 		# the client reaches them through the Guardiao da Torre buttons.

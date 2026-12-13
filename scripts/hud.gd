@@ -2599,7 +2599,7 @@ func _refresh_quest_tracker() -> void:
 		c.queue_free()
 	var active_npc: Array = []
 	var npc_active_map: Dictionary = Game.my_npc_quests.get("active", {})
-	for nqid in QuestRules.NPC_QUEST_ORDER:
+	for nqid in QuestRules.open_npc_quest_order():
 		if npc_active_map.has(nqid):
 			active_npc.append(nqid)
 	var active_pins: Array = []
