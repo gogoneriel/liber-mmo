@@ -119,7 +119,7 @@ func _ready() -> void:
 			# Scenario rows start with ETH Shards because the ultimate spends one.
 			Game.eth_shards = clampi(int(arg.substr(9)), 0, EthRelicRules.SHARDS_CAP)
 	if "--server" in args:
-		_start_server("--tower" in args, "--tower-pvp" in args)
+		_start_server("--tower" in args, "--tower-pvp" in args, "--mmorpg" in args)
 		return
 	if "--preview" in args and not Game.is_strict_online_build():
 		Game.castle_preview = "--castle" in args
@@ -151,9 +151,9 @@ func _ready() -> void:
 	_build_menu()
 
 
-func _start_server(tower_mode: bool = false, pvp_mode: bool = false) -> void:
+func _start_server(tower_mode: bool = false, pvp_mode: bool = false, mmorpg_mode: bool = false) -> void:
 	Game.match_seconds = MatchRules.MATCH_SECONDS
-	Game.castle_lock = false
+	Game.castle_lock = mmorpg_mode
 	Game.peacetime_seconds = CastleLayout.PEACETIME_DEFAULT_SECONDS
 	var port := Game.PORT
 	if tower_mode:
@@ -170,6 +170,9 @@ func _start_server(tower_mode: bool = false, pvp_mode: bool = false) -> void:
 				Game.peacetime_seconds = float(pt)
 		elif arg == "--castle":
 			Game.castle_lock = true
+		elif arg == "--mmorpg":
+			mmorpg_mode = true
+			Game.castle_lock = true
 		elif arg.begins_with("--port="):
 			var parsed_p := int(arg.substr(7))
 			if parsed_p >= 1024 and parsed_p <= 65535:
@@ -177,7 +180,7 @@ func _start_server(tower_mode: bool = false, pvp_mode: bool = false) -> void:
 		elif arg == "--require-auth":
 			force_auth = true
 	Game.seconds_left = Game.match_seconds
-	var err := Game.start_tower_server(port, force_auth, pvp_mode) if tower_mode else Game.start_server(false, port, force_auth)
+	var err := Game.start_tower_server(port, force_auth, pvp_mode) if tower_mode else Game.start_server(false, port, force_auth, false, mmorpg_mode)
 	if err != OK:
 		print("[menu] could not start server: %s" % err)
 		get_tree().quit(1)
@@ -1701,7 +1704,7 @@ func _on_roster_feedback(err_code: String) -> void:
 		key = "roster_full_notice"
 	elif err_code == "name_too_short" or err_code == "name_invalid":
 		key = "roster_name_short"
-	elif err_code == "name_duplicate":
+	elif err_code == "name_duplicate" or err_code == "name_taken":
 		key = "roster_name_dup"
 	elif err_code == "name_mismatch":
 		key = "roster_delete_mismatch"

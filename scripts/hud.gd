@@ -136,6 +136,23 @@ var stairs_prompt_label: Label
 var eth_toast_pill: PanelContainer
 var eth_toast_label: Label
 var _eth_toast_timer := 0.0
+var capture_row: HBoxContainer
+var _shot_btn: Button
+var _cam_btn: Button
+var _record_btn: Button
+var _capture: Capture
+var _webcam: WebcamOverlay
+var _rec_pill: PanelContainer
+var _rec_dot: Label
+var _rec_time_lbl: Label
+var _rec_stop_btn: Button
+var _rec_pulse := 0.0
+var _cap_toast_pill: PanelContainer
+var _cap_toast_label: Label
+var _cap_toast_timer := 0.0
+var _chrome_hidden := false
+var _hud_hidden_for_capture := false
+var _hidden_children := {}
 ## Each entry is root, place, custom. custom stays on this HUD only.
 var _blocks: Array = []
 var _drag: Dictionary = {}
@@ -172,6 +189,14 @@ func _ready() -> void:
 		Game.social_feedback.connect(_on_social_feedback)
 	if not Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
 		Game.eth_shard_looted.connect(_on_eth_shard_looted)
+	if not Game.mmorpg_feedback.is_connected(_on_mmorpg_feedback):
+		Game.mmorpg_feedback.connect(_on_mmorpg_feedback)
+	if not Game.zone_changed.is_connected(_on_zone_changed_hud):
+		Game.zone_changed.connect(_on_zone_changed_hud)
+	if not Game.progression_changed.is_connected(_refresh_tower_exp):
+		Game.progression_changed.connect(_refresh_tower_exp)
+	if not Game.wallet_changed.is_connected(_refresh_quest_tracker):
+		Game.wallet_changed.connect(_refresh_quest_tracker)
 	if not Game.appearance_changed.is_connected(_on_appearance_changed):
 		Game.appearance_changed.connect(_on_appearance_changed)
 	if not Game.quests_changed.is_connected(_refresh_quest_tracker):
@@ -190,6 +215,7 @@ func _ready() -> void:
 	_build_chat()
 	_build_skill_bar()
 	_build_menu_icons()
+	_build_capture()
 	_build_exp_bar()
 	_build_banner()
 	_build_eth_toast()
@@ -260,6 +286,14 @@ func _exit_tree() -> void:
 		Game.social_feedback.disconnect(_on_social_feedback)
 	if Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
 		Game.eth_shard_looted.disconnect(_on_eth_shard_looted)
+	if Game.mmorpg_feedback.is_connected(_on_mmorpg_feedback):
+		Game.mmorpg_feedback.disconnect(_on_mmorpg_feedback)
+	if Game.zone_changed.is_connected(_on_zone_changed_hud):
+		Game.zone_changed.disconnect(_on_zone_changed_hud)
+	if Game.progression_changed.is_connected(_refresh_tower_exp):
+		Game.progression_changed.disconnect(_refresh_tower_exp)
+	if Game.wallet_changed.is_connected(_refresh_quest_tracker):
+		Game.wallet_changed.disconnect(_refresh_quest_tracker)
 	if Game.appearance_changed.is_connected(_on_appearance_changed):
 		Game.appearance_changed.disconnect(_on_appearance_changed)
 	if Game.quests_changed.is_connected(_refresh_quest_tracker):
@@ -281,6 +315,8 @@ func _process(_delta: float) -> void:
 	_refresh_tower_header()
 	_refresh_stairs_prompt()
 	_refresh_eth_toast(_delta)
+	_refresh_cap_toast(_delta)
+	_refresh_rec_pill(_delta)
 	_refresh_tower_exp()
 	_refresh_gold(_delta)
 	_refresh_skill_bar()
@@ -1061,6 +1097,20 @@ func _on_eth_shard_looted(count: int, total: int) -> void:
 	eth_toast_pill.modulate.a = 1.0
 
 
+func _on_mmorpg_feedback(msg: String) -> void:
+	if eth_toast_pill == null or msg.is_empty():
+		return
+	eth_toast_label.text = "★  " + msg
+	_eth_toast_timer = 3.2
+	eth_toast_pill.visible = true
+	eth_toast_pill.modulate.a = 1.0
+
+
+func _on_zone_changed_hud(_zone_id: String) -> void:
+	_refresh_tower_exp()
+	_layout_fixed()
+
+
 func _refresh_eth_toast(delta: float) -> void:
 	if eth_toast_pill == null or _eth_toast_timer <= 0.0:
 		return
@@ -1090,6 +1140,15 @@ func _refresh_clock_and_scores() -> void:
 		score_center.visible = false
 		if peacetime_war_center != null:
 			peacetime_war_center.visible = false
+		return
+	if Game.is_mmorpg_active():
+		# The unified MMORPG has no nation match clock; zones replace it.
+		score_center.visible = false
+		if peacetime_war_center != null:
+			peacetime_war_center.visible = false
+		if coords_label != null:
+			coords_label.text = str(ZoneRules.zone_spec(Game.my_zone_id).get("name", "Castelo Central"))
+		_refresh_banner()
 		return
 	if Game.is_peacetime_castle():
 		score_center.visible = false
@@ -2036,6 +2095,254 @@ func _slot_active(index: int) -> bool:
 
 ## ------------------------------------------------------------- menu and exp --
 
+func _build_capture() -> void:
+	_capture = Capture.new()
+	_capture.name = "Capture"
+	_capture.chrome = _set_capture_chrome
+	_capture.notice.connect(_on_capture_notice)
+	_capture.state_changed.connect(_on_capture_state_changed)
+	add_child(_capture)
+
+	capture_row = HBoxContainer.new()
+	capture_row.add_theme_constant_override("separation", 6)
+	capture_row.mouse_filter = Control.MOUSE_FILTER_STOP
+	_shot_btn = Button.new()
+	_shot_btn.focus_mode = Control.FOCUS_NONE
+	_shot_btn.custom_minimum_size = Vector2(92, 30)
+	_shot_btn.add_theme_font_size_override("font_size", 12)
+	_shot_btn.pressed.connect(_request_shot)
+	_cam_btn = Button.new()
+	_cam_btn.focus_mode = Control.FOCUS_NONE
+	_cam_btn.custom_minimum_size = Vector2(88, 30)
+	_cam_btn.add_theme_font_size_override("font_size", 12)
+	_cam_btn.pressed.connect(_toggle_webcam)
+	_record_btn = Button.new()
+	_record_btn.focus_mode = Control.FOCUS_NONE
+	_record_btn.custom_minimum_size = Vector2(118, 30)
+	_record_btn.add_theme_font_size_override("font_size", 12)
+	_record_btn.pressed.connect(_toggle_record)
+	capture_row.add_child(_shot_btn)
+	capture_row.add_child(_cam_btn)
+	capture_row.add_child(_record_btn)
+	add_child(capture_row)
+
+	_rec_pill = PanelContainer.new()
+	_rec_pill.visible = false
+	_rec_pill.mouse_filter = Control.MOUSE_FILTER_STOP
+	_rec_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.16, 0.04, 0.05, 0.92), Color(0.95, 0.30, 0.26, 0.95), 10, 2, 12, 5
+	))
+	var rec_row := HBoxContainer.new()
+	rec_row.add_theme_constant_override("separation", 8)
+	rec_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_rec_dot = _label("●", 13, Color(1.0, 0.28, 0.24))
+	rec_row.add_child(_rec_dot)
+	_rec_time_lbl = _label("REC 00:00 / 05:00", 12, Color(0.98, 0.95, 0.92))
+	rec_row.add_child(_rec_time_lbl)
+	_rec_stop_btn = Button.new()
+	_rec_stop_btn.focus_mode = Control.FOCUS_NONE
+	_rec_stop_btn.custom_minimum_size = Vector2(64, 24)
+	_rec_stop_btn.add_theme_font_size_override("font_size", 11)
+	MenuTheme.apply_pill(_rec_stop_btn, true, Color(0.95, 0.30, 0.26))
+	_rec_stop_btn.pressed.connect(_toggle_record)
+	rec_row.add_child(_rec_stop_btn)
+	_rec_pill.add_child(rec_row)
+	add_child(_rec_pill)
+
+	_webcam = WebcamOverlay.new()
+	_webcam.name = "WebcamOverlay"
+	_webcam.notice.connect(_on_webcam_notice)
+	_webcam.close_requested.connect(func() -> void:
+		Game.update_settings({"webcam_enabled": false}, true)
+	)
+	_webcam.mirror_requested.connect(func() -> void:
+		Game.update_settings({"webcam_mirror": not bool(Game.settings.get("webcam_mirror", true))}, true)
+	)
+	add_child(_webcam)
+
+	_cap_toast_pill = PanelContainer.new()
+	_cap_toast_pill.visible = false
+	_cap_toast_pill.z_index = 20
+	_cap_toast_pill.mouse_filter = Control.MOUSE_FILTER_STOP
+	_cap_toast_pill.gui_input.connect(_on_cap_toast_input)
+	_cap_toast_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.14, 0.10, 0.04, 0.94), MenuTheme.GOLD, 12, 2, 16, 8
+	))
+	_cap_toast_label = _label("", 15, MenuTheme.GOLD_BRIGHT)
+	_cap_toast_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_cap_toast_pill.add_child(_cap_toast_label)
+	add_child(_cap_toast_pill)
+	_webcam.apply_settings(Game.settings)
+	_refresh_capture_buttons()
+
+
+func _set_capture_chrome(hidden: bool) -> void:
+	_chrome_hidden = hidden
+	if hidden:
+		if capture_row != null:
+			capture_row.visible = false
+		if _cap_toast_pill != null:
+			_cap_toast_pill.visible = false
+		if bool(Game.settings.get("hide_hud_in_captures", false)) and not _hud_hidden_for_capture:
+			_hud_hidden_for_capture = true
+			_hidden_children.clear()
+			for child in get_children():
+				if not (child is CanvasItem):
+					continue
+				if child == _webcam or child == _rec_pill or child == capture_row or child == _cap_toast_pill:
+					continue
+				var item := child as CanvasItem
+				_hidden_children[item] = item.visible
+				item.visible = false
+		_refresh_rec_pill(0.0)
+	else:
+		if _hud_hidden_for_capture:
+			for item in _hidden_children.keys():
+				if is_instance_valid(item):
+					(item as CanvasItem).visible = bool(_hidden_children[item])
+			_hidden_children.clear()
+			_hud_hidden_for_capture = false
+		_refresh_capture_buttons()
+		_refresh_rec_pill(0.0)
+		if _cap_toast_pill != null:
+			_cap_toast_pill.visible = _cap_toast_timer > 0.0
+
+
+func _request_shot() -> void:
+	if _capture == null:
+		return
+	AudioDirector.play_ui("ui_click")
+	_capture.request_shot()
+
+
+func _toggle_webcam() -> void:
+	AudioDirector.play_ui("ui_click")
+	var next_on := not bool(Game.settings.get("webcam_enabled", false))
+	Game.update_settings({"webcam_enabled": next_on}, true)
+
+
+func _on_webcam_notice(key: String) -> void:
+	if key == "cap_no_camera" and bool(Game.settings.get("webcam_enabled", false)):
+		Game.update_settings({"webcam_enabled": false}, true)
+	_show_cap_toast(Locale.line(Game.lang, key))
+	_refresh_capture_buttons()
+
+
+func _toggle_record() -> void:
+	if _capture == null:
+		return
+	AudioDirector.play_ui("ui_click")
+	_capture.toggle_record()
+	_refresh_capture_buttons()
+
+
+func _on_capture_state_changed() -> void:
+	if _webcam != null and _capture != null:
+		_webcam.set_recording_state(_capture.is_recording())
+	_refresh_capture_buttons()
+	_refresh_rec_pill(0.0)
+
+
+func _on_capture_notice(key: String, filename: String) -> void:
+	var text := Locale.line(Game.lang, key)
+	if key == "cap_saved_limit" and _capture != null and text.contains("%d") and text.contains("%s"):
+		var mins := maxi(1, int(round(_capture.get_max_sec() / 60.0)))
+		text = text % [mins, filename]
+	elif text.contains("%s"):
+		text = text % filename
+	_show_cap_toast(text)
+	_refresh_capture_buttons()
+
+
+func _on_cap_toast_input(event: InputEvent) -> void:
+	if _capture == null or not _capture.is_recording():
+		return
+	if event is InputEventMouseButton:
+		var button := event as InputEventMouseButton
+		if button.pressed and button.button_index == MOUSE_BUTTON_LEFT:
+			_toggle_record()
+			get_viewport().set_input_as_handled()
+
+
+func _show_cap_toast(text: String) -> void:
+	if _cap_toast_label == null:
+		return
+	_cap_toast_label.text = text
+	_cap_toast_timer = 3.2
+	_cap_toast_pill.visible = not _hud_hidden_for_capture
+	_cap_toast_pill.modulate.a = 1.0
+
+
+func _refresh_cap_toast(delta: float) -> void:
+	if _cap_toast_pill == null or _cap_toast_timer <= 0.0:
+		return
+	_cap_toast_timer = maxf(0.0, _cap_toast_timer - delta)
+	var tsz := _cap_toast_pill.get_combined_minimum_size()
+	_cap_toast_pill.size = Vector2(maxf(280.0, tsz.x), tsz.y)
+	_cap_toast_pill.position = Vector2((size.x - _cap_toast_pill.size.x) * 0.5, 214.0)
+	_cap_toast_pill.modulate.a = clampf(_cap_toast_timer / 0.7, 0.0, 1.0)
+	if _cap_toast_timer <= 0.0:
+		_cap_toast_pill.visible = false
+
+
+func _refresh_rec_pill(delta: float) -> void:
+	if _rec_pill == null:
+		return
+	var active := _capture != null and (_capture.is_recording() or _capture.is_stopping())
+	var show_pill := active and bool(Game.settings.get("show_rec_indicator", true))
+	_rec_pill.visible = show_pill
+	if not show_pill:
+		return
+	_rec_pulse += delta * 4.5
+	var lang := Game.lang
+	if _capture.is_stopping():
+		_rec_dot.modulate.a = 0.75
+		_rec_time_lbl.text = Locale.line(lang, "cap_finalizing")
+		_rec_stop_btn.visible = false
+	else:
+		_rec_dot.modulate.a = 0.45 + 0.55 * (0.5 + 0.5 * sin(_rec_pulse))
+		_rec_time_lbl.text = "%s  %s / %s" % [
+			Locale.line(lang, "cap_rec_badge"),
+			_fmt_mmss(_capture.get_elapsed()),
+			_fmt_mmss(_capture.get_max_sec()),
+		]
+		_rec_stop_btn.text = Locale.line(lang, "cap_stop")
+		_rec_stop_btn.visible = true
+	var psz := _rec_pill.get_combined_minimum_size()
+	_rec_pill.size = psz
+	_rec_pill.position = Vector2(maxf(12.0, size.x - 196.0 - psz.x), 12.0)
+
+
+func _fmt_mmss(sec: float) -> String:
+	var total := maxi(0, int(floor(sec)))
+	return "%02d:%02d" % [int(total / 60), total % 60]
+
+
+func _refresh_capture_buttons() -> void:
+	if capture_row == null:
+		return
+	var show := bool(Game.settings.get("show_capture_buttons", true))
+	var recording := _capture != null and (_capture.is_recording() or _capture.is_stopping())
+	capture_row.visible = show and not _chrome_hidden and not recording
+	var lang := Game.lang
+	var hints := bool(Game.settings.get("hud_hints", true))
+	if _shot_btn != null:
+		var shot := Locale.line(lang, "cap_shot")
+		_shot_btn.text = "%s (F12)" % shot if hints else shot
+		MenuTheme.apply_pill(_shot_btn, false, MenuTheme.GOLD)
+	if _cam_btn != null:
+		var cam := Locale.line(lang, "cap_cam")
+		var cam_on := bool(Game.settings.get("webcam_enabled", false))
+		_cam_btn.text = "%s (F8)" % cam if hints else cam
+		MenuTheme.apply_pill(_cam_btn, cam_on, Color(0.36, 0.90, 0.62) if cam_on else MenuTheme.GOLD)
+	if _record_btn != null:
+		var rec_key := "cap_stop" if recording else "cap_record"
+		var rec := Locale.line(lang, rec_key)
+		_record_btn.text = "%s (F9)" % rec if hints else rec
+		var accent := Color(0.95, 0.32, 0.28) if recording else MenuTheme.GOLD
+		MenuTheme.apply_pill(_record_btn, recording, accent)
+
+
 func _build_menu_icons() -> void:
 	menu_row = HBoxContainer.new()
 	menu_row.add_theme_constant_override("separation", 6)
@@ -2186,7 +2493,12 @@ func _on_hud_panel_closed(panel_id: String) -> void:
 
 func _on_settings_changed() -> void:
 	_refresh_menu_buttons()
+	_refresh_capture_buttons()
+	if _webcam != null:
+		_webcam.apply_settings(Game.settings)
+	_refresh_rec_pill(0.0)
 	_refresh_quest_tracker()
+	call_deferred("_layout_fixed")
 	if chat_tab_guild != null:
 		chat_tab_guild.text = Locale.line(Game.lang, "chat_mode_guild")
 	if chat_tab_party != null:
@@ -2237,15 +2549,30 @@ func _refresh_quest_tracker() -> void:
 	_quest_tracker_toggle.text = "+" if _quest_tracker_collapsed else "−"
 	for c in _quest_tracker_body.get_children():
 		c.queue_free()
+	var active_npc: Array = []
+	var npc_active_map: Dictionary = Game.my_npc_quests.get("active", {})
+	for nqid in QuestRules.NPC_QUEST_ORDER:
+		if npc_active_map.has(nqid):
+			active_npc.append(nqid)
 	var active_pins: Array = []
 	for qid in Game.my_pinned_quests:
 		if QuestRules.CATALOG.has(qid) and not QuestRules.is_claimed(Game.my_quests, qid):
 			active_pins.append(qid)
-	_quest_tracker_panel.visible = not active_pins.is_empty() and not Game.autotest
+	_quest_tracker_panel.visible = (not active_npc.is_empty() or not active_pins.is_empty()) and not Game.autotest
 	_quest_tracker_body.visible = not _quest_tracker_collapsed
 	if _quest_tracker_collapsed:
 		_layout_fixed()
 		return
+	for nqid in active_npc:
+		var def: Dictionary = QuestRules.NPC_CATALOG[nqid]
+		var st := QuestRules.npc_quest_status(Game.my_npc_quests, nqid, Game.my_level, Game.my_materials)
+		var prog := QuestRules.npc_quest_progress(Game.my_npc_quests, nqid, Game.my_materials)
+		var target := int(def.get("target", 1))
+		var ready := st == "ready_to_turn_in"
+		var txt := "%s %s (%d/%d)%s" % ["?" if ready else "•", str(def.get("title", nqid)), prog, target, " — Entregar!" if ready else ""]
+		var lbl := _label(txt, 11, Color(1.0, 0.86, 0.36) if ready else Color(0.76, 0.90, 1.0))
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_quest_tracker_body.add_child(lbl)
 	for qid in active_pins:
 		var def: Dictionary = QuestRules.CATALOG[qid]
 		var prog := QuestRules.progress_of(Game.my_quests, qid)
@@ -2272,7 +2599,18 @@ func _build_exp_bar() -> void:
 
 
 func _refresh_tower_exp() -> void:
-	if not Game.tower or exp_bar == null or exp_caption == null:
+	if exp_bar == null or exp_caption == null:
+		return
+	if Game.is_mmorpg_active():
+		var need := ProgressionRules.exp_for_next(Game.my_level)
+		exp_bar.max_value = float(need)
+		exp_bar.value = float(Game.my_exp)
+		var zname := ZoneRules.zone_name(Game.my_zone_id)
+		var sp_tag := ("   ·   +%d Pontos [C]" % Game.my_stat_points) if Game.my_stat_points > 0 else ""
+		exp_caption.text = "%s   ·   %s %d   ·   EXP %d/%d%s" % [
+			zname, Locale.line(Game.lang, "level"), Game.my_level, Game.my_exp, need, sp_tag]
+		return
+	if not Game.tower:
 		return
 	var need := TowerData.xp_to_next(Game.tower_level)
 	exp_bar.max_value = float(need)
@@ -2381,9 +2719,14 @@ func _layout_fixed() -> void:
 		_pin(_quest_tracker_panel, 1.0, 0.0, 1.0, 0.0, -240.0, 222.0, -16.0, 222.0 + qt_h)
 	var menu_sz := menu_row.get_combined_minimum_size()
 	_pin(menu_row, 1.0, 1.0, 1.0, 1.0, -EDGE - menu_sz.x, -28.0 - menu_sz.y, -EDGE, -28.0)
+	if capture_row != null:
+		var cap_sz := capture_row.get_combined_minimum_size()
+		_pin(capture_row, 1.0, 1.0, 1.0, 1.0, -EDGE - cap_sz.x, -34.0 - menu_sz.y - cap_sz.y, -EDGE, -34.0 - menu_sz.y)
+		if _webcam != null:
+			_webcam.place_default(size, 42.0 + menu_sz.y + cap_sz.y)
 	exp_bar.custom_minimum_size = Vector2(0, 10)
 	_pin(exp_bar, 0.0, 1.0, 1.0, 1.0, EDGE, -20.0, -EDGE, -10.0)
-	if Game.tower:
+	if Game.tower or Game.is_mmorpg_active():
 		_pin(exp_caption, 0.0, 1.0, 1.0, 1.0, EDGE, -36.0, -EDGE, -20.0)
 	else:
 		_pin(exp_caption, 0.0, 1.0, 0.0, 1.0, EDGE, -34.0, EDGE + 108.0, -20.0)
@@ -2773,6 +3116,18 @@ func _unhandled_input(event: InputEvent) -> void:
 		if k.keycode == KEY_ESCAPE:
 			blur_chat()
 			get_viewport().set_input_as_handled()
+		return
+	if k.keycode == KEY_F12:
+		_request_shot()
+		get_viewport().set_input_as_handled()
+		return
+	if k.keycode == KEY_F8:
+		_toggle_webcam()
+		get_viewport().set_input_as_handled()
+		return
+	if k.keycode == KEY_F9:
+		_toggle_record()
+		get_viewport().set_input_as_handled()
 		return
 	if k.keycode == KEY_ESCAPE and has_open_panel():
 		close_active_panel()

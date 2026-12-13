@@ -273,6 +273,9 @@ func _populate_friends() -> void:
 			continue
 		shown += 1
 		var line := _person_row(list, d)
+		if FriendRules.is_wallet_origin(d):
+			var badge := MenuTheme.make_label(Locale.line(lang, "social_wallet_badge"), 10, MenuTheme.GOLD)
+			line.add_child(badge)
 		var whisper := _small_button(Locale.line(lang, "social_whisper"), false)
 		whisper.pressed.connect(func() -> void:
 			AudioDirector.play_ui("ui_click")
@@ -293,10 +296,14 @@ func _populate_friends() -> void:
 		)
 		line.add_child(invite)
 		var remove := _small_button(Locale.line(lang, "social_remove"), false)
-		remove.pressed.connect(func() -> void:
-			AudioDirector.play_ui("ui_click")
-			Game.request_friend_remove(friend_key)
-		)
+		if FriendRules.can_remove(d):
+			remove.pressed.connect(func() -> void:
+				AudioDirector.play_ui("ui_click")
+				Game.request_friend_remove(friend_key)
+			)
+		else:
+			remove.disabled = true
+			remove.tooltip_text = Locale.line(lang, "friend_wallet_managed")
 		line.add_child(remove)
 	if Game.my_friends.is_empty():
 		list.add_child(MenuTheme.make_label(Locale.line(lang, "social_no_friends"), 12, MenuTheme.TEXT_MUTED))

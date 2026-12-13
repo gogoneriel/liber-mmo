@@ -1,0 +1,98 @@
+extends RefCounted
+## Unit tests for the NPC quest-giver loop in QuestRules.
+
+
+static func run() -> Dictionary:
+	var failures: Array[String] = []
+
+	for qid in QuestRules.NPC_QUEST_ORDER:
+		if not QuestRules.NPC_CATALOG.has(qid):
+			failures.append("order lists unknown quest %s" % qid)
+	for qid in QuestRules.NPC_CATALOG.keys():
+		var def: Dictionary = QuestRules.NPC_CATALOG[qid]
+		var reward_item := str(def.get("reward_item", ""))
+		if not reward_item.is_empty() and not ItemRules.known_gear(reward_item):
+			failures.append("quest %s rewards unknown gear %s" % [qid, reward_item])
+		var prereq := str(def.get("prereq", ""))
+		if not prereq.is_empty() and not QuestRules.NPC_CATALOG.has(prereq):
+			failures.append("quest %s has unknown prereq" % qid)
+		if str(def["kind"]) == "gather_item" and not ItemRules.known_material(str(def["target_code"])):
+			failures.append("quest %s gathers unknown material" % qid)
+
+	var state := QuestRules.default_npc_state()
+	if QuestRules.npc_marker_for("comandante_guarda", state, 1) != "available":
+		failures.append("fresh player must see a ! on the comandante")
+	var acc := QuestRules.accept_npc_quest(state, "npc_welcome_patrol", 1)
+	if not bool(acc["ok"]):
+		failures.append("accepting the first quest should work")
+	state = acc["state"]
+	if bool(QuestRules.accept_npc_quest(state, "npc_welcome_patrol", 1)["ok"]):
+		failures.append("an active quest cannot be accepted twice")
+	if QuestRules.npc_marker_for("comandante_guarda", state, 1) != "active":
+		failures.append("active quest shows a grey ?")
+
+	# Wrong creature/zone do not count; three brutes in the meadow do.
+	var wrong := QuestRules.record_npc_kill(state, "obsidian_stalker", "hunt_meadow", false)
+	if bool(wrong["changed"]):
+		failures.append("the wrong creature must not progress the quest")
+	var wrong_zone := QuestRules.record_npc_kill(state, "crypt_brute", "hunt_ruins", false)
+	if bool(wrong_zone["changed"]):
+		failures.append("the wrong zone must not progress the quest")
+	for i in 3:
+		var kill := QuestRules.record_npc_kill(state, "crypt_brute", "hunt_meadow", false)
+		state = kill["state"]
+		if i == 2 and (kill["newly_ready"] as Array).is_empty():
+			failures.append("the third kill must flag the quest ready")
+	if QuestRules.npc_marker_for("comandante_guarda", state, 1) != "turnin":
+		failures.append("a finished quest shows a gold ?")
+	var extra := QuestRules.record_npc_kill(state, "crypt_brute", "hunt_meadow", false)
+	if bool(extra["changed"]):
+		failures.append("progress must stop at the target")
+
+	var early := QuestRules.turnin_npc_quest(acc["state"], "npc_welcome_patrol")
+	if bool(early["ok"]):
+		failures.append("turn-in before completion must fail")
+	var done := QuestRules.turnin_npc_quest(state, "npc_welcome_patrol")
+	if not bool(done["ok"]) or int((done["reward"] as Dictionary)["exp"]) <= 0:
+		failures.append("turn-in should pay rewards")
+	state = done["state"]
+	if bool(QuestRules.turnin_npc_quest(state, "npc_welcome_patrol")["ok"]):
+		failures.append("a one-shot quest cannot be turned in twice")
+	if QuestRules.npc_quest_status(state, "npc_welcome_patrol") != "completed":
+		failures.append("status should read completed")
+
+	# Chains and level gates.
+	if QuestRules.npc_quest_status(state, "npc_meadow_stones", 2) != "available":
+		failures.append("finishing the patrol must unlock the stones quest")
+	if QuestRules.npc_quest_status(QuestRules.default_npc_state(), "npc_meadow_stones", 5) != "locked":
+		failures.append("a chain quest stays locked without its prereq")
+	if QuestRules.npc_quest_status(QuestRules.default_npc_state(), "npc_abyss_eye", 5) != "locked":
+		failures.append("level gate must hold")
+
+	# Repeatable quests re-open after turn-in.
+	var rep := QuestRules.accept_npc_quest(QuestRules.default_npc_state(), "npc_bounty_meadow", 1)
+	var rstate: Dictionary = rep["state"]
+	for i in 5:
+		rstate = QuestRules.record_npc_kill(rstate, "crypt_brute", "hunt_meadow", false)["state"]
+	rstate = QuestRules.turnin_npc_quest(rstate, "npc_bounty_meadow")["state"]
+	if QuestRules.npc_quest_status(rstate, "npc_bounty_meadow", 1) != "available":
+		failures.append("repeatable quests must become available again")
+
+	# Gather quests consume materials on turn-in.
+	var gq := QuestRules.accept_npc_quest(QuestRules.default_npc_state(), "npc_alquimista_shards", 1)
+	var mats := {"obsidian_shard": 3}
+	if QuestRules.npc_quest_progress(gq["state"], "npc_alquimista_shards", mats) != 2:
+		failures.append("gather progress reads the bag, clamped at target")
+	var gturn := QuestRules.turnin_npc_quest(gq["state"], "npc_alquimista_shards", mats)
+	if not bool(gturn["ok"]) or int((gturn["materials"] as Dictionary).get("obsidian_shard", 0)) != 1:
+		failures.append("gather turn-in must consume exactly the target amount")
+
+	# Abandon and sanitize.
+	var ab := QuestRules.abandon_npc_quest(acc["state"], "npc_welcome_patrol")
+	if not bool(ab["ok"]) or (ab["state"] as Dictionary).has("npc_welcome_patrol"):
+		failures.append("abandoning a fresh quest clears it")
+	var dirty := QuestRules.sanitize_npc_state({"npc_welcome_patrol": {"status": "active", "progress": 999}, "evil": {"status": "active"}})
+	if int((dirty["npc_welcome_patrol"] as Dictionary)["progress"]) != 3 or dirty.has("evil"):
+		failures.append("sanitize clamps progress and drops unknown quests")
+
+	return {"pass": failures.is_empty(), "failures": failures}

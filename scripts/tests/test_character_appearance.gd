@@ -30,8 +30,8 @@ static func run() -> Dictionary:
 	var clean := CharacterAppearance.sanitize(bad)
 	if clean["gender"] != "male":
 		failures.append("unknown gender did not normalize to male")
-	if int(clean["face"]) != CharacterAppearance.FACE_COUNT - 1:
-		failures.append("face upper clamp failed")
+	if int(clean["face"]) != CharacterAppearance.MALE_FACE_COUNT - 1:
+		failures.append("face upper clamp failed for male")
 	if int(clean["hair"]) != 0:
 		failures.append("hair lower clamp failed")
 	if int(clean["skin"]) != CharacterAppearance.SKIN_PALETTE.size() - 1:
@@ -47,10 +47,30 @@ static func run() -> Dictionary:
 	if not bool(clean["hide_helmet"]):
 		failures.append("hide_helmet true did not survive sanitize")
 
-	# Female appearance forces facial_hair to 0.
-	var fem := CharacterAppearance.sanitize({"gender": "female", "facial_hair": 3, "height": 1.08, "weight": 0.92, "hide_helmet": true})
+	# Female appearance forces facial_hair to 0 and clamps Madara face index.
+	var fem := CharacterAppearance.sanitize({"gender": "female", "facial_hair": 3, "face": 6, "height": 1.08, "weight": 0.92, "hide_helmet": true})
 	if fem["gender"] != "female" or int(fem["facial_hair"]) != 0:
 		failures.append("female facial_hair must sanitize to 0")
+	if int(fem["face"]) != CharacterAppearance.FEMALE_FACE_COUNT - 1:
+		failures.append("female face must clamp Madara index 6 -> %d" % (CharacterAppearance.FEMALE_FACE_COUNT - 1))
+	if CharacterAppearance.face_count_for_gender("male") != 7:
+		failures.append("male face_count_for_gender must be 7")
+	if CharacterAppearance.face_count_for_gender("female") != 6:
+		failures.append("female face_count_for_gender must be 6")
+
+	# Madara (male face 6) round-trips encode/decode and preserves albedo.
+	var madara := CharacterAppearance.sanitize({"gender": "male", "face": 6, "hide_helmet": true})
+	if int(madara["face"]) != 6:
+		failures.append("male Madara face 6 must be accepted")
+	var madara_decoded := CharacterAppearance.decode(CharacterAppearance.encode(madara))
+	if not CharacterAppearance.equals(madara, madara_decoded):
+		failures.append("Madara encode/decode roundtrip failed")
+	if not CharacterHead.preserves_albedo("male", 6):
+		failures.append("CharacterHead.preserves_albedo must be true for male/6")
+	if CharacterHead.preserves_albedo("female", 0):
+		failures.append("CharacterHead.preserves_albedo must be false for female/0")
+	if not CharacterHead.has_tripo_head("male", 6):
+		failures.append("CharacterHead.has_tripo_head missing male_6.glb")
 
 	# Cosmetic scale and visual height math across wide anatomical bounds.
 	var base_scale := Vector3(2.2, 2.2, 2.2)

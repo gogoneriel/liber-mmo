@@ -11,6 +11,7 @@ const GOLD_CAP := 99999
 const POTION_CAP := 999
 const INVITE_TTL_SECONDS := 30.0
 const MAX_RELICS_PER_OFFER := 6
+const MAX_GEAR_PER_OFFER := 6
 
 
 static func empty_offer() -> Dictionary:
@@ -20,6 +21,8 @@ static func empty_offer() -> Dictionary:
 		"safeguards": 0,
 		"potions": {},
 		"spare_indices": [],
+		"gear_indices": [],
+		"materials": {},
 	}
 
 
@@ -58,10 +61,34 @@ static func sanitize_offer(raw: Variant, wallet: Dictionary) -> Dictionary:
 				indices.append(idx)
 	indices.sort()
 	out["spare_indices"] = indices
+
+	var inv: Array = wallet.get("inventory", []) if wallet.get("inventory", []) is Array else []
+	var seen_g := {}
+	var g_indices: Array = []
+	var raw_g: Variant = d.get("gear_indices", [])
+	if raw_g is Array:
+		for item in (raw_g as Array):
+			var idx := int(item)
+			if idx >= 0 and idx < inv.size() and not seen_g.has(idx) and g_indices.size() < MAX_GEAR_PER_OFFER:
+				seen_g[idx] = true
+				g_indices.append(idx)
+	g_indices.sort()
+	out["gear_indices"] = g_indices
+
+	var mats := {}
+	var w_mats: Dictionary = wallet.get("materials", {}) if wallet.get("materials", {}) is Dictionary else {}
+	var raw_mats: Variant = d.get("materials", {})
+	if raw_mats is Dictionary:
+		for mid in ItemRules.MATERIAL_CATALOG.keys():
+			var have := maxi(0, int(w_mats.get(mid, 0)))
+			var want := clampi(int((raw_mats as Dictionary).get(mid, 0)), 0, have)
+			if want > 0:
+				mats[mid] = want
+	out["materials"] = mats
 	return out
 
 
-## Build a client-safe preview of an offer with resolved ETH Relic metadata.
+## Build a client-safe preview of an offer with resolved ETH Relic & Gear metadata.
 static func describe_offer(offer: Dictionary, wallet: Dictionary) -> Dictionary:
 	var spares: Array = wallet.get("eth_spares", []) if wallet.get("eth_spares", []) is Array else []
 	var relics: Array = []
@@ -69,6 +96,12 @@ static func describe_offer(offer: Dictionary, wallet: Dictionary) -> Dictionary:
 		var idx := int(idx_v)
 		if idx >= 0 and idx < spares.size():
 			relics.append({"index": idx, "relic": (spares[idx] as Dictionary).duplicate(true)})
+	var inv: Array = wallet.get("inventory", []) if wallet.get("inventory", []) is Array else []
+	var gear: Array = []
+	for idx_v in offer.get("gear_indices", []):
+		var idx := int(idx_v)
+		if idx >= 0 and idx < inv.size():
+			gear.append({"index": idx, "item": (inv[idx] as Dictionary).duplicate(true)})
 	return {
 		"gold": int(offer.get("gold", 0)),
 		"eth_shards": int(offer.get("eth_shards", 0)),
@@ -76,6 +109,9 @@ static func describe_offer(offer: Dictionary, wallet: Dictionary) -> Dictionary:
 		"potions": (offer.get("potions", {}) as Dictionary).duplicate(true),
 		"spare_indices": (offer.get("spare_indices", []) as Array).duplicate(),
 		"relics": relics,
+		"gear_indices": (offer.get("gear_indices", []) as Array).duplicate(),
+		"gear": gear,
+		"materials": (offer.get("materials", {}) as Dictionary).duplicate(true),
 	}
 
 
@@ -89,8 +125,14 @@ static func is_offer_empty(offer: Dictionary) -> bool:
 	var pots: Dictionary = offer.get("potions", {})
 	if not pots.is_empty():
 		return false
+	var mats: Dictionary = offer.get("materials", {})
+	if not mats.is_empty():
+		return false
 	var idxs: Array = offer.get("spare_indices", [])
-	return idxs.is_empty()
+	if not idxs.is_empty():
+		return false
+	var g_idxs: Array = offer.get("gear_indices", [])
+	return g_idxs.is_empty()
 
 
 ## Validate that both wallets still cover their offers and can hold incoming
@@ -163,6 +205,33 @@ static func _check_side(
 	var dst_spares: Array = dst.get("eth_spares", [])
 	if dst_spares.size() - in_idxs.size() + out_idxs.size() > EthRelicRules.MAX_SPARES:
 		return {"ok": false, "reason": "relic_bag_full"}
+
+	var src_inv: Array = src.get("inventory", [])
+	var out_g: Array = out_offer.get("gear_indices", [])
+	var in_g: Array = in_offer.get("gear_indices", [])
+	var seen_g := {}
+	for idx_v in out_g:
+		var idx := int(idx_v)
+		if idx < 0 or idx >= src_inv.size() or seen_g.has(idx):
+			return {"ok": false, "reason": "invalid_gear"}
+		seen_g[idx] = true
+	if src_inv.size() - out_g.size() + in_g.size() > ItemRules.MAX_BAG_ITEMS:
+		return {"ok": false, "reason": "bag_full"}
+	var dst_inv: Array = dst.get("inventory", [])
+	if dst_inv.size() - in_g.size() + out_g.size() > ItemRules.MAX_BAG_ITEMS:
+		return {"ok": false, "reason": "bag_full"}
+
+	var src_mats: Dictionary = src.get("materials", {})
+	var out_mats: Dictionary = out_offer.get("materials", {})
+	var in_mats: Dictionary = in_offer.get("materials", {})
+	for mid in ItemRules.MATERIAL_CATALOG.keys():
+		var have_m := int(src_mats.get(mid, 0))
+		var give_m := int(out_mats.get(mid, 0))
+		var take_m := int(in_mats.get(mid, 0))
+		if give_m < 0 or give_m > have_m:
+			return {"ok": false, "reason": "insufficient_materials"}
+		if have_m - give_m + take_m > ItemRules.MAX_MATERIAL_STACK:
+			return {"ok": false, "reason": "material_cap_exceeded"}
 	return {"ok": true, "reason": ""}
 
 
@@ -185,6 +254,18 @@ static func execute_swap(
 		(wallet_a["eth_spares"] as Array).append(r)
 	for r in relics_from_a:
 		(wallet_b["eth_spares"] as Array).append(r)
+
+	# 1b. Extract RPG gear items from both inventories.
+	if not (wallet_a.get("inventory") is Array):
+		wallet_a["inventory"] = []
+	if not (wallet_b.get("inventory") is Array):
+		wallet_b["inventory"] = []
+	var gear_from_a := _take_array_indices(wallet_a["inventory"], offer_a.get("gear_indices", []))
+	var gear_from_b := _take_array_indices(wallet_b["inventory"], offer_b.get("gear_indices", []))
+	for g in gear_from_b:
+		(wallet_a["inventory"] as Array).append(g)
+	for g in gear_from_a:
+		(wallet_b["inventory"] as Array).append(g)
 
 	# 2. Swap currencies.
 	var ga := int(offer_a.get("gold", 0))
@@ -227,19 +308,46 @@ static func execute_swap(
 		else:
 			pb.erase(sku)
 
+	# 4. Swap materials.
+	if not (wallet_a.get("materials") is Dictionary):
+		wallet_a["materials"] = {}
+	if not (wallet_b.get("materials") is Dictionary):
+		wallet_b["materials"] = {}
+	var ma: Dictionary = wallet_a["materials"]
+	var mb: Dictionary = wallet_b["materials"]
+	var oa_mats: Dictionary = offer_a.get("materials", {})
+	var ob_mats: Dictionary = offer_b.get("materials", {})
+	for mid in ItemRules.MATERIAL_CATALOG.keys():
+		var give_a := int(oa_mats.get(mid, 0))
+		var give_b := int(ob_mats.get(mid, 0))
+		if give_a == 0 and give_b == 0:
+			continue
+		var next_a := int(ma.get(mid, 0)) - give_a + give_b
+		var next_b := int(mb.get(mid, 0)) - give_b + give_a
+		if next_a > 0:
+			ma[mid] = next_a
+		else:
+			ma.erase(mid)
+		if next_b > 0:
+			mb[mid] = next_b
+		else:
+			mb.erase(mid)
+
 	return {"ok": true, "reason": ""}
 
 
-static func _take_spares(wallet: Dictionary, raw_indices: Array) -> Array:
-	var spares: Array = wallet.get("eth_spares", [])
+static func _take_array_indices(arr: Array, raw_indices: Array) -> Array:
 	var sorted_idxs: Array[int] = []
 	for v in raw_indices:
 		sorted_idxs.append(int(v))
 	sorted_idxs.sort()
 	var taken: Array = []
 	for idx in sorted_idxs:
-		taken.append((spares[idx] as Dictionary).duplicate(true))
-	# Erase highest-to-lowest so earlier indices stay valid.
+		taken.append((arr[idx] as Dictionary).duplicate(true))
 	for i in range(sorted_idxs.size() - 1, -1, -1):
-		spares.remove_at(sorted_idxs[i])
+		arr.remove_at(sorted_idxs[i])
 	return taken
+
+
+static func _take_spares(wallet: Dictionary, raw_indices: Array) -> Array:
+	return _take_array_indices(wallet.get("eth_spares", []), raw_indices)

@@ -223,6 +223,7 @@ var knight: Node3D
 var name_tag: Label3D
 var class_tag: Label3D
 var status_tag: Label3D
+var quest_marker_tag: Label3D
 var hp_bar_root: Node3D
 var hp_bar_fill: MeshInstance3D
 var hp_bar_bg: MeshInstance3D
@@ -337,7 +338,11 @@ func _ready() -> void:
 		"statuses": {},
 		"next_cast": {},
 	}
-	if Game.tower and is_mob:
+	if bool(info.get("hunt_mob", false)) and is_mob:
+		var hhp := maxi(20, int(info.get("hp", 120)))
+		state["hp"] = hhp
+		state["max_hp"] = hhp
+	elif Game.tower and is_mob:
 		var floor_n := int(info.get("floor", 1))
 		var party_n := int(info.get("party_size", 1))
 		var mob_hp := TowerData.boss_hp(class_code, floor_n, party_n) if bool(info.get("boss", false)) else TowerData.enemy_hp(class_code, floor_n, party_n)
@@ -367,7 +372,7 @@ func _ready() -> void:
 	if _is_bystander():
 		if _is_shopkeeper_npc():
 			add_to_group("shopkeeper")
-		if CastleLayout.is_castle_npc_id(owner_id):
+		if CastleLayout.is_castle_npc_id(owner_id) or ZoneRules.is_zone_npc_id(owner_id):
 			add_to_group("castle_npcs")
 	if Game.tower and not is_mob and not is_clone:
 		# The camp is due west of the tower entrance. Look at it.
@@ -423,7 +428,7 @@ func _refresh_info() -> void:
 	if _is_bystander():
 		if _is_shopkeeper_npc() and not is_in_group("shopkeeper"):
 			add_to_group("shopkeeper")
-		if CastleLayout.is_castle_npc_id(owner_id) and not is_in_group("castle_npcs"):
+		if (CastleLayout.is_castle_npc_id(owner_id) or ZoneRules.is_zone_npc_id(owner_id)) and not is_in_group("castle_npcs"):
 			add_to_group("castle_npcs")
 	var new_class := SkillData.normalize_class(str((fresh as Dictionary).get("class", "paladin")))
 	var desired_mesh := ClassData.mesh(new_class)
@@ -482,6 +487,10 @@ func _refresh_info() -> void:
 func _exit_tree() -> void:
 	if Game.players_changed.is_connected(_refresh_info):
 		Game.players_changed.disconnect(_refresh_info)
+	if Game.quests_changed.is_connected(_refresh_quest_marker):
+		Game.quests_changed.disconnect(_refresh_quest_marker)
+	if Game.wallet_changed.is_connected(_refresh_quest_marker):
+		Game.wallet_changed.disconnect(_refresh_quest_marker)
 	# Camera look hides the cursor. Leaving the world (menu, death, disconnect)
 	# must show it again even if the button-up never reached this pawn.
 	if arm != null and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -763,7 +772,13 @@ func _build_tags() -> void:
 	var faction: String = str(info.get("faction", "aethor"))
 	var color: Color = Game.nation_color(faction)
 	name_tag = Label3D.new()
-	name_tag.text = str(info.get("name", "Player"))
+	if bool(info.get("hunt_mob", false)):
+		var mlvl := int(info.get("level", 1))
+		var btag := " [BOSS]" if bool(info.get("boss", false)) else ""
+		name_tag.text = "Nv.%d %s%s" % [mlvl, str(info.get("name", "Mob")), btag]
+		color = Color(1.0, 0.36, 0.28) if bool(info.get("boss", false)) else Color(1.0, 0.72, 0.42)
+	else:
+		name_tag.text = str(info.get("name", "Player"))
 	name_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	name_tag.modulate = color
 	name_tag.font_size = 48
@@ -771,6 +786,20 @@ func _build_tags() -> void:
 	name_tag.position = Vector3(0, _body_height + NAME_TAG_DY, 0)
 	name_tag.outline_size = 10
 	add_child(name_tag)
+
+	if str(info.get("npc_role", "")) == "quest_giver":
+		quest_marker_tag = Label3D.new()
+		quest_marker_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		quest_marker_tag.font_size = 96
+		quest_marker_tag.pixel_size = 0.011
+		quest_marker_tag.outline_size = 16
+		quest_marker_tag.position = Vector3(0, _body_height + NAME_TAG_DY + 0.65, 0)
+		add_child(quest_marker_tag)
+		if not Game.quests_changed.is_connected(_refresh_quest_marker):
+			Game.quests_changed.connect(_refresh_quest_marker)
+		if not Game.wallet_changed.is_connected(_refresh_quest_marker):
+			Game.wallet_changed.connect(_refresh_quest_marker)
+		_refresh_quest_marker()
 
 	class_tag = Label3D.new()
 	class_tag.text = _class_tag_text()
@@ -804,6 +833,35 @@ func _on_voice_speaking(peer_id: int, speaking: bool) -> void:
 		return
 	name_tag.outline_modulate = Color(0.3, 1.0, 0.45, 1.0) if speaking else Color(0, 0, 0, 1)
 	name_tag.outline_size = 24 if speaking else 10
+
+
+func _refresh_quest_marker() -> void:
+	if quest_marker_tag == null or not is_instance_valid(quest_marker_tag):
+		return
+	var npc_key := str(info.get("npc_key", ""))
+	if npc_key.is_empty():
+		quest_marker_tag.visible = false
+		return
+	var marker := QuestRules.npc_marker_for(npc_key, Game.my_npc_quests, Game.my_level, Game.my_materials)
+	match marker:
+		"turnin":
+			quest_marker_tag.text = "?"
+			quest_marker_tag.modulate = Color(1.0, 0.86, 0.22)
+			quest_marker_tag.visible = true
+		"available":
+			quest_marker_tag.text = "!"
+			quest_marker_tag.modulate = Color(1.0, 0.86, 0.22)
+			quest_marker_tag.visible = true
+		"repeatable":
+			quest_marker_tag.text = "!"
+			quest_marker_tag.modulate = Color(0.38, 0.82, 1.0)
+			quest_marker_tag.visible = true
+		"active":
+			quest_marker_tag.text = "?"
+			quest_marker_tag.modulate = Color(0.76, 0.78, 0.84)
+			quest_marker_tag.visible = true
+		_:
+			quest_marker_tag.visible = false
 
 
 func _build_overhead_bar() -> void:
@@ -1204,6 +1262,19 @@ func camera_intent() -> Vector2:
 ## A stale tag must not win over a body that is already on a higher floor,
 ## and a fall through that floor still catches there instead of at y=0.9.
 func _stand_floor_y() -> float:
+	if Game.is_mmorpg_active():
+		var zid := ""
+		var tfloor := 1
+		if typeof(info) == TYPE_DICTIONARY:
+			zid = str(info.get("zone_id", ""))
+			tfloor = maxi(1, int(info.get("tower_floor", info.get("floor", 1))))
+		if zid.is_empty():
+			zid = ZoneRules.zone_for_y(position.y)
+		if zid == "tower":
+			var from_y := maxi(1, int(floor((position.y + 1.0) / TowerData.FLOOR_Y_GAP)) + 1)
+			var floor_n := maxi(tfloor, from_y) if position.y >= TowerData.floor_y(tfloor) - 0.2 else tfloor
+			return TowerData.floor_y(floor_n)
+		return ZoneRules.zone_y(zid, tfloor)
 	if not Game.tower:
 		return 0.0
 	var tagged := maxi(1, Game.tower_floor)
@@ -1562,7 +1633,11 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 	if is_mob:
 		swing_damage = MobData.STRIKE_DAMAGE
 		swing_cooldown = MobData.STRIKE_COOLDOWN
-		if Game.tower:
+		if bool(info.get("hunt_mob", false)):
+			var is_boss_h := bool(info.get("boss", false))
+			swing_damage = maxi(1, int(info.get("strike", MobData.STRIKE_DAMAGE)))
+			swing_cooldown = TowerData.BOSS_STRIKE_COOLDOWN if is_boss_h else MobData.STRIKE_COOLDOWN
+		elif Game.tower:
 			var floor_n := int(info.get("floor", Game.tower_floor))
 			var is_boss := bool(info.get("boss", false))
 			swing_damage = TowerData.boss_strike(floor_n) if is_boss else TowerData.enemy_strike(floor_n)
@@ -3056,10 +3131,13 @@ func _note_position(travel_kind: String = "") -> void:
 func _respawn_position() -> Vector3:
 	if has_spawn_override:
 		return spawn_override
+	if Game.is_mmorpg_active() and not is_mob:
+		var zid := str(info.get("zone_id", "castle"))
+		return ZoneRules.spawn_point(zid, owner_id, str(info.get("faction", "aethor")), maxi(1, int(info.get("tower_floor", 1))))
 	return RespawnRules.spawn_point(str(info.get("faction", "aethor")))
 
 
-## Training-mob AI (war field) and Torre Infinita tactical enemy AI.
+## Training-mob AI (war field), Hunting Zone mob AI, and Torre Infinita tactical enemy AI.
 func _mob_ai_step(now: float, phase_running: bool) -> void:
 	if not is_mob:
 		return
@@ -3075,9 +3153,12 @@ func _mob_ai_step(now: float, phase_running: bool) -> void:
 	var allies: Array = []
 	var my_faction := str(info.get("faction", MobData.FACTION))
 	var my_floor := int(info.get("floor", info.get("tower_floor", Game.tower_floor))) if Game.tower else 0
+	var my_zone := str(info.get("zone_id", ""))
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
 		if other == null or other == self:
+			continue
+		if Game.is_mmorpg_active() and absf(other.position.y - position.y) > 50.0:
 			continue
 		if Game.tower:
 			var ofloor := int(other.info.get("tower_floor", other.info.get("floor", Game.tower_floor)))
@@ -3093,8 +3174,10 @@ func _mob_ai_step(now: float, phase_running: bool) -> void:
 					"alive": other.alive,
 				})
 			continue
-		# PvP Tower: nobody standing in the Alquimista Safe Zone draws a mob.
+		# PvP Tower & MMORPG Hunting Safe Camps: nobody inside a safe zone draws aggro.
 		if Game.tower and Game.tower_pvp and TowerData.is_in_safe_zone(other.position):
+			continue
+		if Game.is_mmorpg_active() and not my_zone.is_empty() and ZoneRules.in_safe_zone(my_zone, other.position):
 			continue
 		players.append({
 			"id": other.owner_id,
@@ -3206,6 +3289,16 @@ func _set_telegraph(active: bool, yaw: float, kind: String = "sector", radius: f
 
 func _server_respawn_step(now: float) -> void:
 	if alive:
+		return
+	if Game.mmorpg and is_mob and bool(info.get("hunt_mob", false)):
+		var hdelay := float(info.get("respawn", 20.0))
+		if now - died_at < hdelay:
+			return
+		_server_revive(now + RespawnRules.INVULN_SECONDS)
+		position = _respawn_position()
+		tower_hitters.clear()
+		rotation.y = 0.0
+		_note_position()
 		return
 	if Game.tower:
 		var delay := TowerData.MOB_RESPAWN_SECONDS if is_mob else RespawnRules.RESPAWN_DELAY
@@ -3385,12 +3478,15 @@ func _server_die(killer_name: String, killer_player_id: int = 0) -> void:
 	var killer_id := last_hitter_id
 	if is_mob:
 		var is_boss := bool(info.get("boss", false))
-		Game.grant_drop(global_position, GoldRules.kill_gold(is_boss, int(info.get("floor", 1)) if Game.tower else 1), killer_id)
-		if Game.tower and killer_id > 0:
-			var floor_n := int(info.get("floor", Game.tower_floor))
-			var shard_count := EthRelicRules.roll_shard_drop(rng, floor_n, is_boss)
-			if shard_count > 0:
-				Game.grant_eth_shard(global_position, shard_count, killer_id, killer_name)
+		if Game.mmorpg and Game.is_server and multiplayer.is_server():
+			Game.on_mmorpg_mob_killed(self, killer_id, killer_name)
+		else:
+			Game.grant_drop(global_position, GoldRules.kill_gold(is_boss, int(info.get("floor", 1)) if Game.tower else 1), killer_id)
+			if Game.tower and killer_id > 0:
+				var floor_n := int(info.get("floor", Game.tower_floor))
+				var shard_count := EthRelicRules.roll_shard_drop(rng, floor_n, is_boss)
+				if shard_count > 0:
+					Game.grant_eth_shard(global_position, shard_count, killer_id, killer_name)
 		last_hitter_id = 0
 	if Game.tower and is_mob:
 		var kill_xp := TowerData.kill_exp(bool(info.get("boss", false)), int(info.get("floor", Game.tower_floor)), Game.tower_pvp)
@@ -3596,9 +3692,16 @@ func apply_hero_growth(sync_now: bool = true) -> void:
 	var hero_level := _hero_level()
 	var base_hp := LevelRules.max_hp(class_code, hero_level)
 	var base_mp := LevelRules.max_mp(class_code, hero_level)
-	if Game.tower:
+	var rpg_def := 0
+	if Game.is_mmorpg_active():
+		var derived := Game.player_rpg_derived(owner_id, class_code)
+		base_hp = int(derived.get("max_hp", base_hp))
+		base_mp = int(derived.get("max_mp", base_mp))
+		rpg_def = int(derived.get("def", 0))
+	elif Game.tower:
 		base_hp = TowerData.scaled_stat(base_hp, Game.tower_perfect_party)
 		base_mp = TowerData.scaled_stat(base_mp, Game.tower_perfect_party)
+	state["rpg_def"] = rpg_def
 	var new_hp := EthRelicRules.scale_stat(base_hp, eth_relic, false)
 	var new_mp := EthRelicRules.scale_stat(base_mp, eth_relic, true)
 	var old_hp := maxi(1, int(state["max_hp"]))
@@ -3648,7 +3751,12 @@ func sync_eth_companion() -> void:
 func _eth_crit_bonus() -> float:
 	if is_mob or is_clone:
 		return 0.0
-	return LevelRules.crit_chance(_hero_level())
+	var bonus := LevelRules.crit_chance(_hero_level())
+	if Game.is_mmorpg_active():
+		var derived := Game.player_rpg_derived(owner_id, class_code)
+		bonus = float(derived.get("crit_bonus", 0.0))
+		return clampf(bonus, 0.0, 0.75)
+	return bonus
 
 
 ## Extra crit damage multiplier: +5 points per level, plus the lightning
@@ -3766,6 +3874,10 @@ func tower_outgoing(amount: int) -> int:
 	if amount <= 0:
 		return amount
 	var out := LevelRules.scale_damage(amount, _hero_level())
+	if Game.is_mmorpg_active():
+		var level_owner := clone_owner_id if (is_clone and clone_owner_id > 0) else owner_id
+		var derived := Game.player_rpg_derived(level_owner, class_code)
+		out = maxi(1, int(round(float(amount) * float(derived.get("damage_mult", 1.0)))))
 	if EthRelicRules.has_relic(eth_relic):
 		var weakness := str(TowerFloors.spec(Game.tower_floor).get("weakness", "")) if Game.tower else ""
 		out = EthRelicRules.scale_damage(out, eth_relic, weakness)
@@ -3959,7 +4071,7 @@ func _on_left_click(double_click: bool = false) -> void:
 	var armed := held_slot > 0 and AimShapes.places_on_ground(_skill(held_slot))
 	if body != null:
 		_clear_click_walk()
-		if Game.is_peacetime_castle() and CastleLayout.is_castle_npc_id(body.owner_id):
+		if (Game.is_peacetime_castle() or Game.is_mmorpg_active()) and (CastleLayout.is_castle_npc_id(body.owner_id) or ZoneRules.is_zone_npc_id(body.owner_id)):
 			var npc_ui := get_tree().get_first_node_in_group("castle_npc_ui")
 			if npc_ui != null and npc_ui.has_method("open_npc_by_id"):
 				npc_ui.open_npc_by_id(body.owner_id)

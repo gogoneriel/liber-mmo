@@ -180,9 +180,11 @@ func refresh() -> void:
 		12,
 		MenuTheme.TEXT_MUTED
 	))
-	var need_xp := TowerData.xp_to_next(Game.tower_level)
+	var cur_lvl := Game.my_level if Game.is_mmorpg_active() else Game.tower_level
+	var cur_xp := Game.my_exp if Game.is_mmorpg_active() else Game.tower_exp
+	var need_xp := ProgressionRules.exp_for_next(cur_lvl) if Game.is_mmorpg_active() else TowerData.xp_to_next(cur_lvl)
 	_identity_box.add_child(MenuTheme.make_label(
-		"%s %d  ·  EXP %d/%d" % [Locale.line(lang, "level"), Game.tower_level, Game.tower_exp, need_xp],
+		"%s %d  ·  EXP %d/%d" % [Locale.line(lang, "level"), cur_lvl, cur_xp, need_xp],
 		12,
 		Color(0.70, 0.86, 1.0)
 	))
@@ -197,23 +199,65 @@ func refresh() -> void:
 		MenuTheme.TEXT_PRIMARY
 	))
 
+	# 6-slot paperdoll equipment summary (5 RPG slots + ETH Relic)
+	_identity_box.add_child(MenuTheme.make_label("EQUIPAMENTO (6 SLOTS)", 11, MenuTheme.GOLD))
+	var slot_labels := {
+		"weapon": "Arma", "armor": "Armadura", "helm": "Elmo",
+		"boots": "Botas", "accessory": "Acessório",
+	}
+	for slot_key in ItemRules.EQUIP_SLOTS:
+		var eq_item: Dictionary = Game.my_equipment.get(slot_key, {})
+		var eq_row := HBoxContainer.new()
+		eq_row.add_theme_constant_override("separation", 6)
+		var txt := "%s: %s" % [str(slot_labels.get(slot_key, slot_key)), ItemRules.item_name(eq_item) if not eq_item.is_empty() else "—"]
+		var col_c := ItemRules.rarity_color(str(eq_item.get("rarity", "common"))) if not eq_item.is_empty() else MenuTheme.TEXT_MUTED
+		var elbl := MenuTheme.make_label(txt, 11, col_c)
+		elbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		eq_row.add_child(elbl)
+		if not eq_item.is_empty():
+			var ubtn := Button.new()
+			ubtn.text = "Remover"
+			ubtn.custom_minimum_size = Vector2(68, 22)
+			ubtn.add_theme_font_size_override("font_size", 10)
+			ubtn.focus_mode = Control.FOCUS_NONE
+			MenuTheme.apply_button(ubtn, MenuTheme.TEXT_MUTED, 5, 6, 2)
+			ubtn.pressed.connect(func() -> void:
+				AudioDirector.play_ui("ui_click")
+				Game.unequip_gear(slot_key)
+			)
+			eq_row.add_child(ubtn)
+		_identity_box.add_child(eq_row)
+
 	for c in _stats_box.get_children():
 		c.queue_free()
 	_stats_box.add_child(MenuTheme.make_label(Locale.line(lang, "hero_stats"), 14, MenuTheme.GOLD))
 	var refine := EthRelicRules.refine_level(Game.eth_equipped) if EthRelicRules.has_relic(Game.eth_equipped) else 0
-	var hero_level := Game.tower_level
-	var hp_mult := 1.0 + float(refine) * EthRelicRules.HP_PER_REFINE
-	var mp_mult := 1.0 + float(refine) * EthRelicRules.MP_PER_REFINE
-	var eff_hp := int(round(float(LevelRules.max_hp(Game.my_class, hero_level)) * hp_mult))
-	var eff_mp := int(round(float(LevelRules.max_mp(Game.my_class, hero_level)) * mp_mult))
-	var eff_atk := int(round(float(LevelRules.atk(hero_level)) * EthRelicRules.damage_multiplier(Game.eth_equipped)))
-	var crit_pct := LevelRules.crit_chance(hero_level) * 100.0
-	var crit_dmg_pct := (1.5 + LevelRules.crit_damage_bonus(hero_level)) * 100.0
-	_stats_box.add_child(MenuTheme.make_label("HP: %d   ·   MP: %d" % [eff_hp, eff_mp], 13, MenuTheme.TEXT_PRIMARY))
-	_stats_box.add_child(MenuTheme.make_label("%s: %d" % [Locale.line(lang, "hero_atk"), eff_atk], 12, Color(1.0, 0.78, 0.45)))
-	_stats_box.add_child(MenuTheme.make_label("%s: %.1f%%" % [Locale.line(lang, "hero_crit"), crit_pct], 12, Color(1.0, 0.65, 0.50)))
-	_stats_box.add_child(MenuTheme.make_label("%s: %d%%" % [Locale.line(lang, "hero_crit_dmg"), int(round(crit_dmg_pct))], 12, Color(1.0, 0.65, 0.50)))
-	_stats_box.add_child(MenuTheme.make_label("%s: 6.5 m/s" % Locale.line(lang, "hero_speed"), 12, MenuTheme.TEXT_MUTED))
+	if Game.is_mmorpg_active():
+		var derived := ProgressionRules.compute_derived_stats(Game.my_class, cur_lvl, Game.my_stats, Game.my_equipment)
+		var hp_mult := 1.0 + float(refine) * EthRelicRules.HP_PER_REFINE
+		var mp_mult := 1.0 + float(refine) * EthRelicRules.MP_PER_REFINE
+		var base_hp := int(derived["max_hp"]) if Game.is_mmorpg_active() else ClassData.max_hp(Game.my_class)
+		var base_mp := int(derived["max_mp"]) if Game.is_mmorpg_active() else ClassData.max_mp(Game.my_class)
+		var eff_hp := int(round(float(base_hp) * hp_mult))
+		var eff_mp := int(round(float(base_mp) * mp_mult))
+		var dmg_pct := int(round((float(derived["damage_mult"]) * (1.0 + float(refine) * EthRelicRules.DMG_PER_REFINE) - 1.0) * 100.0)) if Game.is_mmorpg_active() else int(round(float(refine) * EthRelicRules.DMG_PER_REFINE * 100.0))
+		var crit_pct: float = float(derived["crit_bonus"]) * 100.0
+		_stats_box.add_child(MenuTheme.make_label("HP: %d   ·   MP: %d   ·   DEF: %d" % [eff_hp, eff_mp, int(derived["def"])], 13, MenuTheme.TEXT_PRIMARY))
+		_stats_box.add_child(MenuTheme.make_label("ATK: %d (+%d%%)   ·   CRIT: +%.1f%%" % [int(derived["atk_bonus"]), dmg_pct, crit_pct], 12, Color(1.0, 0.78, 0.45)))
+	else:
+		var hero_level := Game.tower_level
+		var hp_mult := 1.0 + float(refine) * EthRelicRules.HP_PER_REFINE
+		var mp_mult := 1.0 + float(refine) * EthRelicRules.MP_PER_REFINE
+		var eff_hp := int(round(float(LevelRules.max_hp(Game.my_class, hero_level)) * hp_mult))
+		var eff_mp := int(round(float(LevelRules.max_mp(Game.my_class, hero_level)) * mp_mult))
+		var eff_atk := int(round(float(LevelRules.atk(hero_level)) * EthRelicRules.damage_multiplier(Game.eth_equipped)))
+		var crit_pct := LevelRules.crit_chance(hero_level) * 100.0
+		var crit_dmg_pct := (1.5 + LevelRules.crit_damage_bonus(hero_level)) * 100.0
+		_stats_box.add_child(MenuTheme.make_label("HP: %d   ·   MP: %d" % [eff_hp, eff_mp], 13, MenuTheme.TEXT_PRIMARY))
+		_stats_box.add_child(MenuTheme.make_label("%s: %d" % [Locale.line(lang, "hero_atk"), eff_atk], 12, Color(1.0, 0.78, 0.45)))
+		_stats_box.add_child(MenuTheme.make_label("%s: %.1f%%" % [Locale.line(lang, "hero_crit"), crit_pct], 12, Color(1.0, 0.65, 0.50)))
+		_stats_box.add_child(MenuTheme.make_label("%s: %d%%" % [Locale.line(lang, "hero_crit_dmg"), int(round(crit_dmg_pct))], 12, Color(1.0, 0.65, 0.50)))
+		_stats_box.add_child(MenuTheme.make_label("%s: 6.5 m/s" % Locale.line(lang, "hero_speed"), 12, MenuTheme.TEXT_MUTED))
 	if EthRelicRules.has_relic(Game.eth_equipped):
 		var elem := str(Game.eth_equipped.get("element", ""))
 		_stats_box.add_child(MenuTheme.make_label(
@@ -224,6 +268,59 @@ func refresh() -> void:
 	else:
 		_stats_box.add_child(MenuTheme.make_label(Locale.line(lang, "hero_no_relic"), 12, MenuTheme.TEXT_MUTED))
 
+	# Allocatable RPG Stat Points (VIT / STR / INT / AGI)
+	var sp_hdr := HBoxContainer.new()
+	sp_hdr.add_theme_constant_override("separation", 8)
+	var sp_lbl := MenuTheme.make_label("ATRIBUTOS  (Pontos livres: %d)" % Game.my_stat_points, 12, Color(0.50, 0.95, 0.68) if Game.my_stat_points > 0 else MenuTheme.GOLD)
+	sp_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	sp_hdr.add_child(sp_lbl)
+	var reset_btn := Button.new()
+	reset_btn.text = "Resetar"
+	reset_btn.custom_minimum_size = Vector2(68, 22)
+	reset_btn.add_theme_font_size_override("font_size", 10)
+	reset_btn.focus_mode = Control.FOCUS_NONE
+	MenuTheme.apply_button(reset_btn, MenuTheme.TEXT_MUTED, 5, 6, 2)
+	reset_btn.pressed.connect(func() -> void:
+		AudioDirector.play_ui("ui_click")
+		Game.reset_stat_points()
+	)
+	sp_hdr.add_child(reset_btn)
+	_stats_box.add_child(sp_hdr)
+	var stat_meta := [
+		["vit", "VIT", "HP Máx"],
+		["str", "STR", "ATK Físico"],
+		["int", "INT", "ATK Mágico / MP"],
+		["agi", "AGI", "CRIT / DEF"],
+	]
+	for entry in stat_meta:
+		var skey := str(entry[0])
+		var srow := HBoxContainer.new()
+		srow.add_theme_constant_override("separation", 8)
+		var sval := int(Game.my_stats.get(skey, 0))
+		var slbl := MenuTheme.make_label("%s: %d  (%s)" % [str(entry[1]), sval, str(entry[2])], 12, MenuTheme.TEXT_PRIMARY)
+		slbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		srow.add_child(slbl)
+		var pbtn := Button.new()
+		pbtn.text = "+1"
+		pbtn.custom_minimum_size = Vector2(42, 24)
+		pbtn.add_theme_font_size_override("font_size", 11)
+		pbtn.focus_mode = Control.FOCUS_NONE
+		pbtn.disabled = Game.my_stat_points <= 0
+		MenuTheme.apply_cta(pbtn, MenuTheme.GOLD)
+		pbtn.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_confirm")
+			Game.allocate_stat_point(skey, 1)
+		)
+		srow.add_child(pbtn)
+		_stats_box.add_child(srow)
+
+	var max_evo_slots := ProgressionRules.unlocked_evolution_slots(cur_lvl)
+	if Game.is_mmorpg_active():
+		_evo_hint_lbl.text = "Evoluções desbloqueadas: %d/6 (Nv.%d — próxima no Nv.%d)" % [
+			max_evo_slots, cur_lvl,
+			ProgressionRules.EVOLUTION_UNLOCK_LEVELS[mini(max_evo_slots, 5)] if max_evo_slots < 6 else 30,
+		]
+
 	for c in _skills_box.get_children():
 		c.queue_free()
 	var parsed_evos := SkillData.parse_evolutions(Game.my_evolutions)
@@ -232,6 +329,7 @@ func refresh() -> void:
 		if sk.is_empty():
 			continue
 		var sk_key := str(sk.get("key", ""))
+		var evo_unlocked := (not Game.is_mmorpg_active()) or (slot <= max_evo_slots)
 		var card := PanelContainer.new()
 		card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, MenuTheme.BORDER_SUBTLE, 8, 1, 10, 6))
 		var row := HBoxContainer.new()
@@ -244,7 +342,8 @@ func refresh() -> void:
 		var sk_name := str(sk.get("name", sk_key))
 		var cd := float(sk.get("cooldown", 0.0))
 		var mp_cost := int(sk.get("mp", 0))
-		sk_info.add_child(MenuTheme.make_label("[%d] %s  (MP %d · %.0fs)" % [slot + 1, sk_name, mp_cost, cd], 13, MenuTheme.TEXT_PRIMARY))
+		var lock_txt := "" if evo_unlocked else " · Evo Nv.%d" % ProgressionRules.EVOLUTION_UNLOCK_LEVELS[slot - 1]
+		sk_info.add_child(MenuTheme.make_label("[%d] %s  (MP %d · %.0fs%s)" % [slot + 1, sk_name, mp_cost, cd, lock_txt], 13, MenuTheme.TEXT_PRIMARY))
 		var desc := str(sk.get("desc", ""))
 		if not desc.is_empty():
 			sk_info.add_child(MenuTheme.make_label(desc, 11, MenuTheme.TEXT_MUTED))
@@ -264,7 +363,7 @@ func refresh() -> void:
 				bbtn.custom_minimum_size = Vector2(118, 28)
 				bbtn.add_theme_font_size_override("font_size", 11)
 				bbtn.focus_mode = Control.FOCUS_NONE
-				bbtn.disabled = not can_evo
+				bbtn.disabled = (not can_evo) or (not evo_unlocked)
 				MenuTheme.apply_pill(bbtn, cur_branch == bcode, MenuTheme.GOLD)
 				bbtn.pressed.connect(_toggle_evo.bind(sk_key, bcode))
 				row.add_child(bbtn)

@@ -70,12 +70,12 @@ ufw allow 7778/udp
 ufw allow 7779/udp
 ufw --force enable
 
-echo "[7/7] Installing & starting systemd services (War 7777 + Tower PvE 7778 + Tower PvP 7779)..."
-install -m 0644 "${APP_DIR}/tools/vps/liber-war.service" /etc/systemd/system/liber-war.service
+echo "[7/7] Installing & starting systemd services (MMORPG 7777 + Tower PvE 7778 + Tower PvP 7779)..."
+install -m 0644 "${APP_DIR}/tools/vps/liber-mmorpg.service" /etc/systemd/system/liber-mmorpg.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-tower@.service" /etc/systemd/system/liber-tower@.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-tower-pvp.service" /etc/systemd/system/liber-tower-pvp.service
 systemctl daemon-reload
-systemctl enable --now liber-war.service
+systemctl enable --now liber-mmorpg.service
 systemctl enable --now "liber-tower@7778.service"
 systemctl enable --now liber-tower-pvp.service
 

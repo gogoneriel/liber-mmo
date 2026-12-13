@@ -4,6 +4,7 @@
 #   tools/run-test.sh              -> legacy players_seen=2 check + unit runner
 #   tools/run-test.sh scenarios    -> the twelve headless scenarios (M2 + class)
 #   tools/run-test.sh tower-pvp    -> only the Infinity Tower PvP scenario
+#   tools/run-test.sh mmorpg       -> only the unified MMORPG server scenario
 #   tools/run-test.sh all          -> everything
 #
 #   GODOT=/path/to/Godot tools/run-test.sh
@@ -224,9 +225,18 @@ run_scenarios() {
   run_scenario tower-pvp 60 "--tower --tower-pvp" "--tower --tower-pvp" \
     "selftest: tower-pvp ok mode=pvp safe=1 hostile=1" --tower --tower-pvp || failed=1
 
+  # Unified MMORPG server (--mmorpg): castle -> NPC quest -> hunting-zone
+  # portal -> mob kill (XP + quest kill + loot drop) -> pickup -> back home.
+  run_mmorpg || failed=1
+
   if [ "$failed" -ne 0 ]; then
     exit 1
   fi
+}
+
+run_mmorpg() {
+  run_scenario mmorpg 120 "--class=warrior" "-" \
+    "selftest: mmorpg ok" --mmorpg
 }
 
 case "$MODE" in
@@ -236,6 +246,9 @@ case "$MODE" in
     ;;
   scenarios)
     run_scenarios
+    ;;
+  mmorpg)
+    run_mmorpg
     ;;
   tower-pvp)
     run_scenario tower-pvp 60 "--tower --tower-pvp" "--tower --tower-pvp" \
@@ -247,7 +260,7 @@ case "$MODE" in
     run_scenarios
     ;;
   *)
-    echo "usage: tools/run-test.sh [default|scenarios|tower-pvp|all]"
+    echo "usage: tools/run-test.sh [default|scenarios|tower-pvp|mmorpg|all]"
     exit 2
     ;;
 esac

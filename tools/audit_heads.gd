@@ -67,8 +67,9 @@ func _render_heads_sheet() -> void:
 	var holder := Node3D.new()
 	vp.add_child(holder)
 
-	# 6 columns (faces 0..5), 4 rows: male front, male 3/4, female front, female 3/4
-	var sheet := Image.create(CELL.x * 6, CELL.y * 4, false, Image.FORMAT_RGBA8)
+	# Columns: faces 0..5 shared + male Madara (face 6). Rows: male front/3-4, female front/3-4.
+	var cols := CharacterAppearance.MALE_FACE_COUNT
+	var sheet := Image.create(CELL.x * cols, CELL.y * 4, false, Image.FORMAT_RGBA8)
 	var rows := [
 		{"gender": "male", "yaw": 0.0},
 		{"gender": "male", "yaw": 0.52},
@@ -78,17 +79,19 @@ func _render_heads_sheet() -> void:
 	for r in range(rows.size()):
 		var g: String = rows[r]["gender"]
 		var yaw: float = rows[r]["yaw"]
-		for f in range(6):
+		var face_limit := CharacterAppearance.face_count_for_gender(g)
+		for f in range(cols):
 			for c in holder.get_children():
 				holder.remove_child(c)
 				c.queue_free()
-			var path := "res://assets/characters/heads/%s_%d.glb" % [g, f]
-			if ResourceLoader.exists(path):
-				var packed := load(path) as PackedScene
-				if packed != null:
-					var inst := packed.instantiate()
-					inst.rotation.y = yaw
-					holder.add_child(inst)
+			if f < face_limit:
+				var path := "res://assets/characters/heads/%s_%d.glb" % [g, f]
+				if ResourceLoader.exists(path):
+					var packed := load(path) as PackedScene
+					if packed != null:
+						var inst := packed.instantiate()
+						inst.rotation.y = yaw
+						holder.add_child(inst)
 			cam.look_at_from_position(Vector3(0.0, 0.002, 0.30), Vector3(0.0, 0.0, 0.0), Vector3.UP)
 			await process_frame
 			await process_frame

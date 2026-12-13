@@ -61,7 +61,7 @@ func _build_ui() -> void:
 	add_child(center)
 
 	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(620, 490)
+	panel.custom_minimum_size = Vector2(660, 530)
 	panel.add_theme_stylebox_override("panel", MenuTheme.panel_box(MenuTheme.PANEL_BG, MenuTheme.GOLD, 14, 2, 20, 16))
 	center.add_child(panel)
 
@@ -88,7 +88,7 @@ func _build_ui() -> void:
 	var tabs := HBoxContainer.new()
 	tabs.add_theme_constant_override("separation", 6)
 	col.add_child(tabs)
-	for tid in ["audio", "video", "lang", "controls"]:
+	for tid in ["audio", "video", "capture", "lang", "controls"]:
 		var btn := Button.new()
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.custom_minimum_size = Vector2(0, 32)
@@ -140,6 +140,7 @@ func refresh() -> void:
 	var tkeys := {
 		"audio": "cfg_tab_audio",
 		"video": "cfg_tab_video",
+		"capture": "cfg_tab_capture",
 		"lang": "cfg_tab_lang",
 		"controls": "cfg_tab_controls",
 	}
@@ -155,6 +156,8 @@ func refresh() -> void:
 		_build_audio_tab()
 	elif _active_tab == "video":
 		_build_video_tab()
+	elif _active_tab == "capture":
+		_build_capture_tab()
 	elif _active_tab == "lang":
 		_build_lang_tab()
 	else:
@@ -250,6 +253,134 @@ func _build_video_tab() -> void:
 	_body_box.add_child(sq_card)
 
 
+func _build_capture_tab() -> void:
+	var lang := Game.lang
+	var s := Game.settings
+	_body_box.add_child(MenuTheme.make_label(Locale.line(lang, "cfg_capture_rec_section"), 14, MenuTheme.GOLD))
+
+	var dur_choices: Array = []
+	for sec in SettingsStore.RECORD_DURATIONS:
+		dur_choices.append({"value": int(sec), "label": "%d min" % int(sec / 60)})
+	_add_pill_row(Locale.line(lang, "cfg_record_duration"), dur_choices, int(s["record_max_sec"]), func(v: Variant) -> void:
+		_patch({"record_max_sec": int(v)})
+	)
+	_add_toggle(Locale.line(lang, "cfg_show_capture"), bool(s["show_capture_buttons"]), func(on: bool) -> void:
+		_patch({"show_capture_buttons": on})
+	)
+	_add_toggle(Locale.line(lang, "cfg_show_rec_indicator"), bool(s["show_rec_indicator"]), func(on: bool) -> void:
+		_patch({"show_rec_indicator": on})
+	)
+	_add_toggle(Locale.line(lang, "cfg_hide_hud_capture"), bool(s["hide_hud_in_captures"]), func(on: bool) -> void:
+		_patch({"hide_hud_in_captures": on})
+	)
+	_add_toggle(Locale.line(lang, "cfg_record_mic"), bool(s["record_mic"]), func(on: bool) -> void:
+		_patch({"record_mic": on})
+	)
+
+	_body_box.add_child(MenuTheme.make_label(Locale.line(lang, "cfg_capture_cam_section"), 14, MenuTheme.GOLD))
+	_add_toggle(Locale.line(lang, "cfg_webcam_enabled"), bool(s["webcam_enabled"]), func(on: bool) -> void:
+		_patch({"webcam_enabled": on})
+	)
+
+	var cam_card := PanelContainer.new()
+	cam_card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, MenuTheme.BORDER_SUBTLE, 8, 1, 12, 8))
+	var cam_row := HBoxContainer.new()
+	cam_row.add_theme_constant_override("separation", 8)
+	cam_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	var cam_lbl := MenuTheme.make_label(Locale.line(lang, "cfg_webcam_device"), 13, MenuTheme.TEXT_PRIMARY)
+	cam_lbl.custom_minimum_size = Vector2(150, 0)
+	cam_row.add_child(cam_lbl)
+	var cam_picker := OptionButton.new()
+	cam_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	cam_picker.focus_mode = Control.FOCUS_NONE
+	var cam_names := _list_camera_names()
+	var chosen_cam := str(s.get("webcam_device", ""))
+	if cam_names.is_empty():
+		cam_picker.add_item(Locale.line(lang, "cfg_webcam_none"), 0)
+		cam_picker.disabled = true
+	else:
+		var sel := 0
+		for i in cam_names.size():
+			cam_picker.add_item(cam_names[i], i)
+			if cam_names[i] == chosen_cam:
+				sel = i
+		cam_picker.select(sel)
+		cam_picker.item_selected.connect(func(idx: int) -> void:
+			AudioDirector.play_ui("ui_click")
+			_patch({"webcam_device": cam_names[idx]})
+		)
+	cam_row.add_child(cam_picker)
+	var refresh_btn := Button.new()
+	refresh_btn.text = Locale.line(lang, "cfg_webcam_refresh")
+	refresh_btn.custom_minimum_size = Vector2(88, 30)
+	refresh_btn.focus_mode = Control.FOCUS_NONE
+	MenuTheme.apply_pill(refresh_btn, false, MenuTheme.GOLD)
+	refresh_btn.pressed.connect(func() -> void:
+		AudioDirector.play_ui("ui_click")
+		refresh()
+	)
+	cam_row.add_child(refresh_btn)
+	cam_card.add_child(cam_row)
+	_body_box.add_child(cam_card)
+
+	var shape_choices := [
+		{"value": "rect", "label": Locale.line(lang, "cfg_webcam_rect")},
+		{"value": "circle", "label": Locale.line(lang, "cfg_webcam_circle")},
+	]
+	_add_pill_row(Locale.line(lang, "cfg_webcam_shape"), shape_choices, str(s["webcam_shape"]), func(v: Variant) -> void:
+		_patch({"webcam_shape": str(v)})
+	)
+
+	var size_choices := [
+		{"value": "small", "label": Locale.line(lang, "cfg_webcam_small")},
+		{"value": "medium", "label": Locale.line(lang, "cfg_webcam_medium")},
+		{"value": "large", "label": Locale.line(lang, "cfg_webcam_large")},
+	]
+	_add_pill_row(Locale.line(lang, "cfg_webcam_size"), size_choices, str(s["webcam_size"]), func(v: Variant) -> void:
+		_patch({"webcam_size": str(v)})
+	)
+
+	_add_toggle(Locale.line(lang, "cfg_webcam_mirror"), bool(s["webcam_mirror"]), func(on: bool) -> void:
+		_patch({"webcam_mirror": on})
+	)
+
+
+func _list_camera_names() -> PackedStringArray:
+	var out := PackedStringArray()
+	if DisplayServer.get_name() == "headless":
+		return out
+	CameraServer.monitoring_feeds = true
+	for feed in CameraServer.feeds():
+		if feed != null:
+			out.append(feed.get_name())
+	return out
+
+
+func _add_pill_row(label_text: String, choices: Array, current: Variant, on_pick: Callable) -> void:
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, MenuTheme.BORDER_SUBTLE, 8, 1, 12, 8))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 6)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	var lbl := MenuTheme.make_label(label_text, 13, MenuTheme.TEXT_PRIMARY)
+	lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(lbl)
+	for choice in choices:
+		var val: Variant = choice["value"]
+		var btn := Button.new()
+		btn.text = str(choice["label"])
+		btn.custom_minimum_size = Vector2(72, 30)
+		btn.focus_mode = Control.FOCUS_NONE
+		MenuTheme.apply_pill(btn, val == current, MenuTheme.GOLD)
+		btn.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_click")
+			on_pick.call(val)
+		)
+		row.add_child(btn)
+	card.add_child(row)
+	_body_box.add_child(card)
+
+
 func _build_lang_tab() -> void:
 	var cur := Game.lang
 	for code in Locale.CODES:
@@ -293,9 +424,12 @@ func _build_controls_tab() -> void:
 		"ESC  —  Close Window -> Clear Target -> Game Menu",
 		"/n <msg> · /g <msg>  —  Nation Chat · Guild Chat",
 		"V (hold)  —  Voice · Z (hold)  —  Nation Radio in War",
+		Locale.line(lang, "cfg_key_shot"),
+		Locale.line(lang, "cfg_key_camera"),
+		Locale.line(lang, "cfg_key_record"),
 	]
 	for line in lines:
-		kbox.add_child(MenuTheme.make_label(line, 11, MenuTheme.TEXT_MUTED))
+		kbox.add_child(MenuTheme.make_label(str(line), 11, MenuTheme.TEXT_MUTED))
 	kb_card.add_child(kbox)
 	_body_box.add_child(kb_card)
 

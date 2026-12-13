@@ -113,6 +113,12 @@ func _should_slice_build() -> bool:
 
 func _ready() -> void:
 	add_to_group("world")
+	# Dev only: `--start-zone=<zone_id>` travels there once the client is in.
+	if not OS.has_feature("template") and not (Game.is_server and multiplayer.is_server()):
+		for dbg_arg in OS.get_cmdline_user_args():
+			if dbg_arg.begins_with("--start-zone="):
+				var dbg_zone := dbg_arg.substr(13)
+				get_tree().create_timer(10.0).timeout.connect(func() -> void: Game.request_zone_travel(dbg_zone))
 	if Game.autotest:
 		for arg in OS.get_cmdline_user_args():
 			if arg.begins_with("--expect-players="):
@@ -121,6 +127,8 @@ func _ready() -> void:
 		Game.tower_state_changed.connect(_on_tower_state_changed)
 	if not Game.tower and not Game.castle_state_changed.is_connected(_on_match_state_changed):
 		Game.castle_state_changed.connect(_on_match_state_changed)
+	if not Game.tower and not Game.progression_changed.is_connected(_on_match_state_changed):
+		Game.progression_changed.connect(_on_match_state_changed)
 	# The painting has to be the first frame. Building the camp inside this
 	# function kept the menu frozen, then the card's timer was already spent.
 	if Game.preview and Game.tower:
@@ -181,6 +189,7 @@ func _after_environment_ready() -> void:
 
 
 func _process(_delta: float) -> void:
+	_spin_ground_drops(_delta)
 	if not _pending_spawn_specs.is_empty():
 		var spec: Dictionary = _pending_spawn_specs.pop_front()
 		_materialize_remote_pawn(spec)
@@ -207,6 +216,10 @@ func _exit_tree() -> void:
 		Game.tower_state_changed.disconnect(_on_tower_state_changed)
 	if Game.castle_state_changed.is_connected(_on_match_state_changed):
 		Game.castle_state_changed.disconnect(_on_match_state_changed)
+	if Game.progression_changed.is_connected(_on_match_state_changed):
+		Game.progression_changed.disconnect(_on_match_state_changed)
+	if Game.ground_drops_changed.is_connected(_sync_ground_drop_visuals):
+		Game.ground_drops_changed.disconnect(_sync_ground_drop_visuals)
 
 
 func _on_match_state_changed() -> void:
@@ -224,6 +237,9 @@ func _apply_realm_for_phase() -> void:
 		_active_realm = ""
 		_set_realm_active(_castle_root, false)
 		_set_realm_active(_war_arena_root, false)
+		return
+	if Game.is_mmorpg_active():
+		_apply_mmorpg_realm()
 		return
 	var want := "castle" if Game.is_peacetime_castle() else "war"
 	if _active_realm == want:
@@ -730,6 +746,10 @@ func _mount_remote_tower_card() -> void:
 func _mount_lobby_camera() -> void:
 	if _lobby_cam != null and is_instance_valid(_lobby_cam):
 		return
+	# The sliced environment build can finish after the server already
+	# spawned our pawn; its own camera must stay current then.
+	if _local_pawn_spawned:
+		return
 	_lobby_cam = Camera3D.new()
 	_lobby_cam.name = "LobbyCamera"
 	add_child(_lobby_cam)
@@ -1134,6 +1154,12 @@ func spawn_player(id: int) -> void:
 		Game.set_player_tower_floor(id, 1)
 		pawn.position = TowerData.entrance_on_floor(slot, 1)
 		pawn.rotation.y = -PI / 2.0
+	elif Game.mmorpg:
+		_ensure_mmorpg_scenery()
+		var zid := Game.player_zone(id)
+		var mpos := ZoneRules.spawn_point(zid, id, str(info.get("faction", "aethor")), 1)
+		pawn.position = mpos
+		pawn.rotation.y = atan2(-mpos.x, -mpos.z)
 	elif Game.is_peacetime_castle():
 		var slot := maxi(0, Game.players.keys().find(id))
 		var pos := CastleLayout.spawn_point(slot)
@@ -1144,6 +1170,9 @@ func spawn_player(id: int) -> void:
 	players_root.add_child(pawn, true)
 	if Game.tower and typeof(pawn.info) == TYPE_DICTIONARY:
 		pawn.info["tower_floor"] = Game.player_tower_floor(id)
+	if Game.mmorpg and typeof(pawn.info) == TYPE_DICTIONARY:
+		pawn.info["zone_id"] = Game.player_zone(id)
+		pawn.info["tower_floor"] = 1
 	Game.broadcast_spawn_pawn(pawn.build_spawn_spec())
 
 
@@ -1431,6 +1460,8 @@ func _build_environment(sliced: bool = false) -> void:
 	var world_env := WorldEnvironment.new()
 	world_env.environment = environment
 	add_child(world_env)
+	_world_env_res = environment
+	_world_sky_mat = sky_mat
 
 	var sun := DirectionalLight3D.new()
 	sun.name = "WorldSun"
@@ -2382,3 +2413,421 @@ func _apply_sun_shadow_quality(sun: DirectionalLight3D, data: Dictionary = {}) -
 			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
 			sun.directional_shadow_max_distance = 55.0
 			sun.directional_shadow_fade_start = 0.85
+
+
+## --- Unified MMORPG realm -----------------------------------------------------
+## One process hosts the Castle Main Square, three tiered Hunting Zones and the
+## War field. Every zone sits on its own Y band (ZoneRules.ZONES), so physics,
+## mob aggro and rendering never bleed across zones.
+
+var _mmorpg_built := false
+var _mmorpg_root: Node3D
+var _mmorpg_server_booted := false
+var _world_env_res: Environment
+var _world_sky_mat: ProceduralSkyMaterial
+var _drop_nodes := {}
+
+const ZONE_PALETTES := {
+	"meadow": {
+		"ground": Color(0.24, 0.44, 0.20), "wall": Color(0.46, 0.43, 0.38), "accent": Color(0.38, 0.92, 0.52),
+		"sky_top": Color(0.35, 0.58, 0.92), "sky_horizon": Color(0.78, 0.88, 0.95), "ambient": 1.0,
+	},
+	"ruins": {
+		"ground": Color(0.34, 0.29, 0.25), "wall": Color(0.30, 0.26, 0.24), "accent": Color(0.95, 0.62, 0.26),
+		"sky_top": Color(0.42, 0.32, 0.30), "sky_horizon": Color(0.82, 0.56, 0.38), "ambient": 0.85,
+	},
+	"abyss": {
+		"ground": Color(0.12, 0.09, 0.18), "wall": Color(0.10, 0.08, 0.14), "accent": Color(0.76, 0.34, 0.98),
+		"sky_top": Color(0.06, 0.03, 0.14), "sky_horizon": Color(0.26, 0.10, 0.38), "ambient": 0.55,
+	},
+}
+
+
+func _ensure_mmorpg_scenery() -> void:
+	if _mmorpg_built:
+		return
+	_mmorpg_built = true
+	_mmorpg_root = Node3D.new()
+	_mmorpg_root.name = "MmorpgZones"
+	add_child(_mmorpg_root)
+	if _war_arena_root != null:
+		_war_arena_root.position.y = ZoneRules.zone_y(ZoneRules.ZONE_WAR)
+	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, ZoneRules.zone_y(ZoneRules.ZONE_WAR) - 0.5, 0.0), Vector3(100.0, 1.0, 100.0), _mmorpg_root)
+	for zone_id in ZoneRules.HUNT_ZONES:
+		_build_hunt_zone(str(zone_id))
+	for portal in ZoneRules.PORTALS:
+		var spec: Dictionary = portal
+		var from_zone := str(spec["from_zone"])
+		if from_zone == ZoneRules.ZONE_CASTLE or from_zone == ZoneRules.ZONE_WAR:
+			_build_portal_visual(_mmorpg_root, spec)
+	var dedicated := Game.is_server and multiplayer.is_server() and DisplayServer.get_name() == "headless"
+	if not dedicated and not Game.ground_drops_changed.is_connected(_sync_ground_drop_visuals):
+		Game.ground_drops_changed.connect(_sync_ground_drop_visuals)
+		_sync_ground_drop_visuals()
+
+
+func _apply_mmorpg_realm() -> void:
+	if _active_realm == "mmorpg":
+		return
+	_active_realm = "mmorpg"
+	_ensure_mmorpg_scenery()
+	_set_realm_active(_castle_root, true)
+	_set_realm_active(_war_arena_root, true)
+	_apply_zone_atmosphere(Game.my_zone_id)
+	if Game.is_server and multiplayer.is_server():
+		_clear_war_mobs()
+		_sync_castle_npcs(true)
+		_boot_mmorpg_server()
+
+
+## Server: spawn every zone's quest givers and hunting-zone mobs once.
+func _boot_mmorpg_server() -> void:
+	if _mmorpg_server_booted or not (Game.is_server and multiplayer.is_server()):
+		return
+	_mmorpg_server_booted = true
+	_spawn_zone_npcs(ZoneRules.ZONE_CASTLE)
+	for zone_id in ZoneRules.HUNT_ZONES:
+		_spawn_zone_npcs(str(zone_id))
+		_spawn_hunt_mobs(str(zone_id))
+
+
+func ensure_mmorpg_zone_server(_zone_id: String, _floor_n: int = 1) -> void:
+	_ensure_mmorpg_scenery()
+	_boot_mmorpg_server()
+
+
+func enter_mmorpg_zone_client(zone_id: String, _floor_n: int = 1) -> void:
+	_ensure_mmorpg_scenery()
+	_apply_zone_atmosphere(zone_id)
+	if Game.preview:
+		_boot_mmorpg_preview()
+
+
+## Solo preview with --mmorpg: the local pawn owns the zones, no network.
+func _boot_mmorpg_preview() -> void:
+	if _mmorpg_server_booted:
+		return
+	_mmorpg_server_booted = true
+	_spawn_zone_npcs(ZoneRules.ZONE_CASTLE)
+	for zone_id in ZoneRules.HUNT_ZONES:
+		_spawn_zone_npcs(str(zone_id))
+		_spawn_hunt_mobs(str(zone_id))
+
+
+func _apply_zone_atmosphere(zone_id: String) -> void:
+	if _world_env_res == null or _world_sky_mat == null:
+		return
+	var theme := str(ZoneRules.zone_spec(zone_id).get("theme", "castle"))
+	var pal: Dictionary = ZONE_PALETTES.get(theme, ZONE_PALETTES["meadow"])
+	_world_sky_mat.sky_top_color = pal["sky_top"]
+	_world_sky_mat.sky_horizon_color = pal["sky_horizon"]
+	_world_env_res.ambient_light_energy = float(pal["ambient"])
+
+
+func _zone_box(parent: Node3D, pos: Vector3, size: Vector3, color: Color, glow: float = 0.0) -> MeshInstance3D:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.position = pos
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = 0.9
+	if glow > 0.0:
+		mat.emission_enabled = true
+		mat.emission = color
+		mat.emission_energy_multiplier = glow
+	node.material_override = mat
+	parent.add_child(node)
+	return node
+
+
+func _zone_cylinder(parent: Node3D, pos: Vector3, radius: float, height: float, color: Color, glow: float = 0.0, top_radius: float = -1.0) -> MeshInstance3D:
+	var mesh := CylinderMesh.new()
+	mesh.bottom_radius = radius
+	mesh.top_radius = radius if top_radius < 0.0 else top_radius
+	mesh.height = height
+	mesh.radial_segments = 10
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.position = pos
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = 0.85
+	if glow > 0.0:
+		mat.emission_enabled = true
+		mat.emission = color
+		mat.emission_energy_multiplier = glow
+	node.material_override = mat
+	parent.add_child(node)
+	return node
+
+
+func _build_hunt_zone(zone_id: String) -> void:
+	var spec := ZoneRules.zone_spec(zone_id)
+	var y := float(spec["y"])
+	var theme := str(spec["theme"])
+	var pal: Dictionary = ZONE_PALETTES.get(theme, ZONE_PALETTES["meadow"])
+	var ground_col: Color = pal["ground"]
+	var wall_col: Color = pal["wall"]
+	var accent: Color = pal["accent"]
+	var root := Node3D.new()
+	root.name = "Zone_" + zone_id
+	_mmorpg_root.add_child(root)
+
+	_zone_box(root, Vector3(0.0, y - 0.5, 0.0), Vector3(100.0, 1.0, 100.0), ground_col)
+	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, y - 0.5, 0.0), Vector3(100.0, 1.0, 100.0), root)
+	for wall in [
+		[Vector3(0.0, y + 3.0, -50.0), Vector3(100.0, 6.0, 2.0)],
+		[Vector3(0.0, y + 3.0, 50.0), Vector3(100.0, 6.0, 2.0)],
+		[Vector3(-50.0, y + 3.0, 0.0), Vector3(2.0, 6.0, 100.0)],
+		[Vector3(50.0, y + 3.0, 0.0), Vector3(2.0, 6.0, 100.0)],
+	]:
+		_add_tower_collider(BoxShape3D.new(), wall[0], wall[1], root)
+		_zone_box(root, wall[0], wall[1], wall_col)
+
+	# Deterministic scenery ring so every client sees the same field.
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash(zone_id)
+	for i in 34:
+		var angle := rng.randf() * TAU
+		var radius := rng.randf_range(34.0, 47.0)
+		var px := clampf(cos(angle) * radius, -46.0, 46.0)
+		var pz := clampf(sin(angle) * radius, -46.0, 40.0)
+		if Vector2(px, pz - 36.0).length() < 14.0:
+			continue
+		var p := Vector3(px, y, pz)
+		match theme:
+			"meadow":
+				var h := rng.randf_range(2.4, 4.2)
+				_zone_cylinder(root, p + Vector3(0.0, h * 0.5, 0.0), 0.28, h, Color(0.38, 0.26, 0.16))
+				var crown := rng.randf_range(1.5, 2.4)
+				_zone_cylinder(root, p + Vector3(0.0, h + crown, 0.0), crown, crown * 2.0, Color(0.16, 0.42, 0.18), 0.0, 0.05)
+			"ruins":
+				var ch := rng.randf_range(1.2, 4.6)
+				_zone_cylinder(root, p + Vector3(0.0, ch * 0.5, 0.0), 0.55, ch, Color(0.50, 0.46, 0.42))
+				if rng.randf() < 0.5:
+					_zone_box(root, p + Vector3(rng.randf_range(-1.2, 1.2), 0.25, rng.randf_range(-1.2, 1.2)), Vector3(0.9, 0.5, 0.7), Color(0.40, 0.36, 0.33))
+			_:
+				var sh := rng.randf_range(2.0, 6.0)
+				_zone_cylinder(root, p + Vector3(0.0, sh * 0.5, 0.0), 0.8, sh, Color(0.08, 0.06, 0.12), 0.0, 0.0)
+				var crystal := _zone_cylinder(root, p + Vector3(1.0, 0.7, 0.6), 0.35, 1.4, accent, 3.0, 0.0)
+				crystal.rotation_degrees = Vector3(0.0, rng.randf() * 90.0, 12.0)
+
+	# Safe camp: glowing ring, four braziers, and the way home.
+	var camp := Vector3(0.0, y, 36.0)
+	root.add_child(_make_zone_ring(camp, ZoneRules.SAFE_CAMP_RADIUS, accent))
+	for corner in [Vector2(-7.0, 30.0), Vector2(7.0, 30.0), Vector2(-7.0, 42.0), Vector2(7.0, 42.0)]:
+		_zone_cylinder(root, Vector3(corner.x, y + 0.6, corner.y), 0.35, 1.2, Color(0.22, 0.20, 0.20))
+		_zone_cylinder(root, Vector3(corner.x, y + 1.35, corner.y), 0.22, 0.3, accent, 3.5)
+		var flame := OmniLight3D.new()
+		flame.position = Vector3(corner.x, y + 2.0, corner.y)
+		flame.light_color = accent
+		flame.light_energy = 1.6
+		flame.omni_range = 11.0
+		root.add_child(flame)
+	for portal in ZoneRules.portals_in_zone(zone_id):
+		_build_portal_visual(root, portal)
+	var zone_label := Label3D.new()
+	zone_label.text = str(spec["name"])
+	zone_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	zone_label.font_size = 64
+	zone_label.pixel_size = 0.012
+	zone_label.modulate = accent
+	zone_label.outline_size = 14
+	zone_label.position = Vector3(0.0, y + 9.0, 44.0)
+	root.add_child(zone_label)
+
+
+func _make_zone_ring(center: Vector3, radius: float, color: Color) -> Node3D:
+	var root := Node3D.new()
+	root.name = "SafeCampRing"
+	root.position = Vector3(center.x, center.y + 0.06, center.z)
+	var edge := TorusMesh.new()
+	edge.inner_radius = radius - 0.12
+	edge.outer_radius = radius
+	edge.rings = 48
+	edge.ring_segments = 6
+	var edge_mat := StandardMaterial3D.new()
+	edge_mat.albedo_color = Color(color, 0.9)
+	edge_mat.emission_enabled = true
+	edge_mat.emission = color
+	edge_mat.emission_energy_multiplier = 2.2
+	edge_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	edge_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var edge_node := MeshInstance3D.new()
+	edge_node.mesh = edge
+	edge_node.material_override = edge_mat
+	edge_node.scale = Vector3(1.0, 0.06, 1.0)
+	root.add_child(edge_node)
+	return root
+
+
+func _build_portal_visual(parent: Node3D, spec: Dictionary) -> void:
+	var pos: Vector3 = spec["pos"]
+	var col: Color = spec["color"]
+	var root := Node3D.new()
+	root.name = str(spec["id"])
+	root.position = pos
+	parent.add_child(root)
+	var stone := Color(0.30, 0.30, 0.34)
+	_zone_box(root, Vector3(-1.7, 2.1, 0.0), Vector3(0.6, 4.2, 0.6), stone)
+	_zone_box(root, Vector3(1.7, 2.1, 0.0), Vector3(0.6, 4.2, 0.6), stone)
+	_zone_box(root, Vector3(0.0, 4.5, 0.0), Vector3(4.4, 0.6, 0.8), stone)
+	var disc := QuadMesh.new()
+	disc.size = Vector2(2.8, 4.0)
+	var disc_mat := StandardMaterial3D.new()
+	disc_mat.albedo_color = Color(col, 0.42)
+	disc_mat.emission_enabled = true
+	disc_mat.emission = col
+	disc_mat.emission_energy_multiplier = 2.0
+	disc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	disc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	disc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var disc_node := MeshInstance3D.new()
+	disc_node.mesh = disc
+	disc_node.material_override = disc_mat
+	disc_node.position = Vector3(0.0, 2.1, 0.0)
+	root.add_child(disc_node)
+	var glow := OmniLight3D.new()
+	glow.position = Vector3(0.0, 2.2, 1.0)
+	glow.light_color = col
+	glow.light_energy = 2.0
+	glow.omni_range = 9.0
+	root.add_child(glow)
+	var label := Label3D.new()
+	label.text = str(spec["label"])
+	label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	label.font_size = 48
+	label.pixel_size = 0.009
+	label.modulate = col
+	label.outline_size = 12
+	label.position = Vector3(0.0, 5.6, 0.0)
+	root.add_child(label)
+
+
+## Server/preview: quest-giver and outpost NPC pawns for one zone.
+func _spawn_zone_npcs(zone_id: String) -> void:
+	if players_root == null:
+		return
+	var server := Game.is_server and multiplayer.is_server()
+	for npc in ZoneRules.npcs_in_zone(zone_id):
+		var spec: Dictionary = npc
+		var nid := int(spec["id"])
+		if players_root.has_node(str(nid)):
+			continue
+		var body := PLAYER_SCENE.instantiate()
+		body.name = str(nid)
+		var info := {
+			"name": str(spec["name"]),
+			"faction": "npc",
+			"class": str(spec["class"]),
+			"no_weapon": true,
+			"npc_role": str(spec["role"]),
+			"npc_key": str(spec["code"]),
+			"mesh_path": str(spec.get("mesh_path", "")),
+			"zone_id": zone_id,
+		}
+		body.custom_info = info
+		var npos: Vector3 = spec["pos"]
+		var nlook: Vector3 = spec.get("look_at", Vector3.ZERO)
+		body.position = npos
+		body.rotation.y = atan2(nlook.x - npos.x, nlook.z - npos.z)
+		if server:
+			Game.register_npc(nid, str(spec["name"]), "npc", str(spec["class"]), info)
+			players_root.add_child(body, true)
+			Game.broadcast_spawn_pawn(body.build_spawn_spec())
+		else:
+			players_root.add_child(body)
+
+
+## Server/preview: the mob camps and the field boss of one hunting zone.
+func _spawn_hunt_mobs(zone_id: String) -> void:
+	if players_root == null:
+		return
+	var server := Game.is_server and multiplayer.is_server()
+	var zone_index := ZoneRules.zone_index_for_hunt(zone_id)
+	if zone_index < 0:
+		return
+	var spawns: Array = ZoneRules.HUNT_SPAWNS.get(zone_id, [])
+	for i in spawns.size():
+		var sp: Dictionary = spawns[i]
+		var mid := ZoneRules.hunt_mob_id(zone_index, i)
+		if players_root.has_node(str(mid)):
+			continue
+		var code := str(sp["code"])
+		var class_code := str(sp["class"])
+		var shown := Locale.line(Game.lang, "mob_" + code)
+		if shown.is_empty():
+			shown = code.capitalize().replace("_", " ")
+		var post: Vector3 = sp["pos"]
+		var info := {
+			"name": shown,
+			"faction": MobData.FACTION,
+			"class": class_code,
+			"creature": code,
+			"mesh": TowerData.creature_mesh(code),
+			"boss": bool(sp["boss"]),
+			"hunt_mob": true,
+			"level": int(sp["level"]),
+			"hp": int(sp["hp"]),
+			"strike": int(sp["strike"]),
+			"respawn": float(sp["respawn"]),
+			"zone_id": zone_id,
+		}
+		var body := PLAYER_SCENE.instantiate()
+		body.name = str(mid)
+		body.custom_info = info
+		body.is_mob = true
+		body.spawn_override = post
+		body.has_spawn_override = true
+		body.position = post
+		if server:
+			Game.register_npc(mid, shown, MobData.FACTION, class_code, info)
+			players_root.add_child(body, true)
+			Game.broadcast_spawn_pawn(body.build_spawn_spec())
+		else:
+			players_root.add_child(body)
+
+
+## Client: mirror Game.c_ground_drops as glowing loot pickups on the floor.
+func _sync_ground_drop_visuals() -> void:
+	var live := Game.c_ground_drops
+	for did in _drop_nodes.keys():
+		if not live.has(did):
+			var gone: Node = _drop_nodes[did]
+			if is_instance_valid(gone):
+				gone.queue_free()
+			_drop_nodes.erase(did)
+	for did in live.keys():
+		if _drop_nodes.has(did):
+			continue
+		var drop: Dictionary = live[did]
+		var col := ItemRules.rarity_color(str(drop.get("rarity", "common")))
+		var node := Node3D.new()
+		node.name = "Drop_%d" % int(did)
+		node.position = (drop["pos"] as Vector3) + Vector3(0.0, 0.45, 0.0)
+		var gem := _zone_box(node, Vector3.ZERO, Vector3(0.38, 0.38, 0.38), col, 3.0)
+		gem.name = "Gem"
+		gem.rotation_degrees = Vector3(35.0, 0.0, 35.0)
+		var beam := _zone_cylinder(node, Vector3(0.0, 1.2, 0.0), 0.05, 2.6, Color(col, 0.6), 2.0)
+		(beam.material_override as StandardMaterial3D).transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		(beam.material_override as StandardMaterial3D).albedo_color = Color(col, 0.45)
+		var glow := OmniLight3D.new()
+		glow.light_color = col
+		glow.light_energy = 1.2
+		glow.omni_range = 5.0
+		node.add_child(glow)
+		add_child(node)
+		_drop_nodes[did] = node
+
+
+func _spin_ground_drops(delta: float) -> void:
+	if _drop_nodes.is_empty():
+		return
+	for did in _drop_nodes.keys():
+		var node: Node = _drop_nodes[did]
+		if is_instance_valid(node):
+			var gem := node.get_node_or_null("Gem") as Node3D
+			if gem != null:
+				gem.rotate_y(delta * 2.4)

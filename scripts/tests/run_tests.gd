@@ -60,7 +60,15 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_party_rules.gd",
 	"res://scripts/tests/test_player_menu_rules.gd",
 	"res://scripts/tests/test_voice.gd",
+	"res://scripts/tests/test_wallet_friends_claim.gd",
 	"res://scripts/tests/test_changelog_data.gd",
+	"res://scripts/tests/test_settings_store.gd",
+	"res://scripts/tests/test_server_store.gd",
+	"res://scripts/tests/test_item_rules.gd",
+	"res://scripts/tests/test_loot_rules.gd",
+	"res://scripts/tests/test_progression_rules.gd",
+	"res://scripts/tests/test_zone_rules.gd",
+	"res://scripts/tests/test_npc_quest_rules.gd",
 ]
 
 

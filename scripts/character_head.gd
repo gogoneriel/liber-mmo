@@ -11,6 +11,7 @@ extends Node3D
 ## parametric procedural sculpt if a GLB asset is not yet imported.
 
 const HEAD_SCENE_DIR := "res://assets/characters/heads"
+const PRESERVE_ALBEDO_HEADS := ["male_6"]
 
 ## Per-(class) anatomical head center Y (normalized 0..1 GLB space) and forward
 ## / scale so the bare head sits lower inside every class armor neckline at
@@ -33,6 +34,13 @@ const CLASS_ANCHORS_GENDER := {
 	"tripo_archer|male": {"head_y": 0.886, "fwd": 0.006, "scale": 0.99},
 	"tripo_white_mage|male": {"head_y": 0.894, "fwd": 0.010, "scale": 0.99},
 	"tripo_black_mage|female": {"head_y": 0.878, "fwd": 0.008, "scale": 0.99},
+}
+
+## Per-face fit on top of class anchors. Likeness busts (mustache / fuller jaw)
+## need a smaller scale and higher seat so the chin clears armor collars.
+## scale is a multiplier; head_y / fwd are additive deltas in rig units.
+const FACE_FIT := {
+	"male_6": {"scale": 0.90, "head_y": -0.004, "fwd": 0.0},
 }
 
 static var _shared_pbr_shader_opaque: Shader
@@ -61,19 +69,38 @@ var _pupil_mat: StandardMaterial3D
 
 static func tripo_head_path(gender: String, face_idx: int) -> String:
 	var g := "female" if gender == "female" else "male"
-	var f := clampi(face_idx, 0, CharacterAppearance.FACE_COUNT - 1)
+	var f := clampi(face_idx, 0, CharacterAppearance.face_count_for_gender(g) - 1)
 	return "%s/%s_%d.glb" % [HEAD_SCENE_DIR, g, f]
 
 
 static func has_tripo_head(gender: String, face_idx: int) -> bool:
 	return ResourceLoader.exists(tripo_head_path(gender, face_idx))
 
-static func resolve_anchor(mesh_code: String, gender: String = "male") -> Dictionary:
+
+static func preserves_albedo(gender: String, face_idx: int) -> bool:
+	var g := "female" if gender == "female" else "male"
+	var f := clampi(face_idx, 0, CharacterAppearance.face_count_for_gender(g) - 1)
+	return ("%s_%d" % [g, f]) in PRESERVE_ALBEDO_HEADS
+
+static func resolve_anchor(mesh_code: String, gender: String = "male", face_idx: int = 0) -> Dictionary:
 	var g := "female" if gender == "female" else "male"
 	var keyed := "%s|%s" % [mesh_code, g]
+	var base: Dictionary
 	if CLASS_ANCHORS_GENDER.has(keyed):
-		return CLASS_ANCHORS_GENDER[keyed]
-	return CLASS_ANCHORS.get(mesh_code, {"head_y": 0.890, "fwd": 0.006, "scale": 0.98})
+		base = CLASS_ANCHORS_GENDER[keyed]
+	else:
+		base = CLASS_ANCHORS.get(mesh_code, {"head_y": 0.890, "fwd": 0.006, "scale": 0.98})
+	var face_i := clampi(face_idx, 0, CharacterAppearance.face_count_for_gender(g) - 1)
+	var fit_key := "%s_%d" % [g, face_i]
+	if not FACE_FIT.has(fit_key):
+		return base
+	var fit: Dictionary = FACE_FIT[fit_key]
+	var out := {
+		"head_y": float(base.get("head_y", 0.890)) + float(fit.get("head_y", 0.0)),
+		"fwd": float(base.get("fwd", 0.006)) + float(fit.get("fwd", 0.0)),
+		"scale": float(base.get("scale", 0.98)) * float(fit.get("scale", 1.0)),
+	}
+	return out
 
 static func attach(body: Node3D, mesh_code: String, appearance: Dictionary) -> CharacterHead:
 	if body == null:
@@ -108,11 +135,13 @@ static func attach(body: Node3D, mesh_code: String, appearance: Dictionary) -> C
 	head._body_root = body
 	head._slot = slot
 	head.process_priority = 100
-	var gender := str(CharacterAppearance.sanitize(appearance).get("gender", "male"))
-	var anchor_cfg: Dictionary = resolve_anchor(mesh_code, gender)
+	var clean_app := CharacterAppearance.sanitize(appearance)
+	var gender := str(clean_app.get("gender", "male"))
+	var face_i := int(clean_app.get("face", 0))
+	var anchor_cfg: Dictionary = resolve_anchor(mesh_code, gender, face_i)
 	head._anchor_scale = float(anchor_cfg.get("scale", 0.98))
-	head._base_local_unit_xform = _head_local_frame(skel, head_bone, neck_bone, mesh_code, gender, 1.0)
-	head.transform = _head_local_frame(skel, head_bone, neck_bone, mesh_code, gender, head._anchor_scale)
+	head._base_local_unit_xform = _head_local_frame(skel, head_bone, neck_bone, mesh_code, gender, 1.0, face_i)
+	head.transform = _head_local_frame(skel, head_bone, neck_bone, mesh_code, gender, head._anchor_scale, face_i)
 	slot.add_child(head)
 	head.apply_appearance(appearance)
 	head._sync_isotropic_transform()
@@ -151,10 +180,10 @@ static func _find_bone(skel: Skeleton3D, short_name: String) -> int:
 
 ## Canonical model-space head frame transformed into mixamorig:Head bone space:
 ## +Z faces forward (model +X), +Y points straight up, +X points to character's left.
-static func _head_local_frame(skel: Skeleton3D, head_bone: int, neck_bone: int, mesh_code: String, gender: String = "male", scale_override: float = -1.0) -> Transform3D:
+static func _head_local_frame(skel: Skeleton3D, head_bone: int, neck_bone: int, mesh_code: String, gender: String = "male", scale_override: float = -1.0, face_idx: int = 0) -> Transform3D:
 	var head_rest := skel.get_bone_global_rest(head_bone)
 	var neck_origin := skel.get_bone_global_rest(neck_bone).origin if neck_bone >= 0 else head_rest.origin
-	var anchor_cfg: Dictionary = resolve_anchor(mesh_code, gender)
+	var anchor_cfg: Dictionary = resolve_anchor(mesh_code, gender, face_idx)
 	var head_y := float(anchor_cfg.get("head_y", 0.890))
 	var fwd := float(anchor_cfg.get("fwd", 0.006))
 	var s := scale_override if scale_override > 0.0 else float(anchor_cfg.get("scale", 0.98))
@@ -202,6 +231,7 @@ uniform float normal_strength = 0.85;
 uniform vec4 u_skin_tint : source_color = vec4(0.89, 0.72, 0.60, 1.0);
 uniform vec4 u_hair_tint : source_color = vec4(0.18, 0.14, 0.11, 1.0);
 uniform vec4 u_eye_tint : source_color = vec4(0.24, 0.56, 0.96, 1.0);
+uniform float u_preserve_albedo = 0.0;
 uniform float u_damage_tint = 0.0;
 uniform float u_dead_darken = 0.0;
 uniform float u_alpha = 1.0;
@@ -268,13 +298,15 @@ void fragment() {
 
 	float sum_m = skin_m + hair_m + eye_m;
 	vec3 col = base;
-	if (sum_m > 0.001) {
-		float w_sum = max(1.0, sum_m);
-		vec3 blended = (skin_col * skin_m + hair_col * hair_m + eye_col * eye_m) / w_sum;
-		col = mix(base, blended, clamp(sum_m, 0.0, 1.0));
+	if (u_preserve_albedo < 0.5) {
+		if (sum_m > 0.001) {
+			float w_sum = max(1.0, sum_m);
+			vec3 blended = (skin_col * skin_m + hair_col * hair_m + eye_col * eye_m) / w_sum;
+			col = mix(base, blended, clamp(sum_m, 0.0, 1.0));
+		}
+		// Extra neck-clean pass: replace residual bright collar albedo with tinted skin
+		col = mix(u_skin_tint.rgb * soft_luma * 1.15, col, mix(0.35, 1.0, neck_clean));
 	}
-	// Extra neck-clean pass: replace residual bright collar albedo with tinted skin
-	col = mix(u_skin_tint.rgb * soft_luma * 1.15, col, mix(0.35, 1.0, neck_clean));
 
 	// Combat states (low-HP blood stain & death darkening)
 	col = mix(col, vec3(0.42, 0.04, 0.04), clamp(u_damage_tint, 0.0, 1.0) * 0.55);
@@ -287,24 +319,30 @@ void fragment() {
 	if (has_roughness_tex) {
 		r_val = texture(roughness_tex, UV).g * base_roughness;
 	}
-	r_val = mix(r_val, clamp(max(r_val, 0.64), 0.64, 0.92), skin_m);
-	r_val = mix(r_val, clamp(max(r_val, 0.48), 0.48, 0.80), hair_m);
-	r_val = mix(r_val, 0.18, keep_eye);
-	ROUGHNESS = clamp(r_val, 0.14, 0.96);
-	SPECULAR = mix(0.34, 0.22, skin_m);
+	if (u_preserve_albedo > 0.5) {
+		r_val = clamp(max(r_val, 0.62), 0.52, 0.90);
+		ROUGHNESS = r_val;
+		SPECULAR = 0.24;
+	} else {
+		r_val = mix(r_val, clamp(max(r_val, 0.64), 0.64, 0.92), skin_m);
+		r_val = mix(r_val, clamp(max(r_val, 0.48), 0.48, 0.80), hair_m);
+		r_val = mix(r_val, 0.18, keep_eye);
+		ROUGHNESS = clamp(r_val, 0.14, 0.96);
+		SPECULAR = mix(0.34, 0.22, skin_m);
+	}
 
 	float m_val = base_metallic;
 	if (has_metallic_tex) {
 		m_val = texture(metallic_tex, UV).b * base_metallic;
 	}
-	METALLIC = clamp(m_val * (1.0 - clamp(skin_m + hair_m, 0.0, 1.0)), 0.0, 1.0);
+	METALLIC = u_preserve_albedo > 0.5 ? 0.0 : clamp(m_val * (1.0 - clamp(skin_m + hair_m, 0.0, 1.0)), 0.0, 1.0);
 
 	if (has_normal_tex) {
 		NORMAL_MAP = texture(normal_tex, UV).rgb;
 		NORMAL_MAP_DEPTH = normal_strength;
 	}
 
-	vec3 em = u_eye_tint.rgb * 0.24 * eye_m * (1.0 - u_dead_darken);
+	vec3 em = (u_preserve_albedo > 0.5 ? vec3(0.0) : (u_eye_tint.rgb * 0.24 * eye_m * (1.0 - u_dead_darken)));
 	em += vec3(0.28, 0.34, 0.52) * 0.12 * clamp(u_clone_rim, 0.0, 1.0);
 	EMISSION = em;%s
 }
@@ -321,7 +359,8 @@ func apply_appearance(raw: Dictionary) -> void:
 	_ensure_materials()
 	_update_material_colors()
 	var gender := str(_appearance["gender"])
-	var anchor_cfg: Dictionary = resolve_anchor(_mesh_code, gender)
+	var face_idx := int(_appearance["face"])
+	var anchor_cfg: Dictionary = resolve_anchor(_mesh_code, gender, face_idx)
 	_anchor_scale = float(anchor_cfg.get("scale", 0.98))
 	if _slot != null and is_instance_valid(_slot):
 		var skel := _slot.get_parent() as Skeleton3D
@@ -329,9 +368,8 @@ func apply_appearance(raw: Dictionary) -> void:
 			var head_bone := _find_bone(skel, "Head")
 			var neck_bone := _find_bone(skel, "Neck")
 			if head_bone >= 0:
-				_base_local_unit_xform = _head_local_frame(skel, head_bone, neck_bone, _mesh_code, gender, 1.0)
+				_base_local_unit_xform = _head_local_frame(skel, head_bone, neck_bone, _mesh_code, gender, 1.0, face_idx)
 
-	var face_idx := int(_appearance["face"])
 	var tripo_path := tripo_head_path(gender, face_idx)
 	var use_tripo := ResourceLoader.exists(tripo_path)
 	var next_key := ("tripo:" + tripo_path) if use_tripo else ("proc:%s:%d:%d:%d" % [
@@ -427,12 +465,14 @@ func _update_tripo_shader_uniforms() -> void:
 	var skin := CharacterAppearance.skin_color(_appearance)
 	var hair := CharacterAppearance.hair_color(_appearance)
 	var eyes := CharacterAppearance.eye_color(_appearance)
+	var keep_albedo := 1.0 if preserves_albedo(str(_appearance["gender"]), int(_appearance["face"])) else 0.0
 	for sm in _tripo_shader_mats:
 		if sm == null:
 			continue
 		sm.set_shader_parameter("u_skin_tint", skin)
 		sm.set_shader_parameter("u_hair_tint", hair)
 		sm.set_shader_parameter("u_eye_tint", eyes)
+		sm.set_shader_parameter("u_preserve_albedo", keep_albedo)
 
 
 func _rebuild_geometry(use_tripo: bool, tripo_path: String) -> void:

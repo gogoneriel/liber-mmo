@@ -38,6 +38,7 @@ var _beard_section: VBoxContainer
 var _lbl_beard: Label
 var _beard_buttons: Array[Button] = []
 
+var _palette_section: VBoxContainer
 var _lbl_skin: Label
 var _skin_buttons: Array[Button] = []
 
@@ -139,7 +140,7 @@ func _build_ui() -> void:
 	helm_row.add_child(_btn_helmet_on)
 	helm_box.add_child(helm_row)
 
-	# 2. Face Presets (6 buttons in 3x2 grid)
+	# 2. Face Presets (3-column grid; Madara is male-only and toggled in _sync_ui)
 	var face_box := _section_box(body, false)
 	_lbl_face = MenuTheme.make_label("Rosto", 11, MenuTheme.GOLD)
 	face_box.add_child(_lbl_face)
@@ -147,7 +148,7 @@ func _build_ui() -> void:
 	face_grid.columns = 3
 	face_grid.add_theme_constant_override("h_separation", 6)
 	face_grid.add_theme_constant_override("v_separation", 6)
-	for i in range(CharacterAppearance.FACE_COUNT):
+	for i in range(CharacterAppearance.FACE_KEYS.size()):
 		var b := _pill_button()
 		b.pressed.connect(_set_face.bind(i))
 		face_grid.add_child(b)
@@ -182,19 +183,19 @@ func _build_ui() -> void:
 		_beard_buttons.append(b)
 	_beard_section.add_child(beard_row)
 
-	# 5. Color Palettes (Skin, Hair, Eyes)
-	var pal_box := _section_box(body, false)
+	# 5. Color Palettes (Skin, Hair, Eyes) — hidden for true-likeness faces (Madara)
+	_palette_section = _section_box(body, false)
 	_lbl_skin = MenuTheme.make_label("Pele", 11, MenuTheme.GOLD)
-	pal_box.add_child(_lbl_skin)
-	_skin_buttons = _build_swatch_row(pal_box, CharacterAppearance.SKIN_PALETTE, _set_skin)
+	_palette_section.add_child(_lbl_skin)
+	_skin_buttons = _build_swatch_row(_palette_section, CharacterAppearance.SKIN_PALETTE, _set_skin)
 
 	_lbl_hair_color = MenuTheme.make_label("Cor do cabelo", 11, MenuTheme.GOLD)
-	pal_box.add_child(_lbl_hair_color)
-	_hair_color_buttons = _build_swatch_row(pal_box, CharacterAppearance.HAIR_PALETTE, _set_hair_color)
+	_palette_section.add_child(_lbl_hair_color)
+	_hair_color_buttons = _build_swatch_row(_palette_section, CharacterAppearance.HAIR_PALETTE, _set_hair_color)
 
 	_lbl_eye_color = MenuTheme.make_label("Olhos", 11, MenuTheme.GOLD)
-	pal_box.add_child(_lbl_eye_color)
-	_eye_color_buttons = _build_swatch_row(pal_box, CharacterAppearance.EYE_PALETTE, _set_eye_color)
+	_palette_section.add_child(_lbl_eye_color)
+	_eye_color_buttons = _build_swatch_row(_palette_section, CharacterAppearance.EYE_PALETTE, _set_eye_color)
 
 	# 6. Height & Weight Sliders
 	var body_box := _section_box(body, false)
@@ -335,11 +336,16 @@ func _sync_ui() -> void:
 	MenuTheme.apply_pill(_btn_helmet_off, hidden, MenuTheme.SUCCESS)
 	MenuTheme.apply_pill(_btn_helmet_on, not hidden, _accent)
 
+	var gender := str(_appearance["gender"])
 	var face_i := int(_appearance["face"])
+	var face_limit := CharacterAppearance.face_count_for_gender(gender)
 	for i in range(_face_buttons.size()):
-		MenuTheme.apply_pill(_face_buttons[i], i == face_i, _accent)
+		_face_buttons[i].visible = i < face_limit
+		if _face_buttons[i].visible:
+			MenuTheme.apply_pill(_face_buttons[i], i == face_i, _accent)
 
-	var using_tripo := CharacterHead.has_tripo_head(str(_appearance["gender"]), face_i)
+	var using_tripo := CharacterHead.has_tripo_head(gender, face_i)
+	var keep_albedo := CharacterHead.preserves_albedo(gender, face_i)
 	_hair_section.get_parent().visible = not using_tripo
 	var hair_i := int(_appearance["hair"])
 	for i in range(_hair_buttons.size()):
@@ -350,6 +356,7 @@ func _sync_ui() -> void:
 	for i in range(_beard_buttons.size()):
 		MenuTheme.apply_pill(_beard_buttons[i], i == beard_i, _accent)
 
+	_palette_section.get_parent().visible = not keep_albedo
 	_paint_swatches(_skin_buttons, CharacterAppearance.SKIN_PALETTE, int(_appearance["skin"]))
 	_paint_swatches(_hair_color_buttons, CharacterAppearance.HAIR_PALETTE, int(_appearance["hair_color"]))
 	_paint_swatches(_eye_color_buttons, CharacterAppearance.EYE_PALETTE, int(_appearance["eye_color"]))

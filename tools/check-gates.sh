@@ -17,14 +17,36 @@ fail() { echo "GATE FAIL: $*" >&2; exit 1; }
 
 # --- Gate 1: forbidden calls in game code -----------------------------------
 # The game needs no shell, no native extensions, no filesystem writes and
-# no HTTP: the only network is the ENet multiplayer peer.
-FORBIDDEN_RE='OS\.(execute|execute_with_pipe|shell_execute|shell_open|shell_show_in_file_manager|create_process|create_instance|move_file_to_trash)|\.(gdextension|GDEXTENSION)|ClassDB|FileAccess\.|DirAccess\.|HTTPRequest|HTTPClient|WebSocketPeer|StreamPeerTCP|StreamPeerTLS'
+# no HTTP: gameplay traffic is the ENet multiplayer peer.
+# Carve-out: scripts/voice_peer.gd may use WebRTC* for live party/friend voice
+# (SDP/ICE still travel over ENet). HTTPClient / WebSocket stay forbidden.
+# Carve-out: scripts/capture.gd may start ffmpeg for a local screenshot clip.
+# FileAccess, DirAccess, and every other shell call stay forbidden there too.
+FORBIDDEN_RE='OS\.(shell_execute|shell_open|shell_show_in_file_manager|create_process|create_instance|move_file_to_trash)|\.(gdextension|GDEXTENSION)|ClassDB|FileAccess\.|DirAccess\.|HTTPRequest|HTTPClient|WebSocketPeer|StreamPeerTCP|StreamPeerTLS'
 
 hits=$(grep -R -n -E "$FORBIDDEN_RE" scripts scenes \
   --include='*.gd' --include='*.tscn' --include='*.tres' 2>/dev/null || true)
 if [ -n "$hits" ]; then
   echo "$hits"
   fail "forbidden call found (shell/native/filesystem/http are not allowed in game code)"
+fi
+
+# WebRTC outside the voice peer module is not allowed.
+webrtc_hits=$(grep -R -n -E 'WebRTC(PeerConnection|DataChannel|MultiplayerPeer)' scripts scenes \
+  --include='*.gd' --include='*.tscn' 2>/dev/null \
+  | grep -v 'scripts/voice_peer\.gd:' || true)
+if [ -n "$webrtc_hits" ]; then
+  echo "$webrtc_hits"
+  fail "WebRTC is only allowed in scripts/voice_peer.gd (live voice carve-out)"
+fi
+
+# ffmpeg for local PNG-adjacent recording. Nowhere else may start a process.
+capture_hits=$(grep -R -n -E 'OS\.(execute|execute_with_pipe)\b' scripts scenes \
+  --include='*.gd' --include='*.tscn' --include='*.tres' 2>/dev/null \
+  | grep -v 'scripts/capture\.gd:' || true)
+if [ -n "$capture_hits" ]; then
+  echo "$capture_hits"
+  fail "OS.execute is only allowed in scripts/capture.gd (local capture carve-out)"
 fi
 
 # --- Gate 2: allowed extensions per content dir ------------------------------

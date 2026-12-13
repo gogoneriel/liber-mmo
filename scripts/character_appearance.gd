@@ -8,7 +8,10 @@ extends RefCounted
 ## All fields are validated with sanitize() before crossing ENet RPCs.
 
 const GENDERS := ["male", "female"]
-const FACE_COUNT := 6
+const MALE_FACE_COUNT := 7
+const FEMALE_FACE_COUNT := 6
+## Max face index span across genders (FACE_KEYS length). Prefer face_count_for_gender().
+const FACE_COUNT := MALE_FACE_COUNT
 const HAIR_COUNT := 6
 const FACIAL_HAIR_COUNT := 4
 
@@ -59,6 +62,7 @@ const FACE_KEYS := [
 	"face_weathered",
 	"face_youthful",
 	"face_mystic",
+	"face_madara",
 ]
 
 const HAIR_KEYS := [
@@ -91,7 +95,13 @@ const FACE_SCULPTS: Array[Dictionary] = [
 	{"jaw_w": 0.94, "jaw_h": 0.93, "cheek": 0.96, "eye_size": 1.16, "eye_tilt": 0.02, "brow": 0.07, "nose_l": 0.90, "lip_w": 0.94},
 	# 5: Mystic — slender elongated face, arched brows, luminous almond eyes
 	{"jaw_w": 0.84, "jaw_h": 1.08, "cheek": 1.08, "eye_size": 1.12, "eye_tilt": 0.18, "brow": 0.08, "nose_l": 1.04, "lip_w": 0.90},
+	# 6: Madara — male portrait likeness bust
+	{"jaw_w": 0.98, "jaw_h": 1.02, "cheek": 1.04, "eye_size": 1.02, "eye_tilt": 0.02, "brow": -0.02, "nose_l": 1.05, "lip_w": 1.00},
 ]
+
+
+static func face_count_for_gender(gender: String) -> int:
+	return FEMALE_FACE_COUNT if gender == "female" else MALE_FACE_COUNT
 
 
 static func defaults(gender: String = "male") -> Dictionary:
@@ -118,7 +128,7 @@ static func sanitize(raw: Variant) -> Dictionary:
 	var d := raw as Dictionary
 	var g := str(d.get("gender", "male")).strip_edges().to_lower()
 	out["gender"] = g if g in GENDERS else "male"
-	out["face"] = clampi(int(d.get("face", 0)), 0, FACE_COUNT - 1)
+	out["face"] = clampi(int(d.get("face", 0)), 0, face_count_for_gender(str(out["gender"])) - 1)
 	out["hair"] = clampi(int(d.get("hair", 0)), 0, HAIR_COUNT - 1)
 	out["skin"] = clampi(int(d.get("skin", 1)), 0, SKIN_PALETTE.size() - 1)
 	out["hair_color"] = clampi(int(d.get("hair_color", 0)), 0, HAIR_PALETTE.size() - 1)
@@ -198,7 +208,7 @@ static func randomize_appearance(rng: RandomNumberGenerator = null, keep_helmet_
 	var g: String = str(GENDERS[r.randi_range(0, GENDERS.size() - 1)])
 	return sanitize({
 		"gender": g,
-		"face": r.randi_range(0, FACE_COUNT - 1),
+		"face": r.randi_range(0, face_count_for_gender(g) - 1),
 		"hair": r.randi_range(0, HAIR_COUNT - 1),
 		"skin": r.randi_range(0, SKIN_PALETTE.size() - 1),
 		"hair_color": r.randi_range(0, HAIR_PALETTE.size() - 1),
