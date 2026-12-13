@@ -131,6 +131,11 @@ var safeguards := 0
 ## SLETH the stakers (the nodes) received in this server run, in hundredths. A
 ## simulated counter; nothing leaves the game.
 var sleth_staker_pool := 0
+## The castle box: 20% of the gold spent at NPCs and the system, in this War
+## server run. Paid to the winning nation at the end of a round.
+var castle_box := 0
+## peer id -> {"kills", "deaths"} for the round in play.
+var _war_stats := {}
 ## Daily Ethereum quest: the Brasilia day number of the last claim (0 = never)
 ## and the unix second the +50% XP buff runs out.
 var daily_day := 0
@@ -1999,6 +2004,7 @@ func _end_round(winner: String, reason: String) -> void:
 	else:
 		system_chat("Fim de rodada: vitória do %s (%s)."
 			% [nation_name(winner), REASON_TEXT.get(reason, reason)])
+		_pay_castle_box(winner)
 	_match_dirty = true
 
 
@@ -2243,7 +2249,7 @@ func server_forge_eth() -> void:
 		_push_wallet(sender)
 		return
 	w["eth_shards"] = int(w["eth_shards"]) - EthRelicRules.SHARDS_TO_FORGE
-	w["gold"] = int(w["gold"]) - EthRelicRules.FORGE_GOLD
+	_sink_gold(w, EthRelicRules.FORGE_GOLD)
 	var forged := EthRelicRules.new_relic(0, "")
 	if not EthRelicRules.has_relic(eq):
 		w["eth_equipped"] = forged
@@ -2404,7 +2410,7 @@ func server_buy_safeguard() -> void:
 	if int(w["gold"]) < EthRelicRules.SAFEGUARD_GOLD or int(w["safeguards"]) >= EthRelicRules.SAFEGUARD_CAP:
 		_push_wallet(sender)
 		return
-	w["gold"] = int(w["gold"]) - EthRelicRules.SAFEGUARD_GOLD
+	_sink_gold(w, EthRelicRules.SAFEGUARD_GOLD)
 	w["safeguards"] = mini(EthRelicRules.SAFEGUARD_CAP, int(w["safeguards"]) + 1)
 	_push_wallet(sender)
 
@@ -2466,7 +2472,7 @@ func server_refine_eth(use_safeguard: bool = false) -> void:
 		_push_wallet(sender)
 		return
 	var protect := use_safeguard and EthRelicRules.refine_band(cur) == "break" and int(w["safeguards"]) >= EthRelicRules.SLETH_PER_PROTECTION
-	w["gold"] = int(w["gold"]) - g_cost
+	_sink_gold(w, g_cost)
 	w["eth_shards"] = int(w["eth_shards"]) - s_cost
 	var res := EthRelicRules.resolve_refine(eq, _eth_rng.randf(), protect)
 	if bool(res["safeguard_used"]):
@@ -2596,7 +2602,7 @@ func server_set_eth_element(element: String) -> void:
 		if int(w["gold"]) < EthRelicRules.REROLL_GOLD or int(w["eth_shards"]) < EthRelicRules.REROLL_SHARDS:
 			_push_wallet(sender)
 			return
-		w["gold"] = int(w["gold"]) - EthRelicRules.REROLL_GOLD
+		_sink_gold(w, EthRelicRules.REROLL_GOLD)
 		w["eth_shards"] = int(w["eth_shards"]) - EthRelicRules.REROLL_SHARDS
 	eq["element"] = element
 	w["eth_equipped"] = eq
@@ -2663,6 +2669,65 @@ func client_ascend_tower() -> void:
 		world.server_try_ascend_tower(sender)
 
 
+## Gold spent at an NPC or the system: the wallet pays it, 80% is destroyed and
+## 20% goes to the castle box. The box lives on the War server; the Tower is a
+## separate process with no box to pay into, so there the whole spend is destroyed.
+func _sink_gold(w: Dictionary, amount: int) -> void:
+	var paid := clampi(amount, 0, int(w["gold"]))
+	w["gold"] = int(w["gold"]) - paid
+	if not tower:
+		castle_box += int(GoldSinkRules.split(paid)["box"])
+
+
+## Count a death and a kill for the War round payout. Names are how the
+## kill feed identifies players, as it does for the quest events.
+func _record_war_kill(killer_name: String, victim_name: String) -> void:
+	if tower or is_peacetime_castle() or match_phase != "em_jogo":
+		return
+	var killer := -1
+	var victim := -1
+	for pid in players.keys():
+		var pname := str((players[pid] as Dictionary).get("name", ""))
+		if killer < 0 and pname == killer_name:
+			killer = int(pid)
+		if victim < 0 and pname == victim_name:
+			victim = int(pid)
+	if victim > 0:
+		var v: Dictionary = _war_stats.get(victim, {"kills": 0, "deaths": 0})
+		v["deaths"] = int(v["deaths"]) + 1
+		_war_stats[victim] = v
+	if killer > 0 and killer != victim:
+		var k: Dictionary = _war_stats.get(killer, {"kills": 0, "deaths": 0})
+		k["kills"] = int(k["kills"]) + 1
+		_war_stats[killer] = k
+
+
+## War round over: the castle box goes to the winning nation's citizens who are
+## in the battle, by kills and deaths. A draw or an empty side keeps the box for
+## the next round.
+func _pay_castle_box(winner: String) -> void:
+	if castle_box <= 0 or not score.has(winner):
+		return
+	var entries: Array = []
+	for pid in players.keys():
+		if str((players[pid] as Dictionary).get("faction", "")) != winner:
+			continue
+		var st: Dictionary = _war_stats.get(int(pid), {})
+		entries.append({"id": int(pid), "kills": int(st.get("kills", 0)), "deaths": int(st.get("deaths", 0))})
+	if entries.is_empty():
+		return
+	var total := castle_box
+	var shares := GoldSinkRules.payout(total, entries)
+	castle_box = 0
+	for pid in shares:
+		var w := _server_wallet(int(pid))
+		w["gold"] = mini(GOLD_CAP, int(w["gold"]) + int(shares[pid]))
+		_push_wallet(int(pid))
+		_srv_persist_peer_character(int(pid))
+	system_chat("Cofre do castelo: %d de ouro dividido entre %d cidadãos do %s."
+		% [total, entries.size(), nation_name(winner)])
+
+
 ## Preview spends locally; multiplayer Tower routes through the server.
 func buy_potion(sku: String, count: int) -> String:
 	if not PotionRules.known(sku) or not (count in GoldRules.BUNDLE_COUNTS):
@@ -2700,7 +2765,7 @@ func server_buy_potion(sku: String, count: int) -> void:
 	if int(wallet["gold"]) < price:
 		_push_wallet(sender)
 		return
-	wallet["gold"] = int(wallet["gold"]) - price
+	_sink_gold(wallet, price)
 	var pots: Dictionary = wallet["potions"]
 	pots[sku] = mini(POTION_CAP, int(pots.get(sku, 0)) + count)
 	var slots: Array = wallet["slots"]
@@ -3226,6 +3291,7 @@ func report_kill(killer_name: String, victim_name: String) -> void:
 		return
 	if not multiplayer.is_server():
 		return
+	_record_war_kill(killer_name, victim_name)
 	if not tower and not is_peacetime_castle():
 		for pid in players.keys():
 			if str((players[pid] as Dictionary).get("name", "")) == killer_name:
@@ -3469,6 +3535,7 @@ func _begin_war_round() -> void:
 	_refund_all_duels("Guerra iniciada: duelos encerrados e apostas reembolsadas.")
 	_war_ready_peers.clear()
 	match_phase = "em_jogo"
+	_war_stats.clear()
 	print("match: start seconds=%d score_cap=%d" % [int(match_seconds), MatchRules.SCORE_TO_WIN])
 	system_chat("A guerra começou! Todos os guerreiros foram convocados ao campo.")
 	var world := _world_node()
@@ -5061,7 +5128,7 @@ func server_guild_create(gname: String, gtag: String) -> void:
 		if is_peer_live(sender):
 			sync_guild_feedback.rpc_id(sender, str(res["error"]))
 		return
-	w["gold"] = maxi(0, int(w["gold"]) - GuildRules.CREATE_FEE)
+	_sink_gold(w, GuildRules.CREATE_FEE)
 	_guilds = res["guilds"]
 	_srv_save_guilds()
 	_push_wallet(sender)

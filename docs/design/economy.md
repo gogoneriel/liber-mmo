@@ -90,3 +90,7 @@ chat. Nations, colors and classes stay exactly as in `vision.md`.
 - When a War round ends, the box pays the winning nation's citizens who were
   in the battle. Weight per citizen: `max(1, 1 + kills - deaths)`. The box
   resets to zero.
+- The box lives on the War server. The Tower is a separate process, so a spend
+  there destroys the whole amount until the two servers share state.
+- A draw, or a winning nation with nobody in the battle, keeps the box for the
+  next round. The guild creation fee counts as a system spend.
