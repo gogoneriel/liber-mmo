@@ -6,11 +6,11 @@ extends Node
 signal notice(key: String, filename: String)
 signal state_changed
 
-const FPS := 30
+const FPS := CaptureRules.FPS
 const MIN_SEC := 60.0
 const MAX_LIMIT_SEC := 600.0
-const WIDTH := 1920
-const HEIGHT := 1080
+const WIDTH := CaptureRules.WIDTH
+const HEIGHT := CaptureRules.HEIGHT
 const CAPTURE_MIC_BUS := "CaptureMic"
 
 ## Called with true while the shot or the clip must leave the buttons out.
@@ -29,10 +29,14 @@ var _frames_written := 0
 var _sample_rate := 48000
 var _silence_wait := 0.0
 var _ffmpeg_pid := 0
-var _dd_pid := 0
+var _audio_pid := 0
+var _mux_pid := 0
+var _muxing := false
+var _final_path := ""
+var _tmp_video := ""
+var _tmp_audio := ""
 var _stop_at_msec := 0
 var _out_path := ""
-var _fifo := ""
 var _video_pipe: Object
 var _video_err: Object
 var _audio_pipe: Object
@@ -88,10 +92,10 @@ func _exit_tree() -> void:
 	_audio_pipe = _close_pipe(_audio_pipe)
 	_audio_err = _close_pipe(_audio_err)
 	_kill(_ffmpeg_pid)
-	_kill(_dd_pid)
+	_kill(_audio_pid)
+	_kill(_mux_pid)
 	_teardown_mic()
 	_remove_audio_effect()
-	_remove_fifo()
 
 
 func _process(delta: float) -> void:
@@ -145,7 +149,11 @@ func _begin_record() -> void:
 		return
 	if _audio_ok and bool(Game.settings.get("record_mic", false)):
 		_prepare_mic()
-	_out_path = OS.get_user_data_dir().path_join("liber-clip-%s.mp4" % _stamp())
+	_final_path = OS.get_user_data_dir().path_join("liber-clip-%s.mp4" % _stamp())
+	_tmp_video = OS.get_user_data_dir().path_join(CaptureRules.TMP_VIDEO)
+	_tmp_audio = OS.get_user_data_dir().path_join(CaptureRules.TMP_AUDIO)
+	# With sound the video goes to a temporary file first and a last ffmpeg joins the two.
+	_out_path = _tmp_video if _audio_ok else _final_path
 	if not _start_ffmpeg():
 		_teardown_audio()
 		_set_chrome(false)
@@ -184,21 +192,47 @@ func _stop_record(hit_cap: bool) -> void:
 
 
 func _pump_stop() -> void:
+	if _muxing:
+		_pump_mux()
+		return
 	var video_done := _ffmpeg_pid <= 0 or not OS.is_process_running(_ffmpeg_pid)
-	var audio_done := _dd_pid <= 0 or not OS.is_process_running(_dd_pid)
+	var audio_done := _audio_pid <= 0 or not OS.is_process_running(_audio_pid)
 	if not video_done or not audio_done:
 		if Time.get_ticks_msec() <= _stop_at_msec:
 			return
 		_kill(_ffmpeg_pid)
-		_kill(_dd_pid)
-	_stopping = false
+		_kill(_audio_pid)
 	_ffmpeg_pid = 0
-	_dd_pid = 0
-	_remove_fifo()
-	var name := _out_path.get_file()
+	_audio_pid = 0
+	if _audio_ok and _file_nonempty(_tmp_video) and _file_nonempty(_tmp_audio):
+		var pipes: Dictionary = OS.execute_with_pipe("ffmpeg", CaptureRules.mux_args(_tmp_video, _tmp_audio, _final_path), false)
+		_mux_pid = int(pipes.get("pid", 0))
+		if _mux_pid > 0:
+			_muxing = true
+			_stop_at_msec = Time.get_ticks_msec() + 120000
+			return
+	_finish_stop()
+
+
+func _pump_mux() -> void:
+	if _mux_pid > 0 and OS.is_process_running(_mux_pid):
+		if Time.get_ticks_msec() <= _stop_at_msec:
+			return
+		_kill(_mux_pid)
+	_mux_pid = 0
+	_muxing = false
+	_finish_stop()
+
+
+func _finish_stop() -> void:
+	_stopping = false
+	if _audio_ok:
+		_shrink_temp(_tmp_video)
+		_shrink_temp(_tmp_audio)
+	var name := _final_path.get_file()
 	_set_chrome(false)
 	state_changed.emit()
-	if not _file_nonempty(_out_path):
+	if not _file_nonempty(_final_path):
 		notice.emit("cap_failed", name)
 	elif not _audio_ok:
 		notice.emit("cap_no_audio", name)
@@ -207,6 +241,7 @@ func _pump_stop() -> void:
 	else:
 		notice.emit("cap_saved", name)
 	_out_path = ""
+	_final_path = ""
 
 
 func _on_frame_post_draw() -> void:
@@ -273,46 +308,20 @@ func _prepare_audio() -> bool:
 	if not live:
 		_remove_audio_effect()
 		return false
-	_fifo = OS.get_user_data_dir().path_join("liber-audio.fifo")
-	OS.execute("rm", PackedStringArray(["-f", _fifo]))
-	if OS.execute("mkfifo", PackedStringArray([_fifo])) != 0:
-		_remove_audio_effect()
-		_fifo = ""
-		return false
-	var dd: Dictionary = OS.execute_with_pipe("dd", PackedStringArray([
-		"of=" + _fifo, "bs=4096", "status=none",
-	]), false)
-	_dd_pid = int(dd.get("pid", 0))
-	_audio_pipe = dd.get("stdio", null)
-	_audio_err = dd.get("stderr", null)
-	if _dd_pid <= 0 or _audio_pipe == null:
+	# Audio goes to its own ffmpeg through stdin: no named pipe, no dd, works on Windows and Linux.
+	var tmp := OS.get_user_data_dir().path_join(CaptureRules.TMP_AUDIO)
+	var proc: Dictionary = OS.execute_with_pipe("ffmpeg", CaptureRules.audio_args(_sample_rate, tmp), false)
+	_audio_pid = int(proc.get("pid", 0))
+	_audio_pipe = proc.get("stdio", null)
+	_audio_err = proc.get("stderr", null)
+	if _audio_pid <= 0 or _audio_pipe == null:
 		_teardown_audio()
 		return false
 	return true
 
 
 func _start_ffmpeg() -> bool:
-	var args := PackedStringArray([
-		"-y", "-loglevel", "quiet",
-		"-thread_queue_size", "8",
-		"-f", "rawvideo", "-pix_fmt", "rgb24",
-		"-s", "%dx%d" % [WIDTH, HEIGHT],
-		"-r", str(FPS),
-		"-i", "pipe:0",
-	])
-	if _audio_ok:
-		args.append_array(PackedStringArray([
-			"-thread_queue_size", "64",
-			"-f", "s16le", "-ar", str(_sample_rate), "-ac", "2",
-			"-i", _fifo,
-		]))
-	args.append_array(PackedStringArray([
-		"-c:v", "libx264", "-preset", "ultrafast", "-tune", "zerolatency",
-		"-pix_fmt", "yuv420p", "-movflags", "+faststart",
-	]))
-	if _audio_ok:
-		args.append_array(PackedStringArray(["-c:a", "aac", "-b:a", "160k"]))
-	args.append(_out_path)
+	var args := CaptureRules.video_args(_out_path)
 	var pipes: Dictionary = OS.execute_with_pipe("ffmpeg", args, false)
 	_ffmpeg_pid = int(pipes.get("pid", 0))
 	_video_pipe = pipes.get("stdio", null)
@@ -411,11 +420,10 @@ func _teardown_mic() -> void:
 func _teardown_audio() -> void:
 	_audio_pipe = _close_pipe(_audio_pipe)
 	_audio_err = _close_pipe(_audio_err)
-	_kill(_dd_pid)
-	_dd_pid = 0
+	_kill(_audio_pid)
+	_audio_pid = 0
 	_teardown_mic()
 	_remove_audio_effect()
-	_remove_fifo()
 
 
 func _remove_audio_effect() -> void:
@@ -430,11 +438,11 @@ func _remove_audio_effect() -> void:
 	_effect = null
 
 
-func _remove_fifo() -> void:
-	if _fifo.is_empty():
+## Overwrite a temporary clip part with a few silent milliseconds so it frees its disk space.
+func _shrink_temp(path: String) -> void:
+	if path.is_empty():
 		return
-	OS.execute("rm", PackedStringArray(["-f", _fifo]))
-	_fifo = ""
+	OS.execute("ffmpeg", CaptureRules.shrink_args(path), [], true)
 
 
 func _close_pipe(pipe: Object) -> Object:
@@ -451,7 +459,7 @@ func _kill(pid: int) -> void:
 func _file_nonempty(path: String) -> bool:
 	if path.is_empty():
 		return false
-	return OS.execute("/usr/bin/test", PackedStringArray(["-s", path])) == 0
+	return OS.execute("ffmpeg", CaptureRules.probe_args(path), [], true) == 0
 
 
 func _stamp() -> String:
