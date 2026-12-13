@@ -127,6 +127,10 @@ var eth_shards := 0
 var eth_equipped: Dictionary = {}
 var eth_spares: Array = []
 var safeguards := 0
+## Daily Ethereum quest: the Brasilia day number of the last claim (0 = never)
+## and the unix second the +50% XP buff runs out.
+var daily_day := 0
+var xp_buff_until := 0
 var _wallets := {}
 var _eth_rng := RandomNumberGenerator.new()
 ## True while a tower card covers the fight. Pawns do not move or swing.
@@ -989,6 +993,8 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 			"eth_equipped": saved_slot.get("eth_equipped", {}),
 			"eth_spares": saved_slot.get("eth_spares", []),
 			"safeguards": int(saved_slot.get("safeguards", 0)),
+			"daily_day": int(saved_slot.get("daily_day", 0)),
+			"xp_buff_until": int(saved_slot.get("xp_buff_until", 0)),
 		})
 		if is_peer_live(sender):
 			_push_wallet(sender)
@@ -2038,6 +2044,8 @@ func wallet_payload() -> Dictionary:
 		"eth_equipped": eth_equipped.duplicate(true),
 		"eth_spares": eth_spares.duplicate(true),
 		"safeguards": safeguards,
+		"daily_day": daily_day,
+		"xp_buff_until": xp_buff_until,
 	}
 
 
@@ -2072,6 +2080,8 @@ func _sanitize_wallet(raw: Dictionary) -> Dictionary:
 		"eth_equipped": EthRelicRules.sanitize_relic(raw.get("eth_equipped", {})),
 		"eth_spares": spares,
 		"safeguards": clampi(int(raw.get("safeguards", 0)), 0, EthRelicRules.SAFEGUARD_CAP),
+		"daily_day": maxi(0, int(raw.get("daily_day", 0))),
+		"xp_buff_until": maxi(0, int(raw.get("xp_buff_until", 0))),
 	}
 
 
@@ -2115,6 +2125,8 @@ func _push_wallet(peer_id: int) -> void:
 		"equipped": (w.get("eth_equipped", {}) as Dictionary).duplicate(true),
 		"spares": (w.get("eth_spares", []) as Array).duplicate(true),
 		"safeguards": int(w.get("safeguards", 0)),
+		"daily_day": int(w.get("daily_day", 0)),
+		"xp_buff_until": int(w.get("xp_buff_until", 0)),
 	}
 	sync_wallet.rpc_id(peer_id, int(w["gold"]), (w["potions"] as Dictionary).duplicate(true), (w["slots"] as Array).duplicate(), left, eth_bag)
 
@@ -2140,6 +2152,8 @@ func sync_wallet(p_gold: int, p_potions: Dictionary, p_slots: Array, cooldown_le
 					clean_spares.append(clean)
 		eth_spares = clean_spares
 		safeguards = clampi(int(eth_bag.get("safeguards", safeguards)), 0, EthRelicRules.SAFEGUARD_CAP)
+		daily_day = maxi(0, int(eth_bag.get("daily_day", daily_day)))
+		xp_buff_until = maxi(0, int(eth_bag.get("xp_buff_until", xp_buff_until)))
 	wallet_changed.emit()
 
 
@@ -2234,6 +2248,71 @@ func server_forge_eth() -> void:
 		sp.append(forged)
 	_push_wallet(sender)
 	record_quest_event(sender, "eth_forge", 1)
+	_srv_persist_peer_character(sender)
+
+
+## Wall clock in unix seconds. The daily quest and its buff run on real time.
+func unix_now() -> int:
+	return int(Time.get_unix_time_from_system())
+
+
+func daily_claimed_today() -> bool:
+	return DailyRules.claimed_today(daily_day, unix_now())
+
+
+## Daily Ethereum quest: hand in 10 pieces for one +0 Ethereum, level XP and
+## the 2 h +50% XP buff. Returns "" when sent or done, else the refusal.
+func claim_daily_quest() -> String:
+	var bag_full := EthRelicRules.has_relic(eth_equipped) and eth_spares.size() >= EthRelicRules.MAX_SPARES
+	var res := DailyRules.claim(daily_day, xp_buff_until, unix_now(), eth_shards, tower_level, bag_full)
+	if not bool(res["ok"]):
+		return str(res["error"])
+	if preview:
+		eth_shards = int(res["shards"])
+		daily_day = int(res["day"])
+		xp_buff_until = int(res["buff_until"])
+		var forged := EthRelicRules.new_relic(0, "")
+		if not EthRelicRules.has_relic(eth_equipped):
+			eth_equipped = forged
+			_refresh_local_pawn_eth()
+		else:
+			eth_spares.append(forged)
+		add_tower_exp(int(res["xp"]), false)
+		wallet_changed.emit()
+		_save_active_to_local_roster()
+		return ""
+	if (tower or is_peacetime_castle()) and is_client_connected():
+		server_claim_daily.rpc_id(1)
+		return ""
+	return "closed"
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_claim_daily() -> void:
+	if not (is_server and multiplayer.is_server() and (tower or is_peacetime_castle())):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var w := _server_wallet(sender)
+	var eq: Dictionary = w.get("eth_equipped", {})
+	var sp: Array = w.get("eth_spares", [])
+	var bag_full := EthRelicRules.has_relic(eq) and sp.size() >= EthRelicRules.MAX_SPARES
+	var res := DailyRules.claim(int(w.get("daily_day", 0)), int(w.get("xp_buff_until", 0)), unix_now(), int(w["eth_shards"]), pawn_level(sender), bag_full)
+	if not bool(res["ok"]):
+		_push_wallet(sender)
+		return
+	w["eth_shards"] = int(res["shards"])
+	w["daily_day"] = int(res["day"])
+	w["xp_buff_until"] = int(res["buff_until"])
+	var forged := EthRelicRules.new_relic(0, "")
+	if not EthRelicRules.has_relic(eq):
+		w["eth_equipped"] = forged
+		_refresh_server_pawn_eth(sender, forged)
+	else:
+		sp.append(forged)
+	_push_wallet(sender)
+	add_exp_for_peer(sender, int(res["xp"]), false)
 	_srv_persist_peer_character(sender)
 
 
@@ -3021,9 +3100,11 @@ func pawn_level(peer_id: int) -> int:
 
 ## Bank EXP locally (solo field, preview, a connected client's own mirror).
 ## A level-up rescales every player pawn and leaves the remainder.
-func add_tower_exp(amount: int) -> void:
+func add_tower_exp(amount: int, buffed: bool = true) -> void:
 	if amount <= 0 or (is_server and multiplayer.is_server()):
 		return
+	if buffed:
+		amount = DailyRules.apply_buff(amount, xp_buff_until, unix_now())
 	var before := tower_level
 	var granted := LevelRules.grant(tower_level, tower_exp, amount)
 	tower_level = int(granted["level"])
@@ -3037,9 +3118,11 @@ func add_tower_exp(amount: int) -> void:
 
 
 ## Server: bank EXP on one player's own level, rescale and push it to them.
-func add_exp_for_peer(peer_id: int, amount: int) -> void:
+func add_exp_for_peer(peer_id: int, amount: int, buffed: bool = true) -> void:
 	if amount <= 0 or not players.has(peer_id):
 		return
+	if buffed:
+		amount = DailyRules.apply_buff(amount, int(_server_wallet(peer_id).get("xp_buff_until", 0)), unix_now())
 	var cur: Dictionary = peer_level_state(peer_id)
 	var granted := LevelRules.grant(int(cur["level"]), int(cur["exp"]), amount)
 	var leveled := int(granted["level"]) != int(cur["level"])
@@ -4240,6 +4323,8 @@ func _save_active_to_local_roster() -> void:
 	slot["eth_equipped"] = eth_equipped.duplicate(true)
 	slot["eth_spares"] = eth_spares.duplicate(true)
 	slot["safeguards"] = safeguards
+	slot["daily_day"] = daily_day
+	slot["xp_buff_until"] = xp_buff_until
 	slot["quests"] = my_quests.duplicate(true)
 	slot["pinned_quests"] = my_pinned_quests.duplicate()
 	slot["guild_id"] = my_guild_id
@@ -4267,6 +4352,8 @@ func apply_character_slot(slot: Dictionary) -> void:
 	eth_equipped = (clean["eth_equipped"] as Dictionary).duplicate(true)
 	eth_spares = (clean["eth_spares"] as Array).duplicate(true)
 	safeguards = int(clean["safeguards"])
+	daily_day = int(clean["daily_day"])
+	xp_buff_until = int(clean["xp_buff_until"])
 	my_quests = QuestRules.sanitize_state(clean["quests"])
 	my_pinned_quests = QuestRules.sanitize_pinned(clean["pinned_quests"])
 	my_guild_id = str(clean["guild_id"])
@@ -4333,6 +4420,8 @@ func _srv_persist_peer_character(peer_id: int) -> void:
 		slot["eth_equipped"] = (w.get("eth_equipped", {}) as Dictionary).duplicate(true)
 		slot["eth_spares"] = (w.get("eth_spares", []) as Array).duplicate(true)
 		slot["safeguards"] = int(w.get("safeguards", 0))
+		slot["daily_day"] = int(w.get("daily_day", 0))
+		slot["xp_buff_until"] = int(w.get("xp_buff_until", 0))
 	if _peer_quests.has(peer_id):
 		slot["quests"] = QuestRules.sanitize_state(_peer_quests[peer_id])
 	if _peer_pinned.has(peer_id):
