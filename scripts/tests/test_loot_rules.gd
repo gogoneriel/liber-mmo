@@ -33,9 +33,8 @@ static func run() -> Dictionary:
 	for i in 60:
 		rng.seed = 5000 + i
 		var l := LootRules.roll_mob_loot("tower_eye", 30, i % 3 == 0, rng, "x%d" % i)
-		for item in (l.get("items", []) as Array):
-			if ItemRules.sanitize_item(item).is_empty():
-				failures.append("rolled item failed sanitize: %s" % str(item))
+		if not (l.get("items", []) as Array).is_empty():
+			failures.append("Phase 1 has no RPG gear drops")
 		for mid in (l.get("materials", {}) as Dictionary).keys():
 			if not ItemRules.known_material(str(mid)):
 				failures.append("rolled unknown material %s" % str(mid))

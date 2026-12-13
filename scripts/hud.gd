@@ -2602,13 +2602,12 @@ func _refresh_tower_exp() -> void:
 	if exp_bar == null or exp_caption == null:
 		return
 	if Game.is_mmorpg_active():
-		var need := ProgressionRules.exp_for_next(Game.my_level)
+		var need := LevelRules.xp_to_next(Game.my_level)
 		exp_bar.max_value = float(need)
 		exp_bar.value = float(Game.my_exp)
 		var zname := ZoneRules.zone_name(Game.my_zone_id)
-		var sp_tag := ("   ·   +%d Pontos [C]" % Game.my_stat_points) if Game.my_stat_points > 0 else ""
-		exp_caption.text = "%s   ·   %s %d   ·   EXP %d/%d%s" % [
-			zname, Locale.line(Game.lang, "level"), Game.my_level, Game.my_exp, need, sp_tag]
+		exp_caption.text = "%s   ·   %s %d   ·   EXP %d/%d" % [
+			zname, Locale.line(Game.lang, "level"), Game.my_level, Game.my_exp, need]
 		return
 	if not Game.tower:
 		return

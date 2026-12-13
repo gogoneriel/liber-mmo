@@ -87,8 +87,6 @@ static func default_slot(
 		"tower_exp": 0,
 		"level": 1,
 		"exp": 0,
-		"stat_points": 0,
-		"stats": ProgressionRules.default_stats(),
 		"equipment": ItemRules.empty_equipment(),
 		"inventory": [],
 		"materials": {},
@@ -131,18 +129,12 @@ static func sanitize_slot(raw: Variant, fallback_id: String = "c1") -> Dictionar
 	base["evolutions"] = str(d.get("evolutions", "")).substr(0, 128)
 	var raw_lvl := int(d.get("level", d.get("tower_level", 1)))
 	var raw_exp := int(d.get("exp", d.get("tower_exp", 0)))
-	var clean_lvl := clampi(raw_lvl, 1, ProgressionRules.MAX_LEVEL)
+	var clean_lvl := clampi(raw_lvl, 1, LevelRules.MAX_LEVEL)
 	var clean_exp := maxi(0, raw_exp)
 	base["level"] = clean_lvl
 	base["exp"] = clean_exp
 	base["tower_level"] = clean_lvl
 	base["tower_exp"] = clean_exp
-	var clean_stats := ProgressionRules.sanitize_stats(d.get("stats", {}))
-	var spent_pts := int(clean_stats["vit"]) + int(clean_stats["str"]) + int(clean_stats["int"]) + int(clean_stats["agi"])
-	var max_earned := maxi(0, (clean_lvl - 1) * ProgressionRules.STAT_POINTS_PER_LEVEL)
-	var default_unspent := maxi(0, max_earned - spent_pts)
-	base["stats"] = clean_stats
-	base["stat_points"] = clampi(int(d.get("stat_points", default_unspent)), 0, 999)
 	base["equipment"] = ItemRules.sanitize_equipment(d.get("equipment", {}))
 	base["inventory"] = ItemRules.sanitize_inventory(d.get("inventory", []))
 	base["materials"] = ItemRules.sanitize_materials(d.get("materials", {}))

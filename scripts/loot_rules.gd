@@ -86,16 +86,8 @@ static func roll_mob_loot(
 			pot_sku = "hp_small" if rng.randf() < 0.6 else "mp_small"
 		potions[pot_sku] = 2 if is_boss else 1
 
+	# Phase 1 MMORPG runs on the Ethereum Relic + Potions + Materials economy (no RPG gear drops yet).
 	var items: Array = []
-	var gear_chance := 1.0 if is_boss else 0.34
-	if rng.randf() < gear_chance:
-		var tier := tier_for_level(lvl)
-		var pool := ItemRules.gear_pool_for_tier(tier)
-		if not pool.is_empty():
-			var picked_id := str(pool[rng.randi_range(0, pool.size() - 1)])
-			var rarity := roll_rarity(rng, is_boss, lvl)
-			var uid := "%s_%d" % [uid_prefix, rng.randi_range(1000, 999999)]
-			items.append(ItemRules.make_item(picked_id, rarity, uid))
 
 	return {
 		"gold": gold,

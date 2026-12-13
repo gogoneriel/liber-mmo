@@ -66,7 +66,6 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_server_store.gd",
 	"res://scripts/tests/test_item_rules.gd",
 	"res://scripts/tests/test_loot_rules.gd",
-	"res://scripts/tests/test_progression_rules.gd",
 	"res://scripts/tests/test_zone_rules.gd",
 	"res://scripts/tests/test_npc_quest_rules.gd",
 ]
