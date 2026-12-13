@@ -132,6 +132,11 @@ func _ready() -> void:
 	if not Game.eth_refine_feedback.is_connected(_on_refine_feedback):
 		Game.eth_refine_feedback.connect(_on_refine_feedback)
 	_rebuild()
+	# Preview only: `-- --preview --shop-tab=quest` opens that tab for a screenshot.
+	if Game.preview and not OS.has_feature("template"):
+		for arg in OS.get_cmdline_user_args():
+			if arg.begins_with("--shop-tab="):
+				open_shop.call_deferred(arg.substr(11))
 
 
 func _exit_tree() -> void:
@@ -525,6 +530,27 @@ func _forge_eth() -> void:
 	_rebuild()
 
 
+func _claim_daily() -> void:
+	var err := Game.claim_daily_quest()
+	if err == "":
+		AudioDirector.play_ui("floor_reward")
+		_hint_color = MenuTheme.SUCCESS
+		_hint.text = Locale.line(Game.lang, "daily_ok")
+	else:
+		AudioDirector.play_ui("ui_fail")
+		_hint_color = MenuTheme.DANGER
+		match err:
+			"shards":
+				_hint.text = Locale.line(Game.lang, "eth_forge_need_shards")
+			"bag_full":
+				_hint.text = Locale.line(Game.lang, "eth_forge_bag_full")
+			"claimed":
+				_hint.text = Locale.line(Game.lang, "daily_claimed")
+			_:
+				_hint.text = Locale.line(Game.lang, "shop_poor")
+	_rebuild()
+
+
 func _equip_spare(index: int) -> void:
 	Game.equip_eth_relic(index)
 	AudioDirector.play_ui("ui_confirm")
@@ -730,6 +756,50 @@ func _build_quest_tab() -> void:
 	qrow.add_child(forge_btn)
 	quest_card.add_child(qrow)
 	_tab_body.add_child(quest_card)
+
+	# --- Daily Ethereum quest card ---
+	var daily_card := PanelContainer.new()
+	daily_card.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.075, 0.108, 0.112, 0.96), Color(0.55, 0.96, 0.72, 0.55), 12, 1, 16, 12
+	))
+	var drow := HBoxContainer.new()
+	drow.add_theme_constant_override("separation", 14)
+	var dinfo := VBoxContainer.new()
+	dinfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	dinfo.add_theme_constant_override("separation", 4)
+	var dtitle := Label.new()
+	dtitle.text = Locale.line(Game.lang, "daily_title")
+	dtitle.add_theme_font_size_override("font_size", 17)
+	dtitle.add_theme_color_override("font_color", Color(0.70, 1.0, 0.82))
+	dinfo.add_child(dtitle)
+	var ddesc := Label.new()
+	ddesc.text = Locale.line(Game.lang, "daily_desc") % DailyRules.PIECES_COST
+	ddesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ddesc.add_theme_font_size_override("font_size", 13)
+	ddesc.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
+	dinfo.add_child(ddesc)
+	var dbuff := Label.new()
+	var now_s := Game.unix_now()
+	if DailyRules.buff_active(Game.xp_buff_until, now_s):
+		var left := DailyRules.buff_seconds_left(Game.xp_buff_until, now_s)
+		dbuff.text = Locale.line(Game.lang, "daily_buff_on") % ("%d:%02d" % [left / 3600, (left % 3600) / 60])
+		dbuff.add_theme_color_override("font_color", MenuTheme.SUCCESS)
+	else:
+		dbuff.text = Locale.line(Game.lang, "daily_buff_off")
+		dbuff.add_theme_color_override("font_color", MenuTheme.TEXT_SUBTLE)
+	dbuff.add_theme_font_size_override("font_size", 12)
+	dinfo.add_child(dbuff)
+	drow.add_child(dinfo)
+	var daily_btn := Button.new()
+	daily_btn.text = Locale.line(Game.lang, "daily_btn") % DailyRules.PIECES_COST
+	daily_btn.custom_minimum_size = Vector2(180, 54)
+	daily_btn.focus_mode = Control.FOCUS_NONE
+	daily_btn.disabled = Game.daily_claimed_today() or Game.eth_shards < DailyRules.PIECES_COST
+	MenuTheme.apply_button(daily_btn, Color(0.55, 0.96, 0.72), 10, 10, 8)
+	daily_btn.pressed.connect(_claim_daily)
+	drow.add_child(daily_btn)
+	daily_card.add_child(drow)
+	_tab_body.add_child(daily_card)
 
 	# --- SLETH Safeguard Seal Card ---
 	var sg_card := PanelContainer.new()

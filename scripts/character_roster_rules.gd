@@ -93,6 +93,8 @@ static func default_slot(
 		"eth_equipped": {},
 		"eth_spares": [],
 		"safeguards": 0,
+		"daily_day": 0,
+		"xp_buff_until": 0,
 		"quests": QuestRules.default_state(),
 		"pinned_quests": QuestRules.default_pinned(),
 		"guild_id": "",
@@ -140,6 +142,8 @@ static func sanitize_slot(raw: Variant, fallback_id: String = "c1") -> Dictionar
 	base["potion_slots"] = slots
 	base["eth_shards"] = clampi(int(d.get("eth_shards", 0)), 0, EthRelicRules.SHARDS_CAP)
 	base["safeguards"] = clampi(int(d.get("safeguards", 0)), 0, EthRelicRules.SAFEGUARD_CAP)
+	base["daily_day"] = maxi(0, int(d.get("daily_day", 0)))
+	base["xp_buff_until"] = maxi(0, int(d.get("xp_buff_until", 0)))
 	base["eth_equipped"] = EthRelicRules.sanitize_relic(d.get("eth_equipped", {}))
 	var spares: Array = []
 	if typeof(d.get("eth_spares")) == TYPE_ARRAY:
