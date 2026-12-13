@@ -12,6 +12,9 @@ const MIN_TAG_LEN := 2
 const MAX_TAG_LEN := 5
 const VALID_NATIONS := ["aethor", "drakhar", "uni"]
 const VALID_ROLES := ["member", "officer", "leader"]
+const MAX_MOTD_LEN := 120
+const MAX_LOG_ENTRIES := 20
+const MAX_TREASURY := 2_000_000_000
 
 
 static func valid_nation(nation: String) -> bool:
@@ -108,7 +111,42 @@ static func sanitize_guild(raw: Variant, fallback_id: String = "") -> Dictionary
 		"leader_key": leader_key,
 		"created_at": maxi(0, int(d.get("created_at", 0))),
 		"members": members,
+		"motd": sanitize_motd(str(d.get("motd", ""))),
+		"treasury": clampi(int(d.get("treasury", 0)), 0, MAX_TREASURY),
+		"treasury_log": _sanitize_log(d.get("treasury_log", [])),
+		"war_kills": maxi(0, int(d.get("war_kills", 0))),
+		"tower_floor": maxi(0, int(d.get("tower_floor", 0))),
 	}
+
+
+static func sanitize_motd(raw: String) -> String:
+	var out := ""
+	for i in raw.length():
+		var c := raw.unicode_at(i)
+		if c >= 32 and c != 127:
+			out += char(c)
+	out = out.strip_edges()
+	if out.length() > MAX_MOTD_LEN:
+		out = out.substr(0, MAX_MOTD_LEN).strip_edges()
+	return out
+
+
+static func _sanitize_log(raw: Variant) -> Array:
+	var out: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return out
+	for e in (raw as Array):
+		if typeof(e) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = e
+		out.append({
+			"who": CharacterRosterRules.sanitize_name(str(d.get("who", "?"))),
+			"delta": clampi(int(d.get("delta", 0)), -MAX_TREASURY, MAX_TREASURY),
+			"at": maxi(0, int(d.get("at", 0))),
+		})
+	while out.size() > MAX_LOG_ENTRIES:
+		out.remove_at(0)
+	return out
 
 
 static func sanitize_guilds(raw: Variant) -> Dictionary:
@@ -327,3 +365,99 @@ static func _pick_successor(members: Dictionary) -> String:
 			best_score = role_rank
 			best_key = str(k)
 	return best_key
+
+
+## Message of the day. The leader and the officers write it.
+static func set_motd(guilds: Dictionary, guild_id: String, actor_key: String, text: String) -> Dictionary:
+	var copy := sanitize_guilds(guilds)
+	if not copy.has(guild_id):
+		return {"ok": false, "error": "guild_not_found", "guilds": copy}
+	var guild: Dictionary = copy[guild_id]
+	var members: Dictionary = guild["members"]
+	if not members.has(actor_key):
+		return {"ok": false, "error": "not_member", "guilds": copy}
+	var role := str((members[actor_key] as Dictionary).get("role", "member"))
+	if role != "leader" and role != "officer":
+		return {"ok": false, "error": "no_permission", "guilds": copy}
+	guild["motd"] = sanitize_motd(text)
+	copy[guild_id] = guild
+	return {"ok": true, "error": "", "guilds": copy, "guild": guild}
+
+
+## Any member can put gold in the treasury. The caller takes the gold from the
+## wallet only when this returns ok. Player-to-guild gold is never taxed.
+static func deposit(guilds: Dictionary, guild_id: String, actor_key: String, amount: int, now_unix: int = 0) -> Dictionary:
+	return _move_treasury(guilds, guild_id, actor_key, amount, now_unix, true)
+
+
+## Only the leader can take gold out of the treasury.
+static func withdraw(guilds: Dictionary, guild_id: String, actor_key: String, amount: int, now_unix: int = 0) -> Dictionary:
+	return _move_treasury(guilds, guild_id, actor_key, amount, now_unix, false)
+
+
+static func _move_treasury(guilds: Dictionary, guild_id: String, actor_key: String, amount: int, now_unix: int, is_deposit: bool) -> Dictionary:
+	var copy := sanitize_guilds(guilds)
+	if not copy.has(guild_id):
+		return {"ok": false, "error": "guild_not_found", "guilds": copy}
+	var guild: Dictionary = copy[guild_id]
+	var members: Dictionary = guild["members"]
+	if not members.has(actor_key):
+		return {"ok": false, "error": "not_member", "guilds": copy}
+	if amount <= 0:
+		return {"ok": false, "error": "invalid_amount", "guilds": copy}
+	var cur := int(guild.get("treasury", 0))
+	if is_deposit:
+		if cur + amount > MAX_TREASURY:
+			return {"ok": false, "error": "treasury_full", "guilds": copy}
+	else:
+		if str(guild.get("leader_key", "")) != actor_key:
+			return {"ok": false, "error": "no_permission", "guilds": copy}
+		if amount > cur:
+			return {"ok": false, "error": "insufficient_treasury", "guilds": copy}
+	var delta := amount if is_deposit else -amount
+	guild["treasury"] = cur + delta
+	var log: Array = guild.get("treasury_log", [])
+	log.append({"who": str((members[actor_key] as Dictionary).get("name", "?")), "delta": delta, "at": maxi(0, now_unix)})
+	guild["treasury_log"] = _sanitize_log(log)
+	copy[guild_id] = guild
+	return {"ok": true, "error": "", "guilds": copy, "guild": guild, "amount": amount}
+
+
+static func add_war_kills(guilds: Dictionary, guild_id: String, kills: int) -> Dictionary:
+	var copy := guilds.duplicate(true)
+	if kills > 0 and copy.has(guild_id):
+		(copy[guild_id] as Dictionary)["war_kills"] = int((copy[guild_id] as Dictionary).get("war_kills", 0)) + kills
+	return copy
+
+
+static func record_tower_floor(guilds: Dictionary, guild_id: String, floor_n: int) -> Dictionary:
+	var copy := guilds.duplicate(true)
+	if copy.has(guild_id) and floor_n > int((copy[guild_id] as Dictionary).get("tower_floor", 0)):
+		(copy[guild_id] as Dictionary)["tower_floor"] = floor_n
+	return copy
+
+
+## Guild ranking: more War kills first, then the higher Tower floor, then the
+## name. Returns at most `limit` rows of {id, name, tag, nation, members, war_kills, tower_floor}.
+static func leaderboard(guilds: Dictionary, limit: int = 10) -> Array:
+	var rows: Array = []
+	for gid in guilds.keys():
+		var g: Dictionary = guilds[gid]
+		rows.append({
+			"id": str(gid),
+			"name": str(g.get("name", "")),
+			"tag": str(g.get("tag", "")),
+			"nation": str(g.get("nation", "aethor")),
+			"members": (g.get("members", {}) as Dictionary).size(),
+			"war_kills": int(g.get("war_kills", 0)),
+			"tower_floor": int(g.get("tower_floor", 0)),
+		})
+	rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		if int(a["war_kills"]) != int(b["war_kills"]):
+			return int(a["war_kills"]) > int(b["war_kills"])
+		if int(a["tower_floor"]) != int(b["tower_floor"]):
+			return int(a["tower_floor"]) > int(b["tower_floor"])
+		return str(a["name"]).to_lower() < str(b["name"]).to_lower())
+	if rows.size() > limit:
+		rows.resize(maxi(0, limit))
+	return rows

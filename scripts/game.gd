@@ -311,6 +311,7 @@ var _peer_duel_stats := {}     # peer_id -> {wins, losses}
 var _guilds := {}              # guild_id -> guild dict (persisted in SERVER_GUILDS_PATH)
 var _guild_invites := {}       # peer_id -> Array[{guild_id, guild_name, guild_tag, nation, from_name}]
 var _guilds_loaded := false
+var _guilds_dirty := false
 ## Client mirror of quests & guild
 var my_quests: Dictionary = QuestRules.default_state()
 var my_pinned_quests: Array = QuestRules.default_pinned()
@@ -2956,6 +2957,11 @@ func _record_mmo_war_kill(killer_name: String, victim_name: String) -> void:
 	var kf := str((players[killer] as Dictionary).get("faction", ""))
 	if _mmo_war_kills.has(kf):
 		_mmo_war_kills[kf] = int(_mmo_war_kills[kf]) + 1
+	_srv_ensure_guilds_loaded()
+	var kgid := GuildRules.find_member_guild_id(_guilds, _guild_member_key(killer))
+	if not kgid.is_empty():
+		_guilds = GuildRules.add_war_kills(_guilds, kgid, 1)
+		_guilds_dirty = true
 
 
 ## War round over: the castle box goes to the winning nation's citizens who are
@@ -3371,6 +3377,14 @@ func record_peer_tower_floor(peer_id: int, floor_n: int) -> void:
 		return
 	var entry: Dictionary = players[peer_id]
 	record_tower_floor(str(entry.get("name", "")), floor_n, str(entry.get("class", "paladin")), peer_party_size(peer_id), tower_perfect_party)
+	# The Tower is its own process: re-read the guild file before writing so
+	# the War server's changes are not overwritten.
+	_guilds_loaded = false
+	_srv_ensure_guilds_loaded()
+	var tgid := GuildRules.find_member_guild_id(_guilds, _guild_member_key(peer_id))
+	if not tgid.is_empty() and floor_n > int((_guilds[tgid] as Dictionary).get("tower_floor", 0)):
+		_guilds = GuildRules.record_tower_floor(_guilds, tgid, floor_n)
+		_srv_save_guilds()
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -3941,6 +3955,10 @@ func _mmo_end_war() -> void:
 	for pid in players.keys():
 		if player_zone(int(pid)) == ZoneRules.ZONE_WAR:
 			_srv_travel_peer(int(pid), ZoneRules.ZONE_CASTLE, 1)
+	if _guilds_dirty:
+		_guilds_dirty = false
+		_srv_save_guilds()
+		_broadcast_guild_updates_for_online()
 	_war_stats.clear()
 	_castle_sync_dirty = true
 
@@ -5482,6 +5500,13 @@ func _srv_ensure_guilds_loaded() -> void:
 func _srv_save_guilds() -> void:
 	if autotest:
 		return
+	# The Tower process writes tower_floor into this file too: never lower it.
+	var disk := ConfigFile.new()
+	if disk.load(SERVER_GUILDS_PATH) == OK and disk.has_section_key("guilds", "data"):
+		var on_disk := GuildRules.sanitize_guilds(disk.get_value("guilds", "data", {}))
+		for gid in on_disk.keys():
+			if _guilds.has(gid):
+				(_guilds[gid] as Dictionary)["tower_floor"] = maxi(int((_guilds[gid] as Dictionary).get("tower_floor", 0)), int((on_disk[gid] as Dictionary).get("tower_floor", 0)))
 	var cfg := ConfigFile.new()
 	cfg.set_value("guilds", "data", GuildRules.sanitize_guilds(_guilds))
 	cfg.save(SERVER_GUILDS_PATH)
@@ -5510,6 +5535,7 @@ func _guild_snapshot_for_peer(peer_id: int) -> Dictionary:
 		enriched[mk] = m
 	g["members"] = enriched
 	g["my_key"] = mkey
+	g["leaderboard"] = GuildRules.leaderboard(_guilds, 10)
 	return g
 
 
@@ -5738,6 +5764,70 @@ func server_guild_set_role(target_key: String, new_role: String) -> void:
 		_broadcast_guild_updates_for_online()
 	elif is_peer_live(sender):
 		sync_guild_feedback.rpc_id(sender, str(res["error"]))
+
+
+func request_guild_motd(text: String) -> void:
+	if is_client_connected():
+		server_guild_motd.rpc_id(1, text.substr(0, GuildRules.MAX_MOTD_LEN))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_guild_motd(text: String) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_srv_ensure_guilds_loaded()
+	var mkey := _guild_member_key(sender)
+	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+	var res := GuildRules.set_motd(_guilds, gid, mkey, text)
+	if bool(res["ok"]):
+		_guilds = res["guilds"]
+		_srv_save_guilds()
+		_broadcast_guild_updates_for_online()
+	elif is_peer_live(sender):
+		sync_guild_feedback.rpc_id(sender, str(res["error"]))
+
+
+func request_guild_treasury(amount: int, deposit: bool) -> void:
+	if is_client_connected():
+		server_guild_treasury.rpc_id(1, clampi(amount, 1, GOLD_CAP), deposit)
+
+
+## Deposit or withdraw guild gold. Gold between a player and the guild is never taxed.
+@rpc("any_peer", "call_remote", "reliable")
+func server_guild_treasury(amount: int, deposit: bool) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_srv_ensure_guilds_loaded()
+	var mkey := _guild_member_key(sender)
+	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+	if gid.is_empty():
+		return
+	var w := _server_wallet(sender)
+	var amt := clampi(amount, 0, GOLD_CAP)
+	var now := unix_now()
+	if deposit:
+		amt = mini(amt, int(w.get("gold", 0)))
+	else:
+		amt = mini(amt, GOLD_CAP - int(w.get("gold", 0)))
+	var res := GuildRules.deposit(_guilds, gid, mkey, amt, now) if deposit else GuildRules.withdraw(_guilds, gid, mkey, amt, now)
+	if not bool(res["ok"]):
+		if is_peer_live(sender):
+			sync_guild_feedback.rpc_id(sender, str(res["error"]))
+		return
+	_guilds = res["guilds"]
+	w["gold"] = int(w.get("gold", 0)) + (-amt if deposit else amt)
+	_srv_save_guilds()
+	_push_wallet(sender)
+	_srv_persist_peer_character(sender)
+	_broadcast_guild_updates_for_online()
+	if is_peer_live(sender):
+		sync_guild_feedback.rpc_id(sender, ("Depositado %d Ouro no tesouro." if deposit else "Retirado %d Ouro do tesouro.") % amt)
 
 
 func request_guild_kick(target_key: String) -> void:
