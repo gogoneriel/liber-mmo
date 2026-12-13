@@ -9,6 +9,22 @@ const AUTO_LOOT_REACH := 3.2
 const OWNER_LOCK_SECONDS := 25.0
 const DESPAWN_SECONDS := 90.0
 const MAX_DROPS_PER_ZONE := 80
+## Party members within this many metres of the mob share its gold and take
+## turns on the rest of the loot.
+const PARTY_SHARE_RADIUS := 40.0
+
+## ETH Piece drop chance of a regular mob, in percent, from the weakest to the
+## strongest mob of the zone. Bosses drop 1 to 3 pieces for certain.
+const ZONE_SHARD_PERCENT := {
+	"hunt_meadow": [2, 8],
+	"hunt_ruins": [10, 25],
+	"hunt_abyss": [30, 60],
+}
+const ZONE_LEVEL_RANGE := {
+	"hunt_meadow": [1, 10],
+	"hunt_ruins": [11, 20],
+	"hunt_abyss": [21, 30],
+}
 
 ## Material drops associated with each Ether creature code.
 const CREATURE_MATERIAL := {
@@ -21,6 +37,40 @@ const CREATURE_MATERIAL := {
 	"floor_warden": "warden_core",
 	"tower_eye": "oracle_lens",
 }
+
+
+## ETH Piece chance (percent) for a regular mob of `mob_level` in a hunting
+## zone. -1 for a zone without a curve, so the caller keeps its own rule.
+static func zone_shard_percent(zone_id: String, mob_level: int) -> int:
+	if not ZONE_SHARD_PERCENT.has(zone_id):
+		return -1
+	var pct: Array = ZONE_SHARD_PERCENT[zone_id]
+	var lv: Array = ZONE_LEVEL_RANGE[zone_id]
+	var t := clampf(float(mob_level - int(lv[0])) / float(maxi(1, int(lv[1]) - int(lv[0]))), 0.0, 1.0)
+	return int(round(lerpf(float(pct[0]), float(pct[1]), t)))
+
+
+## Split `total` gold between `n` party members. The rounding leftover goes one
+## by one to the first members, so the shares always add up to `total`.
+static func split_gold(total: int, n: int) -> Array:
+	var out: Array = []
+	if n <= 0:
+		return out
+	var base := maxi(0, total) / n
+	var left := maxi(0, total) - base * n
+	for i in n:
+		out.append(base + (1 if i < left else 0))
+	return out
+
+
+## Round robin: who owns the next drop. `members` is the ordered list of the
+## party members near the mob; `cursor` counts the drops already handed out.
+## Returns {"owner": peer id, "cursor": next cursor}.
+static func next_owner(members: Array, cursor: int) -> Dictionary:
+	if members.is_empty():
+		return {"owner": 0, "cursor": 0}
+	var idx := posmod(cursor, members.size())
+	return {"owner": int(members[idx]), "cursor": idx + 1}
 
 
 static func tier_for_level(mob_level: int) -> int:
@@ -57,14 +107,19 @@ static func roll_mob_loot(
 	mob_level: int,
 	is_boss: bool,
 	rng: RandomNumberGenerator,
-	uid_prefix: String = "drop"
+	uid_prefix: String = "drop",
+	zone_id: String = ""
 ) -> Dictionary:
 	var lvl := maxi(1, mob_level)
 	var gold := int(round((4.0 + float(lvl) * 1.8) * (3.5 if is_boss else 1.0)))
 	gold += rng.randi_range(0, maxi(2, int(lvl / 2)))
 	var eth_shards := 0
+	var zone_pct := zone_shard_percent(zone_id, lvl)
 	if is_boss:
-		eth_shards = rng.randi_range(2, 4)
+		eth_shards = rng.randi_range(1, 3) if zone_pct >= 0 else rng.randi_range(2, 4)
+	elif zone_pct >= 0:
+		if rng.randf() * 100.0 < float(zone_pct):
+			eth_shards = 1
 	elif rng.randf() < (0.28 + minf(0.22, float(lvl) * 0.008)):
 		eth_shards = 1
 
@@ -86,16 +141,8 @@ static func roll_mob_loot(
 			pot_sku = "hp_small" if rng.randf() < 0.6 else "mp_small"
 		potions[pot_sku] = 2 if is_boss else 1
 
+	# Phase 1 MMORPG runs on the Ethereum Relic + Potions + Materials economy (no RPG gear drops yet).
 	var items: Array = []
-	var gear_chance := 1.0 if is_boss else 0.34
-	if rng.randf() < gear_chance:
-		var tier := tier_for_level(lvl)
-		var pool := ItemRules.gear_pool_for_tier(tier)
-		if not pool.is_empty():
-			var picked_id := str(pool[rng.randi_range(0, pool.size() - 1)])
-			var rarity := roll_rarity(rng, is_boss, lvl)
-			var uid := "%s_%d" % [uid_prefix, rng.randi_range(1000, 999999)]
-			items.append(ItemRules.make_item(picked_id, rarity, uid))
 
 	return {
 		"gold": gold,

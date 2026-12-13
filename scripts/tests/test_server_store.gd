@@ -5,16 +5,17 @@ extends RefCounted
 const ROSTER := "user://_t_store_roster.cfg"
 const AUCTION := "user://_t_store_auction.cfg"
 const NAMES := "user://_t_store_names.cfg"
+const ECONOMY := "user://_t_store_economy.cfg"
 
 
 static func _reset() -> void:
-	for path in [ROSTER, AUCTION, NAMES]:
+	for path in [ROSTER, AUCTION, NAMES, ECONOMY]:
 		ConfigFile.new().save(path)
 		ConfigFile.new().save(ServerStore._bak_path(path))
 
 
 static func _store() -> ServerStore:
-	var store := ServerStore.new(ROSTER, AUCTION, NAMES, true)
+	var store := ServerStore.new(ROSTER, AUCTION, NAMES, true, ECONOMY)
 	store.load_all()
 	return store
 
@@ -98,6 +99,22 @@ static func run() -> Dictionary:
 	var e := _store()
 	if int(e.get_auction_state().get("next_id", 0)) != 42:
 		failures.append("auction state must persist")
+
+	# The castle box and the staker pool survive a restart, with a .bak copy.
+	var eco := _store()
+	eco.set_economy(1234, 56, true)
+	eco.set_economy(1500, 70, true)
+	var eco_back := _store()
+	var saved := eco_back.get_economy()
+	if int(saved["castle_box"]) != 1500 or int(saved["sleth_staker_pool"]) != 70:
+		failures.append("economy pools must persist: %s" % str(saved))
+	ConfigFile.new().save(ECONOMY)
+	var eco_rec := _store()
+	if int(eco_rec.get_economy()["castle_box"]) != 1234:
+		failures.append("economy must recover from the .bak copy")
+	eco_rec.set_economy(-5, -9)
+	if int(eco_rec.get_economy()["castle_box"]) != 0:
+		failures.append("negative pools must clamp to zero")
 
 	# Disabled store (autotest) never touches disk.
 	var off := ServerStore.new(ROSTER, AUCTION, NAMES, false)

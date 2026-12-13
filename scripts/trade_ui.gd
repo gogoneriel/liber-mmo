@@ -349,33 +349,6 @@ func _rebuild_columns(tr: Dictionary) -> void:
 			)
 			_my_col.add_child(btn)
 
-	var chosen_gear: Array = my_offer.get("gear_indices", [])
-	if not Game.my_inventory.is_empty():
-		var gh := Label.new()
-		gh.text = "Equipamentos na Bolsa (clique para incluir/remover):"
-		gh.add_theme_font_size_override("font_size", 12)
-		gh.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
-		_my_col.add_child(gh)
-		for gidx in Game.my_inventory.size():
-			var gitem: Dictionary = Game.my_inventory[gidx]
-			var gpicked := chosen_gear.has(gidx)
-			var gbtn := Button.new()
-			gbtn.text = "%s%s" % ["✓ " if gpicked else "+ ", ItemRules.item_name(gitem)]
-			gbtn.custom_minimum_size = Vector2(0, 30)
-			gbtn.focus_mode = Control.FOCUS_NONE
-			MenuTheme.apply_button(gbtn, ItemRules.rarity_color(str(gitem.get("rarity", "common"))) if gpicked else MenuTheme.TEXT_MUTED, 6, 8, 4)
-			gbtn.pressed.connect(func() -> void:
-				var next := _copy_offer(my_offer)
-				var arr: Array = (next["gear_indices"] as Array).duplicate()
-				if arr.has(gidx):
-					arr.erase(gidx)
-				else:
-					arr.append(gidx)
-				next["gear_indices"] = arr
-				Game.send_trade_offer(next)
-			)
-			_my_col.add_child(gbtn)
-
 	# Right column: partner read-only offer
 	var ohdr := Label.new()
 	ohdr.text = "OFERTA DE %s (%s)" % [partner_name.to_upper(), "TRAVADA" if other_locked else "EDITANDO"]

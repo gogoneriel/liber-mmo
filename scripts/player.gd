@@ -3497,6 +3497,9 @@ func _server_die(killer_name: String, killer_player_id: int = 0) -> void:
 	elif Game.tower and not is_mob and killer_player_id > 0 and Game.is_server and multiplayer.is_server():
 		# PvP Tower: the victim loses 1% of total XP, the killer banks half of it.
 		Game.apply_tower_pvp_death(owner_id, killer_player_id)
+	elif Game.mmorpg and not is_mob and killer_player_id > 0 and Game.is_server and multiplayer.is_server() and Game.player_zone(owner_id) == ZoneRules.ZONE_HUNT_ABYSS:
+		# Abismo do Olho plays like the PvP Tower: 1% of total XP lost, half to the killer.
+		Game.apply_abyss_pvp_death(owner_id, killer_player_id)
 	elif Game.tower and Game.preview:
 		# Shared Tower: players respawn at the floor entrance; preview no longer soft-locks.
 		pass
@@ -3692,16 +3695,10 @@ func apply_hero_growth(sync_now: bool = true) -> void:
 	var hero_level := _hero_level()
 	var base_hp := LevelRules.max_hp(class_code, hero_level)
 	var base_mp := LevelRules.max_mp(class_code, hero_level)
-	var rpg_def := 0
-	if Game.is_mmorpg_active():
-		var derived := Game.player_rpg_derived(owner_id, class_code)
-		base_hp = int(derived.get("max_hp", base_hp))
-		base_mp = int(derived.get("max_mp", base_mp))
-		rpg_def = int(derived.get("def", 0))
-	elif Game.tower:
+	if Game.tower:
 		base_hp = TowerData.scaled_stat(base_hp, Game.tower_perfect_party)
 		base_mp = TowerData.scaled_stat(base_mp, Game.tower_perfect_party)
-	state["rpg_def"] = rpg_def
+	state["rpg_def"] = 0
 	var new_hp := EthRelicRules.scale_stat(base_hp, eth_relic, false)
 	var new_mp := EthRelicRules.scale_stat(base_mp, eth_relic, true)
 	var old_hp := maxi(1, int(state["max_hp"]))
@@ -3751,12 +3748,7 @@ func sync_eth_companion() -> void:
 func _eth_crit_bonus() -> float:
 	if is_mob or is_clone:
 		return 0.0
-	var bonus := LevelRules.crit_chance(_hero_level())
-	if Game.is_mmorpg_active():
-		var derived := Game.player_rpg_derived(owner_id, class_code)
-		bonus = float(derived.get("crit_bonus", 0.0))
-		return clampf(bonus, 0.0, 0.75)
-	return bonus
+	return LevelRules.crit_chance(_hero_level())
 
 
 ## Extra crit damage multiplier: +5 points per level, plus the lightning
@@ -3874,10 +3866,6 @@ func tower_outgoing(amount: int) -> int:
 	if amount <= 0:
 		return amount
 	var out := LevelRules.scale_damage(amount, _hero_level())
-	if Game.is_mmorpg_active():
-		var level_owner := clone_owner_id if (is_clone and clone_owner_id > 0) else owner_id
-		var derived := Game.player_rpg_derived(level_owner, class_code)
-		out = maxi(1, int(round(float(amount) * float(derived.get("damage_mult", 1.0)))))
 	if EthRelicRules.has_relic(eth_relic):
 		var weakness := str(TowerFloors.spec(Game.tower_floor).get("weakness", "")) if Game.tower else ""
 		out = EthRelicRules.scale_damage(out, eth_relic, weakness)

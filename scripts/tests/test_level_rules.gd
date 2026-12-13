@@ -71,4 +71,15 @@ static func run() -> Dictionary:
 	if int(at_cap["level"]) != 99 or int(at_cap["exp"]) != 0:
 		failures.append("level 99 gained XP")
 
+	var normal := LevelRules.mob_kill_exp(10, 10)
+	if LevelRules.mob_kill_exp(10, 10, true) <= normal:
+		failures.append("bosses must give more XP")
+	if LevelRules.mob_kill_exp(10, 30) >= normal:
+		failures.append("over-levelled players must get less XP")
+	if LevelRules.mob_kill_exp(1, 99) < 4:
+		failures.append("mob XP has a floor of 4")
+	for qid in QuestRules.NPC_CATALOG.keys():
+		if not str((QuestRules.NPC_CATALOG[qid] as Dictionary).get("reward_item", "")).is_empty():
+			failures.append("NPC quest %s must not reward gear" % str(qid))
+
 	return {"pass": failures.is_empty(), "failures": failures}

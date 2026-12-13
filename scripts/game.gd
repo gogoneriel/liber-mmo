@@ -67,6 +67,7 @@ signal roster_feedback(message: String)
 signal quests_changed
 signal quest_feedback(message: String)
 signal guild_changed
+signal trade_chat_received(sender_name: String, faction: String, text: String)
 signal guild_feedback(message: String)
 signal guild_chat_received(sender_name: String, guild_tag: String, text: String)
 signal social_changed
@@ -146,6 +147,22 @@ var sleth_staker_pool := 0
 ## The castle box: 20% of the gold spent at NPCs and the system, in this War
 ## server run. Paid to the winning nation at the end of a round.
 var castle_box := 0
+## War of Nations on the unified server (WarScheduleRules): the war zone opens on
+## Sunday 12:00 Brasilia only. The kills of the round decide who gets the box.
+## Round robin cursor of the party loot, by the lowest peer id of the group.
+var _party_loot_cursor := {}
+## Server: per sender spam history for ChatRules.
+var _chat_history := {}
+## Client: the last 30 chat lines (BBCode), kept across zone changes and scene reloads.
+var chat_scrollback: Array = []
+var _mmo_war_active := false
+var _mmo_war_kills := {"aethor": 0, "drakhar": 0}
+var _mmo_war_notice_slot := 0
+var _mmo_war_accum := 0.0
+## Client copy of the schedule, pushed with the castle state.
+var c_war_open := false
+var c_war_next_in := 0
+var c_castle_box := 0
 ## peer id -> {"kills", "deaths"} for the round in play.
 var _war_stats := {}
 ## Daily Ethereum quest: the Brasilia day number of the last claim (0 = never)
@@ -299,6 +316,7 @@ var _peer_duel_stats := {}     # peer_id -> {wins, losses}
 var _guilds := {}              # guild_id -> guild dict (persisted in SERVER_GUILDS_PATH)
 var _guild_invites := {}       # peer_id -> Array[{guild_id, guild_name, guild_tag, nation, from_name}]
 var _guilds_loaded := false
+var _guilds_dirty := false
 ## Client mirror of quests & guild
 var my_quests: Dictionary = QuestRules.default_state()
 var my_pinned_quests: Array = QuestRules.default_pinned()
@@ -326,8 +344,6 @@ var last_whisper_name := ""
 ## Unified MMORPG progression, RPG gear, materials, NPC quests, zones & ground loot
 var my_level := 1
 var my_exp := 0
-var my_stat_points := 0
-var my_stats: Dictionary = ProgressionRules.default_stats()
 var my_equipment: Dictionary = ItemRules.empty_equipment()
 var my_inventory: Array = []
 var my_materials: Dictionary = {}
@@ -336,8 +352,6 @@ var my_zone_id := ZoneRules.ZONE_CASTLE
 var auto_loot := true
 var c_ground_drops := {}       # drop_id -> drop dict visible in my current zone
 ## Server-side per-peer MMORPG state
-var _peer_stat_points := {}    # peer_id -> int
-var _peer_stats := {}          # peer_id -> {vit, str, int, agi}
 var _peer_npc_quests := {}     # peer_id -> npc_quests state dict
 var _peer_zones := {}          # peer_id -> zone_id
 var _ground_drops := {}        # drop_id -> ground drop dict
@@ -623,8 +637,6 @@ func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool =
 	if mmorpg:
 		castle_lock = true
 	_peer_levels.clear()
-	_peer_stat_points.clear()
-	_peer_stats.clear()
 	_peer_npc_quests.clear()
 	_peer_zones.clear()
 	_ground_drops.clear()
@@ -643,9 +655,13 @@ func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool =
 		ServerStore.DEFAULT_ROSTER_PATH,
 		ServerStore.DEFAULT_AUCTION_PATH,
 		ServerStore.DEFAULT_NAMES_PATH,
-		not autotest
+		not autotest,
+		ServerStore.DEFAULT_ECONOMY_PATH if not tower else "user://server_economy_tower.cfg"
 	)
 	_store.load_all()
+	var saved_economy := _store.get_economy()
+	castle_box = int(saved_economy["castle_box"])
+	sleth_staker_pool = int(saved_economy["sleth_staker_pool"])
 	players.clear()
 	npcs.clear()
 	_wallets.clear()
@@ -828,12 +844,11 @@ func _on_peer_disconnected(id: int) -> void:
 	_peer_pinned.erase(id)
 	_peer_best_floor.erase(id)
 	_peer_levels.erase(id)
-	_peer_stat_points.erase(id)
-	_peer_stats.erase(id)
 	_peer_npc_quests.erase(id)
 	_peer_zones.erase(id)
 	_peer_duel_stats.erase(id)
 	_guild_invites.erase(id)
+	_chat_history.erase(id)
 	_voice_peer_left(id)
 	_social_snap_hash.erase(id)
 	_on_peer_left_castle_systems(id)
@@ -1019,10 +1034,10 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 	if not FACTIONS.has(faction):
 		faction = "aethor"
 	var class_code := SkillData.normalize_class(str(saved_slot.get("class", p_class)) if not saved_slot.is_empty() else p_class)
-	var start_level := clampi(int(saved_slot.get("level", saved_slot.get("tower_level", 1))), 1, ProgressionRules.MAX_LEVEL)
+	var start_level := clampi(int(saved_slot.get("level", saved_slot.get("tower_level", 1))), 1, LevelRules.MAX_LEVEL)
 	var start_exp := maxi(0, int(saved_slot.get("exp", saved_slot.get("tower_exp", 0))))
 	var raw_evo := str(saved_slot.get("evolutions", p_evolutions)) if not saved_slot.is_empty() else p_evolutions
-	var evo_str := ProgressionRules.clamp_evolutions_for_level(class_code, raw_evo, start_level) if mmorpg else SkillData.sanitize_evolutions(class_code, raw_evo)
+	var evo_str := SkillData.sanitize_evolutions(class_code, raw_evo)
 	var app_dict := CharacterAppearance.sanitize(saved_slot.get("appearance", p_appearance) if not saved_slot.is_empty() else p_appearance)
 	if require_auth and not auth_wallet_addr.is_empty():
 		_peer_wallets[sender] = auth_wallet_addr
@@ -1063,10 +1078,6 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 	_peer_pinned[sender] = QuestRules.sanitize_pinned(saved_slot.get("pinned_quests", QuestRules.default_pinned()))
 	_peer_best_floor[sender] = int(saved_slot.get("best_floor", 0))
 	_peer_levels[sender] = {"level": start_level, "exp": start_exp}
-	_peer_stats[sender] = ProgressionRules.sanitize_stats(saved_slot.get("stats", {}))
-	var spent_pts := int((_peer_stats[sender] as Dictionary)["vit"]) + int((_peer_stats[sender] as Dictionary)["str"]) + int((_peer_stats[sender] as Dictionary)["int"]) + int((_peer_stats[sender] as Dictionary)["agi"])
-	var default_unspent := maxi(0, (start_level - 1) * ProgressionRules.STAT_POINTS_PER_LEVEL - spent_pts)
-	_peer_stat_points[sender] = maxi(0, int(saved_slot.get("stat_points", default_unspent)))
 	_peer_zones[sender] = start_zone
 	_peer_duel_stats[sender] = {
 		"wins": int(saved_slot.get("duel_wins", 0)),
@@ -1740,6 +1751,11 @@ func submit_chat(text: String, to_nation: bool) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if not players.has(sender) or text.strip_edges().is_empty():
 		return
+	if not _chat_allowed(sender, text):
+		return
+	text = ChatRules.clean_line(text)
+	if text.is_empty():
+		return
 	var info: Dictionary = players[sender]
 	var sender_key := _guild_member_key(sender)
 	for id in live_peers():
@@ -1748,6 +1764,54 @@ func submit_chat(text: String, to_nation: bool) -> void:
 		if int(id) != sender and FriendRules.is_blocked(_friend_books, _guild_member_key(int(id)), sender_key):
 			continue
 		receive_chat.rpc_id(id, str(info["name"]), str(info["faction"]), text.strip_edges(), to_nation)
+
+
+## Server: spam limit shared by every chat line of a sender. Tells the sender
+## when a line is dropped.
+func _chat_allowed(sender: int, text: String) -> bool:
+	var res := ChatRules.check_rate(_chat_history.get(sender, []), text, Time.get_ticks_msec() / 1000.0)
+	_chat_history[sender] = res["history"]
+	if bool(res["ok"]):
+		return true
+	if is_peer_live(sender):
+		var why := "Você está enviando mensagens rápido demais." if str(res["reason"]) == "too_fast" else "Mensagem repetida: aguarde um instante."
+		receive_chat.rpc_id(sender, "", "", why, false)
+	return false
+
+
+## Client: send a line to the Trade/LFG channel, heard in every zone.
+func send_trade_chat(text: String) -> void:
+	var clean := ChatRules.clean_line(text)
+	if clean.is_empty():
+		return
+	if preview:
+		trade_chat_received.emit(my_name, my_faction, clean)
+		return
+	if is_client_connected():
+		submit_trade_chat.rpc_id(1, clean)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func submit_trade_chat(text: String) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender) or not _chat_allowed(sender, text):
+		return
+	var clean := ChatRules.clean_line(text)
+	if clean.is_empty():
+		return
+	var info: Dictionary = players[sender]
+	var sender_key := _guild_member_key(sender)
+	for id in live_peers():
+		if int(id) != sender and FriendRules.is_blocked(_friend_books, _guild_member_key(int(id)), sender_key):
+			continue
+		receive_trade_chat.rpc_id(id, str(info["name"]), str(info["faction"]), clean)
+
+
+@rpc("authority", "call_remote", "reliable")
+func receive_trade_chat(sender_name: String, faction: String, text: String) -> void:
+	trade_chat_received.emit(sender_name, faction, text)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -1922,31 +1986,6 @@ func can_pawns_harm(attacker_id: int, attacker_faction: String, victim_id: int, 
 	return true
 
 
-## Derived RPG combat stats for a player pawn (used by Player.apply_hero_growth /
-## Player.tower_outgoing / Player._eth_crit_bonus when MMORPG mode is active).
-func player_rpg_derived(peer_id: int, class_code: String) -> Dictionary:
-	if is_server and multiplayer.is_server():
-		if players.has(peer_id):
-			var p: Dictionary = players[peer_id]
-			var lvl := maxi(1, int(p.get("level", p.get("tower_level", 1))))
-			var st: Dictionary = p.get("stats", ProgressionRules.default_stats())
-			var eq: Dictionary = p.get("equipment", ItemRules.empty_equipment())
-			return ProgressionRules.compute_derived_stats(class_code, lvl, st, eq)
-		return ProgressionRules.compute_derived_stats(class_code, 1, ProgressionRules.default_stats(), ItemRules.empty_equipment())
-	var my_id := multiplayer.get_unique_id() if multiplayer.multiplayer_peer != null else 1
-	if peer_id == my_id:
-		return ProgressionRules.compute_derived_stats(class_code, my_level, my_stats, my_equipment)
-	if players.has(peer_id):
-		var rp: Dictionary = players[peer_id]
-		return ProgressionRules.compute_derived_stats(
-			class_code,
-			maxi(1, int(rp.get("level", rp.get("tower_level", 1)))),
-			rp.get("stats", ProgressionRules.default_stats()),
-			rp.get("equipment", ItemRules.empty_equipment()),
-		)
-	return ProgressionRules.compute_derived_stats(class_code, 1, ProgressionRules.default_stats(), ItemRules.empty_equipment())
-
-
 ## True when that pawn stands inside the Alquimista Safe Zone of its floor.
 func _pawn_in_safe_zone(pawn_id: int) -> bool:
 	var pawn := _pawn_node(pawn_id)
@@ -2047,6 +2086,8 @@ func _server_frame(capped: float) -> void:
 		return
 	if match_phase == "aguardando":
 		_step_castle_systems(capped)
+		if mmorpg:
+			_step_mmo_war(capped)
 		if _should_start_war_from_peacetime(capped):
 			_begin_war_round()
 	else:
@@ -2320,8 +2361,6 @@ func _push_wallet(peer_id: int) -> void:
 		"materials": ItemRules.sanitize_materials(w.get("materials", {})),
 		"level": player_level(peer_id),
 		"exp": player_exp(peer_id),
-		"stat_points": player_stat_points(peer_id),
-		"stats": player_stats(peer_id),
 		"zone_id": player_zone(peer_id),
 		"npc_quests": QuestRules.sanitize_npc_state(_peer_npc_quests.get(peer_id, {})),
 		"mmorpg": mmorpg,
@@ -2359,17 +2398,13 @@ func sync_wallet(p_gold: int, p_potions: Dictionary, p_slots: Array, cooldown_le
 		if eth_bag.has("materials"):
 			my_materials = ItemRules.sanitize_materials(eth_bag["materials"])
 		if eth_bag.has("level"):
-			my_level = clampi(int(eth_bag["level"]), 1, ProgressionRules.MAX_LEVEL)
+			my_level = clampi(int(eth_bag["level"]), 1, LevelRules.MAX_LEVEL)
 			if not tower:
 				tower_level = my_level
 		if eth_bag.has("exp"):
 			my_exp = maxi(0, int(eth_bag["exp"]))
 			if not tower:
 				tower_exp = my_exp
-		if eth_bag.has("stat_points"):
-			my_stat_points = maxi(0, int(eth_bag["stat_points"]))
-		if eth_bag.has("stats"):
-			my_stats = ProgressionRules.sanitize_stats(eth_bag["stats"])
 		if eth_bag.has("npc_quests"):
 			my_npc_quests = QuestRules.sanitize_npc_state(eth_bag["npc_quests"])
 		if eth_bag.has("mmorpg"):
@@ -2721,6 +2756,7 @@ func server_refine_eth(use_safeguard: bool = false) -> void:
 	if bool(res["safeguard_used"]):
 		w["safeguards"] = maxi(0, int(w["safeguards"]) - EthRelicRules.SLETH_PER_PROTECTION)
 	sleth_staker_pool += int(res["to_pool"])
+	_srv_sync_economy()
 	w["eth_equipped"] = res["relic"]
 	_refresh_server_pawn_eth(sender, w["eth_equipped"])
 	_push_wallet(sender)
@@ -2781,6 +2817,7 @@ func server_melt_eth(spare_index: int) -> void:
 		return
 	w["safeguards"] = int(w["safeguards"]) + int(back["sleth"])
 	sleth_staker_pool += int(back["to_pool"])
+	_srv_sync_economy()
 	if spare_index < 0:
 		w["eth_equipped"] = EthRelicRules.empty_relic()
 		_refresh_server_pawn_eth(sender, w["eth_equipped"])
@@ -2912,6 +2949,13 @@ func client_ascend_tower() -> void:
 		world.server_try_ascend_tower(sender)
 
 
+## Hand the castle box and the staker pool to the store. It writes them on its
+## next flush (15 s), or at once when `flush_now` is set.
+func _srv_sync_economy(flush_now: bool = false) -> void:
+	if is_server and _store != null:
+		_store.set_economy(castle_box, sleth_staker_pool, flush_now)
+
+
 ## Gold spent at an NPC or the system: the wallet pays it, 80% is destroyed and
 ## 20% goes to the castle box. The box lives on the War server; the Tower is a
 ## separate process with no box to pay into, so there the whole spend is destroyed.
@@ -2920,11 +2964,16 @@ func _sink_gold(w: Dictionary, amount: int) -> void:
 	w["gold"] = int(w["gold"]) - paid
 	if not tower:
 		castle_box += int(GoldSinkRules.split(paid)["box"])
+		_srv_sync_economy()
 
 
 ## Count a death and a kill for the War round payout. Names are how the
 ## kill feed identifies players, as it does for the quest events.
 func _record_war_kill(killer_name: String, victim_name: String) -> void:
+	if mmorpg:
+		if _mmo_war_active:
+			_record_mmo_war_kill(killer_name, victim_name)
+		return
 	if tower or is_peacetime_castle() or match_phase != "em_jogo":
 		return
 	var killer := -1
@@ -2945,15 +2994,46 @@ func _record_war_kill(killer_name: String, victim_name: String) -> void:
 		_war_stats[killer] = k
 
 
+func _record_mmo_war_kill(killer_name: String, victim_name: String) -> void:
+	var killer := -1
+	var victim := -1
+	for pid in players.keys():
+		var pname := str((players[pid] as Dictionary).get("name", ""))
+		if killer < 0 and pname == killer_name:
+			killer = int(pid)
+		if victim < 0 and pname == victim_name:
+			victim = int(pid)
+	if killer < 0 or victim < 0 or killer == victim:
+		return
+	if player_zone(killer) != ZoneRules.ZONE_WAR or player_zone(victim) != ZoneRules.ZONE_WAR:
+		return
+	var v: Dictionary = _war_stats.get(victim, {"kills": 0, "deaths": 0})
+	v["deaths"] = int(v["deaths"]) + 1
+	_war_stats[victim] = v
+	var k: Dictionary = _war_stats.get(killer, {"kills": 0, "deaths": 0})
+	k["kills"] = int(k["kills"]) + 1
+	_war_stats[killer] = k
+	var kf := str((players[killer] as Dictionary).get("faction", ""))
+	if _mmo_war_kills.has(kf):
+		_mmo_war_kills[kf] = int(_mmo_war_kills[kf]) + 1
+	_srv_ensure_guilds_loaded()
+	var kgid := GuildRules.find_member_guild_id(_guilds, _guild_member_key(killer))
+	if not kgid.is_empty():
+		_guilds = GuildRules.add_war_kills(_guilds, kgid, 1)
+		_guilds_dirty = true
+
+
 ## War round over: the castle box goes to the winning nation's citizens who are
 ## in the battle, by kills and deaths. A draw or an empty side keeps the box for
 ## the next round.
-func _pay_castle_box(winner: String) -> void:
+func _pay_castle_box(winner: String, fought_only: bool = false) -> void:
 	if castle_box <= 0 or not score.has(winner):
 		return
 	var entries: Array = []
 	for pid in players.keys():
 		if str((players[pid] as Dictionary).get("faction", "")) != winner:
+			continue
+		if fought_only and not _war_stats.has(int(pid)):
 			continue
 		var st: Dictionary = _war_stats.get(int(pid), {})
 		entries.append({"id": int(pid), "kills": int(st.get("kills", 0)), "deaths": int(st.get("deaths", 0))})
@@ -2962,6 +3042,7 @@ func _pay_castle_box(winner: String) -> void:
 	var total := castle_box
 	var shares := GoldSinkRules.payout(total, entries)
 	castle_box = 0
+	_srv_sync_economy(true)
 	for pid in shares:
 		var w := _server_wallet(int(pid))
 		w["gold"] = mini(GOLD_CAP, int(w["gold"]) + int(shares[pid]))
@@ -3283,6 +3364,32 @@ func add_tower_exp_for_peer(peer_id: int, amount: int) -> void:
 	add_exp_for_peer(peer_id, amount)
 
 
+## Server: death in the Abismo do Olho, the PvP hunting zone. Same rule as the
+## PvP Tower: the victim loses 1% of total XP (it can cost a level) and the
+## killer banks half of what was lost. Nothing else drops: no gold, no items.
+func apply_abyss_pvp_death(victim_id: int, killer_id: int) -> void:
+	if not (is_server and multiplayer.is_server() and mmorpg) or preview:
+		return
+	if victim_id == killer_id or not players.has(victim_id) or not players.has(killer_id):
+		return
+	var cur := peer_level_state(victim_id)
+	var res := TowerData.pvp_death_penalty(int(cur["level"]), int(cur["exp"]))
+	var lost := int(res["lost"])
+	if lost <= 0:
+		return
+	_peer_levels[victim_id] = {"level": int(res["level"]), "exp": int(res["exp"])}
+	players[victim_id]["level"] = int(res["level"])
+	if bool(res["deleveled"]):
+		_refresh_peer_pawn_growth(victim_id, false)
+		_sync_players()
+	_push_wallet(victim_id)
+	_srv_persist_peer_character(victim_id, true)
+	var killer_name := str((players[killer_id] as Dictionary).get("name", "?"))
+	var victim_name := str((players[victim_id] as Dictionary).get("name", "?"))
+	_send_mmorpg_feedback(victim_id, "Derrotado por %s no Abismo: -%d EXP" % [killer_name, lost])
+	grant_character_exp(killer_id, int(res["killer_gain"]), "PvP: %s" % victim_name, false)
+
+
 ## Server: PvP Tower death. The victim loses 1% of their total XP (this can
 ## cost a level) and the killer banks half of what was lost. The transfer
 ## skips the daily XP buff so the killer never gets more than half the loss.
@@ -3329,6 +3436,14 @@ func record_peer_tower_floor(peer_id: int, floor_n: int) -> void:
 		return
 	var entry: Dictionary = players[peer_id]
 	record_tower_floor(str(entry.get("name", "")), floor_n, str(entry.get("class", "paladin")), peer_party_size(peer_id), tower_perfect_party)
+	# The Tower is its own process: re-read the guild file before writing so
+	# the War server's changes are not overwritten.
+	_guilds_loaded = false
+	_srv_ensure_guilds_loaded()
+	var tgid := GuildRules.find_member_guild_id(_guilds, _guild_member_key(peer_id))
+	if not tgid.is_empty() and floor_n > int((_guilds[tgid] as Dictionary).get("tower_floor", 0)):
+		_guilds = GuildRules.record_tower_floor(_guilds, tgid, floor_n)
+		_srv_save_guilds()
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -3845,6 +3960,68 @@ func _war_ready_quorum_met() -> bool:
 	return aethor_r >= 1 and drakhar_r >= 1
 
 
+## True while players may enter the war zone. Autotest keeps it open so the
+## headless scenarios do not depend on the calendar.
+func _mmo_war_open_now() -> bool:
+	return autotest or WarScheduleRules.is_open(unix_now())
+
+
+## Open and close the war window, with a five minute call before it.
+func _step_mmo_war(capped: float) -> void:
+	_mmo_war_accum += capped
+	if _mmo_war_accum < 1.0:
+		return
+	_mmo_war_accum = 0.0
+	if autotest:
+		return
+	var now := unix_now()
+	var open := WarScheduleRules.is_open(now)
+	if open and not _mmo_war_active:
+		_mmo_begin_war()
+	elif not open and _mmo_war_active:
+		_mmo_end_war()
+	elif not open and WarScheduleRules.in_countdown(now):
+		var slot := WarScheduleRules.next_start(now)
+		if slot != _mmo_war_notice_slot:
+			_mmo_war_notice_slot = slot
+			system_chat("A Guerra das Nações começa em %d minutos! Preparem-se no Arauto do Castelo." % (WarScheduleRules.seconds_until_open(now) / 60 + 1))
+
+
+func _mmo_begin_war() -> void:
+	_mmo_war_active = true
+	_war_stats.clear()
+	_mmo_war_kills = {"aethor": 0, "drakhar": 0}
+	system_chat("A Guerra das Nações começou! A Arena está aberta por %d minutos." % (WarScheduleRules.DURATION_SECONDS / 60))
+	_castle_sync_dirty = true
+
+
+## The window is over: the nation with more kills takes the castle box, and
+## everybody still in the arena goes back to the castle.
+func _mmo_end_war() -> void:
+	_mmo_war_active = false
+	var a := int(_mmo_war_kills["aethor"])
+	var d := int(_mmo_war_kills["drakhar"])
+	var winner := "draw"
+	if a > d:
+		winner = "aethor"
+	elif d > a:
+		winner = "drakhar"
+	if winner == "draw":
+		system_chat("A Guerra das Nações terminou empatada (%d x %d). A caixa do castelo fica para a próxima." % [a, d])
+	else:
+		system_chat("A Guerra das Nações terminou: vitória do %s (%d x %d)." % [nation_name(winner), maxi(a, d), mini(a, d)])
+		_pay_castle_box(winner, true)
+	for pid in players.keys():
+		if player_zone(int(pid)) == ZoneRules.ZONE_WAR:
+			_srv_travel_peer(int(pid), ZoneRules.ZONE_CASTLE, 1)
+	if _guilds_dirty:
+		_guilds_dirty = false
+		_srv_save_guilds()
+		_broadcast_guild_updates_for_online()
+	_war_stats.clear()
+	_castle_sync_dirty = true
+
+
 func _begin_war_round() -> void:
 	_cancel_all_trades("Guerra iniciada: troca cancelada com segurança.")
 	_refund_all_duels("Guerra iniciada: duelos encerrados e apostas reembolsadas.")
@@ -3886,6 +4063,8 @@ func _push_castle_state(target_peer: int = 0) -> void:
 	for pid in peers:
 		if is_peer_live(int(pid)):
 			sync_castle_state.rpc_id(int(pid), peacetime_left, ready_count, _war_ready_peers.has(int(pid)), castle_lock, is_peacetime_castle(), war_counting)
+			if mmorpg:
+				sync_war_schedule.rpc_id(int(pid), WarScheduleRules.seconds_until_open(unix_now()), _mmo_war_open_now(), castle_box)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -3900,6 +4079,14 @@ func sync_castle_state(p_peacetime_left: float, p_ready_count: int, p_my_ready: 
 	castle_state_changed.emit()
 
 
+@rpc("authority", "call_remote", "reliable")
+func sync_war_schedule(p_next_in: int, p_open: bool, p_box: int) -> void:
+	c_war_next_in = p_next_in
+	c_war_open = p_open
+	c_castle_box = p_box
+	castle_state_changed.emit()
+
+
 func send_war_ready(ready: bool) -> void:
 	if is_client_connected() and is_peacetime_castle():
 		server_set_war_ready.rpc_id(1, ready)
@@ -3909,6 +4096,8 @@ func send_war_ready(ready: bool) -> void:
 func server_set_war_ready(ready: bool) -> void:
 	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
 		return
+	if mmorpg:
+		return  # The unified server opens the war on its Sunday schedule, no votes.
 	var sender := multiplayer.get_remote_sender_id()
 	if not players.has(sender):
 		return
@@ -4241,8 +4430,31 @@ func sync_duel_feedback(msg: String) -> void:
 
 ## --- 2-Step Player Trade (Phase 3) ------------------------------------------
 
+## Trade is allowed in the Castle and in any safe zone of the unified world, never
+## in the War or in the open field. The legacy War server keeps the Castle rule.
+func local_can_trade() -> bool:
+	if is_peacetime_castle() and not c_server_mmorpg and not mmorpg:
+		return true
+	if not (mmorpg or c_server_mmorpg):
+		return false
+	if my_zone_id == ZoneRules.ZONE_WAR:
+		return false
+	var me := _pawn_by_id(local_peer_id())
+	return me != null and ZoneRules.in_safe_zone(my_zone_id, me.position)
+
+
+func _srv_peer_can_trade(peer_id: int) -> bool:
+	if not mmorpg:
+		return is_peacetime_castle()
+	var z := player_zone(peer_id)
+	if z == ZoneRules.ZONE_WAR:
+		return false
+	var pawn := _pawn_by_id(peer_id)
+	return pawn != null and pawn.alive and ZoneRules.in_safe_zone(z, pawn.position)
+
+
 func send_trade_request(target_id: int) -> void:
-	if is_client_connected() and is_peacetime_castle():
+	if is_client_connected() and local_can_trade():
 		server_request_trade.rpc_id(1, target_id)
 
 
@@ -4252,6 +4464,12 @@ func server_request_trade(target_id: int) -> void:
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if sender == target_id or not players.has(sender) or not players.has(target_id):
+		return
+	if not (_srv_peer_can_trade(sender) and _srv_peer_can_trade(target_id)):
+		_send_trade_feedback(sender, "Troca só em Zona Segura e fora da Guerra.")
+		return
+	if mmorpg and player_zone(sender) != player_zone(target_id):
+		_send_trade_feedback(sender, "O jogador está em outra zona.")
 		return
 	if FriendRules.either_blocked(_friend_books, _guild_member_key(sender), _guild_member_key(target_id)):
 		_send_trade_feedback(sender, Locale.line(lang, "friend_blocked"))
@@ -4272,7 +4490,7 @@ func sync_trade_invite(from_id: int, from_name: String) -> void:
 
 
 func send_trade_response(from_id: int, accept: bool) -> void:
-	if is_client_connected() and is_peacetime_castle():
+	if is_client_connected() and (local_can_trade() or is_peacetime_castle()):
 		server_respond_trade.rpc_id(1, from_id, accept)
 
 
@@ -4292,6 +4510,9 @@ func server_respond_trade(from_id: int, accept: bool) -> void:
 		return
 	if not is_peacetime_castle() or not players.has(from_id) or not players.has(target):
 		return
+	if not (_srv_peer_can_trade(from_id) and _srv_peer_can_trade(target)) or (mmorpg and player_zone(from_id) != player_zone(target)):
+		_send_trade_feedback(from_id, "Troca cancelada: os dois precisam estar na mesma Zona Segura.")
+		return
 	if _peer_trade.has(from_id) or _peer_trade.has(target) or _peer_duel.has(from_id) or _peer_duel.has(target):
 		return
 	var tid := _next_trade_id
@@ -4309,7 +4530,7 @@ func server_respond_trade(from_id: int, accept: bool) -> void:
 
 
 func send_trade_offer(offer: Dictionary) -> void:
-	if is_client_connected() and is_peacetime_castle():
+	if is_client_connected() and (local_can_trade() or is_peacetime_castle()):
 		server_trade_set_offer.rpc_id(1, offer)
 
 
@@ -4423,6 +4644,13 @@ func _step_trade_invites() -> void:
 	for tid in _trade_invites.keys():
 		if float((_trade_invites[tid] as Dictionary).get("expires_at", 0.0)) <= sim_clock:
 			_trade_invites.erase(tid)
+	if not mmorpg:
+		return
+	# A trade ends the moment a side leaves the safe zone, dies or enters the War.
+	for tid in _active_trades.keys():
+		var tr: Dictionary = _active_trades[tid]
+		if not (_srv_peer_can_trade(int(tr["a"])) and _srv_peer_can_trade(int(tr["b"]))) or player_zone(int(tr["a"])) != player_zone(int(tr["b"])):
+			_cancel_trade(int(tid), "Troca cancelada: saiu da Zona Segura.")
 
 
 func _cancel_trade(trade_id: int, msg: String) -> void:
@@ -4777,8 +5005,6 @@ func _save_active_to_local_roster() -> void:
 	slot["tower_exp"] = my_exp if (mmorpg or c_server_mmorpg) else tower_exp
 	slot["level"] = my_level
 	slot["exp"] = my_exp
-	slot["stat_points"] = my_stat_points
-	slot["stats"] = ProgressionRules.sanitize_stats(my_stats)
 	slot["equipment"] = ItemRules.sanitize_equipment(my_equipment)
 	slot["inventory"] = ItemRules.sanitize_inventory(my_inventory)
 	slot["materials"] = ItemRules.sanitize_materials(my_materials)
@@ -4813,8 +5039,6 @@ func apply_character_slot(slot: Dictionary) -> void:
 	my_evolutions = str(clean["evolutions"])
 	my_level = int(clean["level"])
 	my_exp = int(clean["exp"])
-	my_stat_points = int(clean["stat_points"])
-	my_stats = ProgressionRules.sanitize_stats(clean["stats"])
 	my_equipment = ItemRules.sanitize_equipment(clean["equipment"])
 	my_inventory = ItemRules.sanitize_inventory(clean["inventory"])
 	my_materials = ItemRules.sanitize_materials(clean["materials"])
@@ -4925,9 +5149,6 @@ func _srv_persist_peer_character(peer_id: int, flush_now: bool = false) -> void:
 		slot["tower_exp"] = int(lvl_state["exp"])
 		slot["level"] = slot["tower_level"]
 		slot["exp"] = slot["tower_exp"]
-		if mmorpg:
-			slot["stat_points"] = player_stat_points(peer_id)
-			slot["stats"] = player_stats(peer_id)
 	if _peer_zones.has(peer_id):
 		slot["zone_id"] = ZoneRules.normalize_zone(str(_peer_zones[peer_id]))
 	var ds: Dictionary = _peer_duel_stats.get(peer_id, {})
@@ -5227,7 +5448,7 @@ func server_set_evolutions(evo_str: String) -> void:
 	if not players.has(sender):
 		return
 	var cls := str((players[sender] as Dictionary).get("class", "paladin"))
-	var clean := ProgressionRules.clamp_evolutions_for_level(cls, evo_str, player_level(sender)) if mmorpg else SkillData.sanitize_evolutions(cls, evo_str)
+	var clean := SkillData.sanitize_evolutions(cls, evo_str)
 	players[sender]["evolutions"] = clean
 	_sync_players()
 	_srv_persist_peer_character(sender, true)
@@ -5377,6 +5598,13 @@ func _srv_ensure_guilds_loaded() -> void:
 func _srv_save_guilds() -> void:
 	if autotest:
 		return
+	# The Tower process writes tower_floor into this file too: never lower it.
+	var disk := ConfigFile.new()
+	if disk.load(SERVER_GUILDS_PATH) == OK and disk.has_section_key("guilds", "data"):
+		var on_disk := GuildRules.sanitize_guilds(disk.get_value("guilds", "data", {}))
+		for gid in on_disk.keys():
+			if _guilds.has(gid):
+				(_guilds[gid] as Dictionary)["tower_floor"] = maxi(int((_guilds[gid] as Dictionary).get("tower_floor", 0)), int((on_disk[gid] as Dictionary).get("tower_floor", 0)))
 	var cfg := ConfigFile.new()
 	cfg.set_value("guilds", "data", GuildRules.sanitize_guilds(_guilds))
 	cfg.save(SERVER_GUILDS_PATH)
@@ -5405,6 +5633,7 @@ func _guild_snapshot_for_peer(peer_id: int) -> Dictionary:
 		enriched[mk] = m
 	g["members"] = enriched
 	g["my_key"] = mkey
+	g["leaderboard"] = GuildRules.leaderboard(_guilds, 10)
 	return g
 
 
@@ -5635,6 +5864,70 @@ func server_guild_set_role(target_key: String, new_role: String) -> void:
 		sync_guild_feedback.rpc_id(sender, str(res["error"]))
 
 
+func request_guild_motd(text: String) -> void:
+	if is_client_connected():
+		server_guild_motd.rpc_id(1, text.substr(0, GuildRules.MAX_MOTD_LEN))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_guild_motd(text: String) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_srv_ensure_guilds_loaded()
+	var mkey := _guild_member_key(sender)
+	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+	var res := GuildRules.set_motd(_guilds, gid, mkey, text)
+	if bool(res["ok"]):
+		_guilds = res["guilds"]
+		_srv_save_guilds()
+		_broadcast_guild_updates_for_online()
+	elif is_peer_live(sender):
+		sync_guild_feedback.rpc_id(sender, str(res["error"]))
+
+
+func request_guild_treasury(amount: int, deposit: bool) -> void:
+	if is_client_connected():
+		server_guild_treasury.rpc_id(1, clampi(amount, 1, GOLD_CAP), deposit)
+
+
+## Deposit or withdraw guild gold. Gold between a player and the guild is never taxed.
+@rpc("any_peer", "call_remote", "reliable")
+func server_guild_treasury(amount: int, deposit: bool) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_srv_ensure_guilds_loaded()
+	var mkey := _guild_member_key(sender)
+	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+	if gid.is_empty():
+		return
+	var w := _server_wallet(sender)
+	var amt := clampi(amount, 0, GOLD_CAP)
+	var now := unix_now()
+	if deposit:
+		amt = mini(amt, int(w.get("gold", 0)))
+	else:
+		amt = mini(amt, GOLD_CAP - int(w.get("gold", 0)))
+	var res := GuildRules.deposit(_guilds, gid, mkey, amt, now) if deposit else GuildRules.withdraw(_guilds, gid, mkey, amt, now)
+	if not bool(res["ok"]):
+		if is_peer_live(sender):
+			sync_guild_feedback.rpc_id(sender, str(res["error"]))
+		return
+	_guilds = res["guilds"]
+	w["gold"] = int(w.get("gold", 0)) + (-amt if deposit else amt)
+	_srv_save_guilds()
+	_push_wallet(sender)
+	_srv_persist_peer_character(sender)
+	_broadcast_guild_updates_for_online()
+	if is_peer_live(sender):
+		sync_guild_feedback.rpc_id(sender, ("Depositado %d Ouro no tesouro." if deposit else "Retirado %d Ouro do tesouro.") % amt)
+
+
 func request_guild_kick(target_key: String) -> void:
 	if is_client_connected():
 		server_guild_kick.rpc_id(1, target_key)
@@ -5737,7 +6030,7 @@ func submit_guild_chat(text: String) -> void:
 	if not players.has(sender):
 		return
 	var clean := text.strip_edges().substr(0, 200)
-	if clean.is_empty():
+	if clean.is_empty() or not _chat_allowed(sender, clean):
 		return
 	var gid := str((players[sender] as Dictionary).get("guild_id", ""))
 	if gid.is_empty():
@@ -6696,7 +6989,7 @@ func submit_party_chat(text: String) -> void:
 	if not players.has(sender):
 		return
 	var clean := text.strip_edges().substr(0, 200)
-	if clean.is_empty():
+	if clean.is_empty() or not _chat_allowed(sender, clean):
 		return
 	_srv_reload_parties()
 	var pid := PartyRules.find_member_party_id(_parties, _guild_member_key(sender))
@@ -6907,6 +7200,9 @@ func voice_ui_flags() -> Dictionary:
 
 
 func voice_in_war() -> bool:
+	if mmorpg or c_server_mmorpg:
+		# The server routes by each sender's zone; a client is at war in the War zone.
+		return (not is_server) and my_zone_id == ZoneRules.ZONE_WAR
 	return not tower and match_phase == "em_jogo"
 
 
@@ -7110,6 +7406,7 @@ func _voice_member_rows() -> Array:
 			"call_peer": int(_voice_call.get(pid, 0)),
 			"deaf": _voice_deaf.has(pid),
 			"pos": pawn.global_position if pawn != null else Vector3.ZERO,
+			"zone": player_zone(pid) if mmorpg else "",
 		}
 	_voice_members_at = now
 	return _voice_members.values()
@@ -7344,26 +7641,14 @@ func is_mmorpg_active() -> bool:
 
 func player_level(peer_id: int) -> int:
 	if is_server and not preview:
-		return clampi(int(peer_level_state(peer_id)["level"]), 1, ProgressionRules.MAX_LEVEL)
-	return clampi(my_level, 1, ProgressionRules.MAX_LEVEL)
+		return clampi(int(peer_level_state(peer_id)["level"]), 1, LevelRules.MAX_LEVEL)
+	return clampi(my_level, 1, LevelRules.MAX_LEVEL)
 
 
 func player_exp(peer_id: int) -> int:
 	if is_server and not preview:
 		return maxi(0, int(peer_level_state(peer_id)["exp"]))
 	return maxi(0, my_exp)
-
-
-func player_stat_points(peer_id: int) -> int:
-	if is_server and not preview:
-		return maxi(0, int(_peer_stat_points.get(peer_id, 0)))
-	return maxi(0, my_stat_points)
-
-
-func player_stats(peer_id: int) -> Dictionary:
-	if is_server and not preview:
-		return ProgressionRules.sanitize_stats(_peer_stats.get(peer_id, {}))
-	return ProgressionRules.sanitize_stats(my_stats)
 
 
 func player_equipment(peer_id: int) -> Dictionary:
@@ -7412,197 +7697,52 @@ func _refresh_peer_pawn_growth(peer_id: int, heal_full: bool = false) -> void:
 			pawn._sync_vitals(sim_clock)
 
 
-func grant_character_exp(peer_id: int, amount: int, reason: String = "") -> void:
+func grant_character_exp(peer_id: int, amount: int, reason: String = "", buffed: bool = true) -> void:
 	if amount <= 0:
 		return
+	var now_unix := int(Time.get_unix_time_from_system())
 	if preview:
-		var res := ProgressionRules.apply_exp(my_level, my_exp, my_stat_points, amount)
-		my_level = int(res["level"])
-		my_exp = int(res["exp"])
-		my_stat_points = int(res["stat_points"])
+		var eff_xp := DailyRules.apply_buff(amount, xp_buff_until, now_unix) if buffed else amount
+		var prev_lv := my_level
+		var granted := LevelRules.grant(my_level, my_exp, eff_xp)
+		my_level = int(granted["level"])
+		my_exp = int(granted["exp"])
 		tower_level = my_level
 		tower_exp = my_exp
-		_refresh_peer_pawn_growth(1, bool(res["leveled"]))
+		var leveled := my_level > prev_lv
+		_refresh_peer_pawn_growth(1, leveled)
 		_save_active_to_local_roster()
 		progression_changed.emit()
-		if bool(res["leveled"]):
-			mmorpg_feedback.emit("Subiu para o Nivel %d! (+%d Pontos de Atributo)" % [my_level, int(res["levels_gained"]) * ProgressionRules.STAT_POINTS_PER_LEVEL])
+		if leveled:
+			mmorpg_feedback.emit("Subiu para o Nivel %d!" % my_level)
 		return
 	if not (is_server and multiplayer.is_server()) or not players.has(peer_id):
 		return
+	var w := _server_wallet(peer_id)
+	var eff_xp := DailyRules.apply_buff(amount, int(w.get("xp_buff_until", 0)), now_unix) if buffed else amount
 	var cur_lv := player_level(peer_id)
 	var cur_xp := player_exp(peer_id)
-	var cur_pts := player_stat_points(peer_id)
-	var res := ProgressionRules.apply_exp(cur_lv, cur_xp, cur_pts, amount)
-	var new_lv := int(res["level"])
-	var new_xp := int(res["exp"])
-	var new_pts := int(res["stat_points"])
+	var granted := LevelRules.grant(cur_lv, cur_xp, eff_xp)
+	var new_lv := int(granted["level"])
+	var new_xp := int(granted["exp"])
 	_peer_levels[peer_id] = {"level": new_lv, "exp": new_xp}
-	_peer_stat_points[peer_id] = new_pts
 	players[peer_id]["level"] = new_lv
-	var leveled := bool(res["leveled"])
+	var leveled := new_lv > cur_lv
 	if leveled:
 		_refresh_peer_pawn_growth(peer_id, true)
 		_sync_players()
 		_srv_persist_peer_character(peer_id, true)
-		_send_mmorpg_feedback(peer_id, "Subiu para o Nivel %d! (+%d Pontos de Atributo)" % [new_lv, int(res["levels_gained"]) * ProgressionRules.STAT_POINTS_PER_LEVEL])
+		_send_mmorpg_feedback(peer_id, "Subiu para o Nivel %d!" % new_lv)
 	else:
 		_srv_persist_peer_character(peer_id, false)
 	_push_wallet(peer_id)
 	if not reason.is_empty() and not leveled:
-		_send_mmorpg_feedback(peer_id, "+%d EXP (%s)" % [amount, reason])
+		_send_mmorpg_feedback(peer_id, "+%d EXP (%s)" % [eff_xp, reason])
 
 
 ## --- Equipment & Vendor Shop RPCs -------------------------------------------
 
-func equip_gear(bag_index: int) -> void:
-	if preview:
-		var res := ItemRules.equip_from_bag(my_equipment, my_inventory, bag_index, my_class, my_level)
-		if bool(res["ok"]):
-			my_equipment = res["equipment"]
-			my_inventory = res["inventory"]
-			_refresh_peer_pawn_growth(1)
-			_save_active_to_local_roster()
-			wallet_changed.emit()
-			progression_changed.emit()
-		else:
-			mmorpg_feedback.emit("Nao foi possivel equipar (%s)." % str(res["reason"]))
-		return
-	if is_client_connected():
-		server_equip_gear.rpc_id(1, bag_index)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func server_equip_gear(bag_index: int) -> void:
-	if not (is_server and multiplayer.is_server()):
-		return
-	var sender := multiplayer.get_remote_sender_id()
-	if not players.has(sender):
-		return
-	var w := _server_wallet(sender)
-	var cls := str((players[sender] as Dictionary).get("class", "paladin"))
-	var res := ItemRules.equip_from_bag(w.get("equipment", {}), w.get("inventory", []), bag_index, cls, player_level(sender))
-	if not bool(res["ok"]):
-		_send_mmorpg_feedback(sender, "Nao foi possivel equipar (%s)." % str(res["reason"]))
-		return
-	w["equipment"] = res["equipment"]
-	w["inventory"] = res["inventory"]
-	_refresh_peer_pawn_growth(sender)
-	_push_wallet(sender)
-	_srv_persist_peer_character(sender, false)
-
-
-func unequip_gear(slot: String) -> void:
-	if preview:
-		var res := ItemRules.unequip_to_bag(my_equipment, my_inventory, slot)
-		if bool(res["ok"]):
-			my_equipment = res["equipment"]
-			my_inventory = res["inventory"]
-			_refresh_peer_pawn_growth(1)
-			_save_active_to_local_roster()
-			wallet_changed.emit()
-			progression_changed.emit()
-		else:
-			mmorpg_feedback.emit("Nao foi possivel desequipar (%s)." % str(res["reason"]))
-		return
-	if is_client_connected():
-		server_unequip_gear.rpc_id(1, slot)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func server_unequip_gear(slot: String) -> void:
-	if not (is_server and multiplayer.is_server()):
-		return
-	var sender := multiplayer.get_remote_sender_id()
-	if not players.has(sender):
-		return
-	var w := _server_wallet(sender)
-	var res := ItemRules.unequip_to_bag(w.get("equipment", {}), w.get("inventory", []), slot)
-	if not bool(res["ok"]):
-		_send_mmorpg_feedback(sender, "Nao foi possivel desequipar (%s)." % str(res["reason"]))
-		return
-	w["equipment"] = res["equipment"]
-	w["inventory"] = res["inventory"]
-	_refresh_peer_pawn_growth(sender)
-	_push_wallet(sender)
-	_srv_persist_peer_character(sender, false)
-
-
-func buy_gear(item_id: String) -> void:
-	if preview:
-		if not ItemRules.known_gear(item_id) or my_inventory.size() >= ItemRules.MAX_BAG_ITEMS:
-			return
-		var cost := ItemRules.buy_price(item_id, "common")
-		if gold < cost:
-			mmorpg_feedback.emit("Ouro insuficiente.")
-			return
-		gold -= cost
-		my_inventory.append(ItemRules.make_item(item_id, "common", "shop_%d" % Time.get_ticks_msec()))
-		_save_active_to_local_roster()
-		wallet_changed.emit()
-		return
-	if is_client_connected():
-		server_buy_gear.rpc_id(1, item_id)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func server_buy_gear(item_id: String) -> void:
-	if not (is_server and multiplayer.is_server()):
-		return
-	var sender := multiplayer.get_remote_sender_id()
-	if not players.has(sender) or not ItemRules.known_gear(item_id):
-		return
-	var w := _server_wallet(sender)
-	var inv: Array = w.get("inventory", [])
-	if inv.size() >= ItemRules.MAX_BAG_ITEMS:
-		_send_mmorpg_feedback(sender, "Bolsa cheia.")
-		return
-	var cost := ItemRules.buy_price(item_id, "common")
-	if int(w.get("gold", 0)) < cost:
-		_send_mmorpg_feedback(sender, "Ouro insuficiente.")
-		return
-	w["gold"] = int(w["gold"]) - cost
-	var uid := "shop_%d_%d" % [sender, int(Time.get_unix_time_from_system())]
-	inv.append(ItemRules.make_item(item_id, "common", uid))
-	w["inventory"] = inv
-	_push_wallet(sender)
-	_srv_persist_peer_character(sender, true)
-	_send_mmorpg_feedback(sender, "Comprado: %s (-%d Ouro)" % [ItemRules.item_name(inv[inv.size() - 1]), cost])
-
-
-func sell_gear(bag_index: int) -> void:
-	if preview:
-		if bag_index < 0 or bag_index >= my_inventory.size():
-			return
-		var price := ItemRules.sell_price(my_inventory[bag_index])
-		my_inventory.remove_at(bag_index)
-		gold = mini(GOLD_CAP, gold + price)
-		_save_active_to_local_roster()
-		wallet_changed.emit()
-		return
-	if is_client_connected():
-		server_sell_gear.rpc_id(1, bag_index)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func server_sell_gear(bag_index: int) -> void:
-	if not (is_server and multiplayer.is_server()):
-		return
-	var sender := multiplayer.get_remote_sender_id()
-	if not players.has(sender):
-		return
-	var w := _server_wallet(sender)
-	var inv: Array = w.get("inventory", [])
-	if bag_index < 0 or bag_index >= inv.size():
-		return
-	var item: Dictionary = inv[bag_index]
-	var price := ItemRules.sell_price(item)
-	inv.remove_at(bag_index)
-	w["inventory"] = inv
-	w["gold"] = mini(GOLD_CAP, int(w.get("gold", 0)) + price)
-	_push_wallet(sender)
-	_srv_persist_peer_character(sender, false)
-	_send_mmorpg_feedback(sender, "Vendido: %s (+%d Ouro)" % [ItemRules.item_name(item), price])
+## Phase 1 runs on the Ethereum Relic + Potions + Materials economy: no RPG gear.
 
 
 func sell_material(mat_id: String, qty: int = 1) -> void:
@@ -7647,73 +7787,6 @@ func server_sell_material(mat_id: String, qty: int) -> void:
 	_push_wallet(sender)
 	_srv_persist_peer_character(sender, false)
 	_send_mmorpg_feedback(sender, "Vendido %dx %s (+%d Ouro)" % [take, ItemRules.material_name(mat_id), gain])
-
-
-## --- Stat Allocation RPCs ---------------------------------------------------
-
-func allocate_stat_point(stat_key: String, amount: int = 1) -> void:
-	if preview:
-		var res := ProgressionRules.allocate_stat(my_stats, my_stat_points, stat_key, amount)
-		if bool(res["ok"]):
-			my_stats = res["stats"]
-			my_stat_points = int(res["stat_points"])
-			_refresh_peer_pawn_growth(1)
-			_save_active_to_local_roster()
-			progression_changed.emit()
-		return
-	if is_client_connected():
-		server_allocate_stat.rpc_id(1, stat_key, amount)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func server_allocate_stat(stat_key: String, amount: int) -> void:
-	if not (is_server and multiplayer.is_server()):
-		return
-	var sender := multiplayer.get_remote_sender_id()
-	if not players.has(sender):
-		return
-	var res := ProgressionRules.allocate_stat(player_stats(sender), player_stat_points(sender), stat_key, amount)
-	if not bool(res["ok"]):
-		_send_mmorpg_feedback(sender, "Sem pontos de atributo disponiveis.")
-		return
-	_peer_stats[sender] = res["stats"]
-	_peer_stat_points[sender] = int(res["stat_points"])
-	_refresh_peer_pawn_growth(sender)
-	_push_wallet(sender)
-	_srv_persist_peer_character(sender, false)
-
-
-func reset_stat_points() -> void:
-	if preview:
-		var res := ProgressionRules.reset_stats(my_level)
-		my_stats = res["stats"]
-		my_stat_points = int(res["stat_points"])
-		_refresh_peer_pawn_growth(1)
-		_save_active_to_local_roster()
-		progression_changed.emit()
-		return
-	if is_client_connected():
-		server_reset_stats.rpc_id(1)
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func server_reset_stats() -> void:
-	if not (is_server and multiplayer.is_server()):
-		return
-	var sender := multiplayer.get_remote_sender_id()
-	if not players.has(sender):
-		return
-	var pawn := _pawn_by_id(sender)
-	if pawn != null and not ZoneRules.in_safe_zone(player_zone(sender), pawn.position):
-		_send_mmorpg_feedback(sender, "Reset de atributos apenas em Zona Segura.")
-		return
-	var res := ProgressionRules.reset_stats(player_level(sender))
-	_peer_stats[sender] = res["stats"]
-	_peer_stat_points[sender] = int(res["stat_points"])
-	_refresh_peer_pawn_growth(sender)
-	_push_wallet(sender)
-	_srv_persist_peer_character(sender, true)
-	_send_mmorpg_feedback(sender, "Atributos redistribuidos!")
 
 
 ## --- Interactive NPC Quest Giver RPCs ---------------------------------------
@@ -7842,9 +7915,11 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 	var zone_id := ZoneRules.normalize_zone(str(minfo.get("zone_id", ZoneRules.zone_for_y(mob_pawn.position.y))))
 
 	if preview:
-		var loot_p := LootRules.roll_mob_loot(creature_code, mob_level, is_boss, _loot_rng, "pdrop")
+		var loot_p := LootRules.roll_mob_loot(creature_code, mob_level, is_boss, _loot_rng, "pdrop", zone_id)
 		_apply_loot_to_local_preview(loot_p)
-		var xp_p := ProgressionRules.mob_kill_exp(mob_level, my_level, is_boss, 1)
+		var xp_p := LevelRules.mob_kill_exp(mob_level, my_level, is_boss, 1)
+		if zone_id == ZoneRules.ZONE_HUNT_ABYSS:
+			xp_p *= TowerData.PVP_XP_MULT
 		grant_character_exp(1, xp_p)
 		var qres_p := QuestRules.record_npc_kill(my_npc_quests, creature_code, zone_id, is_boss)
 		if bool(qres_p["changed"]):
@@ -7866,7 +7941,9 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 				recipients.append(pid)
 	var psize := maxi(1, recipients.size())
 	for pid in recipients:
-		var xp := ProgressionRules.mob_kill_exp(mob_level, player_level(pid), is_boss, psize)
+		var xp := LevelRules.mob_kill_exp(mob_level, player_level(pid), is_boss, psize)
+		if zone_id == ZoneRules.ZONE_HUNT_ABYSS:
+			xp *= TowerData.PVP_XP_MULT  # The PvP zone pays double, like the PvP Tower.
 		grant_character_exp(pid, xp, str(minfo.get("name", creature_code)))
 		var cur_q: Dictionary = _peer_npc_quests.get(pid, QuestRules.default_npc_state())
 		var qres := QuestRules.record_npc_kill(cur_q, creature_code, zone_id, is_boss)
@@ -7878,9 +7955,28 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 				_send_mmorpg_feedback(pid, "Missao pronta para entrega: %s" % str((QuestRules.NPC_CATALOG[str(ready_qid)] as Dictionary)["title"]))
 
 	# Spawn authoritative ground loot drop for killer.
-	var loot := LootRules.roll_mob_loot(creature_code, mob_level, is_boss, _loot_rng, "drop_%d" % _next_drop_id)
+	var loot := LootRules.roll_mob_loot(creature_code, mob_level, is_boss, _loot_rng, "drop_%d" % _next_drop_id, zone_id)
+	# Party: members near the mob split the gold and take turns on the rest.
+	var near: Array = []
+	for pid in recipients:
+		var pw := _pawn_by_id(int(pid))
+		if pw != null and pw.global_position.distance_to(mob_pawn.global_position) <= LootRules.PARTY_SHARE_RADIUS:
+			near.append(int(pid))
+	var drop_owner := killer_id
+	if near.size() > 1:
+		var gold_shares := LootRules.split_gold(int(loot.get("gold", 0)), near.size())
+		for i in near.size():
+			var gw := _server_wallet(int(near[i]))
+			gw["gold"] = mini(GOLD_CAP, int(gw.get("gold", 0)) + int(gold_shares[i]))
+			_push_wallet(int(near[i]))
+			_send_mmorpg_feedback(int(near[i]), "+%d Ouro (grupo)" % int(gold_shares[i]))
+		loot["gold"] = 0
+		var cursor_key := int(near.min())
+		var turn := LootRules.next_owner(near, int(_party_loot_cursor.get(cursor_key, 0)))
+		_party_loot_cursor[cursor_key] = int(turn["cursor"])
+		drop_owner = int(turn["owner"])
 	if not LootRules.is_loot_empty(loot):
-		_srv_spawn_ground_drop(zone_id, mob_pawn.global_position, killer_id, loot)
+		_srv_spawn_ground_drop(zone_id, mob_pawn.global_position, drop_owner, loot)
 
 
 func _apply_loot_to_local_preview(loot: Dictionary) -> void:
@@ -8057,7 +8153,14 @@ func server_travel_zone(target_zone: String, tower_floor_n: int = 1) -> void:
 		# the client reaches them through the Guardiao da Torre buttons.
 		_send_mmorpg_feedback(sender, "A Torre Infinita abre pelo Guardiao da Torre.")
 		return
-	var fn := maxi(1, tower_floor_n)
+	if z == ZoneRules.ZONE_WAR and not _mmo_war_open_now():
+		_send_mmorpg_feedback(sender, "A Arena da Guerra das Nações só abre no domingo às 12:00 (Brasília). %s" % WarScheduleRules.describe(unix_now()))
+		return
+	_srv_travel_peer(sender, z, maxi(1, tower_floor_n))
+
+
+## Move a peer to a zone on the unified server and sync it.
+func _srv_travel_peer(sender: int, z: String, fn: int) -> void:
 	var pawn := _pawn_by_id(sender)
 	if pawn == null:
 		return

@@ -33,9 +33,8 @@ static func run() -> Dictionary:
 	for i in 60:
 		rng.seed = 5000 + i
 		var l := LootRules.roll_mob_loot("tower_eye", 30, i % 3 == 0, rng, "x%d" % i)
-		for item in (l.get("items", []) as Array):
-			if ItemRules.sanitize_item(item).is_empty():
-				failures.append("rolled item failed sanitize: %s" % str(item))
+		if not (l.get("items", []) as Array).is_empty():
+			failures.append("Phase 1 has no RPG gear drops")
 		for mid in (l.get("materials", {}) as Dictionary).keys():
 			if not ItemRules.known_material(str(mid)):
 				failures.append("rolled unknown material %s" % str(mid))
@@ -56,4 +55,37 @@ static func run() -> Dictionary:
 	if str(LootRules.can_pickup(drop, 11, near, "hunt_meadow", 100.0 + LootRules.DESPAWN_SECONDS + 1.0)["reason"]) != "expired":
 		failures.append("expired drops cannot be picked up")
 
+	# Hunting-zone ETH Piece curve: Meadow 2-8%, Ruins 10-25%, Abyss 30-60%.
+	var bands := {"hunt_meadow": [2, 8, 1, 10], "hunt_ruins": [10, 25, 11, 20], "hunt_abyss": [30, 60, 21, 30]}
+	for zid in bands.keys():
+		var b: Array = bands[zid]
+		if LootRules.zone_shard_percent(zid, int(b[2])) != int(b[0]) or LootRules.zone_shard_percent(zid, int(b[3])) != int(b[1]):
+			failures.append("%s shard curve must run %d-%d%%" % [zid, int(b[0]), int(b[1])])
+		if LootRules.zone_shard_percent(zid, 99) != int(b[1]) or LootRules.zone_shard_percent(zid, 0) != int(b[0]):
+			failures.append("%s shard curve must clamp at both ends" % zid)
+	if LootRules.zone_shard_percent("castle", 5) != -1:
+		failures.append("zones without a curve keep the legacy rule")
+	var hits := 0
+	for i in 2000:
+		rng.seed = 90000 + i
+		hits += int(LootRules.roll_mob_loot("crypt_brute", 1, false, rng, "z", "hunt_meadow")["eth_shards"])
+	if hits < 10 or hits > 70:
+		failures.append("Meadow shard rate must sit near 2%% (got %d/2000)" % hits)
+	for i in 40:
+		rng.seed = 70000 + i
+		var boss_shards := int(LootRules.roll_mob_loot("floor_warden", 10, true, rng, "b", "hunt_meadow")["eth_shards"])
+		if boss_shards < 1 or boss_shards > 3:
+			failures.append("hunting-zone boss drops 1-3 shards, got %d" % boss_shards)
+	# Party loot: gold is split exactly, the rest goes round robin.
+	var shares := LootRules.split_gold(10, 3)
+	if shares != [4, 3, 3] or LootRules.split_gold(0, 2) != [0, 0] or not LootRules.split_gold(5, 0).is_empty():
+		failures.append("split_gold must add up and give the leftover to the first members: %s" % str(shares))
+	var order: Array = []
+	var cursor := 0
+	for i in 5:
+		var turn := LootRules.next_owner([11, 12, 13], cursor)
+		order.append(int(turn["owner"]))
+		cursor = int(turn["cursor"])
+	if order != [11, 12, 13, 11, 12]:
+		failures.append("party loot must rotate through the members: %s" % str(order))
 	return {"pass": failures.is_empty(), "failures": failures}

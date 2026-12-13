@@ -65,7 +65,8 @@ static func sanitize_offer(raw: Variant, wallet: Dictionary) -> Dictionary:
 	var inv: Array = wallet.get("inventory", []) if wallet.get("inventory", []) is Array else []
 	var seen_g := {}
 	var g_indices: Array = []
-	var raw_g: Variant = d.get("gear_indices", [])
+	# Phase 1: RPG gear is disabled, so no gear can enter a trade offer.
+	var raw_g: Variant = []
 	if raw_g is Array:
 		for item in (raw_g as Array):
 			var idx := int(item)

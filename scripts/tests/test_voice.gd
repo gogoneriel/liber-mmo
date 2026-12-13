@@ -323,6 +323,25 @@ static func _routing(failures: Array[String]) -> void:
 	var heard_war := VoiceCallRules.recipients(VoiceCallRules.KIND_PROXIMITY, talker, [talker, neighbour, _peer(5, "aethor", close)], true)
 	if heard_war != [5]:
 		failures.append("in War, proximity voice stays inside the nation")
+	# Unified server: proximity is strictly the same zone; party and direct stay global.
+	var z_talk := _peer(2, "aethor", near, {"zone": "hunt_meadow"})
+	var z_same := _peer(3, "drakhar", close, {"zone": "hunt_meadow"})
+	var z_other := _peer(4, "aethor", close, {"zone": "castle"})
+	if VoiceCallRules.recipients(VoiceCallRules.KIND_PROXIMITY, z_talk, [z_talk, z_same, z_other], false) != [3]:
+		failures.append("proximity voice must never cross zones")
+	var w_talk := _peer(2, "aethor", near, {"zone": "war"})
+	var w_enemy := _peer(3, "drakhar", close, {"zone": "war"})
+	var w_ally := _peer(5, "aethor", close, {"zone": "war"})
+	if VoiceCallRules.recipients(VoiceCallRules.KIND_PROXIMITY, w_talk, [w_talk, w_enemy, w_ally], false) != [5]:
+		failures.append("in the War zone proximity voice stays inside the nation")
+	var p_a := _peer(2, "aethor", near, {"zone": "castle", "voice_party": true, "party_id": "p1"})
+	var p_b := _peer(3, "aethor", far, {"zone": "hunt_abyss", "voice_party": true, "party_id": "p1"})
+	if VoiceCallRules.recipients(VoiceCallRules.KIND_PARTY, p_a, [p_a, p_b], false) != [3]:
+		failures.append("party voice is global across zones")
+	var d_a := _peer(2, "aethor", near, {"zone": "castle", "call_peer": 3})
+	var d_b := _peer(3, "drakhar", far, {"zone": "tower", "call_peer": 2})
+	if VoiceCallRules.recipients(VoiceCallRules.KIND_DIRECT, d_a, [d_a, d_b], false) != [3]:
+		failures.append("direct calls are global across zones")
 	var radio := VoiceCallRules.recipients(VoiceCallRules.KIND_NATION, talker, [talker, neighbour, distant], true)
 	if radio != [4]:
 		failures.append("the nation radio reaches the whole nation anywhere, got %s" % str(radio))

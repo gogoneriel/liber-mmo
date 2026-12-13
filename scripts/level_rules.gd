@@ -88,3 +88,22 @@ static func grant(level: int, exp: int, amount: int) -> Dictionary:
 	if next_level >= MAX_LEVEL:
 		bank = 0
 	return {"level": next_level, "exp": bank}
+
+
+## XP reward for killing a mob at `mob_level` by a player at `player_level`.
+static func mob_kill_exp(mob_level: int, player_level: int, is_boss: bool = false, party_size: int = 1) -> int:
+	var ml := maxi(1, mob_level)
+	var pl := maxi(1, player_level)
+	var base := 22.0 + float(ml) * 9.0
+	if is_boss:
+		base *= 4.0
+	var delta := ml - pl
+	var delta_mult := 1.0
+	if delta >= 3:
+		delta_mult = 1.20
+	elif delta <= -8:
+		delta_mult = 0.25
+	elif delta <= -4:
+		delta_mult = 0.60
+	var party_mult := 1.0 + minf(0.25, float(maxi(0, party_size - 1)) * 0.05)
+	return maxi(4, int(round(base * delta_mult * party_mult)))

@@ -365,11 +365,6 @@ func _fill_sell() -> void:
 
 	# Listable items from local wallet
 	var any_item := false
-	for idx in Game.my_inventory.size():
-		any_item = true
-		var gitem: Dictionary = Game.my_inventory[idx]
-		var glabel := _describe_item({"kind": "gear", "gear": gitem})
-		_add_sell_row(glabel, {"kind": "gear", "bag_index": idx})
 	for mid in Game.my_materials.keys():
 		var mhave := int(Game.my_materials.get(mid, 0))
 		if mhave > 0:

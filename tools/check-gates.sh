@@ -49,6 +49,14 @@ if [ -n "$capture_hits" ]; then
   fail "OS.execute is only allowed in scripts/capture.gd (local capture carve-out)"
 fi
 
+# The recorder must run the same on Windows and Linux: no POSIX-only helpers.
+posix_hits=$(grep -n -E '"(mkfifo|dd|rm|test|cmd|del)"|/usr/bin/|/bin/sh' scripts/capture.gd scripts/capture_rules.gd 2>/dev/null \
+  | grep -v 'const POSIX_ONLY' || true)
+if [ -n "$posix_hits" ]; then
+  echo "$posix_hits"
+  fail "capture must not depend on POSIX-only commands (mkfifo/dd/rm/test)"
+fi
+
 # --- Gate 2: allowed extensions per content dir ------------------------------
 bad_ext()
 {

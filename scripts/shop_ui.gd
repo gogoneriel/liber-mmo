@@ -236,17 +236,16 @@ func _build_panel() -> void:
 	header.add_child(x_btn)
 	box.add_child(header)
 
-	# --- 4-Tab Strip ---
+	# --- 3-Tab Strip ---
 	var tab_row := HBoxContainer.new()
 	tab_row.add_theme_constant_override("separation", 8)
 	for spec in [
 		{"id": "potions", "key": "shop_tab_potions"},
-		{"id": "gear", "key": ""},
 		{"id": "quest", "key": "shop_tab_quest"},
 		{"id": "refine", "key": "shop_tab_refine"},
 	]:
 		var btn := Button.new()
-		btn.text = "Equipamentos" if str(spec["id"]) == "gear" else Locale.line(Game.lang, str(spec["key"]))
+		btn.text = Locale.line(Game.lang, str(spec["key"]))
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.custom_minimum_size = Vector2(0, 38)
 		btn.focus_mode = Control.FOCUS_NONE
@@ -653,8 +652,6 @@ func _rebuild() -> void:
 	match _active_tab:
 		"potions":
 			_build_potions_tab()
-		"gear":
-			_build_gear_tab()
 		"quest":
 			_build_quest_tab()
 		"refine":
@@ -665,93 +662,42 @@ func _rebuild() -> void:
 		_hint.text = Locale.line(Game.lang, "shop_pick")
 
 
-func _build_gear_tab() -> void:
-	var buy_hdr := MenuTheme.make_label("COMPRAR EQUIPAMENTOS (ALQUIMISTA)", 13, GOLD_BRIGHT)
-	_tab_body.add_child(buy_hdr)
-	for iid in ItemRules.VENDOR_GEAR_ORDER:
-		var item := ItemRules.make_item(str(iid), "common")
-		var spec := ItemRules.item_spec(item)
-		var price := ItemRules.buy_price(str(iid), "common")
-		var classes: Array = spec.get("classes", [])
-		var cls_tag := "Todas" if classes.is_empty() else ", ".join(classes)
-		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, Color(GOLD.r, GOLD.g, GOLD.b, 0.28), 10, 1, 12, 8))
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 10)
-		row.alignment = BoxContainer.ALIGNMENT_CENTER
-		var info := VBoxContainer.new()
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		info.add_child(MenuTheme.make_label("[%s] %s  (Nv.%d · %s)" % [str(spec["slot"]).to_upper(), str(spec["name"]), int(spec.get("req_level", 1)), cls_tag], 13, MenuTheme.TEXT_PRIMARY))
-		info.add_child(MenuTheme.make_label(ItemRules.describe_stats(item), 11, MenuTheme.TEXT_MUTED))
-		row.add_child(info)
-		var btn := Button.new()
-		btn.text = "Comprar (%d Ouro)" % price
-		btn.custom_minimum_size = Vector2(138, 34)
-		btn.focus_mode = Control.FOCUS_NONE
-		btn.disabled = Game.gold < price or Game.my_inventory.size() >= ItemRules.MAX_BAG_ITEMS
-		MenuTheme.apply_cta(btn, GOLD)
-		btn.pressed.connect(func() -> void:
-			AudioDirector.play_ui("ui_confirm")
-			Game.buy_gear(str(iid))
-		)
-		row.add_child(btn)
-		card.add_child(row)
-		_tab_body.add_child(card)
-
-	if not Game.my_inventory.is_empty() or not Game.my_materials.is_empty():
-		_tab_body.add_child(_divider())
-		_tab_body.add_child(MenuTheme.make_label("VENDER ITENS DA BOLSA", 13, GOLD_BRIGHT))
-		for i in Game.my_inventory.size():
-			var bag_item: Dictionary = Game.my_inventory[i]
-			var sp := ItemRules.sell_price(bag_item)
-			var scard := PanelContainer.new()
-			scard.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, ItemRules.rarity_color(str(bag_item.get("rarity", "common"))), 10, 1, 12, 8))
-			var srow := HBoxContainer.new()
-			srow.add_theme_constant_override("separation", 10)
-			var slbl := MenuTheme.make_label("%s (%s)" % [ItemRules.item_name(bag_item), ItemRules.describe_stats(bag_item)], 12, ItemRules.rarity_color(str(bag_item.get("rarity", "common"))))
-			slbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			srow.add_child(slbl)
-			var sbtn := Button.new()
-			sbtn.text = "Vender (+%dg)" % sp
-			sbtn.custom_minimum_size = Vector2(118, 30)
-			sbtn.focus_mode = Control.FOCUS_NONE
-			MenuTheme.apply_button(sbtn)
-			sbtn.pressed.connect(func() -> void:
-				AudioDirector.play_ui("ui_click")
-				Game.sell_gear(i)
-			)
-			srow.add_child(sbtn)
-			scard.add_child(srow)
-			_tab_body.add_child(scard)
-		for mid in Game.my_materials.keys():
-			var qty := int(Game.my_materials.get(mid, 0))
-			if qty <= 0:
-				continue
-			var unit := ItemRules.material_sell_price(str(mid))
-			var mcard := PanelContainer.new()
-			mcard.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, Color(0.42, 0.78, 0.62, 0.45), 10, 1, 12, 8))
-			var mrow := HBoxContainer.new()
-			mrow.add_theme_constant_override("separation", 10)
-			var mlbl := MenuTheme.make_label("%s x%d (%dg cada)" % [ItemRules.material_name(str(mid)), qty, unit], 12, MenuTheme.TEXT_PRIMARY)
-			mlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			mrow.add_child(mlbl)
-			var mbtn := Button.new()
-			mbtn.text = "Vender tudo (+%dg)" % (unit * qty)
-			mbtn.custom_minimum_size = Vector2(138, 30)
-			mbtn.focus_mode = Control.FOCUS_NONE
-			MenuTheme.apply_button(mbtn)
-			mbtn.pressed.connect(func() -> void:
-				AudioDirector.play_ui("ui_click")
-				Game.sell_material(str(mid), qty)
-			)
-			mrow.add_child(mbtn)
-			mcard.add_child(mrow)
-			_tab_body.add_child(mcard)
-
-
 func _build_potions_tab() -> void:
 	for id in PotionRules.ORDER:
 		_tab_body.add_child(_sku_card(str(id)))
+	if not Game.my_materials.is_empty():
+		var has_mat := false
+		for mid in Game.my_materials.keys():
+			if int(Game.my_materials.get(mid, 0)) > 0:
+				has_mat = true
+				break
+		if has_mat:
+			_tab_body.add_child(_divider())
+			_tab_body.add_child(MenuTheme.make_label("VENDER MATERIAIS", 13, GOLD_BRIGHT))
+			for mid in Game.my_materials.keys():
+				var qty := int(Game.my_materials.get(mid, 0))
+				if qty <= 0:
+					continue
+				var unit := ItemRules.material_sell_price(str(mid))
+				var mcard := PanelContainer.new()
+				mcard.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, Color(0.42, 0.78, 0.62, 0.45), 10, 1, 12, 8))
+				var mrow := HBoxContainer.new()
+				mrow.add_theme_constant_override("separation", 10)
+				var mlbl := MenuTheme.make_label("%s x%d (%dg cada)" % [ItemRules.material_name(str(mid)), qty, unit], 12, MenuTheme.TEXT_PRIMARY)
+				mlbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+				mrow.add_child(mlbl)
+				var mbtn := Button.new()
+				mbtn.text = "Vender tudo (+%dg)" % (unit * qty)
+				mbtn.custom_minimum_size = Vector2(138, 30)
+				mbtn.focus_mode = Control.FOCUS_NONE
+				MenuTheme.apply_button(mbtn)
+				mbtn.pressed.connect(func() -> void:
+					AudioDirector.play_ui("ui_click")
+					Game.sell_material(str(mid), qty)
+				)
+				mrow.add_child(mbtn)
+				mcard.add_child(mrow)
+				_tab_body.add_child(mcard)
 	for i in _slots.size():
 		var button := _slots[i] as Button
 		var sku := str(Game.potion_slots[i]) if i < Game.potion_slots.size() else ""

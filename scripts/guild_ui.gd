@@ -239,6 +239,8 @@ func _populate_in_guild() -> void:
 	hbox.add_child(MenuTheme.make_label(Locale.line(lang, "guild_chat_hint"), 11, MenuTheme.TEXT_MUTED))
 	_body_box.add_child(head_card)
 
+	_add_motd_and_treasury(g, my_role)
+
 	if my_role == "leader" or my_role == "officer":
 		var inv_row := HBoxContainer.new()
 		inv_row.add_theme_constant_override("separation", 8)
@@ -317,6 +319,8 @@ func _populate_in_guild() -> void:
 				r.add_child(kick_btn)
 		_body_box.add_child(row_card)
 
+	_add_leaderboard(g)
+
 	var foot := HBoxContainer.new()
 	foot.add_theme_constant_override("separation", 10)
 	foot.alignment = BoxContainer.ALIGNMENT_END
@@ -348,3 +352,106 @@ func _populate_in_guild() -> void:
 		)
 		foot.add_child(dis_btn)
 	_body_box.add_child(foot)
+
+
+func _add_motd_and_treasury(g: Dictionary, my_role: String) -> void:
+	var motd := str(g.get("motd", ""))
+	var motd_card := PanelContainer.new()
+	motd_card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, MenuTheme.GOLD_DIM, 10, 1, 14, 10))
+	var mbox := VBoxContainer.new()
+	mbox.add_theme_constant_override("separation", 6)
+	motd_card.add_child(mbox)
+	mbox.add_child(MenuTheme.make_label("MENSAGEM DO DIA", 11, MenuTheme.GOLD))
+	var motd_lbl := MenuTheme.make_label(motd if not motd.is_empty() else "(sem mensagem)", 12, MenuTheme.TEXT_PRIMARY if not motd.is_empty() else MenuTheme.TEXT_MUTED)
+	motd_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	mbox.add_child(motd_lbl)
+	if my_role == "leader" or my_role == "officer":
+		var edit_row := HBoxContainer.new()
+		edit_row.add_theme_constant_override("separation", 8)
+		var motd_edit := LineEdit.new()
+		motd_edit.placeholder_text = "Nova mensagem do dia"
+		motd_edit.max_length = GuildRules.MAX_MOTD_LEN
+		motd_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		motd_edit.custom_minimum_size = Vector2(0, 30)
+		MenuTheme.apply_input(motd_edit)
+		edit_row.add_child(motd_edit)
+		var save_btn := Button.new()
+		save_btn.text = "Salvar"
+		save_btn.custom_minimum_size = Vector2(80, 30)
+		save_btn.focus_mode = Control.FOCUS_NONE
+		MenuTheme.apply_button(save_btn)
+		save_btn.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_click")
+			Game.request_guild_motd(motd_edit.text)
+		)
+		edit_row.add_child(save_btn)
+		mbox.add_child(edit_row)
+	_body_box.add_child(motd_card)
+
+	var tr_card := PanelContainer.new()
+	tr_card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, MenuTheme.BORDER_SUBTLE, 10, 1, 14, 10))
+	var tbox := VBoxContainer.new()
+	tbox.add_theme_constant_override("separation", 6)
+	tr_card.add_child(tbox)
+	tbox.add_child(MenuTheme.make_label("TESOURO DA GUILDA: %d Ouro" % int(g.get("treasury", 0)), 13, MenuTheme.GOLD_BRIGHT))
+	var amt_row := HBoxContainer.new()
+	amt_row.add_theme_constant_override("separation", 8)
+	var amt_edit := LineEdit.new()
+	amt_edit.placeholder_text = "Quantidade de Ouro"
+	amt_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	amt_edit.custom_minimum_size = Vector2(0, 30)
+	MenuTheme.apply_input(amt_edit)
+	amt_row.add_child(amt_edit)
+	var dep_btn := Button.new()
+	dep_btn.text = "Depositar"
+	dep_btn.custom_minimum_size = Vector2(92, 30)
+	dep_btn.focus_mode = Control.FOCUS_NONE
+	MenuTheme.apply_cta(dep_btn, MenuTheme.GOLD)
+	dep_btn.pressed.connect(func() -> void:
+		AudioDirector.play_ui("ui_confirm")
+		var n := int(amt_edit.text.strip_edges())
+		if n > 0:
+			Game.request_guild_treasury(n, true)
+	)
+	amt_row.add_child(dep_btn)
+	if my_role == "leader":
+		var wd_btn := Button.new()
+		wd_btn.text = "Retirar"
+		wd_btn.custom_minimum_size = Vector2(80, 30)
+		wd_btn.focus_mode = Control.FOCUS_NONE
+		MenuTheme.apply_button(wd_btn)
+		wd_btn.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_click")
+			var n := int(amt_edit.text.strip_edges())
+			if n > 0:
+				Game.request_guild_treasury(n, false)
+		)
+		amt_row.add_child(wd_btn)
+	tbox.add_child(amt_row)
+	var log: Array = g.get("treasury_log", [])
+	for i in range(log.size() - 1, maxi(-1, log.size() - 6), -1):
+		var e: Dictionary = log[i]
+		var delta := int(e.get("delta", 0))
+		tbox.add_child(MenuTheme.make_label("%s  %s%d Ouro" % [str(e.get("who", "?")), "+" if delta > 0 else "", delta], 11, Color(0.5, 0.9, 0.6) if delta > 0 else Color(1.0, 0.6, 0.5)))
+	_body_box.add_child(tr_card)
+
+
+func _add_leaderboard(g: Dictionary) -> void:
+	var rows: Array = g.get("leaderboard", [])
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, MenuTheme.BORDER_SUBTLE, 10, 1, 14, 10))
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 4)
+	card.add_child(box)
+	box.add_child(MenuTheme.make_label("RANKING DE GUILDAS (Guerra e Torre)", 13, MenuTheme.GOLD))
+	if rows.is_empty():
+		box.add_child(MenuTheme.make_label("Nenhuma guilda no ranking ainda.", 11, MenuTheme.TEXT_MUTED))
+	for i in rows.size():
+		var r: Dictionary = rows[i]
+		var mine := str(r.get("id", "")) == str(g.get("id", ""))
+		box.add_child(MenuTheme.make_label(
+			"%d. [%s] %s  ·  Abates na Guerra: %d  ·  Andar da Torre: %d" % [i + 1, str(r.get("tag", "")), str(r.get("name", "")), int(r.get("war_kills", 0)), int(r.get("tower_floor", 0))],
+			11,
+			MenuTheme.GOLD_BRIGHT if mine else MenuTheme.TEXT_PRIMARY
+		))
+	_body_box.add_child(card)
