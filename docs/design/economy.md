@@ -94,3 +94,12 @@ chat. Nations, colors and classes stay exactly as in `vision.md`.
   there destroys the whole amount until the two servers share state.
 - A draw, or a winning nation with nobody in the battle, keeps the box for the
   next round. The guild creation fee counts as a system spend.
+
+## 7. Ultimate cost
+
+- The ultimate of every class (the sixth class skill, key 7) spends 1 ETH Shard
+  from the character's bag on each cast, on top of its MP cost and cooldown.
+- A cast that cannot pay is refused before anything is spent: no MP, no
+  cooldown, and a hint in chat. Clones and mobs never pay.
+- Ultimates: Blade Storm, Unbreakable, Shadow Clones, Predator, Sanctuary and
+  Meteor.

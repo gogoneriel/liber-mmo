@@ -92,6 +92,10 @@ func _ready() -> void:
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 	var args := OS.get_cmdline_user_args()
 	Game.autotest = "--autotest" in args
+	var scenario_run := false
+	for a in args:
+		if a.begins_with("--scenario="):
+			scenario_run = true
 	for arg in args:
 		if arg.begins_with("--faction="):
 			var faction := arg.substr(10)
@@ -111,6 +115,9 @@ func _ready() -> void:
 			_apply_eth_preview_arg(arg.substr(14))
 		elif arg.begins_with("--gold=") and (Game.autotest or "--preview" in args) and not OS.has_feature("template"):
 			Game.gold = clampi(int(arg.substr(7)), 0, Game.GOLD_CAP)
+		elif arg.begins_with("--shards=") and (Game.autotest or "--preview" in args or scenario_run) and not OS.has_feature("template"):
+			# Scenario rows start with ETH Shards because the ultimate spends one.
+			Game.eth_shards = clampi(int(arg.substr(9)), 0, EthRelicRules.SHARDS_CAP)
 	if "--server" in args:
 		_start_server("--tower" in args)
 		return

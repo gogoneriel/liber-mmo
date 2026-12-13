@@ -15,7 +15,7 @@ const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 1
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "16"
+const BUILD_ID := "17"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
@@ -2259,6 +2259,30 @@ func server_forge_eth() -> void:
 	_push_wallet(sender)
 	record_quest_event(sender, "eth_forge", 1)
 	_srv_persist_peer_character(sender)
+
+
+## ETH Shards this peer holds. The server reads the wallet; a preview or a
+## client reads its own bag.
+func shards_of(peer_id: int) -> int:
+	if not preview and is_server and multiplayer.is_server():
+		return int(_server_wallet(peer_id)["eth_shards"])
+	return eth_shards
+
+
+## Take shards for an ultimate cast. The caller checked `shards_of` first.
+func spend_shards(peer_id: int, amount: int) -> void:
+	if amount <= 0:
+		return
+	if not preview and is_server and multiplayer.is_server():
+		var w := _server_wallet(peer_id)
+		w["eth_shards"] = maxi(0, int(w["eth_shards"]) - amount)
+		_push_wallet(peer_id)
+		_srv_persist_peer_character(peer_id)
+		return
+	eth_shards = maxi(0, eth_shards - amount)
+	wallet_changed.emit()
+	if preview:
+		_save_active_to_local_roster()
 
 
 ## Wall clock in unix seconds. The daily quest and its buff run on real time.

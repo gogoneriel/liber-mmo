@@ -1,5 +1,35 @@
 [
   {
+    "build": "17",
+    "date": "2026-12-13",
+    "title": {
+      "pt-BR": "Nova Economia e Ultimate com Fragmento ETH",
+      "en": "New Economy and Ultimates Cost an ETH Shard"
+    },
+    "summary": {
+      "pt-BR": "Nível global até 99, Torre mais forte a cada andar, missão diária do Ethereum, refino com SLETH e cofre do castelo. A habilidade suprema de cada classe agora gasta 1 Fragmento ETH da mochila.",
+      "en": "Global level up to 99, a Tower that grows every floor, the daily Ethereum quest, SLETH-protected refining, and the castle box. Each class's ultimate now spends 1 ETH Shard from your bag."
+    },
+    "highlights": {
+      "pt-BR": [
+        "A habilidade suprema (tecla 7) gasta 1 Fragmento ETH; sem fragmento, ela não dispara",
+        "Nível global até 99: mais HP, MP, ATK e crítico a cada nível",
+        "Torre: +25% de HP, MP e ATK por andar, com mais XP, ouro e chance de Fragmento",
+        "Missão diária: 10 Fragmentos por 1 Ethereum, XP e +50% de XP por 2 horas",
+        "Refino: falha destrói a partir de +5, SLETH protege, e a Relíquia dá +10% HP/MP/ATK por nível",
+        "80% do ouro gasto em NPCs é destruído e 20% vai ao cofre do castelo, pago à nação vencedora"
+      ],
+      "en": [
+        "The ultimate (key 7) spends 1 ETH Shard; with no shard it will not fire",
+        "Global level up to 99: more HP, MP, ATK and crit every level",
+        "Tower: +25% HP, MP and ATK per floor, with more XP, gold and Shard drops",
+        "Daily quest: 10 Shards for 1 Ethereum, XP and +50% XP for 2 hours",
+        "Refining: a failure destroys from +5, SLETH protects, and the Relic gives +10% HP/MP/ATK per level",
+        "80% of the gold spent at NPCs is destroyed and 20% goes to the castle box, paid to the winning nation"
+      ]
+    }
+  },
+  {
     "build": "16",
     "date": "2026-12-12",
     "title": {
