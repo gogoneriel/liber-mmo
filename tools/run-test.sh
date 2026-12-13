@@ -235,8 +235,8 @@ run_scenarios() {
 }
 
 run_mmorpg() {
-  run_scenario mmorpg 120 "--class=warrior" "-" \
-    "selftest: mmorpg ok" --mmorpg
+  run_scenario mmorpg 120 "--class=warrior --hunt-zones" "-" \
+    "selftest: mmorpg ok" --mmorpg --hunt-zones
 }
 
 case "$MODE" in

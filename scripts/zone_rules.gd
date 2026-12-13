@@ -18,6 +18,12 @@ const ALL_ZONES := [ZONE_CASTLE, ZONE_HUNT_MEADOW, ZONE_HUNT_RUINS, ZONE_HUNT_AB
 const PORTAL_INTERACT_REACH := 4.5
 const SAFE_CAMP_RADIUS := 10.0
 
+## The three Open Hunting Zones are built but closed to players for now.
+## They only come alive when a process starts with `--hunt-zones` (dev and the
+## `mmorpg` scenario). The live servers never pass it. Everything that spawns,
+## shows, or travels to a hunt zone goes through this flag.
+static var hunt_enabled := false
+
 ## Zone definitions with fixed Y offsets so physics and vision never bleed across realms.
 const ZONES := {
 	ZONE_CASTLE: {
@@ -297,11 +303,26 @@ static func in_safe_zone(zone_id: String, pos: Vector3) -> bool:
 	return Vector2(pos.x - center.x, pos.z - center.z).length() <= radius
 
 
+## False for a portal that touches a hunting zone while those are closed.
+static func portal_active(spec: Dictionary) -> bool:
+	if hunt_enabled:
+		return true
+	return not (is_hunt_zone(str(spec.get("from_zone", ""))) or is_hunt_zone(str(spec.get("to_zone", ""))))
+
+
+## The zone a player may actually start in: hunt zones fall back to the castle while closed.
+static func playable_zone(zone_id: String) -> String:
+	var z := normalize_zone(zone_id)
+	if is_hunt_zone(z) and not hunt_enabled:
+		return ZONE_CASTLE
+	return z
+
+
 static func portals_in_zone(zone_id: String) -> Array:
 	var z := normalize_zone(zone_id)
 	var out: Array = []
 	for p in PORTALS:
-		if str((p as Dictionary)["from_zone"]) == z:
+		if str((p as Dictionary)["from_zone"]) == z and portal_active(p):
 			out.append(p)
 	return out
 
@@ -322,7 +343,7 @@ static func npcs_in_zone(zone_id: String) -> Array:
 	var z := normalize_zone(zone_id)
 	var out: Array = []
 	for n in ZONE_NPCS:
-		if str((n as Dictionary)["zone_id"]) == z:
+		if str((n as Dictionary)["zone_id"]) == z and (hunt_enabled or not bool((n as Dictionary).get("hunt_only", true))):
 			out.append(n)
 	return out
 

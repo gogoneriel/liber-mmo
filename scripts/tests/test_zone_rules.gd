@@ -4,7 +4,44 @@ extends RefCounted
 
 static func run() -> Dictionary:
 	var failures: Array[String] = []
+	var was_open := ZoneRules.hunt_enabled
+	ZoneRules.hunt_enabled = true
+	_check_open(failures)
+	ZoneRules.hunt_enabled = false
+	_check_closed(failures)
+	ZoneRules.hunt_enabled = was_open
+	return {"pass": failures.is_empty(), "failures": failures}
 
+
+## Hunting zones closed (the live default): nothing reaches a player.
+static func _check_closed(failures: Array[String]) -> void:
+	if not ZoneRules.portals_in_zone(ZoneRules.ZONE_CASTLE).is_empty():
+		failures.append("closed: the castle must show no hunt portals")
+	if not ZoneRules.nearest_portal(ZoneRules.ZONE_CASTLE, Vector3(0.0, 0.0, 35.0)).is_empty():
+		failures.append("closed: the south gate must have no portal in reach")
+	if not ZoneRules.npcs_in_zone(ZoneRules.ZONE_CASTLE).is_empty():
+		failures.append("closed: the Comandante da Guarda must stay hidden")
+	for hz in ZoneRules.HUNT_ZONES:
+		if not ZoneRules.npcs_in_zone(str(hz)).is_empty():
+			failures.append("closed: %s must have no NPCs" % hz)
+		if ZoneRules.playable_zone(str(hz)) != ZoneRules.ZONE_CASTLE:
+			failures.append("closed: a saved %s slot must start in the castle" % hz)
+	if ZoneRules.playable_zone(ZoneRules.ZONE_WAR) != ZoneRules.ZONE_WAR:
+		failures.append("closed: the war zone is not a hunt zone")
+	if ZoneRules.portals_in_zone(ZoneRules.ZONE_WAR).is_empty():
+		failures.append("closed: the war zone keeps its way home")
+	for qid in QuestRules.NPC_QUEST_ORDER:
+		var hunt_quest := ZoneRules.is_hunt_zone(str((QuestRules.NPC_CATALOG[qid] as Dictionary).get("zone_id", "")))
+		if QuestRules.npc_quest_open(str(qid)) == hunt_quest:
+			failures.append("closed: quest %s open state is wrong" % qid)
+	if not QuestRules.open_npc_quest_order().is_empty():
+		failures.append("closed: every NPC quest needs a hunt zone, so none may be open")
+	var res := QuestRules.accept_npc_quest(QuestRules.default_npc_state(), "npc_welcome_patrol", 5)
+	if bool(res["ok"]) or str(res["error"]) != "closed":
+		failures.append("closed: a hunt quest cannot be accepted")
+
+
+static func _check_open(failures: Array[String]) -> void:
 	# Zones live on distinct Y bands and map back from their own height.
 	var seen := {}
 	for z in ZoneRules.ALL_ZONES:
@@ -91,5 +128,3 @@ static func run() -> Dictionary:
 			failures.append("npc %s is not resolvable by id" % code)
 	if ZoneRules.npcs_in_zone(ZoneRules.ZONE_HUNT_RUINS).size() != 1:
 		failures.append("ruins should have its erudito")
-
-	return {"pass": failures.is_empty(), "failures": failures}

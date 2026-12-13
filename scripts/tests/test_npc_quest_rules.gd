@@ -3,6 +3,15 @@ extends RefCounted
 
 
 static func run() -> Dictionary:
+	# The hunt quests are tested open; ZoneRules tests cover the closed default.
+	var was_open := ZoneRules.hunt_enabled
+	ZoneRules.hunt_enabled = true
+	var result := _run_open()
+	ZoneRules.hunt_enabled = was_open
+	return result
+
+
+static func _run_open() -> Dictionary:
 	var failures: Array[String] = []
 
 	for qid in QuestRules.NPC_QUEST_ORDER:

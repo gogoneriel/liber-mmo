@@ -656,8 +656,10 @@ func _on_version(result: int, response_code: int, body: PackedByteArray) -> void
 		if _check_context == "manual_check" and _ticket_still_valid(_auth_ticket):
 			_show_up_to_date_resume("Você já está na versão mais recente (Build %s)!" % _running_build())
 			return
-		if _check_context == "forced_update" and _ticket_still_valid(_auth_ticket):
-			_start_installed_game()
+		if _check_context == "forced_update":
+			# The server refused this build but nothing newer is published: say so
+			# instead of relaunching into the same "update the game" message.
+			_show_server_build_mismatch(published)
 			return
 		_enter_auth_gate("Seu jogo está atualizado (Build %s). Entre com seu LiberPass para jogar." % _running_build())
 		return
@@ -673,8 +675,8 @@ func _on_version(result: int, response_code: int, body: PackedByteArray) -> void
 		if _check_context == "manual_check" and _ticket_still_valid(_auth_ticket):
 			_show_up_to_date_resume("Você já está na versão mais recente (Build %s)!" % _local_build)
 			return
-		if _check_context == "forced_update" and _ticket_still_valid(_auth_ticket):
-			_start_installed_game()
+		if _check_context == "forced_update":
+			_show_server_build_mismatch(published)
 			return
 		_enter_auth_gate("Seu jogo está atualizado (Build %s). Entre com seu LiberPass para jogar." % _local_build)
 		return
@@ -714,6 +716,13 @@ func _show_up_to_date_resume(message: String) -> void:
 	_recheck_btn.visible = true
 	_no.text = "Fechar"
 	_no.visible = true
+
+
+## The server rejected this build and the CDN has nothing newer for it.
+func _show_server_build_mismatch(published: String) -> void:
+	_show_up_to_date_resume(
+		"O servidor ainda não aceita esta versão. Seu jogo: Build %s · Publicada: Build %s. Aguarde alguns minutos e toque em Verificar de novo." % [_running_build(), published])
+	_headline_lbl.text = "Versão em publicação"
 
 
 func _on_resume_game_pressed() -> void:

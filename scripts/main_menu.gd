@@ -118,6 +118,8 @@ func _ready() -> void:
 		elif arg.begins_with("--shards=") and (Game.autotest or "--preview" in args or scenario_run) and not OS.has_feature("template"):
 			# Scenario rows start with ETH Shards because the ultimate spends one.
 			Game.eth_shards = clampi(int(arg.substr(9)), 0, EthRelicRules.SHARDS_CAP)
+	# Hunting zones stay closed unless a dev/test process opts in.
+	ZoneRules.hunt_enabled = "--hunt-zones" in args
 	if "--server" in args:
 		_start_server("--tower" in args, "--tower-pvp" in args, "--mmorpg" in args)
 		return
@@ -1277,8 +1279,8 @@ func _on_join_rejected(reason: String) -> void:
 	_tower_auto_scan = false
 	join_waiting = false
 	Game.hide_loading()
-	if reason == "update_required":
-		_offer_update()
+	if reason.begins_with("update_required"):
+		_offer_update(ChangelogData.update_required_server_build(reason))
 		return
 	var line := Locale.line(Game.lang, reason)
 	if line.is_empty():
@@ -1287,10 +1289,15 @@ func _on_join_rejected(reason: String) -> void:
 	Game.tower_join_error = ""
 
 
-func _offer_update() -> void:
+func _offer_update(server_build: String = "") -> void:
 	_update_pending = true
 	Game.tower_join_error = ""
-	_set_status(Locale.line(Game.lang, "update_required"), true)
+	var msg := Locale.line(Game.lang, "update_required")
+	if server_build.is_empty():
+		msg += "\n" + Locale.line(Game.lang, "update_builds_unknown") % Game.BUILD_ID
+	else:
+		msg += "\n" + Locale.line(Game.lang, "update_builds") % [Game.BUILD_ID, server_build]
+	_set_status(msg, true)
 	_select_mode(active_mode, false)
 
 

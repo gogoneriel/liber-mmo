@@ -545,9 +545,27 @@ static func npc_quest_status(npc_state: Dictionary, qid: String, player_level: i
 	return "available"
 
 
-static func npc_quests_for_giver(giver_code: String) -> Array:
+## False for a quest that needs a hunting zone while those are closed.
+static func npc_quest_open(qid: String) -> bool:
+	if not NPC_CATALOG.has(qid):
+		return false
+	if ZoneRules.hunt_enabled:
+		return true
+	return not ZoneRules.is_hunt_zone(str((NPC_CATALOG[qid] as Dictionary).get("zone_id", "")))
+
+
+## NPC_QUEST_ORDER without the quests hidden by the hunt-zone flag.
+static func open_npc_quest_order() -> Array:
 	var out: Array = []
 	for qid in NPC_QUEST_ORDER:
+		if npc_quest_open(str(qid)):
+			out.append(qid)
+	return out
+
+
+static func npc_quests_for_giver(giver_code: String) -> Array:
+	var out: Array = []
+	for qid in open_npc_quest_order():
 		if str((NPC_CATALOG[qid] as Dictionary).get("giver", "")) == giver_code:
 			out.append(qid)
 	return out
@@ -583,6 +601,8 @@ static func accept_npc_quest(npc_state: Dictionary, qid: String, player_level: i
 	var next := sanitize_npc_state(npc_state)
 	if not NPC_CATALOG.has(qid):
 		return {"ok": false, "error": "unknown_quest", "state": next}
+	if not npc_quest_open(qid):
+		return {"ok": false, "error": "closed", "state": next}
 	var st := npc_quest_status(next, qid, player_level)
 	if st != "available":
 		return {"ok": false, "error": "not_available", "state": next}

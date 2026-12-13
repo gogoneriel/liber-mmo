@@ -153,6 +153,21 @@ const BUILTIN_RELEASES := [
 ]
 
 
+## Build 20+ clients read the server build out of "update_required:<build>".
+## Older clients only know the bare reason, so they still get that.
+static func update_required_reason(client_build: String, server_build: String) -> String:
+	if build_number(client_build) >= 20:
+		return "update_required:%s" % server_build
+	return "update_required"
+
+
+## "update_required" or "update_required:<server build>" -> the server build ("" if unknown).
+static func update_required_server_build(reason: String) -> String:
+	if not reason.begins_with("update_required:"):
+		return ""
+	return reason.substr("update_required:".length()).strip_edges()
+
+
 static func build_number(build_id: String) -> int:
 	var clean := build_id.strip_edges()
 	if clean.is_valid_int():
