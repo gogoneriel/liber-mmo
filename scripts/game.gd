@@ -1075,7 +1075,34 @@ func _sync_players() -> void:
 @rpc("authority", "call_remote", "reliable")
 func sync_players(roster: Dictionary) -> void:
 	players = roster
+	_adopt_server_character()
 	players_changed.emit()
+
+
+## The server plays the class and nation saved on the character slot. A stale
+## local cache or a menu click must not leave the HUD on another class than
+## the pawn, so the client takes the server's word for who it is.
+func _adopt_server_character() -> void:
+	if preview or multiplayer.multiplayer_peer == null:
+		return
+	var entry: Variant = players.get(multiplayer.get_unique_id())
+	if typeof(entry) != TYPE_DICTIONARY:
+		return
+	var served: Dictionary = entry
+	var cls := SkillData.normalize_class(str(served.get("class", my_class)))
+	var fac := str(served.get("faction", my_faction))
+	var changed := false
+	if cls != my_class:
+		# Evolutions belong to a class: take the server's set with it.
+		my_class = cls
+		my_evolutions = SkillData.sanitize_evolutions(cls, str(served.get("evolutions", "")))
+		changed = true
+	if FACTIONS.has(fac) and fac != my_faction:
+		my_faction = fac
+		changed = true
+	if changed:
+		_save_active_to_local_roster()
+		wallet_changed.emit()
 
 
 ## 1-click local helmet / face toggle from the in-game HUD or hotkey H.

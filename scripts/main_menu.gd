@@ -872,10 +872,24 @@ func _select_faction(faction: String, with_sound: bool = true) -> void:
 		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 
 
+## The class the active saved character is bound to, or "" when the cards are
+## free (create form open, or no saved character yet).
+func _bound_class() -> String:
+	return CharacterRosterRules.locked_class(Game.account_roster, Game.my_char_id, _roster_creating)
+
+
 func _select_class(class_code: String, with_sound: bool = true) -> void:
-	if with_sound:
+	var bound := _bound_class()
+	var wanted := SkillData.normalize_class(class_code)
+	if not bound.is_empty() and wanted != bound:
+		# The server plays the slot's class. A click on another card must not
+		# move the HUD, the stage, or the skill cards away from it.
+		if with_sound:
+			_set_status(Locale.line(Game.lang, "class_locked_notice"), true)
+		wanted = bound
+	elif with_sound:
 		AudioDirector.play_ui("ui_click")
-	selected_class = SkillData.normalize_class(class_code)
+	selected_class = wanted
 	for code in _class_cards:
 		var info: Dictionary = _class_cards[code]
 		var btn := info["btn"] as Button
@@ -898,6 +912,23 @@ func _select_class(class_code: String, with_sound: bool = true) -> void:
 		_stage_3d.set_class(selected_class, with_sound)
 	if _skill_cards != null:
 		_skill_cards.set_class(selected_class, true)
+	_refresh_class_lock()
+
+
+## Cards of the other classes go dim and inert while a saved character is
+## active. The create form and a first run with no character unlock them.
+func _refresh_class_lock() -> void:
+	var bound := _bound_class()
+	if not bound.is_empty() and selected_class != bound:
+		_select_class(bound, false)
+		return
+	var tip := Locale.line(Game.lang, "class_locked_tip") if not bound.is_empty() else ""
+	for code in _class_cards:
+		var btn := (_class_cards[code] as Dictionary)["btn"] as Button
+		var other := not bound.is_empty() and str(code) != bound
+		btn.disabled = other
+		btn.modulate = Color(1, 1, 1, 0.5) if other else Color.WHITE
+		btn.tooltip_text = tip
 
 
 func _on_skill_preview_requested(skill_key: String, skill: Dictionary) -> void:
@@ -1113,6 +1144,10 @@ func _remember_player() -> void:
 	if Game.my_name.is_empty():
 		Game.my_name = "Ralph"
 	Game.my_faction = selected_faction
+	# A saved character plays its own class, whatever card was last shown.
+	var bound := _bound_class()
+	if not bound.is_empty():
+		selected_class = bound
 	Game.my_class = selected_class
 	var evo := _skill_cards.get_evolution_string() if _skill_cards != null else ""
 	Game.my_evolutions = SkillData.sanitize_evolutions(selected_class, evo)
@@ -1467,6 +1502,7 @@ func _refresh_roster_bar() -> void:
 		_roster_create_bar.visible = _roster_creating
 	if _delete_modal != null and _delete_modal.visible:
 		_refresh_delete_modal_text()
+	_refresh_class_lock()
 
 
 func _select_roster_slot(char_id: String) -> void:
