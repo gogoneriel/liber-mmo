@@ -148,4 +148,47 @@ static func run() -> Dictionary:
 	if not bool(disband_ok["ok"]) or not (disband_ok["parties"] as Dictionary).is_empty():
 		failures.append("new leader should disband the whole party")
 
+	# Two Tower servers: UDP 7778 PvE, UDP 7779 PvP. Nothing else is valid.
+	if not PartyRules.valid_port(7778) or not PartyRules.valid_port(7779):
+		failures.append("7778 and 7779 must both be valid Tower ports")
+	if PartyRules.valid_port(7777) or PartyRules.valid_port(7780):
+		failures.append("only the two Tower ports are valid")
+	if PartyRules.is_pvp_port(7778) or not PartyRules.is_pvp_port(7779):
+		failures.append("7779 alone is the PvP port")
+
+	# PvP parties are same-nation only; PvE parties stay open to every nation.
+	var pvp := {}
+	var same_inv := PartyRules.invite(pvp, "a1", "Ana", "aethor", "paladin", "a2", "Ari", "aethor", "archer", 1, true)
+	if not bool(same_inv["ok"]):
+		failures.append("same-nation invite should pass on the PvP Tower")
+	var mixed_inv := PartyRules.invite(pvp, "a1", "Ana", "aethor", "paladin", "b1", "Bru", "uni", "archer", 2, true)
+	if bool(mixed_inv["ok"]) or str(mixed_inv["error"]) != "party_pvp_same_nation":
+		failures.append("cross-nation invite must fail on the PvP Tower")
+	var open_inv := PartyRules.invite(pvp, "a1", "Ana", "aethor", "paladin", "b1", "Bru", "uni", "archer", 2, false)
+	if not bool(open_inv["ok"]):
+		failures.append("cross-nation invite must stay open on the PvE Tower")
+	var mixed_id := str((open_inv["party"] as Dictionary)["id"])
+	var mixed_acc := PartyRules.accept(open_inv["parties"], "b1", mixed_id, "Bru", "uni", "archer", 3, true)
+	if bool(mixed_acc["ok"]) or str(mixed_acc["error"]) != "party_pvp_same_nation":
+		failures.append("cross-nation accept must fail on the PvP Tower")
+	var mixed_party: Dictionary = (open_inv["parties"] as Dictionary)
+	mixed_party = PartyRules.accept(mixed_party, "b1", mixed_id, "Bru", "uni", "archer", 3)["parties"]
+	var mixed_pvp := PartyRules.reserve_room(mixed_party, "a1", PartyRules.PVP_PORT)
+	if bool(mixed_pvp["ok"]) or str(mixed_pvp["error"]) != "party_pvp_same_nation":
+		failures.append("a mixed-nation party cannot reserve the PvP Tower")
+	if not bool(PartyRules.reserve_room(mixed_party, "a1", PartyRules.SHARED_PORT)["ok"]):
+		failures.append("a mixed-nation party can reserve the PvE Tower")
+	var mixed_gate := PartyRules.admission(mixed_party, PartyRules.PVP_PORT, "b1")
+	if bool(mixed_gate["ok"]) or str(mixed_gate["error"]) != "tower_pvp_mixed_party":
+		failures.append("a mixed-nation party member is turned away at the PvP gate")
+	if not bool(PartyRules.admission(mixed_party, PartyRules.SHARED_PORT, "b1")["ok"]):
+		failures.append("a mixed-nation party member enters the PvE gate")
+	if not bool(PartyRules.admission({}, PartyRules.PVP_PORT, "solo")["ok"]):
+		failures.append("a solo climber enters the PvP gate")
+	var same_party: Dictionary = same_inv["parties"]
+	same_party = PartyRules.accept(same_party, "a2", str((same_inv["party"] as Dictionary)["id"]), "Ari", "aethor", "archer", 4, true)["parties"]
+	var same_pvp := PartyRules.reserve_room(same_party, "a1", PartyRules.PVP_PORT)
+	if not bool(same_pvp["ok"]) or int(same_pvp["port"]) != 7779:
+		failures.append("a same-nation party reserves the PvP Tower on 7779")
+
 	return {"pass": failures.is_empty(), "failures": failures}

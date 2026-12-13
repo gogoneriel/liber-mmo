@@ -534,6 +534,13 @@ func _tower_button(box: VBoxContainer, is_leader: bool) -> void:
 			Game.request_party_enter_tower()
 		)
 		box.add_child(go)
+		var go_pvp := _small_button(Locale.line(Game.lang, "party_enter_tower_pvp"), true)
+		go_pvp.custom_minimum_size = Vector2(200, 36)
+		go_pvp.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_confirm")
+			Game.request_party_enter_tower(true)
+		)
+		box.add_child(go_pvp)
 
 
 func _zone_label(zone: String, room: int) -> String:
@@ -543,6 +550,8 @@ func _zone_label(zone: String, room: int) -> String:
 		"war":
 			return Locale.line(Game.lang, "zone_war")
 		"tower":
+			if room == PartyRules.room_number(PartyRules.PVP_PORT):
+				return "%s · %s" % [Locale.line(Game.lang, "zone_tower"), Locale.line(Game.lang, "tower_badge_pvp")]
 			if room > 0:
 				return Locale.line(Game.lang, "zone_tower_room") % room
 			return Locale.line(Game.lang, "zone_tower")

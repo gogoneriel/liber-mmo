@@ -15,7 +15,7 @@ const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 1
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "17"
+const BUILD_ID := "18"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
@@ -105,6 +105,9 @@ var tower := false
 var tower_floor := 1
 var tower_level := 1
 var tower_exp := 0
+## True on the PvP Tower server (UDP 7779) and on its clients. Nations fight
+## outside the Alquimista Safe Zone, mobs and floor clears pay 2x EXP.
+var tower_pvp := false
 var tower_perfect_party := false
 var tower_stairs_open := false
 var tower_portal_until := 0.0
@@ -575,10 +578,11 @@ func _pawn_node(pawn_id: int) -> CharacterBody3D:
 	return node as CharacterBody3D
 
 
-func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool = false) -> Error:
+func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool = false, pvp_mode: bool = false) -> Error:
 	close_peer()
 	preview = false
 	tower = tower_mode
+	tower_pvp = tower_mode and pvp_mode
 	is_server = true
 	_tower_closing = false
 	server_port = port
@@ -627,12 +631,15 @@ func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool =
 		multiplayer.peer_connected.connect(_on_peer_connected)
 	if not multiplayer.peer_disconnected.is_connected(_on_peer_disconnected):
 		multiplayer.peer_disconnected.connect(_on_peer_disconnected)
-	print("[game] server listening on port %d%s%s" % [port, " (tower)" if tower_mode else "", " (auth)" if require_auth else ""])
+	var mode_tag := ""
+	if tower_mode:
+		mode_tag = " (tower pvp)" if tower_pvp else " (tower)"
+	print("[game] server listening on port %d%s%s" % [port, mode_tag, " (auth)" if require_auth else ""])
 	return OK
 
 
-func start_tower_server(port: int = PORT, force_auth: bool = false) -> Error:
-	return start_server(true, port, force_auth)
+func start_tower_server(port: int = PORT, force_auth: bool = false, pvp_mode: bool = false) -> Error:
+	return start_server(true, port, force_auth, pvp_mode)
 
 
 func start_client(address: String, tower_mode: bool = false, port: int = PORT, is_reconnect: bool = false, roster_mode: bool = false) -> Error:
@@ -640,6 +647,7 @@ func start_client(address: String, tower_mode: bool = false, port: int = PORT, i
 	_roster_mode = roster_mode
 	preview = false
 	tower = tower_mode
+	tower_pvp = tower_mode and port == TowerData.PVP_PORT
 	is_server = false
 	_tower_closing = false
 	tower_join_error = ""
@@ -893,6 +901,7 @@ func reject_join(reason: String) -> void:
 	hide_loading()
 	tower_join_error = reason
 	tower = false
+	tower_pvp = false
 	tower_hold = false
 	tower_perfect_party = false
 	close_peer()
@@ -1705,8 +1714,9 @@ func sync_remove_npc(id: int) -> void:
 
 ## Combat side for a faction. Inside Torre Infinita, all player nations share
 ## one co-op side so heals/buffs work across nations with no friendly fire.
+## On the PvP Tower the nations stay separate sides instead.
 func combat_faction(faction: String) -> String:
-	if tower and FACTIONS.has(faction):
+	if tower and not tower_pvp and FACTIONS.has(faction):
 		return "tower_party"
 	return faction
 
@@ -1782,7 +1792,20 @@ func can_pawns_harm(attacker_id: int, attacker_faction: String, victim_id: int, 
 		return false
 	if is_peacetime_castle():
 		return are_active_duel_opponents(ea, ev)
-	return not are_allies(attacker_faction, victim_faction)
+	if are_allies(attacker_faction, victim_faction):
+		return false
+	# PvP Tower: nations fight each other, never around the Alquimista.
+	if tower and tower_pvp and FACTIONS.has(attacker_faction) and FACTIONS.has(victim_faction):
+		return not (_pawn_in_safe_zone(ea) or _pawn_in_safe_zone(ev))
+	return true
+
+
+## True when that pawn stands inside the Alquimista Safe Zone of its floor.
+func _pawn_in_safe_zone(pawn_id: int) -> bool:
+	var pawn := _pawn_node(pawn_id)
+	if pawn == null:
+		return false
+	return TowerData.is_in_safe_zone(pawn.position)
 
 
 func nation_name(code: String) -> String:
@@ -3036,6 +3059,47 @@ func add_tower_exp_for_peer(peer_id: int, amount: int) -> void:
 	add_exp_for_peer(peer_id, amount)
 
 
+## Server: PvP Tower death. The victim loses 1% of their total XP (this can
+## cost a level) and the killer banks half of what was lost. The transfer
+## skips the daily XP buff so the killer never gets more than half the loss.
+func apply_tower_pvp_death(victim_id: int, killer_id: int) -> void:
+	if not (is_server and multiplayer.is_server() and tower and tower_pvp) or preview:
+		return
+	if victim_id == killer_id or not players.has(victim_id) or not players.has(killer_id):
+		return
+	var cur: Dictionary = peer_level_state(victim_id)
+	var res := TowerData.pvp_death_penalty(int(cur["level"]), int(cur["exp"]))
+	var lost := int(res["lost"])
+	if lost <= 0:
+		return
+	_peer_levels[victim_id] = {"level": int(res["level"]), "exp": int(res["exp"])}
+	_tower_sync_dirty = true
+	if bool(res["deleveled"]):
+		var world := _world_node()
+		if world != null and world.has_method("refresh_tower_player"):
+			world.refresh_tower_player()
+	push_hero_level(victim_id)
+	_srv_persist_peer_character(victim_id)
+	var gain := int(res["killer_gain"])
+	add_exp_for_peer(killer_id, gain, false)
+	_srv_persist_peer_character(killer_id)
+	var victim_name := str((players[victim_id] as Dictionary).get("name", "?"))
+	var killer_name := str((players[killer_id] as Dictionary).get("name", "?"))
+	if is_peer_live(victim_id):
+		sync_tower_pvp_xp.rpc_id(victim_id, "lost", lost, killer_name)
+	if is_peer_live(killer_id):
+		sync_tower_pvp_xp.rpc_id(killer_id, "gain", gain, victim_name)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_tower_pvp_xp(kind: String, amount: int, other_name: String) -> void:
+	var key := "tower_pvp_xp_lost" if kind == "lost" else "tower_pvp_xp_gain"
+	var fmt := Locale.line(lang, key)
+	if fmt.is_empty() or not fmt.contains("%"):
+		return
+	chat_received.emit("", "", fmt % [amount, other_name], false)
+
+
 func record_peer_tower_floor(peer_id: int, floor_n: int) -> void:
 	if not players.has(peer_id):
 		return
@@ -3063,6 +3127,7 @@ func sync_peer_tower_floor(p_floor: int, portal_until: float = 0.0) -> void:
 ## A fresh solo tower visit: floor 1, level 1, empty EXP.
 func begin_tower() -> void:
 	tower = true
+	tower_pvp = false
 	preview = true
 	is_server = false
 	_tower_closing = false
@@ -3087,6 +3152,7 @@ func end_tower() -> void:
 		players.clear()
 		npcs.clear()
 	tower = false
+	tower_pvp = false
 	preview = false
 	tower_hold = false
 	tower_stairs_open = false
@@ -3130,7 +3196,7 @@ func record_tower_floor(p_name: String, floor_n: int, class_code: String, party_
 			if str((players[pid] as Dictionary).get("name", "")) == p_name:
 				_peer_best_floor[int(pid)] = maxi(int(_peer_best_floor.get(int(pid), 0)), floor_n)
 				record_quest_event(int(pid), "tower_floor", floor_n)
-	if not TowerRank.record(tower_records, p_name, floor_n, class_code, party_size, perfect):
+	if not TowerRank.record(tower_records, p_name, floor_n, class_code, party_size, perfect, tower_pvp):
 		return
 	tower_rank_changed.emit()
 	if is_server and multiplayer.is_server():
@@ -3152,7 +3218,7 @@ func record_party_floor() -> void:
 	var count := players.size()
 	for id in players:
 		var entry: Dictionary = players[id]
-		if TowerRank.record(tower_records, str(entry.get("name", "")), tower_floor, str(entry.get("class", "paladin")), count, tower_perfect_party):
+		if TowerRank.record(tower_records, str(entry.get("name", "")), tower_floor, str(entry.get("class", "paladin")), count, tower_perfect_party, tower_pvp):
 			changed = true
 	if changed:
 		tower_rank_changed.emit()
@@ -3184,12 +3250,13 @@ func _push_tower_state_to(pid: int) -> void:
 		until = float(world.floor_portal_deadline(floor_n))
 	var open := sim_clock < until
 	var lv := peer_level_state(pid)
-	sync_tower_state.rpc_id(pid, floor_n, int(lv["level"]), int(lv["exp"]), tower_hold, tower_perfect_party, sim_clock, open, until)
+	sync_tower_state.rpc_id(pid, floor_n, int(lv["level"]), int(lv["exp"]), tower_hold, tower_perfect_party, sim_clock, open, until, tower_pvp)
 
 
 @rpc("authority", "call_remote", "reliable")
-func sync_tower_state(p_floor: int, p_level: int, p_exp: int, p_hold: bool, p_perfect: bool, p_clock: float, p_stairs_open: bool = false, p_portal_until: float = 0.0) -> void:
+func sync_tower_state(p_floor: int, p_level: int, p_exp: int, p_hold: bool, p_perfect: bool, p_clock: float, p_stairs_open: bool = false, p_portal_until: float = 0.0, p_pvp: bool = false) -> void:
 	tower = true
+	tower_pvp = p_pvp
 	tower_floor = maxi(1, p_floor)
 	tower_level = maxi(1, p_level)
 	tower_exp = maxi(0, p_exp)
@@ -4405,6 +4472,7 @@ func leave_to_menu() -> void:
 	players.clear()
 	npcs.clear()
 	tower = false
+	tower_pvp = false
 	preview = false
 	castle_preview = false
 	tower_hold = false
@@ -5481,7 +5549,17 @@ func follow_reserved_tower() -> void:
 	var port := int(my_party.get("room_port", 0))
 	if not PartyRules.valid_port(port):
 		port = TowerData.SHARED_PORT
-	if tower and server_port == TowerData.SHARED_PORT:
+	travel_to_tower_port(port)
+
+
+## Leave the current server and join the Tower on `port` at the same host.
+## `pvp` picks 7779 over 7778 for the Castle Guardian and the Social panel.
+func enter_tower_server(pvp: bool) -> void:
+	travel_to_tower_port(TowerData.port_for_mode(pvp))
+
+
+func travel_to_tower_port(port: int) -> void:
+	if tower and server_port == port:
 		return
 	var host := server_address.strip_edges()
 	if host.is_empty():
@@ -5491,7 +5569,7 @@ func follow_reserved_tower() -> void:
 		world._leaving = true
 	_social_switching = true
 	show_loading(Locale.line(lang, "loading_tower"))
-	var err := start_tower_client(host, TowerData.SHARED_PORT)
+	var err := start_tower_client(host, port)
 	if err != OK:
 		_social_switching = false
 		hide_loading()
@@ -6142,7 +6220,8 @@ func server_party_invite(raw_name: String) -> void:
 		str(target.get("name", "Hero")),
 		str(target.get("nation", "aethor")),
 		str(target.get("class", "paladin")),
-		int(Time.get_unix_time_from_system())
+		int(Time.get_unix_time_from_system()),
+		tower and tower_pvp
 	)
 	_commit_parties(res, sender, str(target.get("key", "")), "party_invited", "party_invite_in")
 
@@ -6170,7 +6249,8 @@ func server_party_accept(party_id: String) -> void:
 		str(me.get("name", "Hero")),
 		str(me.get("faction", "aethor")),
 		str(me.get("class", "paladin")),
-		int(Time.get_unix_time_from_system())
+		int(Time.get_unix_time_from_system()),
+		tower and tower_pvp
 	)
 	_commit_parties(res, sender, "", "party_joined", "")
 
@@ -6293,7 +6373,7 @@ func server_party_leave() -> void:
 	_social_say(sender, "party_left")
 
 
-func request_party_enter_tower() -> void:
+func request_party_enter_tower(pvp: bool = false) -> void:
 	if preview or not is_client_connected():
 		social_feedback.emit("party_preview")
 		return
@@ -6301,11 +6381,11 @@ func request_party_enter_tower() -> void:
 		social_feedback.emit("party_war_block")
 		return
 	_leader_follow_tower = true
-	server_party_reserve.rpc_id(1)
+	server_party_reserve.rpc_id(1, pvp)
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func server_party_reserve() -> void:
+func server_party_reserve(pvp: bool = false) -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -6315,7 +6395,7 @@ func server_party_reserve() -> void:
 		_social_say(sender, "party_war_block")
 		return
 	_srv_reload_parties()
-	var res := PartyRules.reserve_room(_parties, _guild_member_key(sender))
+	var res := PartyRules.reserve_room(_parties, _guild_member_key(sender), TowerData.port_for_mode(pvp))
 	_commit_parties(res, sender, "", "party_reserved", "")
 
 

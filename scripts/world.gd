@@ -498,26 +498,34 @@ func _clear_war_mobs() -> void:
 				node.queue_free()
 
 
-## The Alquimista stands beside the entrance, facing the visitor, with no staff.
+## The Alquimista of the first floor.
 func _spawn_shopkeeper() -> void:
-	if players_root.has_node("1900000001"):
+	_ensure_floor_alquimista(1)
+
+
+## Every floor has its own Alquimista beside the entrance, facing the visitor,
+## with no staff. Its Safe Zone ring is drawn by the floor arena.
+func _ensure_floor_alquimista(floor_n: int) -> void:
+	var n := maxi(1, floor_n)
+	var npc_id := TowerData.alquimista_id(n)
+	if players_root.has_node(str(npc_id)):
 		return
-	var post := Vector3(13.5, 1.5, 2.5) + TowerData.floor_offset(1)
+	var post := TowerFloors.ALQUIMISTA_POS + TowerData.floor_offset(n)
 	var body := PLAYER_SCENE.instantiate()
-	body.name = "1900000001"
+	body.name = str(npc_id)
 	body.custom_info = {
 		"name": "Alquimista",
 		"faction": "npc",
 		"class": "black_mage",
 		"no_weapon": true,
-		"tower_floor": 1,
+		"tower_floor": n,
 	}
 	body.position = post
 	var toward := Vector2(TowerData.PLAYER_SPAWN.x - post.x, TowerData.PLAYER_SPAWN.z - post.z)
 	if toward.length() > 0.001:
 		body.rotation.y = atan2(toward.x, toward.y)
 	if Game.is_server and multiplayer.is_server():
-		Game.register_npc(1900000001, "Alquimista", "npc", "black_mage", {"no_weapon": true})
+		Game.register_npc(npc_id, "Alquimista", "npc", "black_mage", {"no_weapon": true, "tower_floor": n})
 		players_root.add_child(body, true)
 		Game.broadcast_spawn_pawn(body.build_spawn_spec())
 	else:
@@ -529,6 +537,8 @@ func _spawn_tower_floor(floor_n: int = -1, return_players: bool = true) -> void:
 	var n := floor_n if floor_n > 0 else Game.tower_floor
 	n = maxi(1, n)
 	_ensure_floor_ground(n)
+	if Game.preview or (Game.is_server and multiplayer.is_server()):
+		_ensure_floor_alquimista(n)
 	if return_players:
 		_return_tower_players_on_floor(n)
 	if _tower_floor_root != null and _tower_rendered_floor != Game.tower_floor:
@@ -972,7 +982,7 @@ func _unlock_tower_stairs(floor_n: int = -1) -> void:
 	if cleared == Game.tower_floor or Game.preview:
 		Game.tower_portal_until = float(_floor_portal_until[cleared])
 	if not Game.preview:
-		Game.grant_tower_clear_to_floor(cleared, TowerData.clear_exp(cleared), bonus)
+		Game.grant_tower_clear_to_floor(cleared, TowerData.clear_exp(cleared, Game.tower_pvp), bonus)
 	_pending_clear_gold = bonus
 	_pending_clear_leveled = Game.tower_level > started
 	_sync_local_portal_flag()
@@ -980,7 +990,7 @@ func _unlock_tower_stairs(floor_n: int = -1) -> void:
 	if Game.preview:
 		AudioDirector.play_ui("floor_reward")
 		Game.chat_received.emit("", "", msg, false)
-		Game.add_tower_exp(TowerData.clear_exp(cleared))
+		Game.add_tower_exp(TowerData.clear_exp(cleared, Game.tower_pvp))
 		Game.grant_tower_clear_gold(TowerData.PLAYER_SPAWN + TowerData.floor_offset(cleared), bonus)
 	elif Game.is_server and multiplayer.is_server():
 		Game.system_chat(msg)
@@ -2130,7 +2140,50 @@ func _rebuild_tower_floor_arena(floor_n: int) -> void:
 			glow.omni_range = 11.0
 			glow.light_energy = 1.65
 			_tower_floor_root.add_child(glow)
+		if Game.tower and Game.tower_pvp:
+			_tower_floor_root.add_child(_make_safe_zone_ring())
 	_sync_stairs_portal_visual()
+
+
+## Flat teal sanctuary ring around the Alquimista. It marks the radius inside
+## which PvP damage and mob aggro are off (TowerData.SAFE_ZONE_RADIUS).
+func _make_safe_zone_ring() -> Node3D:
+	var root := Node3D.new()
+	root.name = "SafeZoneRing"
+	root.position = Vector3(TowerFloors.ALQUIMISTA_POS.x, 0.06, TowerFloors.ALQUIMISTA_POS.z)
+	var r := TowerData.SAFE_ZONE_RADIUS
+	var edge := TorusMesh.new()
+	edge.inner_radius = r - 0.12
+	edge.outer_radius = r
+	edge.rings = 64
+	edge.ring_segments = 6
+	var edge_mat := StandardMaterial3D.new()
+	edge_mat.albedo_color = Color(0.45, 0.95, 0.80, 0.9)
+	edge_mat.emission_enabled = true
+	edge_mat.emission = Color(0.40, 0.95, 0.78)
+	edge_mat.emission_energy_multiplier = 2.4
+	edge_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	edge_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var edge_node := MeshInstance3D.new()
+	edge_node.mesh = edge
+	edge_node.material_override = edge_mat
+	edge_node.scale = Vector3(1.0, 0.06, 1.0)
+	root.add_child(edge_node)
+	var disc := CylinderMesh.new()
+	disc.top_radius = r
+	disc.bottom_radius = r
+	disc.height = 0.02
+	disc.radial_segments = 64
+	var disc_mat := StandardMaterial3D.new()
+	disc_mat.albedo_color = Color(0.40, 0.95, 0.78, 0.06)
+	disc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	disc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	disc_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var disc_node := MeshInstance3D.new()
+	disc_node.mesh = disc
+	disc_node.material_override = disc_mat
+	root.add_child(disc_node)
+	return root
 
 
 func _build_stairs_portal() -> void:

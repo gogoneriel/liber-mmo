@@ -371,18 +371,25 @@ func _fill_war_herald() -> void:
 
 
 func _fill_tower_guardian() -> void:
-	_title_lbl.text = "Guardião da Torre"
-	_sub_lbl.text = "Torre Infinita · Recordes da sessão e acesso rápido"
+	_title_lbl.text = Locale.line(Game.lang, "tower_guardian_title")
+	_sub_lbl.text = Locale.line(Game.lang, "tower_guardian_sub")
 
 	var card := _info_card()
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
 	var intro := Label.new()
-	intro.text = "Desafie os andares da Torre Infinita para coletar Ouro, Fragmentos ETH e forjar Relíquias com o Alquimista."
+	intro.text = Locale.line(Game.lang, "tower_guardian_intro")
 	intro.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	intro.add_theme_font_size_override("font_size", 13)
 	intro.add_theme_color_override("font_color", Color(0.86, 0.90, 0.96))
 	v.add_child(intro)
+	for rules_key in ["tower_pve_rules", "tower_pvp_rules"]:
+		var rules := Label.new()
+		rules.text = Locale.line(Game.lang, rules_key)
+		rules.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rules.add_theme_font_size_override("font_size", 12)
+		rules.add_theme_color_override("font_color", Color(1.0, 0.62, 0.52) if rules_key == "tower_pvp_rules" else Color(0.62, 0.90, 1.0))
+		v.add_child(rules)
 
 	var entries := TowerRank.sorted_entries(Game.tower_records)
 	if entries.is_empty():
@@ -395,10 +402,13 @@ func _fill_tower_guardian() -> void:
 		for i in mini(8, entries.size()):
 			var row: Dictionary = entries[i]
 			var line := Label.new()
-			line.text = "#%d  %s  ·  %s  ·  Andar %d" % [
+			var pvp_tag := (Locale.line(Game.lang, "rank_pvp_badge") + " ") if bool(row.get("pvp", false)) else ""
+			line.text = "#%d  %s%s  ·  %s  ·  %s %d" % [
 				i + 1,
+				pvp_tag,
 				str(row.get("name", "?")),
 				SkillData.display_name(str(row.get("class", "paladin"))),
+				Locale.line(Game.lang, "floor"),
 				int(row.get("floor", 1)),
 			]
 			line.add_theme_font_size_override("font_size", 13)
@@ -407,10 +417,27 @@ func _fill_tower_guardian() -> void:
 	card.add_child(v)
 	_body.add_child(card)
 
+	var server_btns := HBoxContainer.new()
+	server_btns.add_theme_constant_override("separation", 10)
+	for pvp in [false, true]:
+		var enter_btn := Button.new()
+		enter_btn.text = Locale.line(Game.lang, "tower_enter_pvp" if pvp else "tower_enter_pve")
+		enter_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		enter_btn.custom_minimum_size = Vector2(0, 40)
+		enter_btn.focus_mode = Control.FOCUS_NONE
+		enter_btn.disabled = Game.preview or Game.is_server
+		MenuTheme.apply_button(enter_btn, Color(1.0, 0.45, 0.38) if pvp else Color(0.62, 0.90, 1.0), 10, 12, 8)
+		enter_btn.pressed.connect(func() -> void:
+			close_modal()
+			Game.enter_tower_server(pvp)
+		)
+		server_btns.add_child(enter_btn)
+	_body.add_child(server_btns)
+
 	var row_btns := HBoxContainer.new()
 	row_btns.add_theme_constant_override("separation", 10)
 	var solo_btn := Button.new()
-	solo_btn.text = "Entrar na Torre (Solo)"
+	solo_btn.text = Locale.line(Game.lang, "tower_enter_solo")
 	solo_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	solo_btn.custom_minimum_size = Vector2(0, 40)
 	solo_btn.focus_mode = Control.FOCUS_NONE
@@ -426,7 +453,7 @@ func _fill_tower_guardian() -> void:
 	row_btns.add_child(solo_btn)
 
 	var menu_btn := Button.new()
-	menu_btn.text = "Voltar ao Menu Principal"
+	menu_btn.text = Locale.line(Game.lang, "tower_back_menu")
 	menu_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	menu_btn.custom_minimum_size = Vector2(0, 40)
 	menu_btn.focus_mode = Control.FOCUS_NONE

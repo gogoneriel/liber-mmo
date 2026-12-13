@@ -329,6 +329,12 @@ func _cond_met(cond: String) -> bool:
 	match cond:
 		"me_exists":
 			return pawn != null
+		"other_exists":
+			return pawn != null and mate != null
+		"me_outside_safe":
+			return pawn != null and not TowerData.is_in_safe_zone(_server_pos(pawn))
+		"other_outside_safe":
+			return mate != null and not TowerData.is_in_safe_zone(_server_pos(mate))
 		"other_dead":
 			return mate != null and not mate.alive
 		"other_close":
@@ -458,6 +464,32 @@ func _combat_ladder_ok() -> bool:
 func _check(name: String) -> Dictionary:
 	var mate := other()
 	match name:
+		"tower_pvp_safe":
+			var me_pawn := me()
+			if me_pawn == null or mate == null or not Game.tower or not Game.tower_pvp:
+				return {"pass": false, "line": "", "done": false}
+			var mine := str(me_pawn.info.get("faction", ""))
+			var theirs := str(mate.info.get("faction", ""))
+			if mine == theirs or Game.are_allies(mine, theirs):
+				return {"pass": false, "line": "", "done": true}
+			# Both just spawned at the entrance, inside the Alquimista Safe Zone.
+			if not TowerData.is_in_safe_zone(_server_pos(me_pawn)) or not TowerData.is_in_safe_zone(_server_pos(mate)):
+				return {"pass": false, "line": "", "done": false}
+			if Game.can_pawns_harm(me_pawn.owner_id, mine, mate.owner_id, theirs) \
+					or Game.can_pawns_harm(mate.owner_id, theirs, me_pawn.owner_id, mine):
+				return {"pass": false, "line": "", "done": true}
+			notes["safe"] = 1
+			return {"pass": true, "line": "", "done": false}
+		"tower_pvp_hostile":
+			var me_out := me()
+			if me_out == null or mate == null or int(notes.get("safe", 0)) != 1:
+				return {"pass": false, "line": "", "done": true}
+			var f_me := str(me_out.info.get("faction", ""))
+			var f_other := str(mate.info.get("faction", ""))
+			if not Game.can_pawns_harm(me_out.owner_id, f_me, mate.owner_id, f_other) \
+					or not Game.can_pawns_harm(mate.owner_id, f_other, me_out.owner_id, f_me):
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "selftest: tower-pvp ok mode=pvp safe=1 hostile=1", "done": true}
 		"combat_final":
 			# Golpe is still 25. A passive +1 between hits, or in the same
 			# vitals packet, may turn 75 into 76 and a step into a drop of 24.
@@ -801,7 +833,7 @@ func _finish(line: String, ok: bool) -> void:
 		print(line)
 		get_tree().quit(0)
 	else:
-		print("selftest: fail %s" % scenario)
+		print("selftest: fail %s step=%d %s" % [scenario, step_index, str(steps[step_index]) if step_index < steps.size() else ""])
 		get_tree().quit(1)
 
 
@@ -875,6 +907,11 @@ func _build_plan() -> void:
 				_plan_castle_auction_companion()
 		"chat-voice-ui":
 			_plan_chat_voice_ui()
+		"tower-pvp":
+			if is_aethor:
+				_plan_tower_pvp_verifier()
+			else:
+				_plan_tower_pvp_companion()
 		_:
 			_fail()
 
@@ -1268,4 +1305,27 @@ func _plan_chat_voice_ui() -> void:
 		_wait_pawn(),
 		{"type": "wait", "time": 0.5},
 		{"type": "check", "check": "chat_voice_ui_final"},
+	]
+
+
+## PvP Tower: two nations spawn inside the Alquimista Safe Zone and cannot hurt
+## each other there; once both walk out of it the same rules let them fight.
+func _plan_tower_pvp_verifier() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait_until", "cond": "other_exists", "timeout": 30.0},
+		{"type": "check", "check": "tower_pvp_safe", "timeout": 30.0},
+		{"type": "hold", "key": KEY_W, "x": 2.0, "cmp": "<=", "timeout": 30.0},
+		{"type": "wait_until", "cond": "me_outside_safe", "timeout": 10.0},
+		{"type": "wait_until", "cond": "other_outside_safe", "timeout": 30.0},
+		{"type": "check", "check": "tower_pvp_hostile", "timeout": 10.0},
+	]
+
+
+func _plan_tower_pvp_companion() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait_until", "cond": "other_exists", "timeout": 30.0},
+		{"type": "hold", "key": KEY_W, "x": 2.0, "cmp": "<=", "timeout": 30.0},
+		{"type": "wait", "time": 60.0},
 	]
