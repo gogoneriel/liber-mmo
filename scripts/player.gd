@@ -343,6 +343,9 @@ func _ready() -> void:
 		var mob_hp := TowerData.boss_hp(class_code, floor_n, party_n) if bool(info.get("boss", false)) else TowerData.enemy_hp(class_code, floor_n, party_n)
 		state["hp"] = mob_hp
 		state["max_hp"] = mob_hp
+		var mob_mp := TowerData.enemy_mp(class_code, floor_n)
+		state["mp"] = float(mob_mp)
+		state["max_mp"] = mob_mp
 	elif not is_mob and not is_clone and not _is_bystander():
 		eth_relic = Game.pawn_eth_relic(owner_id)
 		apply_hero_growth(false)
@@ -3371,7 +3374,7 @@ func _server_die(killer_name: String) -> void:
 	if is_mob:
 		var is_boss := bool(info.get("boss", false))
 		var killer_id := last_hitter_id
-		Game.grant_drop(global_position, GoldRules.kill_gold(is_boss), killer_id)
+		Game.grant_drop(global_position, GoldRules.kill_gold(is_boss, int(info.get("floor", 1)) if Game.tower else 1), killer_id)
 		if Game.tower and killer_id > 0:
 			var floor_n := int(info.get("floor", Game.tower_floor))
 			var shard_count := EthRelicRules.roll_shard_drop(rng, floor_n, is_boss)
@@ -3379,7 +3382,7 @@ func _server_die(killer_name: String) -> void:
 				Game.grant_eth_shard(global_position, shard_count, killer_id, killer_name)
 		last_hitter_id = 0
 	if Game.tower and is_mob:
-		var kill_xp := TowerData.kill_exp(bool(info.get("boss", false)))
+		var kill_xp := TowerData.kill_exp(bool(info.get("boss", false)), int(info.get("floor", Game.tower_floor)))
 		if kill_xp > 0 and last_hitter_id > 0 and Game.is_server and multiplayer.is_server():
 			Game.add_tower_exp_for_peer(last_hitter_id, kill_xp)
 		elif kill_xp > 0:
@@ -3727,7 +3730,11 @@ func apply_sync_tower_entrance() -> void:
 ## relative to today's 25) plus equipped ETH Relic damage & elemental
 ## floor-weakness multiplier. Active in every mode.
 func tower_outgoing(amount: int) -> int:
-	if is_mob or amount <= 0:
+	if is_mob:
+		if Game.tower and amount > 0:
+			return TowerData.scale_mob_damage(amount, int(info.get("floor", Game.tower_floor)))
+		return amount
+	if amount <= 0:
 		return amount
 	var out := LevelRules.scale_damage(amount, _hero_level())
 	if EthRelicRules.has_relic(eth_relic):

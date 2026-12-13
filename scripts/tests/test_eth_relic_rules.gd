@@ -13,23 +13,33 @@ static func run() -> Dictionary:
 	if EthRelicRules.MAX_REFINE != 20 or EthRelicRules.ELEMENTAL_MIN_REFINE != 7:
 		failures.append("ETH Relic refine max is not 20 or elemental unlock is not +7")
 
-	# Hardcore drop table
-	if not is_equal_approx(EthRelicRules.shard_drop_chance(1, false), 0.02):
-		failures.append("floor 1 regular mob drop chance is not 2%")
-	if not is_equal_approx(EthRelicRules.shard_drop_chance(100, false), 0.06):
-		failures.append("regular mob drop chance cap is not 6%")
-	if not is_equal_approx(EthRelicRules.shard_drop_chance(1, true), 0.10):
-		failures.append("floor 1 boss drop chance is not 10%")
-	if not is_equal_approx(EthRelicRules.shard_drop_chance(100, true), 0.25):
-		failures.append("boss drop chance cap is not 25%")
+	# Drop table: steps 1, 1, 2, 2, 3, 3 ... added up, capped at 100%.
+	var expected_pct := [1, 2, 4, 6, 9, 12, 16, 20, 25, 30, 36, 42, 49, 56, 64, 72, 81, 90, 100]
+	for i in expected_pct.size():
+		if EthRelicRules.shard_drop_percent(i + 1) != int(expected_pct[i]):
+			failures.append("floor %d trash drop is not %d%%" % [i + 1, int(expected_pct[i])])
+	if not is_equal_approx(EthRelicRules.shard_drop_chance(4, false), 0.06):
+		failures.append("floor 4 trash drop chance is not 6%")
+	if not is_equal_approx(EthRelicRules.shard_drop_chance(19, false), 1.0) \
+			or not is_equal_approx(EthRelicRules.shard_drop_chance(20, false), 1.0) \
+			or not is_equal_approx(EthRelicRules.shard_drop_chance(500, false), 1.0):
+		failures.append("trash drop chance does not stop at 100% from floor 19")
+	if not is_equal_approx(EthRelicRules.shard_drop_chance(1, true), 0.02) \
+			or not is_equal_approx(EthRelicRules.shard_drop_chance(10, true), 0.60):
+		failures.append("the boss does not roll double the trash chance")
+	if not is_equal_approx(EthRelicRules.shard_drop_chance(14, true), 1.0) \
+			or not is_equal_approx(EthRelicRules.shard_drop_chance(15, true), 1.0):
+		failures.append("the boss does not cap at 100% from floor 14")
 
 	var rng := RandomNumberGenerator.new()
 	rng.seed = 424242
 	var drops := 0
 	for _i in 2000:
-		drops += EthRelicRules.roll_shard_drop(rng, 1, false)
-	if drops < 10 or drops > 90:
-		failures.append("2000 regular mob rolls at 2%% produced out-of-range %d drops" % drops)
+		drops += EthRelicRules.roll_shard_drop(rng, 4, false)
+	if drops < 80 or drops > 170:
+		failures.append("2000 floor-4 rolls at 6%% produced out-of-range %d drops" % drops)
+	if EthRelicRules.roll_shard_drop(rng, 19, false) != 1:
+		failures.append("a 100% roll did not drop")
 
 	# Unequipped baseline MUST be 1.0x (keeps M2/M3 scenarios bit-exact)
 	var none := {}
