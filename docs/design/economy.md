@@ -17,7 +17,7 @@ chat. Nations, colors and classes stay exactly as in `vision.md`.
 - One global character level for the Tower, the War of Nations and the solo
   field. Level 1 start, cap 99.
 - XP needed from level L to L+1: `round(50 * 1.15^(L-1))`. Level 1 = 50,
-  level 10 = 176, level 20 = 711.
+  level 10 = 176, level 20 = 712.
 - Attributes: HP, MP, ATK, Crit chance, Crit damage.
 - Gain per level:
 

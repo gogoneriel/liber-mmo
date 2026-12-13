@@ -16,8 +16,6 @@ const FLOOR_Y_GAP := 200.0
 const TRASH_PER_FLOOR := 8
 const KILL_EXP := 8
 const CLEAR_EXP := 16
-const LEVEL_STEP := 50
-const STAT_BONUS := 0.05
 const PERFECT_PARTY_BONUS := 0.20
 const PERFECT_PARTY_MULT := 1.20
 ## Solo starts tougher so grouping up is rewarded; each extra player adds
@@ -107,12 +105,9 @@ static func creature_mesh(code: String) -> String:
 	return "tripo_" + code
 
 
+## The level curve is global now (scripts/level_rules.gd).
 static func xp_to_next(level: int) -> int:
-	return LEVEL_STEP * maxi(level, 1)
-
-
-static func stat_multiplier(level: int) -> float:
-	return 1.0 + STAT_BONUS * float(maxi(level, 1) - 1)
+	return LevelRules.xp_to_next(level)
 
 
 static func party_hp_multiplier(party_size: int) -> float:
@@ -136,15 +131,10 @@ static func entrance_position(slot: int) -> Vector3:
 	return PLAYER_SPAWN + ENTRANCE_OFFSETS[idx]
 
 
-static func scaled_stat(base: int, level: int, perfect_party: bool = false) -> int:
-	var mult := stat_multiplier(level) * (PERFECT_PARTY_MULT if perfect_party else 1.0)
+## Perfect Party on top of a stat that already carries the level growth.
+static func scaled_stat(base: int, perfect_party: bool = false) -> int:
+	var mult := PERFECT_PARTY_MULT if perfect_party else 1.0
 	return maxi(1, int(round(float(base) * mult)))
-
-
-static func scale_outgoing(amount: int, level: int) -> int:
-	if amount <= 0:
-		return amount
-	return maxi(1, int(round(float(amount) * stat_multiplier(level))))
 
 
 ## Trash pays kill EXP. The boss pays nothing here (clear EXP on portal open).
@@ -189,9 +179,4 @@ static func boss_strike(floor: int) -> int:
 
 ## Bank EXP and climb while the bank covers the current level's cost.
 static func grant(level: int, exp: int, amount: int) -> Dictionary:
-	var next_level := maxi(level, 1)
-	var bank := maxi(exp, 0) + maxi(amount, 0)
-	while bank >= xp_to_next(next_level):
-		bank -= xp_to_next(next_level)
-		next_level += 1
-	return {"level": next_level, "exp": bank}
+	return LevelRules.grant(level, exp, amount)

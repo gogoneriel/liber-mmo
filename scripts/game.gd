@@ -269,6 +269,7 @@ var _peer_char_ids := {}       # peer_id -> char_id
 var _peer_quests := {}         # peer_id -> quest state dict
 var _peer_pinned := {}         # peer_id -> Array[String]
 var _peer_best_floor := {}     # peer_id -> int
+var _peer_levels := {}         # peer_id -> {level, exp}; the server's own copy per player
 var _peer_duel_stats := {}     # peer_id -> {wins, losses}
 var _guilds := {}              # guild_id -> guild dict (persisted in SERVER_GUILDS_PATH)
 var _guild_invites := {}       # peer_id -> Array[{guild_id, guild_name, guild_tag, nation, from_name}]
@@ -595,8 +596,6 @@ func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool =
 	_pawn_sync_accum = 0.0
 	if tower_mode:
 		tower_floor = 1
-		tower_level = 1
-		tower_exp = 0
 		tower_hold = false
 		tower_stairs_open = false
 		tower_perfect_party = false
@@ -751,6 +750,7 @@ func _on_peer_disconnected(id: int) -> void:
 	_peer_quests.erase(id)
 	_peer_pinned.erase(id)
 	_peer_best_floor.erase(id)
+	_peer_levels.erase(id)
 	_peer_duel_stats.erase(id)
 	_guild_invites.erase(id)
 	_voice_peer_left(id)
@@ -972,6 +972,10 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 	_peer_quests[sender] = QuestRules.sanitize_state(saved_slot.get("quests", {}))
 	_peer_pinned[sender] = QuestRules.sanitize_pinned(saved_slot.get("pinned_quests", QuestRules.default_pinned()))
 	_peer_best_floor[sender] = int(saved_slot.get("best_floor", 0))
+	_peer_levels[sender] = {
+		"level": LevelRules.clamp_level(int(saved_slot.get("tower_level", 1))),
+		"exp": maxi(0, int(saved_slot.get("tower_exp", 0))),
+	}
 	_peer_duel_stats[sender] = {
 		"wins": int(saved_slot.get("duel_wins", 0)),
 		"losses": int(saved_slot.get("duel_losses", 0)),
@@ -2800,9 +2804,7 @@ func grant_tower_clear_to_floor(floor_n: int, exp_amount: int, gold_amount: int)
 
 
 func add_tower_exp_for_peer(peer_id: int, amount: int) -> void:
-	if amount <= 0 or not players.has(peer_id):
-		return
-	add_tower_exp(amount)
+	add_exp_for_peer(peer_id, amount)
 
 
 func record_peer_tower_floor(peer_id: int, floor_n: int) -> void:
@@ -2839,8 +2841,6 @@ func begin_tower() -> void:
 	tower_stairs_open = false
 	tower_portal_until = 0.0
 	tower_floor = 1
-	tower_level = 1
-	tower_exp = 0
 	tower_perfect_party = false
 	_peer_tower_floors.clear()
 	record_party_floor()
@@ -2863,8 +2863,6 @@ func end_tower() -> void:
 	tower_stairs_open = false
 	tower_portal_until = 0.0
 	tower_floor = 1
-	tower_level = 1
-	tower_exp = 0
 	tower_perfect_party = false
 	_peer_tower_floors.clear()
 	var tree := get_tree()
@@ -2956,7 +2954,8 @@ func _push_tower_state_to(pid: int) -> void:
 	if world != null and world.has_method("floor_portal_deadline"):
 		until = float(world.floor_portal_deadline(floor_n))
 	var open := sim_clock < until
-	sync_tower_state.rpc_id(pid, floor_n, tower_level, tower_exp, tower_hold, tower_perfect_party, sim_clock, open, until)
+	var lv := peer_level_state(pid)
+	sync_tower_state.rpc_id(pid, floor_n, int(lv["level"]), int(lv["exp"]), tower_hold, tower_perfect_party, sim_clock, open, until)
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -3006,24 +3005,75 @@ func sync_tower_rank(entries: Array) -> void:
 		tower_rank_changed.emit()
 
 
-## Bank EXP. A level-up rescales every Tower pawn and leaves the remainder.
+## Level and XP of one peer. The server keeps its own copy per player; a
+## client or the solo field reads the local fields.
+func peer_level_state(peer_id: int) -> Dictionary:
+	if is_server and _peer_levels.has(peer_id):
+		return _peer_levels[peer_id]
+	return {"level": tower_level, "exp": tower_exp}
+
+
+## The level a pawn fights with. Server: that player's own level. Anything
+## else (client, solo field, a mob id): the local level.
+func pawn_level(peer_id: int) -> int:
+	return int(peer_level_state(peer_id)["level"])
+
+
+## Bank EXP locally (solo field, preview, a connected client's own mirror).
+## A level-up rescales every player pawn and leaves the remainder.
 func add_tower_exp(amount: int) -> void:
-	if not tower or amount <= 0:
+	if amount <= 0 or (is_server and multiplayer.is_server()):
 		return
 	var before := tower_level
-	var granted := TowerData.grant(tower_level, tower_exp, amount)
+	var granted := LevelRules.grant(tower_level, tower_exp, amount)
 	tower_level = int(granted["level"])
 	tower_exp = int(granted["exp"])
 	_tower_sync_dirty = true
 	if tower_level == before:
-		if is_server and multiplayer.is_server():
-			push_tower_state()
 		return
 	var world := _world_node()
 	if world != null and world.has_method("refresh_tower_player"):
 		world.refresh_tower_player()
-	if is_server and multiplayer.is_server():
-		push_tower_state()
+
+
+## Server: bank EXP on one player's own level, rescale and push it to them.
+func add_exp_for_peer(peer_id: int, amount: int) -> void:
+	if amount <= 0 or not players.has(peer_id):
+		return
+	var cur: Dictionary = peer_level_state(peer_id)
+	var granted := LevelRules.grant(int(cur["level"]), int(cur["exp"]), amount)
+	var leveled := int(granted["level"]) != int(cur["level"])
+	_peer_levels[peer_id] = {"level": int(granted["level"]), "exp": int(granted["exp"])}
+	_tower_sync_dirty = true
+	if leveled:
+		var world := _world_node()
+		if world != null and world.has_method("refresh_tower_player"):
+			world.refresh_tower_player()
+	push_hero_level(peer_id)
+
+
+## Server: tell one client its own level and XP.
+func push_hero_level(peer_id: int) -> void:
+	if not (is_server and multiplayer.is_server()) or not is_peer_live(peer_id):
+		return
+	if tower:
+		_push_tower_state_to(peer_id)
+		return
+	var lv := peer_level_state(peer_id)
+	sync_hero_level.rpc_id(peer_id, int(lv["level"]), int(lv["exp"]))
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_hero_level(p_level: int, p_exp: int) -> void:
+	var before := tower_level
+	tower_level = LevelRules.clamp_level(p_level)
+	tower_exp = maxi(0, p_exp)
+	if tower_level != before:
+		var world := _world_node()
+		if world != null and world.has_method("refresh_tower_player"):
+			world.refresh_tower_player()
+	wallet_changed.emit()
+	tower_state_changed.emit()
 
 
 func report_kill(killer_name: String, victim_name: String) -> void:
@@ -4288,9 +4338,9 @@ func _srv_persist_peer_character(peer_id: int) -> void:
 	if _peer_pinned.has(peer_id):
 		slot["pinned_quests"] = QuestRules.sanitize_pinned(_peer_pinned[peer_id])
 	slot["best_floor"] = maxi(int(slot.get("best_floor", 0)), int(_peer_best_floor.get(peer_id, 0)))
-	if tower:
-		slot["tower_level"] = maxi(int(slot.get("tower_level", 1)), tower_level)
-		slot["tower_exp"] = maxi(0, tower_exp)
+	if _peer_levels.has(peer_id):
+		slot["tower_level"] = int(_peer_levels[peer_id]["level"])
+		slot["tower_exp"] = int(_peer_levels[peer_id]["exp"])
 	var ds: Dictionary = _peer_duel_stats.get(peer_id, {})
 	if not ds.is_empty():
 		slot["duel_wins"] = int(ds.get("wins", slot.get("duel_wins", 0)))
@@ -4664,7 +4714,7 @@ func claim_quest(qid: String) -> void:
 			var rw: Dictionary = res["reward"]
 			gold = mini(GOLD_CAP, gold + int(rw.get("gold", 0)))
 			eth_shards = mini(EthRelicRules.SHARDS_CAP, eth_shards + int(rw.get("shards", 0)))
-			tower_exp += int(rw.get("exp", 0))
+			add_tower_exp(int(rw.get("exp", 0)))
 			_save_active_to_local_roster()
 			wallet_changed.emit()
 			quests_changed.emit()
@@ -4692,6 +4742,7 @@ func server_claim_quest(qid: String) -> void:
 	w["eth_shards"] = mini(EthRelicRules.SHARDS_CAP, int(w["eth_shards"]) + int(rw.get("shards", 0)))
 	_push_wallet(sender)
 	_push_quests(sender)
+	add_exp_for_peer(sender, int(rw.get("exp", 0)))
 	_srv_persist_peer_character(sender)
 	if is_peer_live(sender):
 		sync_quest_feedback.rpc_id(sender, "+%d Ouro  +%d ETH  +%d EXP" % [int(rw["gold"]), int(rw["shards"]), int(rw["exp"])])

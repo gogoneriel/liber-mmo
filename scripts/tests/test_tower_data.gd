@@ -44,8 +44,8 @@ static func run() -> Dictionary:
 	if TowerData.floor_y(1) != 0.0 or not is_equal_approx(TowerData.floor_y(2), TowerData.FLOOR_Y_GAP):
 		failures.append("floor Y isolation gap drifted")
 
-	if TowerData.xp_to_next(1) != 50 or TowerData.xp_to_next(2) != 100 or TowerData.xp_to_next(3) != 150:
-		failures.append("level cost is not 50 times the current level")
+	if TowerData.xp_to_next(1) != 50 or TowerData.xp_to_next(2) != 57 or TowerData.xp_to_next(10) != 176:
+		failures.append("the tower level cost is not the global 15% curve")
 
 	var after_floor := TowerData.grant(1, 0, 40)
 	if int(after_floor["level"]) != 1 or int(after_floor["exp"]) != 40:
@@ -53,24 +53,6 @@ static func run() -> Dictionary:
 	var ding := TowerData.grant(1, 40, 40)
 	if int(ding["level"]) != 2 or int(ding["exp"]) != 30:
 		failures.append("floor 2 does not reach level 2 with 30 left")
-	var jumped := TowerData.grant(1, 0, 200)
-	if int(jumped["level"]) != 3 or int(jumped["exp"]) != 50:
-		failures.append("a 200 EXP grant does not stop at level 3 with 50")
-
-	if not is_equal_approx(TowerData.stat_multiplier(1), 1.0):
-		failures.append("level 1 has a stat bonus")
-	if not is_equal_approx(TowerData.stat_multiplier(2), 1.05):
-		failures.append("level 2 is not +5%")
-	if not is_equal_approx(TowerData.stat_multiplier(3), 1.10):
-		failures.append("level 3 is not +10%")
-	if TowerData.scaled_stat(100, 1) != 100 or TowerData.scaled_stat(100, 2) != 105:
-		failures.append("HP does not gain 5% per level above 1")
-	if TowerData.scaled_stat(130, 2) != 137:
-		failures.append("warrior HP at level 2 is not 137")
-	if TowerData.scale_outgoing(25, 1) != 25 or TowerData.scale_outgoing(25, 2) != 26:
-		failures.append("outgoing damage does not follow the level multiplier")
-	if TowerData.scale_outgoing(0, 4) != 0:
-		failures.append("a zero hit grew")
 
 	if TowerData.MAX_PLAYERS != 6:
 		failures.append("tower cap is not 6 players")
@@ -82,8 +64,8 @@ static func run() -> Dictionary:
 		failures.append("duplicate classes triggered Perfect Party")
 	if TowerData.is_perfect_party(["paladin", "warrior", "assassin", "archer", "white_mage"]):
 		failures.append("5 players triggered Perfect Party")
-	if TowerData.scaled_stat(100, 1, true) != 120 or TowerData.scaled_stat(100, 2, true) != 126:
-		failures.append("Perfect Party +20% HP/MP does not multiply cleanly with tower level")
+	if TowerData.scaled_stat(100) != 100 or TowerData.scaled_stat(100, true) != 120:
+		failures.append("Perfect Party is not +20% on the level-grown stat")
 
 	if not is_equal_approx(TowerData.party_hp_multiplier(1), 1.50):
 		failures.append("solo HP multiplier is not 1.50")
