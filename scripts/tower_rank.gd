@@ -22,6 +22,7 @@ static func record(
 	class_code: String,
 	party_size: int = 1,
 	perfect_party: bool = false,
+	pvp: bool = false,
 ) -> bool:
 	var clean := sanitize_name(player_name)
 	if clean.is_empty() or floor_n < 1:
@@ -35,6 +36,7 @@ static func record(
 		"class": norm_class,
 		"party_size": size,
 		"perfect_party": perfect_party,
+		"pvp": pvp,
 	}
 	if not board.has(key):
 		board[key] = candidate
@@ -45,6 +47,12 @@ static func record(
 		board[key] = candidate
 		return true
 	if floor_n < prev_floor:
+		return false
+	var prev_pvp := bool(prev.get("pvp", false))
+	if pvp and not prev_pvp:
+		board[key] = candidate
+		return true
+	if pvp != prev_pvp:
 		return false
 	var prev_perfect := bool(prev.get("perfect_party", false))
 	if perfect_party and not prev_perfect:
@@ -70,12 +78,13 @@ static func merge(board: Dictionary, incoming: Array) -> bool:
 			str(entry.get("class", "paladin")),
 			int(entry.get("party_size", 1)),
 			bool(entry.get("perfect_party", false)),
+			bool(entry.get("pvp", false)),
 		):
 			changed = true
 	return changed
 
 
-## Entries sorted by highest floor, then Perfect Party, then party size, then name.
+## Entries sorted by highest floor, then PvP, then Perfect Party, then party size, then name.
 static func sorted_entries(board: Dictionary) -> Array:
 	var list: Array = []
 	for key in board:
@@ -91,6 +100,10 @@ static func _compare(a: Dictionary, b: Dictionary) -> bool:
 	var fb := int(b.get("floor", 0))
 	if fa != fb:
 		return fa > fb
+	var pvpa := bool(a.get("pvp", false))
+	var pvpb := bool(b.get("pvp", false))
+	if pvpa != pvpb:
+		return pvpa
 	var pa := bool(a.get("perfect_party", false))
 	var pb := bool(b.get("perfect_party", false))
 	if pa != pb:

@@ -9,7 +9,18 @@ extends RefCounted
 
 const MAX_PLAYERS := 6
 const SERVER_CAP := 40
-const SHARED_PORT := 7778
+const PVE_PORT := 7778
+const SHARED_PORT := PVE_PORT
+const PVP_PORT := 7779
+## PvP Tower rules (docs/design/tower-dungeon.md): mob and clear XP double,
+## a player who dies to another player loses 1% of total XP and 50% of that
+## loss goes to the killer. The Safe Zone is the ring around the Alquimista.
+const PVP_XP_MULT := 2
+const PVP_LOSS_RATE := 0.01
+const PVP_KILLER_SHARE := 0.50
+const SAFE_ZONE_RADIUS := 9.0
+const ALQUIMISTA_ID_BASE := 1900000000
+const ALQUIMISTA_FLOOR_ID_BASE := 1970000000
 const PORTAL_SECONDS := 120.0
 const MOB_RESPAWN_SECONDS := 120.0
 const FLOOR_Y_GAP := 200.0
@@ -140,16 +151,82 @@ static func scaled_stat(base: int, perfect_party: bool = false) -> int:
 	return maxi(1, int(round(float(base) * mult)))
 
 
-## Trash pays kill EXP. The boss pays nothing here (clear EXP on portal open).
-static func kill_exp(boss: bool, floor: int = 1) -> int:
+static func port_for_mode(pvp: bool) -> int:
+	return PVP_PORT if pvp else PVE_PORT
+
+
+static func xp_multiplier(pvp: bool) -> int:
+	return PVP_XP_MULT if pvp else 1
+
+
+## Trash pays kill EXP (2x on the PvP Tower). The boss pays nothing here
+## (clear EXP on portal open).
+static func kill_exp(boss: bool, floor: int = 1, pvp: bool = false) -> int:
 	if boss:
 		return 0
-	return maxi(1, int(round(float(KILL_EXP) * floor_factor(floor))))
+	return maxi(1, int(round(float(KILL_EXP) * floor_factor(floor)))) * xp_multiplier(pvp)
 
 
-## XP for clearing a floor.
-static func clear_exp(floor: int) -> int:
-	return maxi(1, int(round(float(CLEAR_EXP) * floor_factor(floor))))
+## XP for clearing a floor (2x on the PvP Tower).
+static func clear_exp(floor: int, pvp: bool = false) -> int:
+	return maxi(1, int(round(float(CLEAR_EXP) * floor_factor(floor)))) * xp_multiplier(pvp)
+
+
+## Total XP earned across every finished level plus the current bank.
+static func total_xp(level: int, exp: int) -> int:
+	var total := maxi(exp, 0)
+	for lv in range(1, LevelRules.clamp_level(level)):
+		total += LevelRules.xp_to_next(lv)
+	return total
+
+
+## Turn a total back into {level, exp}, flooring at level 1 with 0 XP.
+static func from_total_xp(total: int) -> Dictionary:
+	return LevelRules.grant(1, 0, maxi(total, 0))
+
+
+## PvP Tower death penalty: the victim loses 1% of total XP (this can cost a
+## level) and the killer gets 50% of the XP actually lost.
+static func pvp_death_penalty(level: int, exp: int) -> Dictionary:
+	var cur_lvl := LevelRules.clamp_level(level)
+	var cur_exp := maxi(exp, 0)
+	var tot := total_xp(cur_lvl, cur_exp)
+	if tot <= 0:
+		return {"lost": 0, "killer_gain": 0, "level": cur_lvl, "exp": cur_exp, "deleveled": false}
+	var lost := clampi(maxi(1, int(floor(float(tot) * PVP_LOSS_RATE + 0.5))), 1, tot)
+	var killer_gain := maxi(1, int(floor(float(lost) * PVP_KILLER_SHARE + 0.5)))
+	var after := from_total_xp(tot - lost)
+	var next_lvl := int(after["level"])
+	return {
+		"lost": lost,
+		"killer_gain": killer_gain,
+		"level": next_lvl,
+		"exp": int(after["exp"]),
+		"deleveled": next_lvl < cur_lvl,
+	}
+
+
+## True when `pos` stands inside the Alquimista sanctuary ring (XZ plane, any floor).
+static func is_in_safe_zone(pos: Vector3) -> bool:
+	var dx := pos.x - TowerFloors.ALQUIMISTA_POS.x
+	var dz := pos.z - TowerFloors.ALQUIMISTA_POS.z
+	return (dx * dx + dz * dz) <= (SAFE_ZONE_RADIUS * SAFE_ZONE_RADIUS)
+
+
+## Deterministic NPC id for the per-floor Alquimista. Floor 1 keeps the
+## original 1900000001; floors 2+ get their own band so they never reuse a
+## Castle NPC id (1900000001..1900000005) or a Shadow Clone id.
+static func alquimista_id(floor_n: int) -> int:
+	var f := maxi(floor_n, 1)
+	if f == 1:
+		return ALQUIMISTA_ID_BASE + 1
+	return ALQUIMISTA_FLOOR_ID_BASE + f
+
+
+static func is_alquimista_id(pawn_id: int) -> bool:
+	if pawn_id == ALQUIMISTA_ID_BASE + 1:
+		return true
+	return pawn_id > ALQUIMISTA_FLOOR_ID_BASE and pawn_id < ALQUIMISTA_FLOOR_ID_BASE + 1000000
 
 
 ## World Y for floor N so multiple floors coexist in one process.

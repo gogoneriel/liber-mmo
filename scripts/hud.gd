@@ -124,6 +124,9 @@ var tower_floor_title: Label
 var tower_floor_sub: Label
 var tower_portal_pill: PanelContainer
 var tower_portal_label: Label
+var tower_mode_label: Label
+var tower_safe_pill: PanelContainer
+var tower_safe_label: Label
 var boss_panel: PanelContainer
 var boss_name_label: Label
 var boss_hp_bar: ProgressBar
@@ -852,6 +855,10 @@ func _build_tower_header() -> void:
 	tower_floor_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(tower_floor_title)
 
+	tower_mode_label = _label("", 12, Color(0.62, 0.90, 1.0))
+	tower_mode_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(tower_mode_label)
+
 	tower_floor_sub = _label("", 12, Color(0.82, 0.86, 0.96))
 	tower_floor_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(tower_floor_sub)
@@ -865,6 +872,17 @@ func _build_tower_header() -> void:
 	tower_portal_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tower_portal_pill.add_child(tower_portal_label)
 	col.add_child(tower_portal_pill)
+
+	tower_safe_pill = PanelContainer.new()
+	tower_safe_pill.visible = false
+	tower_safe_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tower_safe_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.05, 0.16, 0.15, 0.92), Color(0.45, 0.98, 0.82, 0.85), 8, 1, 10, 3
+	))
+	tower_safe_label = _label("", 12, Color(0.55, 1.0, 0.85))
+	tower_safe_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	tower_safe_pill.add_child(tower_safe_label)
+	col.add_child(tower_safe_pill)
 	card.add_child(col)
 	tower_banner_root.add_child(card)
 
@@ -917,6 +935,15 @@ func _refresh_tower_header() -> void:
 	tower_floor_title.text = "%s %d / %d  ·  %s" % [
 		floor_word, Game.tower_floor, TowerFloors.FLOOR_COUNT, fname
 	]
+	if tower_mode_label != null:
+		tower_mode_label.text = Locale.line(Game.lang, "tower_mode_pvp" if Game.tower_pvp else "tower_mode_pve")
+		tower_mode_label.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45) if Game.tower_pvp else Color(0.62, 0.90, 1.0))
+	if tower_safe_pill != null:
+		var in_safe := Game.tower_pvp and local_pawn != null and is_instance_valid(local_pawn) \
+				and TowerData.is_in_safe_zone(local_pawn.position)
+		tower_safe_pill.visible = in_safe
+		if in_safe:
+			tower_safe_label.text = "✦  %s" % Locale.line(Game.lang, "tower_safe_zone")
 	var weakness := str(spec.get("weakness", ""))
 	var parts: PackedStringArray = [tname]
 	if not mod_key.is_empty():
@@ -2901,6 +2928,13 @@ class Minimap:
 			draw_circle(stairs_pt, 3.0, Color(1.0, 0.92, 0.48, 1.0))
 		else:
 			draw_arc(stairs_pt, 4.5, 0.0, TAU, 16, Color(0.55, 0.58, 0.68, 0.65), 1.2, true)
+
+		# PvP Safe Zone around the Alquimista
+		if Game.tower_pvp:
+			var safe_pt := map_pos.call(TowerFloors.ALQUIMISTA_POS.x, TowerFloors.ALQUIMISTA_POS.z) as Vector2
+			var safe_px := TowerData.SAFE_ZONE_RADIUS / 100.0 * hall.size.x
+			draw_circle(safe_pt, safe_px, Color(0.40, 0.95, 0.78, 0.16))
+			draw_arc(safe_pt, safe_px, 0.0, TAU, 32, Color(0.45, 1.0, 0.82, 0.9), 1.4, true)
 
 		# Alquimista NPC
 		var keeper := get_tree().get_first_node_in_group("shopkeeper")

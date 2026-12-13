@@ -3093,6 +3093,9 @@ func _mob_ai_step(now: float, phase_running: bool) -> void:
 					"alive": other.alive,
 				})
 			continue
+		# PvP Tower: nobody standing in the Alquimista Safe Zone draws a mob.
+		if Game.tower and Game.tower_pvp and TowerData.is_in_safe_zone(other.position):
+			continue
 		players.append({
 			"id": other.owner_id,
 			"pos": other.position,
@@ -3310,7 +3313,7 @@ func _server_status_step(capped: float, now: float) -> void:
 			dot_amount, str(dot["dtype"]), now, false)
 		_emit_hit_event(dot_by, _hit_payload(result, dot_by, position, false))
 		if bool(result.get("killed", false)):
-			_server_die(str(dot.get("by_name", "O veneno")))
+			_server_die(str(dot.get("by_name", "O veneno")), _pvp_killer_for(dot_by))
 	if alive:
 		for pulse_event in events["pulse"]:
 			_blade_storm_pulse(pulse_event, now)
@@ -3350,7 +3353,7 @@ func _passive_hp_tick(now: float) -> void:
 
 
 ## Server: register the death and its chat line, then sync.
-func _server_die(killer_name: String) -> void:
+func _server_die(killer_name: String, killer_player_id: int = 0) -> void:
 	if _is_bystander():
 		state["alive"] = true
 		state["hp"] = int(state.get("max_hp", 1))
@@ -3378,9 +3381,10 @@ func _server_die(killer_name: String) -> void:
 	collision_shape.set_deferred("disabled", true)
 	_play_death_anim()
 	Game.report_kill(killer_name, str(info.get("name", "?")))
+	# Read the killer before the reset below: kill XP goes to who landed the hit.
+	var killer_id := last_hitter_id
 	if is_mob:
 		var is_boss := bool(info.get("boss", false))
-		var killer_id := last_hitter_id
 		Game.grant_drop(global_position, GoldRules.kill_gold(is_boss, int(info.get("floor", 1)) if Game.tower else 1), killer_id)
 		if Game.tower and killer_id > 0:
 			var floor_n := int(info.get("floor", Game.tower_floor))
@@ -3389,11 +3393,14 @@ func _server_die(killer_name: String) -> void:
 				Game.grant_eth_shard(global_position, shard_count, killer_id, killer_name)
 		last_hitter_id = 0
 	if Game.tower and is_mob:
-		var kill_xp := TowerData.kill_exp(bool(info.get("boss", false)), int(info.get("floor", Game.tower_floor)))
-		if kill_xp > 0 and last_hitter_id > 0 and Game.is_server and multiplayer.is_server():
-			Game.add_tower_exp_for_peer(last_hitter_id, kill_xp)
-		elif kill_xp > 0:
+		var kill_xp := TowerData.kill_exp(bool(info.get("boss", false)), int(info.get("floor", Game.tower_floor)), Game.tower_pvp)
+		if kill_xp > 0 and killer_id > 0 and Game.is_server and multiplayer.is_server():
+			Game.add_tower_exp_for_peer(killer_id, kill_xp)
+		elif kill_xp > 0 and (Game.preview or not Game.is_server):
 			Game.add_tower_exp(kill_xp)
+	elif Game.tower and not is_mob and killer_player_id > 0 and Game.is_server and multiplayer.is_server():
+		# PvP Tower: the victim loses 1% of total XP, the killer banks half of it.
+		Game.apply_tower_pvp_death(owner_id, killer_player_id)
 	elif Game.tower and Game.preview:
 		# Shared Tower: players respawn at the floor entrance; preview no longer soft-locks.
 		pass
@@ -3427,8 +3434,26 @@ func after_damage(attacker_name: String, result: Dictionary, attacker_id: int = 
 			_sync_vitals(Game.sim_clock)
 			Game.finish_duel_by_ko(owner_id)
 			return
-		_server_die(attacker_name)
+		_server_die(attacker_name, _pvp_killer_for(attacker_id))
 	_sync_vitals(Game.sim_clock)
+
+
+## PvP Tower: the player behind a killing blow, or 0. A clone credits its owner;
+## mobs, NPCs and the victim itself never count.
+func _pvp_killer_for(attacker_id: int) -> int:
+	if is_mob or is_clone or attacker_id <= 0:
+		return 0
+	if not (Game.tower and Game.tower_pvp and Game.is_server):
+		return 0
+	var attacker := _pawn_by_id(attacker_id)
+	if attacker == null or attacker.is_mob:
+		return 0
+	var credit: int = attacker_id
+	if attacker.is_clone and attacker.clone_owner_id > 0:
+		credit = attacker.clone_owner_id
+	if credit == owner_id or not Game.players.has(credit):
+		return 0
+	return credit
 
 
 func _broadcast_blood(attacker_pos: Vector3, crit: bool, killed: bool) -> void:
@@ -4613,7 +4638,7 @@ func _is_bystander() -> bool:
 func _is_shopkeeper_npc() -> bool:
 	if not _is_bystander():
 		return false
-	if owner_id == 1900000001:
+	if owner_id == 1900000001 or TowerData.is_alquimista_id(owner_id):
 		return true
 	return str(info.get("npc_role", "alquimista")) == "alquimista"
 

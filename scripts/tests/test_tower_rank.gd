@@ -40,4 +40,22 @@ static func run() -> Dictionary:
 	if str(after[0]["name"]) != "Bob" or int(after[0]["floor"]) != 9:
 		failures.append("Bob did not move to #1 after merge")
 
+	# PvP entries carry a flag, outrank a PvE tie, and survive a merge.
+	var pvp_board := {}
+	TowerRank.record(pvp_board, "Dina", 6, "archer", 1, false, false)
+	TowerRank.record(pvp_board, "Edu", 6, "warrior", 1, false, true)
+	var pvp_sorted := TowerRank.sorted_entries(pvp_board)
+	if str(pvp_sorted[0]["name"]) != "Edu" or not bool(pvp_sorted[0]["pvp"]):
+		failures.append("a PvP entry does not win a same-floor tie")
+	if bool(pvp_sorted[1]["pvp"]):
+		failures.append("a PvE entry carries the PvP flag")
+	if TowerRank.record(pvp_board, "Dina", 6, "archer", 1, false, false):
+		failures.append("an identical PvE record was accepted twice")
+	if not TowerRank.record(pvp_board, "Dina", 6, "archer", 1, false, true):
+		failures.append("a PvP clear of the same floor did not upgrade a PvE record")
+	var carried := {}
+	TowerRank.merge(carried, TowerRank.sorted_entries(pvp_board))
+	if not bool((carried["edu"] as Dictionary)["pvp"]):
+		failures.append("merge dropped the PvP flag")
+
 	return {"pass": failures.is_empty(), "failures": failures}

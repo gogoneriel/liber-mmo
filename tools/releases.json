@@ -1,5 +1,35 @@
 [
   {
+    "build": "18",
+    "date": "2026-12-13",
+    "title": {
+      "pt-BR": "Torre Infinita PvE e PvP",
+      "en": "Infinity Tower PvE and PvP"
+    },
+    "summary": {
+      "pt-BR": "A Torre Infinita agora tem dois servidores: PvE (porta 7778) e PvP (porta 7779). No PvP as nações lutam entre si, fora da Zona Segura do Alquimista, e os monstros dão o dobro de XP.",
+      "en": "The Infinity Tower now has two servers: PvE (port 7778) and PvP (port 7779). On PvP the nations fight each other outside the Alquimista Safe Zone, and mobs pay double XP."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Escolha PvE ou PvP no menu principal e no Guardião da Torre do castelo",
+        "PvP: nações diferentes se atacam; aliados da mesma nação não",
+        "Zona Segura de 9 m ao redor do Alquimista em todos os andares: sem dano PvP e sem agro de monstros",
+        "PvP: monstros e andares limpos dão 2x XP",
+        "Morrer para um jogador custa 1% do XP total (pode perder nível) e 50% disso vai para quem matou",
+        "PvP: grupos só da mesma nação; ranking da Torre marca [PvP]"
+      ],
+      "en": [
+        "Pick PvE or PvP in the main menu and at the castle Tower Guardian",
+        "PvP: different nations attack each other; same-nation allies do not",
+        "9 m Safe Zone around the Alquimista on every floor: no PvP damage and no mob aggro",
+        "PvP: mobs and floor clears pay 2x XP",
+        "Dying to a player costs 1% of total XP (can lose a level) and 50% of it goes to the killer",
+        "PvP: parties are same-nation only; the Tower rank shows a [PvP] badge"
+      ]
+    }
+  },
+  {
     "build": "17",
     "date": "2026-12-13",
     "title": {
