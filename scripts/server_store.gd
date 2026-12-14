@@ -155,17 +155,7 @@ func lookup_name_owner(p_name: String) -> Dictionary:
 	return (_name_index[low] as Dictionary).duplicate(true)
 
 
-func get_roster(acc_key: String) -> Array:
-	_ensure_loaded()
-	if not _rosters.has(acc_key):
-		return []
-	return CharacterRosterRules.sanitize_roster(_rosters[acc_key])
-
-
-func set_roster(acc_key: String, roster: Array, flush_now: bool = false) -> void:
-	_ensure_loaded()
-	var clean := CharacterRosterRules.sanitize_roster(roster)
-	# Release previous names owned by this account before registering current slots.
+func _reindex_account_names(acc_key: String, clean: Array) -> void:
 	var to_erase: Array = []
 	for low in _name_index.keys():
 		if str((_name_index[low] as Dictionary).get("account", "")) == acc_key:
@@ -181,12 +171,60 @@ func set_roster(acc_key: String, roster: Array, flush_now: bool = false) -> void
 				"char_id": str((slot as Dictionary).get("id", "")),
 				"name": n,
 			}
+
+
+## Pull one account's latest roster written by another server process
+## (e.g. Tower 7778/7779 -> Castle 7777 or vice versa), keeping unflushed
+## local writes in this process intact.
+func refresh_account(acc_key: String) -> void:
+	if not _enabled or acc_key.is_empty():
+		return
+	_ensure_loaded()
+	if _dirty_accounts.has(acc_key):
+		return
+	var rcfg := _load_cfg_with_backup(roster_path)
+	if rcfg.has_section_key(acc_key, "slots"):
+		var clean := CharacterRosterRules.sanitize_roster(rcfg.get_value(acc_key, "slots", []))
+		_rosters[acc_key] = clean
+		_reindex_account_names(acc_key, clean)
+	elif _rosters.has(acc_key) and not rcfg.get_sections().is_empty():
+		_rosters.erase(acc_key)
+		_reindex_account_names(acc_key, [])
+
+
+func get_roster(acc_key: String, refresh: bool = false) -> Array:
+	_ensure_loaded()
+	if refresh:
+		refresh_account(acc_key)
+	if not _rosters.has(acc_key):
+		return []
+	return CharacterRosterRules.sanitize_roster(_rosters[acc_key])
+
+
+func set_roster(acc_key: String, roster: Array, flush_now: bool = false) -> void:
+	_ensure_loaded()
+	var clean := CharacterRosterRules.sanitize_roster(roster)
+	_reindex_account_names(acc_key, clean)
 	_rosters[acc_key] = clean
 	_dirty_accounts[acc_key] = true
 	_dirty_roster = true
 	_dirty_names = true
 	if flush_now:
 		flush(true)
+
+
+## Merge one updated character slot into the freshest disk copy of its account
+## so separate server processes never clobber sibling slots or newer disk state.
+func update_slot(acc_key: String, char_id: String, updated_slot: Dictionary, flush_now: bool = false) -> bool:
+	_ensure_loaded()
+	refresh_account(acc_key)
+	var roster := get_roster(acc_key)
+	var idx := CharacterRosterRules.find_index(roster, char_id)
+	if idx < 0:
+		return false
+	roster[idx] = CharacterRosterRules.sanitize_slot(updated_slot, char_id)
+	set_roster(acc_key, roster, flush_now)
+	return true
 
 
 func create_character(
@@ -217,6 +255,7 @@ func create_character(
 
 func delete_character(acc_key: String, char_id: String, confirm_name: String) -> Dictionary:
 	_ensure_loaded()
+	refresh_from_disk()
 	var roster := get_roster(acc_key)
 	var res := CharacterRosterRules.delete_slot(roster, char_id, confirm_name)
 	if not bool(res["ok"]):

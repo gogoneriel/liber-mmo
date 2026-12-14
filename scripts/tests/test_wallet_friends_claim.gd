@@ -48,6 +48,36 @@ static func run() -> Dictionary:
 	if bool(rm.get("ok", false)) or str(rm.get("error", "")) != "friend_wallet_managed":
 		failures.append("remove on wallet friend must be friend_wallet_managed")
 
+	# Wallet links persistence + auto-seeding when a LiberWallet friend creates a character later:
+	var blocked_w := "0x2222222222222222222222222222222222222222"
+	var links := WalletFriendsClaim.merge_links({}, owner, ok["friends"], ok["blocks"])
+	var linked_from_friend := WalletFriendsClaim.linked_friend_wallets(links, friend)
+	if not linked_from_friend.has(owner):
+		failures.append("linked_friend_wallets must discover bidirectional LiberWallet friend link")
+	var rosters := {
+		owner: [CharacterRosterRules.default_slot("c1", "Ana", "aethor", "paladin")],
+		friend: [],
+		blocked_w: [CharacterRosterRules.default_slot("c1", "Zed", "drakhar", "assassin")],
+	}
+	var seed1 := WalletFriendsClaim.seed_links_into_books({}, links, rosters, owner)
+	if FriendRules.are_friends(seed1["books"], "%s:c1" % owner, "%s:c1" % friend):
+		failures.append("friend with no character yet must not be seeded")
+	if not FriendRules.is_blocked(seed1["books"], "%s:c1" % owner, "%s:c1" % blocked_w):
+		failures.append("wallet block must seed block list when target has a character")
+	# Now friend creates character Erza -> syncing friend wallet auto-seeds mutual ORIGIN_WALLET friendship!
+	rosters[friend] = [CharacterRosterRules.default_slot("c1", "Erza", "aethor", "warrior")]
+	var seed2 := WalletFriendsClaim.seed_links_into_books(seed1["books"], links, rosters, friend)
+	if not bool(seed2.get("changed", false)):
+		failures.append("creating a character for a LiberWallet friend must mark books changed")
+	if not FriendRules.are_friends(seed2["books"], "%s:c1" % owner, "%s:c1" % friend):
+		failures.append("LiberWallet friend's newly created character Erza must appear in owner's friends")
+	var erza_row: Dictionary = ((seed2["books"]["%s:c1" % owner] as Dictionary)["friends"] as Dictionary)["%s:c1" % friend]
+	if str(erza_row.get("name", "")) != "Erza" or not FriendRules.is_wallet_origin(erza_row):
+		failures.append("seeded row must carry character name Erza with wallet origin")
+	var seed3 := WalletFriendsClaim.seed_links_into_books(seed2["books"], links, rosters, friend)
+	if bool(seed3.get("changed", false)):
+		failures.append("repeat sync with no new characters must be idempotent (changed=false)")
+
 	var note_ok := VoiceNoteRules.can_send("dm", 3.0, 1000)
 	if not bool(note_ok.get("ok", false)):
 		failures.append("dm voice note 3s should pass")

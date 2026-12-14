@@ -64,7 +64,7 @@ func _on_toast(kind: String, payload: Dictionary) -> void:
 	for i in range(_items.size() - 1, -1, -1):
 		if str((_items[i] as Dictionary).get("id", "")) == id:
 			_items.remove_at(i)
-	var ttl := 45.0 if kind == "party_tower_ready" else (VoiceCallRules.RING_SECONDS if kind == "voice_call" else 30.0)
+	var ttl := 45.0 if kind == "party_tower_ready" else (VoiceCallRules.RING_SECONDS if kind == "voice_call" else (20.0 if kind == "wallet_friend_joined" else 30.0))
 	_items.append({
 		"id": id,
 		"kind": kind,
@@ -136,7 +136,7 @@ func _build_card(item: Dictionary) -> PanelContainer:
 	var lang := Game.lang
 
 	var accent := TEAL if (kind == "party_tower_ready" or kind == "voice_call") else GOLD
-	if kind == "friend_request":
+	if kind == "friend_request" or kind == "wallet_friend_joined":
 		accent = Game.nation_color(str(p.get("nation", "aethor")))
 
 	var card := PanelContainer.new()
@@ -165,6 +165,8 @@ func _build_card(item: Dictionary) -> PanelContainer:
 	title.add_theme_color_override("font_color", TEAL if (kind == "party_tower_ready" or kind == "voice_call") else GOLD)
 	if kind == "friend_request":
 		title.text = Locale.line(lang, "toast_friend_title")
+	elif kind == "wallet_friend_joined":
+		title.text = Locale.line(lang, "toast_wallet_friend_title")
 	elif kind == "party_invite":
 		title.text = Locale.line(lang, "toast_party_title")
 	elif kind == "voice_call":
@@ -189,6 +191,12 @@ func _build_card(item: Dictionary) -> PanelContainer:
 	body.add_theme_color_override("font_color", Color(0.93, 0.95, 0.98))
 	if kind == "friend_request":
 		body.text = "%s · %s (%s)" % [
+			str(p.get("name", "?")),
+			SkillData.display_name(str(p.get("class", "paladin"))),
+			Game.nation_name(str(p.get("nation", "aethor"))),
+		]
+	elif kind == "wallet_friend_joined":
+		body.text = Locale.line(lang, "toast_wallet_friend_body") % [
 			str(p.get("name", "?")),
 			SkillData.display_name(str(p.get("class", "paladin"))),
 			Game.nation_name(str(p.get("nation", "aethor"))),
@@ -219,6 +227,22 @@ func _build_card(item: Dictionary) -> PanelContainer:
 		)
 		btns.add_child(acc)
 		btns.add_child(dec)
+	elif kind == "wallet_friend_joined":
+		var wname := str(p.get("name", ""))
+		var dm_btn := _card_button(Locale.line(lang, "social_whisper"), true)
+		dm_btn.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_click")
+			_dismiss(id)
+			Game.compose_whisper(wname)
+		)
+		var inv_btn := _card_button(Locale.line(lang, "social_invite"), false)
+		inv_btn.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_click")
+			_dismiss(id)
+			Game.request_party_invite(wname)
+		)
+		btns.add_child(dm_btn)
+		btns.add_child(inv_btn)
 	elif kind == "party_invite":
 		var pid := str(p.get("party_id", ""))
 		var acc := _card_button(Locale.line(lang, "social_accept"), true)
@@ -279,6 +303,8 @@ func _card_button(text: String, gold: bool) -> Button:
 func _toast_id(kind: String, payload: Dictionary) -> String:
 	if kind == "friend_request":
 		return "fr:%s" % str(payload.get("key", ""))
+	if kind == "wallet_friend_joined":
+		return "wf:%s" % str(payload.get("key", ""))
 	if kind == "party_invite":
 		return "pi:%s" % str(payload.get("party_id", ""))
 	if kind == "voice_call":
