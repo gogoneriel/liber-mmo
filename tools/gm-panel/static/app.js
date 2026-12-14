@@ -361,6 +361,11 @@ function renderInspector(data) {
       </div>
 
       <div class="form-row">
+        <input id="gm-rename-name" type="text" maxlength="16" value="${esc(c.name)}" placeholder="New character name..." />
+        <button id="btn-gm-rename" class="btn sm">Rename Character</button>
+      </div>
+
+      <div class="form-row">
         <input id="gm-notice-msg" type="text" placeholder="Send GM notification toast to player..." />
         <button id="btn-gm-notice" class="btn sm">Send Notice</button>
       </div>
@@ -479,6 +484,9 @@ function renderInspector(data) {
       element: document.getElementById("gm-relic-el").value,
       target: document.getElementById("gm-relic-target").value,
     })
+  );
+  document.getElementById("btn-gm-rename").addEventListener("click", () =>
+    runGm("rename_character", { name: document.getElementById("gm-rename-name").value.trim() })
   );
   document.getElementById("btn-gm-notice").addEventListener("click", () =>
     runGm("send_notice", { message: document.getElementById("gm-notice-msg").value.trim() })

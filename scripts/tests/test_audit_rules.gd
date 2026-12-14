@@ -151,4 +151,13 @@ static func run() -> Dictionary:
 	if not bool(res_n.get("ok", false)) or str(res_n.get("notice_text", "")) != "Your Lv 5 Erza has been restored.":
 		failures.append("send_notice failed")
 
+	# 11. rename_character updates slot name cleanly
+	var res_rn := AuditRules.apply_action_to_slot(slot, {
+		"action_id": "gm_rn1", "account_key": "w_owner", "char_id": "c2",
+		"type": "rename_character", "reason": "Restore Erza name overwritten before d5a0b9c",
+		"params": {"name": "Erza"},
+	})
+	if not bool(res_rn.get("ok", false)) or str((res_rn["slot"] as Dictionary).get("name", "")) != "Erza":
+		failures.append("rename_character failed: %s" % str(res_rn))
+
 	return {"pass": failures.is_empty(), "failures": failures}

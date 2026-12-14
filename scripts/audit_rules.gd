@@ -32,6 +32,7 @@ const GM_ACTION_TYPES := [
 	"grant_relic",
 	"remove_relic",
 	"set_best_floor",
+	"rename_character",
 	"rollback_snapshot",
 	"send_notice",
 ]
@@ -399,6 +400,15 @@ static func apply_action_to_slot(slot: Dictionary, raw_action: Dictionary) -> Di
 			next["best_floor"] = fl
 			summary = "Best Floor %d -> %d" % [prev_fl, fl]
 			notice_text = "GM updated Best Floor to %d (%s)" % [fl, str(action["reason"])]
+
+		"rename_character":
+			var new_name := CharacterRosterRules.sanitize_name(str(params.get("name", "")))
+			if new_name.is_empty():
+				return _fail_result(next, before, "invalid_name")
+			var prev_name := str(next.get("name", "Hero"))
+			next["name"] = new_name
+			summary = "Name '%s' -> '%s'" % [prev_name, new_name]
+			notice_text = "GM renamed character to %s (%s)" % [new_name, str(action["reason"])]
 
 		"rollback_snapshot":
 			var snap: Variant = params.get("snapshot", {})

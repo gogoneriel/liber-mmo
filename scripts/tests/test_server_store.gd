@@ -15,7 +15,11 @@ const ACTIVITY := "user://_t_store_activity.cfg"
 
 
 static func _reset() -> void:
-	for path in [ROSTER, AUCTION, NAMES, ECONOMY, GM_QUEUE, GM_RECEIPTS, GM_NOTICES, PRESENCE, BUGS, ACTIVITY]:
+	for path in [
+		ROSTER, AUCTION, NAMES, ECONOMY, GM_QUEUE, GM_RECEIPTS, GM_NOTICES,
+		PRESENCE, "user://_t_store_presence_7777.cfg", "user://_t_store_presence_7778.cfg", "user://_t_store_presence_7779.cfg",
+		BUGS, ACTIVITY,
+	]:
 		ConfigFile.new().save(path)
 		ConfigFile.new().save(ServerStore._bak_path(path))
 
@@ -179,11 +183,17 @@ static func run() -> Dictionary:
 	if not gm.pop_gm_notices("acc_a", "c1").is_empty():
 		failures.append("pop_gm_notices must clear delivered notices")
 
+	gm.write_presence(7777, {}, 3000)
 	gm.write_presence(7778, {"acc_a:c1": {"account_key": "acc_a", "char_id": "c1", "zone_id": "tower", "port": 7778}}, 3000)
 	if not gm.is_character_online_elsewhere("acc_a", "c1", 7777, 3005):
 		failures.append("character online on 7778 must be detected as online elsewhere from 7777")
 	if gm.is_character_online_elsewhere("acc_a", "c1", 7777, 3050):
 		failures.append("stale presence lease must not block offline GM action")
+
+	var aldrin_id := str((made["slot"] as Dictionary).get("id", ""))
+	gm.rename_character_index("acc_a", aldrin_id, "Aldrin", "Erza", true)
+	if gm.is_name_taken("Aldrin") or not gm.is_name_taken("Erza"):
+		failures.append("rename_character_index must release old name and register new name")
 
 	gm.add_bug_report(BugReportRules.make_ticket("bug_t1", "acc_a", "c1", "Aldrin", "level_progress", "Test", "Lost level", {}, 3010))
 	if gm.list_bug_reports().size() != 1:
