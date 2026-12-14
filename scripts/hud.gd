@@ -2398,6 +2398,7 @@ func _build_menu_icons() -> void:
 		["quests", "menu_quests", "L"],
 		["guild", "menu_guild", "G"],
 		["social", "menu_social", "F"],
+		["bug", "menu_bug", ""],
 		["config", "menu_config", "O"],
 	]
 	for spec in specs:
@@ -2454,8 +2455,8 @@ func _refresh_menu_buttons() -> void:
 		var btn := info["btn"] as Button
 		var lbl := Locale.line(lang, str(info["key"]))
 		var hk := str(info["hotkey"])
-		btn.text = "%s (%s)" % [lbl, hk] if show_hints else lbl
-		btn.tooltip_text = "%s [%s]" % [lbl, hk]
+		btn.text = "%s (%s)" % [lbl, hk] if (show_hints and not hk.is_empty()) else lbl
+		btn.tooltip_text = "%s [%s]" % [lbl, hk] if not hk.is_empty() else lbl
 		MenuTheme.apply_pill(btn, str(pid) == _active_panel_id, MenuTheme.GOLD)
 	_layout_fixed()
 
@@ -2467,6 +2468,7 @@ func _build_hud_modals() -> void:
 		"quests": QuestUI.new(),
 		"guild": GuildUI.new(),
 		"social": SocialUI.new(),
+		"bug": BugReportUI.new(),
 		"config": ConfigUI.new(),
 		"esc": EscMenuUI.new(),
 	}
@@ -2480,6 +2482,9 @@ func _build_hud_modals() -> void:
 	var esc := _hud_panels["esc"] as EscMenuUI
 	esc.open_config_requested.connect(func() -> void:
 		open_hud_panel("config")
+	)
+	esc.open_bug_report_requested.connect(func() -> void:
+		open_hud_panel("bug")
 	)
 
 

@@ -1,0 +1,135 @@
+class_name BugReportRules
+extends RefCounted
+## Pure static rules for in-game early-stage Bug Reports with automatic
+## character state snapshots and rate limiting.
+## No scene tree, no disk I/O, no network (Gate 1 compliant).
+
+const CATEGORIES := [
+	"level_progress",
+	"items_gold",
+	"combat_skills",
+	"network_zone",
+	"ui_other",
+]
+
+const STATUSES := [
+	"open",
+	"investigating",
+	"resolved",
+	"wontfix",
+]
+
+const COOLDOWN_SECONDS := 60
+const MIN_BODY_LEN := 8
+const MAX_TITLE_LEN := 80
+const MAX_BODY_LEN := 600
+const MAX_TICKETS := 500
+
+
+static func normalize_category(raw: String) -> String:
+	var c := raw.strip_edges().to_lower()
+	return c if CATEGORIES.has(c) else "ui_other"
+
+
+static func normalize_status(raw: String) -> String:
+	var s := raw.strip_edges().to_lower()
+	return s if STATUSES.has(s) else "open"
+
+
+static func validate_submission(
+	category: String,
+	title: String,
+	body: String,
+	last_submit_unix: int,
+	now_unix: int
+) -> Dictionary:
+	var clean_cat := normalize_category(category)
+	var clean_title := AuditRules.sanitize_text(title, MAX_TITLE_LEN)
+	var clean_body := AuditRules.sanitize_text(body, MAX_BODY_LEN)
+	if clean_body.length() < MIN_BODY_LEN:
+		return {"ok": false, "error": "bug_body_too_short", "category": clean_cat, "title": clean_title, "body": clean_body}
+	if clean_title.is_empty():
+		clean_title = clean_body.substr(0, mini(clean_body.length(), 48))
+	if last_submit_unix > 0 and now_unix > 0 and (now_unix - last_submit_unix) < COOLDOWN_SECONDS:
+		return {
+			"ok": false,
+			"error": "bug_rate_limited",
+			"retry_in": COOLDOWN_SECONDS - (now_unix - last_submit_unix),
+			"category": clean_cat,
+			"title": clean_title,
+			"body": clean_body,
+		}
+	return {
+		"ok": true,
+		"error": "",
+		"category": clean_cat,
+		"title": clean_title,
+		"body": clean_body,
+	}
+
+
+static func build_snapshot(
+	slot: Dictionary,
+	account_key: String,
+	build_id: String,
+	server_port: int,
+	zone_id: String,
+	recent_activity: Array = []
+) -> Dictionary:
+	var clean := CharacterRosterRules.sanitize_slot(slot, str(slot.get("id", "c1"))) if not slot.is_empty() else {}
+	var trimmed_events: Array = []
+	var start := maxi(0, recent_activity.size() - 10)
+	for i in range(start, recent_activity.size()):
+		if typeof(recent_activity[i]) == TYPE_DICTIONARY:
+			trimmed_events.append((recent_activity[i] as Dictionary).duplicate(true))
+	return {
+		"account_key": AuditRules.sanitize_text(account_key, 64),
+		"char_id": str(clean.get("id", "")),
+		"char_name": str(clean.get("name", "")),
+		"class": str(clean.get("class", "")),
+		"faction": str(clean.get("faction", "")),
+		"level": int(clean.get("level", 1)),
+		"exp": int(clean.get("exp", 0)),
+		"gold": int(clean.get("gold", 0)),
+		"eth_shards": int(clean.get("eth_shards", 0)),
+		"safeguards": int(clean.get("safeguards", 0)),
+		"best_floor": int(clean.get("best_floor", 0)),
+		"zone_id": ZoneRules.normalize_zone(zone_id if not zone_id.is_empty() else str(clean.get("zone_id", ZoneRules.ZONE_CASTLE))),
+		"build_id": AuditRules.sanitize_text(build_id, 24),
+		"server_port": maxi(0, server_port),
+		"equipment": (clean.get("equipment", {}) as Dictionary).duplicate(true),
+		"inventory": (clean.get("inventory", []) as Array).duplicate(true),
+		"materials": (clean.get("materials", {}) as Dictionary).duplicate(true),
+		"potions": (clean.get("potions", {}) as Dictionary).duplicate(true),
+		"eth_equipped": (clean.get("eth_equipped", {}) as Dictionary).duplicate(true),
+		"eth_spares": (clean.get("eth_spares", []) as Array).duplicate(true),
+		"recent_events": trimmed_events,
+	}
+
+
+static func make_ticket(
+	ticket_id: String,
+	account_key: String,
+	char_id: String,
+	char_name: String,
+	category: String,
+	title: String,
+	body: String,
+	snapshot: Dictionary,
+	now_unix: int
+) -> Dictionary:
+	return {
+		"ticket_id": AuditRules.sanitize_text(ticket_id, 48),
+		"status": "open",
+		"created_at": maxi(0, now_unix),
+		"updated_at": maxi(0, now_unix),
+		"account_key": AuditRules.sanitize_text(account_key, 64),
+		"char_id": AuditRules.sanitize_text(char_id, 48),
+		"char_name": AuditRules.sanitize_text(char_name, 32),
+		"category": normalize_category(category),
+		"title": AuditRules.sanitize_text(title, MAX_TITLE_LEN),
+		"body": AuditRules.sanitize_text(body, MAX_BODY_LEN),
+		"snapshot": snapshot.duplicate(true) if typeof(snapshot) == TYPE_DICTIONARY else {},
+		"resolution_note": "",
+		"resolved_by": "",
+	}

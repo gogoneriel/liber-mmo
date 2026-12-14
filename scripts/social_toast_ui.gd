@@ -64,7 +64,7 @@ func _on_toast(kind: String, payload: Dictionary) -> void:
 	for i in range(_items.size() - 1, -1, -1):
 		if str((_items[i] as Dictionary).get("id", "")) == id:
 			_items.remove_at(i)
-	var ttl := 45.0 if kind == "party_tower_ready" else (VoiceCallRules.RING_SECONDS if kind == "voice_call" else (20.0 if kind == "wallet_friend_joined" else 30.0))
+	var ttl := 45.0 if kind == "party_tower_ready" else (VoiceCallRules.RING_SECONDS if kind == "voice_call" else (35.0 if kind == "gm_notice" else (20.0 if kind == "wallet_friend_joined" else 30.0)))
 	_items.append({
 		"id": id,
 		"kind": kind,
@@ -171,6 +171,8 @@ func _build_card(item: Dictionary) -> PanelContainer:
 		title.text = Locale.line(lang, "toast_party_title")
 	elif kind == "voice_call":
 		title.text = Locale.line(lang, "voice_incoming_title")
+	elif kind == "gm_notice":
+		title.text = Locale.line(lang, "toast_gm_title")
 	else:
 		title.text = Locale.line(lang, "toast_tower_title")
 	hdr.add_child(title)
@@ -205,6 +207,8 @@ func _build_card(item: Dictionary) -> PanelContainer:
 		body.text = Locale.line(lang, "toast_party_body") % str(p.get("from_name", "?"))
 	elif kind == "voice_call":
 		body.text = Locale.line(lang, "voice_incoming_body") % str(p.get("from_name", "?"))
+	elif kind == "gm_notice":
+		body.text = str(p.get("text", ""))
 	else:
 		body.text = Locale.line(lang, "party_tower_ready")
 	box.add_child(body)
@@ -274,6 +278,13 @@ func _build_card(item: Dictionary) -> PanelContainer:
 		)
 		btns.add_child(take)
 		btns.add_child(refuse)
+	elif kind == "gm_notice":
+		var ack := _card_button(Locale.line(lang, "toast_gm_dismiss"), true)
+		ack.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_click")
+			_dismiss(id)
+		)
+		btns.add_child(ack)
 	else:
 		var join := _card_button(Locale.line(lang, "party_enter_room"), true)
 		join.pressed.connect(func() -> void:
@@ -309,6 +320,8 @@ func _toast_id(kind: String, payload: Dictionary) -> String:
 		return "pi:%s" % str(payload.get("party_id", ""))
 	if kind == "voice_call":
 		return "vc:%d" % int(payload.get("peer", 0))
+	if kind == "gm_notice":
+		return "gm:%s" % str(payload.get("id", str(Time.get_unix_time_from_system())))
 	return "tr:%d" % int(payload.get("room_port", 0))
 
 

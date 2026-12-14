@@ -8,10 +8,17 @@ extends Control
 signal closed
 
 var _open := false
+var _active_tab := "skills" # "skills" | "activity"
+var _activity_loading := false
 var _title_lbl: Label
 var _identity_box: VBoxContainer
 var _stats_box: VBoxContainer
 var _skills_box: VBoxContainer
+var _activity_box: VBoxContainer
+var _skills_scroll: ScrollContainer
+var _activity_scroll: ScrollContainer
+var _tab_skills_btn: Button
+var _tab_activity_btn: Button
 var _helmet_check: CheckButton
 var _evo_hint_lbl: Label
 
@@ -26,6 +33,8 @@ func _ready() -> void:
 			sig.connect(refresh)
 	if not Game.appearance_changed.is_connected(_on_appearance_changed):
 		Game.appearance_changed.connect(_on_appearance_changed)
+	if not Game.activity_log_received.is_connected(_on_activity_log_received):
+		Game.activity_log_received.connect(_on_activity_log_received)
 	refresh()
 
 
@@ -35,6 +44,8 @@ func _exit_tree() -> void:
 			sig.disconnect(refresh)
 	if Game.appearance_changed.is_connected(_on_appearance_changed):
 		Game.appearance_changed.disconnect(_on_appearance_changed)
+	if Game.activity_log_received.is_connected(_on_activity_log_received):
+		Game.activity_log_received.disconnect(_on_activity_log_received)
 
 
 func _on_appearance_changed(_peer_id: int) -> void:
@@ -50,7 +61,20 @@ func open_panel() -> void:
 	_open = true
 	visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	if _active_tab == "activity":
+		_request_activity()
 	refresh()
+
+
+func _request_activity() -> void:
+	_activity_loading = true
+	Game.request_my_activity_log()
+
+
+func _on_activity_log_received(_entries: Array) -> void:
+	_activity_loading = false
+	if _open:
+		refresh()
 
 
 func close_panel() -> void:
@@ -131,15 +155,52 @@ func _build_ui() -> void:
 	_evo_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	ctrl_row.add_child(_evo_hint_lbl)
 
-	var scroll := ScrollContainer.new()
-	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
-	col.add_child(scroll)
+	var tab_row := HBoxContainer.new()
+	tab_row.add_theme_constant_override("separation", 8)
+	col.add_child(tab_row)
+	_tab_skills_btn = Button.new()
+	_tab_skills_btn.focus_mode = Control.FOCUS_NONE
+	_tab_skills_btn.custom_minimum_size = Vector2(140, 30)
+	_tab_skills_btn.add_theme_font_size_override("font_size", 12)
+	_tab_skills_btn.pressed.connect(func() -> void:
+		AudioDirector.play_ui("ui_click")
+		_active_tab = "skills"
+		refresh()
+	)
+	tab_row.add_child(_tab_skills_btn)
+
+	_tab_activity_btn = Button.new()
+	_tab_activity_btn.focus_mode = Control.FOCUS_NONE
+	_tab_activity_btn.custom_minimum_size = Vector2(140, 30)
+	_tab_activity_btn.add_theme_font_size_override("font_size", 12)
+	_tab_activity_btn.pressed.connect(func() -> void:
+		AudioDirector.play_ui("ui_click")
+		_active_tab = "activity"
+		_request_activity()
+		refresh()
+	)
+	tab_row.add_child(_tab_activity_btn)
+
+	_skills_scroll = ScrollContainer.new()
+	_skills_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_skills_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	col.add_child(_skills_scroll)
 
 	_skills_box = VBoxContainer.new()
 	_skills_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_skills_box.add_theme_constant_override("separation", 6)
-	scroll.add_child(_skills_box)
+	_skills_scroll.add_child(_skills_box)
+
+	_activity_scroll = ScrollContainer.new()
+	_activity_scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_activity_scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_activity_scroll.visible = false
+	col.add_child(_activity_scroll)
+
+	_activity_box = VBoxContainer.new()
+	_activity_box.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_activity_box.add_theme_constant_override("separation", 5)
+	_activity_scroll.add_child(_activity_box)
 
 
 func _on_helmet_toggled(pressed: bool) -> void:
@@ -271,6 +332,53 @@ func refresh() -> void:
 				bbtn.pressed.connect(_toggle_evo.bind(sk_key, bcode))
 				row.add_child(bbtn)
 		_skills_box.add_child(card)
+
+	if _tab_skills_btn != null and _tab_activity_btn != null:
+		_tab_skills_btn.text = Locale.line(lang, "hero_tab_skills")
+		_tab_activity_btn.text = Locale.line(lang, "hero_tab_activity")
+		MenuTheme.apply_pill(_tab_skills_btn, _active_tab == "skills", MenuTheme.GOLD)
+		MenuTheme.apply_pill(_tab_activity_btn, _active_tab == "activity", MenuTheme.GOLD)
+	if _skills_scroll != null and _activity_scroll != null:
+		_skills_scroll.visible = _active_tab == "skills"
+		_activity_scroll.visible = _active_tab == "activity"
+	if _activity_box != null and _active_tab == "activity":
+		_refresh_activity_box(lang)
+
+
+func _refresh_activity_box(lang: String) -> void:
+	for c in _activity_box.get_children():
+		c.queue_free()
+	if _activity_loading and Game.my_activity_log.is_empty():
+		_activity_box.add_child(MenuTheme.make_label(Locale.line(lang, "hero_activity_loading"), 12, MenuTheme.TEXT_MUTED))
+		return
+	if Game.my_activity_log.is_empty():
+		_activity_box.add_child(MenuTheme.make_label(Locale.line(lang, "hero_activity_empty"), 12, MenuTheme.TEXT_MUTED))
+		return
+	for i in range(Game.my_activity_log.size() - 1, -1, -1):
+		var raw: Variant = Game.my_activity_log[i]
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var entry: Dictionary = raw
+		var ts := int(entry.get("ts", 0))
+		var dt := Time.get_datetime_dict_from_unix_time(ts) if ts > 0 else {}
+		var stamp := "%02d/%02d %02d:%02d" % [int(dt.get("day", 0)), int(dt.get("month", 0)), int(dt.get("hour", 0)), int(dt.get("minute", 0))] if not dt.is_empty() else "--:--"
+		var kind := str(entry.get("kind", ""))
+		var summary := str(entry.get("summary", ""))
+		var card := PanelContainer.new()
+		var border := MenuTheme.GOLD if kind == "gm_action" else MenuTheme.BORDER_SUBTLE
+		card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, border, 6, 1, 10, 6))
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 10)
+		card.add_child(row)
+		var ts_lbl := MenuTheme.make_label(stamp, 11, MenuTheme.TEXT_MUTED)
+		ts_lbl.custom_minimum_size = Vector2(88, 0)
+		row.add_child(ts_lbl)
+		var col_c := MenuTheme.GOLD_BRIGHT if kind == "gm_action" else MenuTheme.TEXT_PRIMARY
+		var msg_lbl := MenuTheme.make_label(summary, 12, col_c)
+		msg_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		msg_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		row.add_child(msg_lbl)
+		_activity_box.add_child(card)
 
 
 func _toggle_evo(skill_key: String, branch: String) -> void:

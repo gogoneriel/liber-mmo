@@ -57,7 +57,9 @@ var _field_desc_lbl: Label
 var _castle_launch_btn: Button
 var _update_btn: Button
 var _updates_top_btn: Button
+var _bug_top_btn: Button
 var _updates_modal: UpdatesModalUI
+var _bug_report_modal: BugReportUI
 var _update_pending := false
 var _server_box: HBoxContainer
 var _join_attempt_id := 0
@@ -247,6 +249,9 @@ func _build_menu() -> void:
 	_updates_modal.check_updates_requested.connect(_on_check_updates_requested)
 	root.add_child(_updates_modal)
 
+	_bug_report_modal = BugReportUI.new()
+	root.add_child(_bug_report_modal)
+
 	if not Game.tower_join_error.is_empty():
 		_set_status(Locale.line(Game.lang, Game.tower_join_error))
 		Game.tower_join_error = ""
@@ -365,6 +370,13 @@ func _build_top_bar(parent: VBoxContainer) -> void:
 	_updates_top_btn.add_theme_font_size_override("font_size", 11)
 	_updates_top_btn.pressed.connect(_open_updates_modal)
 	row.add_child(_updates_top_btn)
+
+	# Early-stage Bug Report button (works right from Character Select)
+	_bug_top_btn = Button.new()
+	_bug_top_btn.custom_minimum_size = Vector2(114, 32)
+	_bug_top_btn.add_theme_font_size_override("font_size", 11)
+	_bug_top_btn.pressed.connect(_open_bug_report_modal)
+	row.add_child(_bug_top_btn)
 
 	# Language pills (5 languages)
 	var langs := HBoxContainer.new()
@@ -1087,6 +1099,11 @@ func _apply_language() -> void:
 			MenuTheme.apply_button(_updates_top_btn, MenuTheme.GOLD, 8, 10, 4)
 	if _updates_modal != null:
 		_updates_modal.set_language(lang)
+	if _bug_top_btn != null:
+		_bug_top_btn.text = Locale.line(lang, "bug_top_btn")
+		MenuTheme.apply_button(_bug_top_btn, MenuTheme.GOLD, 8, 10, 4)
+	if _bug_report_modal != null:
+		_bug_report_modal.refresh()
 	if _field_desc_lbl != null:
 		_field_desc_lbl.text = Locale.line(lang, "field_desc")
 	if _rank_title_label != null:
@@ -1324,6 +1341,15 @@ func _open_updates_modal() -> void:
 	AudioDirector.play_ui("ui_click")
 	if _updates_modal != null:
 		_updates_modal.open_modal()
+
+
+func _open_bug_report_modal() -> void:
+	AudioDirector.play_ui("ui_click")
+	if _bug_report_modal != null:
+		var host := _address_edit.text.strip_edges() if _address_edit != null else Game.DEFAULT_SERVER_HOST
+		if host.is_empty():
+			host = Game.server_address if not Game.server_address.is_empty() else Game.DEFAULT_SERVER_HOST
+		_bug_report_modal.open_panel(host)
 
 
 func _on_check_updates_requested() -> void:

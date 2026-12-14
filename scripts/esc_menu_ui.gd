@@ -6,6 +6,7 @@ extends Control
 
 signal closed
 signal open_config_requested
+signal open_bug_report_requested
 
 var _open := false
 var _pending_action := "" # "" | "menu" | "exit"
@@ -16,6 +17,7 @@ var _title_lbl: Label
 var _main_box: VBoxContainer
 var _btn_resume: Button
 var _btn_config: Button
+var _btn_bug_report: Button
 var _btn_menu: Button
 var _btn_exit: Button
 
@@ -61,6 +63,8 @@ func refresh() -> void:
 	_title_lbl.text = Locale.line(lang, "esc_title")
 	_btn_resume.text = Locale.line(lang, "esc_resume")
 	_btn_config.text = Locale.line(lang, "esc_config")
+	if _btn_bug_report != null:
+		_btn_bug_report.text = Locale.line(lang, "esc_report_bug")
 	_btn_menu.text = Locale.line(lang, "esc_main_menu")
 	_btn_exit.text = Locale.line(lang, "esc_exit")
 	_btn_confirm_yes.text = Locale.line(lang, "esc_confirm_yes")
@@ -117,6 +121,14 @@ func _build_ui() -> void:
 		open_config_requested.emit()
 	)
 	_main_box.add_child(_btn_config)
+
+	_btn_bug_report = _make_btn(false)
+	_btn_bug_report.pressed.connect(func() -> void:
+		AudioDirector.play_ui("ui_click")
+		close_panel()
+		open_bug_report_requested.emit()
+	)
+	_main_box.add_child(_btn_bug_report)
 
 	_btn_menu = _make_btn(false)
 	_btn_menu.pressed.connect(_on_menu_pressed)

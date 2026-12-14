@@ -10,12 +10,25 @@ const DEFAULT_ROSTER_PATH := "user://server_roster.cfg"
 const DEFAULT_AUCTION_PATH := "user://server_auction.cfg"
 const DEFAULT_NAMES_PATH := "user://server_names.cfg"
 const DEFAULT_ECONOMY_PATH := "user://server_economy.cfg"
+const DEFAULT_GM_QUEUE_PATH := "user://server_gm_queue.cfg"
+const DEFAULT_GM_RECEIPTS_PATH := "user://server_gm_receipts.cfg"
+const DEFAULT_GM_NOTICES_PATH := "user://server_gm_notices.cfg"
+const DEFAULT_PRESENCE_PATH := "user://server_presence.cfg"
+const DEFAULT_BUG_REPORTS_PATH := "user://server_bug_reports.cfg"
+const DEFAULT_ACTIVITY_PATH := "user://server_activity.cfg"
 const FLUSH_INTERVAL_SECONDS := 15.0
+const PRESENCE_STALE_SECONDS := 15
 
 var roster_path := DEFAULT_ROSTER_PATH
 var auction_path := DEFAULT_AUCTION_PATH
 var names_path := DEFAULT_NAMES_PATH
 var economy_path := DEFAULT_ECONOMY_PATH
+var gm_queue_path := DEFAULT_GM_QUEUE_PATH
+var gm_receipts_path := DEFAULT_GM_RECEIPTS_PATH
+var gm_notices_path := DEFAULT_GM_NOTICES_PATH
+var presence_path := DEFAULT_PRESENCE_PATH
+var bug_reports_path := DEFAULT_BUG_REPORTS_PATH
+var activity_path := DEFAULT_ACTIVITY_PATH
 
 var _rosters := {}         # account_key -> Array[slot_dict]
 var _name_index := {}      # lower(name) -> {"account": String, "char_id": String, "name": String}
@@ -39,12 +52,24 @@ func _init(
 	p_auction_path: String = DEFAULT_AUCTION_PATH,
 	p_names_path: String = DEFAULT_NAMES_PATH,
 	p_enabled: bool = true,
-	p_economy_path: String = DEFAULT_ECONOMY_PATH
+	p_economy_path: String = DEFAULT_ECONOMY_PATH,
+	p_gm_queue_path: String = DEFAULT_GM_QUEUE_PATH,
+	p_gm_notices_path: String = DEFAULT_GM_NOTICES_PATH,
+	p_presence_path: String = DEFAULT_PRESENCE_PATH,
+	p_bug_reports_path: String = DEFAULT_BUG_REPORTS_PATH,
+	p_activity_path: String = DEFAULT_ACTIVITY_PATH,
+	p_gm_receipts_path: String = DEFAULT_GM_RECEIPTS_PATH
 ) -> void:
 	roster_path = p_roster_path
 	auction_path = p_auction_path
 	names_path = p_names_path
 	economy_path = p_economy_path
+	gm_queue_path = p_gm_queue_path
+	gm_receipts_path = p_gm_receipts_path
+	gm_notices_path = p_gm_notices_path
+	presence_path = p_presence_path
+	bug_reports_path = p_bug_reports_path
+	activity_path = p_activity_path
 	_enabled = p_enabled
 	_auction_state = AuctionRules.create_state()
 
@@ -373,4 +398,236 @@ static func _sanitize_auction_state(raw: Dictionary) -> Dictionary:
 		out["listings"] = (raw["listings"] as Dictionary).duplicate(true)
 	if typeof(raw.get("mailboxes")) == TYPE_DICTIONARY:
 		out["mailboxes"] = (raw["mailboxes"] as Dictionary).duplicate(true)
+	return out
+
+
+## --- Per-character rolling player activity log ------------------------------
+func append_activity(acc_key: String, char_id: String, entry: Dictionary) -> void:
+	if not _enabled or acc_key.is_empty() or char_id.is_empty():
+		return
+	var cfg := _load_cfg_with_backup(activity_path)
+	var existing: Variant = cfg.get_value(acc_key, char_id, [])
+	var updated := AuditRules.append_activity(existing, entry, AuditRules.MAX_ACTIVITY_ENTRIES)
+	cfg.set_value(acc_key, char_id, updated)
+	_save_cfg_with_backup(activity_path, cfg)
+
+
+func get_activity(acc_key: String, char_id: String, limit: int = 30) -> Array:
+	if not _enabled or acc_key.is_empty() or char_id.is_empty():
+		return []
+	var cfg := _load_cfg_with_backup(activity_path)
+	var raw: Variant = cfg.get_value(acc_key, char_id, [])
+	if typeof(raw) != TYPE_ARRAY:
+		return []
+	var arr: Array = raw
+	var cap := maxi(1, mini(limit, AuditRules.MAX_ACTIVITY_ENTRIES))
+	var start := maxi(0, arr.size() - cap)
+	var out: Array = []
+	for i in range(start, arr.size()):
+		if typeof(arr[i]) == TYPE_DICTIONARY:
+			out.append((arr[i] as Dictionary).duplicate(true))
+	return out
+
+
+## --- Cross-process online presence heartbeats -------------------------------
+func write_presence(port: int, online_entries: Dictionary, now_unix: int) -> void:
+	if not _enabled or port <= 0:
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(presence_path)
+	var sec := "port_%d" % port
+	cfg.set_value(sec, "port", port)
+	cfg.set_value(sec, "updated_at", maxi(0, now_unix))
+	cfg.set_value(sec, "online", online_entries.duplicate(true))
+	cfg.save(presence_path)
+
+
+func is_character_online_elsewhere(acc_key: String, char_id: String, my_port: int, now_unix: int) -> bool:
+	if not _enabled or acc_key.is_empty() or char_id.is_empty():
+		return false
+	var cfg := ConfigFile.new()
+	if cfg.load(presence_path) != OK:
+		return false
+	var needle := "%s:%s" % [acc_key, char_id]
+	for sec in cfg.get_sections():
+		var p := int(cfg.get_value(sec, "port", 0))
+		if p == my_port:
+			continue
+		var updated := int(cfg.get_value(sec, "updated_at", 0))
+		if updated <= 0 or (now_unix - updated) > PRESENCE_STALE_SECONDS:
+			continue
+		var online: Variant = cfg.get_value(sec, "online", {})
+		if typeof(online) == TYPE_DICTIONARY and (online as Dictionary).has(needle):
+			return true
+	return false
+
+
+## --- Live/offline GM action queue (sidecar writes queue, servers write receipts)
+func list_pending_gm_actions() -> Array:
+	if not _enabled:
+		return []
+	var cfg := ConfigFile.new()
+	if cfg.load(gm_queue_path) != OK or not cfg.has_section("actions"):
+		return []
+	var rcfg := ConfigFile.new()
+	rcfg.load(gm_receipts_path)
+	var out: Array = []
+	for aid in cfg.get_section_keys("actions"):
+		if rcfg.has_section_key("receipts", aid):
+			continue
+		var raw: Variant = cfg.get_value("actions", aid, {})
+		if typeof(raw) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = raw
+		if str(d.get("status", "pending")).strip_edges().to_lower() != "pending":
+			continue
+		if not d.has("action_id"):
+			d = d.duplicate(true)
+			d["action_id"] = str(aid)
+		out.append(d.duplicate(true))
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		var ta := int(a.get("created_at", 0))
+		var tb := int(b.get("created_at", 0))
+		if ta != tb:
+			return ta < tb
+		return str(a.get("action_id", "")) < str(b.get("action_id", ""))
+	)
+	return out
+
+
+func enqueue_gm_action(action: Dictionary) -> Dictionary:
+	var checked := AuditRules.validate_gm_action(action)
+	if not bool(checked.get("ok", false)):
+		return checked
+	if not _enabled:
+		return checked
+	var clean: Dictionary = checked["action"]
+	var cfg := ConfigFile.new()
+	cfg.load(gm_queue_path)
+	cfg.set_value("actions", str(clean["action_id"]), clean)
+	cfg.save(gm_queue_path)
+	return checked
+
+
+func get_gm_receipt(action_id: String) -> Dictionary:
+	if not _enabled or action_id.is_empty():
+		return {}
+	var rcfg := ConfigFile.new()
+	if rcfg.load(gm_receipts_path) != OK or not rcfg.has_section_key("receipts", action_id):
+		return {}
+	var v: Variant = rcfg.get_value("receipts", action_id, {})
+	return (v as Dictionary).duplicate(true) if typeof(v) == TYPE_DICTIONARY else {}
+
+
+func complete_gm_action(
+	action_id: String,
+	status: String,
+	applied_port: int,
+	now_unix: int,
+	result_summary: String,
+	result_error: String = "",
+	before_summary: Dictionary = {},
+	after_summary: Dictionary = {}
+) -> void:
+	if not _enabled or action_id.is_empty():
+		return
+	var rcfg := ConfigFile.new()
+	rcfg.load(gm_receipts_path)
+	var row := {
+		"action_id": action_id,
+		"status": status,
+		"applied_at": maxi(0, now_unix),
+		"applied_port": maxi(0, applied_port),
+		"result_summary": AuditRules.sanitize_text(result_summary, 200),
+		"result_error": AuditRules.sanitize_text(result_error, 160),
+	}
+	if not before_summary.is_empty():
+		row["before"] = before_summary.duplicate(true)
+	if not after_summary.is_empty():
+		row["after"] = after_summary.duplicate(true)
+	rcfg.set_value("receipts", action_id, row)
+	rcfg.save(gm_receipts_path)
+
+
+## --- Offline GM notices delivered on next login -----------------------------
+func queue_gm_notice(acc_key: String, char_id: String, notice: Dictionary) -> void:
+	if not _enabled or acc_key.is_empty():
+		return
+	var key := char_id if not char_id.is_empty() else "*"
+	var cfg := ConfigFile.new()
+	cfg.load(gm_notices_path)
+	var raw: Variant = cfg.get_value(acc_key, key, [])
+	var list: Array = raw.duplicate(true) if typeof(raw) == TYPE_ARRAY else []
+	list.append(notice.duplicate(true))
+	while list.size() > 20:
+		list.remove_at(0)
+	cfg.set_value(acc_key, key, list)
+	cfg.save(gm_notices_path)
+
+
+func pop_gm_notices(acc_key: String, char_id: String) -> Array:
+	if not _enabled or acc_key.is_empty():
+		return []
+	var cfg := ConfigFile.new()
+	if cfg.load(gm_notices_path) != OK:
+		return []
+	var out: Array = []
+	var changed := false
+	for k in [char_id, "*"]:
+		if str(k).is_empty() or not cfg.has_section_key(acc_key, str(k)):
+			continue
+		var raw: Variant = cfg.get_value(acc_key, str(k), [])
+		if typeof(raw) == TYPE_ARRAY:
+			for item in (raw as Array):
+				if typeof(item) == TYPE_DICTIONARY:
+					out.append((item as Dictionary).duplicate(true))
+		cfg.erase_section_key(acc_key, str(k))
+		changed = true
+	if changed:
+		cfg.save(gm_notices_path)
+	return out
+
+
+## --- Player bug reports -----------------------------------------------------
+func add_bug_report(ticket: Dictionary) -> void:
+	if not _enabled:
+		return
+	var tid := str(ticket.get("ticket_id", "")).strip_edges()
+	if tid.is_empty():
+		return
+	var cfg := _load_cfg_with_backup(bug_reports_path)
+	cfg.set_value("tickets", tid, ticket.duplicate(true))
+	# Trim oldest tickets if above cap while preserving open tickets first.
+	var keys := cfg.get_section_keys("tickets") if cfg.has_section("tickets") else PackedStringArray()
+	if keys.size() > BugReportRules.MAX_TICKETS:
+		var rows: Array = []
+		for k in keys:
+			var v: Variant = cfg.get_value("tickets", k, {})
+			if typeof(v) == TYPE_DICTIONARY:
+				rows.append({"id": str(k), "ts": int((v as Dictionary).get("created_at", 0)), "open": str((v as Dictionary).get("status", "open")) == "open"})
+		rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			if bool(a["open"]) != bool(b["open"]):
+				return not bool(a["open"])
+			return int(a["ts"]) < int(b["ts"])
+		)
+		var to_drop := keys.size() - BugReportRules.MAX_TICKETS
+		for i in mini(to_drop, rows.size()):
+			cfg.erase_section_key("tickets", str((rows[i] as Dictionary)["id"]))
+	_save_cfg_with_backup(bug_reports_path, cfg)
+
+
+func list_bug_reports() -> Array:
+	if not _enabled:
+		return []
+	var cfg := _load_cfg_with_backup(bug_reports_path)
+	if not cfg.has_section("tickets"):
+		return []
+	var out: Array = []
+	for k in cfg.get_section_keys("tickets"):
+		var v: Variant = cfg.get_value("tickets", k, {})
+		if typeof(v) == TYPE_DICTIONARY:
+			out.append((v as Dictionary).duplicate(true))
+	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+		return int(a.get("created_at", 0)) > int(b.get("created_at", 0))
+	)
 	return out
