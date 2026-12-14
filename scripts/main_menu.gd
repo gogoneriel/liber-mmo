@@ -341,7 +341,14 @@ func _build_top_bar(parent: VBoxContainer) -> void:
 	_lbl_name_hdr = MenuTheme.make_label("Nome", 12, MenuTheme.TEXT_MUTED)
 	name_box.add_child(_lbl_name_hdr)
 	_name_edit = LineEdit.new()
-	_name_edit.text = Game.auth_display_name if Game.has_client_auth() else (Game.my_name if not Game.my_name.is_empty() else "Ralph")
+	var initial_name := Game.my_name
+	if not Game.my_char_id.is_empty():
+		var active_slot := CharacterRosterRules.find_slot(Game.account_roster, Game.my_char_id)
+		if not active_slot.is_empty():
+			initial_name = str(active_slot.get("name", initial_name))
+	if initial_name.is_empty():
+		initial_name = Game.auth_display_name if Game.has_client_auth() else "Ralph"
+	_name_edit.text = initial_name
 	_name_edit.max_length = 16
 	_name_edit.editable = not (Game.is_strict_online_build() or Game.has_client_auth())
 	_name_edit.custom_minimum_size = Vector2(138, 34)
@@ -1154,9 +1161,16 @@ func _refresh_rank() -> void:
 
 
 func _remember_player() -> void:
-	var typed := _name_edit.text.strip_edges().substr(0, 16)
-	if not typed.is_empty():
-		Game.my_name = typed
+	var active_slot := CharacterRosterRules.find_slot(Game.account_roster, Game.my_char_id) if not Game.my_char_id.is_empty() else {}
+	if not active_slot.is_empty():
+		# A saved character keeps its own character name rather than the account display name.
+		Game.my_name = str(active_slot.get("name", Game.my_name)).strip_edges().substr(0, 16)
+		if _name_edit != null:
+			_name_edit.text = Game.my_name
+	else:
+		var typed := _name_edit.text.strip_edges().substr(0, 16)
+		if not typed.is_empty():
+			Game.my_name = typed
 	if Game.my_name.is_empty():
 		Game.my_name = "Ralph"
 	Game.my_faction = selected_faction
@@ -1502,7 +1516,7 @@ func _refresh_roster_bar() -> void:
 			var sname := str(slot.get("name", "Hero"))
 			var scls := SkillData.display_name(str(slot.get("class", "paladin")))
 			var sfaction := str(slot.get("faction", "aethor"))
-			var slvl := int(slot.get("tower_level", 1))
+			var slvl := int(slot.get("level", slot.get("tower_level", 1)))
 			var selected := (sid == Game.my_char_id) and not _roster_creating
 			var ncol := Game.nation_color(sfaction)
 			btn.text = "%s · %s Lv%d" % [sname, scls.substr(0, 5), slvl]

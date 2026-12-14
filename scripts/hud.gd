@@ -400,7 +400,7 @@ func _build_portrait() -> void:
 	var hdr := HBoxContainer.new()
 	hdr.add_theme_constant_override("separation", 8)
 	hdr.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	portrait_name = _label(Game.my_name + "  ·  Lv. 1", 16, Color(1.0, 0.92, 0.6))
+	portrait_name = _label("%s  ·  %s %d" % [Game.my_name, Locale.line(Game.lang, "level"), maxi(1, Game.tower_level if Game.tower else Game.my_level)], 16, Color(1.0, 0.92, 0.6))
 	portrait_name.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	hdr.add_child(portrait_name)
 	helmet_button = Button.new()
@@ -467,11 +467,9 @@ func _on_appearance_changed(_peer_id: int) -> void:
 
 func _refresh_portrait() -> void:
 	var shown := SkillData.display_name(Game.my_class)
-	if Game.tower:
-		portrait_name.text = "%s  ·  %s %d  ·  %s" % [
-			Game.my_name, Locale.line(Game.lang, "level"), Game.tower_level, shown]
-	else:
-		portrait_name.text = "%s  ·  Lv. 1  ·  %s" % [Game.my_name, shown]
+	var cur_lvl := maxi(1, Game.tower_level if Game.tower else Game.my_level)
+	portrait_name.text = "%s  ·  %s %d  ·  %s" % [
+		Game.my_name, Locale.line(Game.lang, "level"), cur_lvl, shown]
 	if local_pawn == null:
 		return
 	var max_hp := maxf(1.0, float(local_pawn.state.get("max_hp", 100)))

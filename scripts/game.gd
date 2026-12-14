@@ -187,6 +187,7 @@ var server_address := DEFAULT_SERVER_HOST
 var server_port := PORT
 ## LiberWallet + LiberPass HMAC ticket injected by the Launcher via env var.
 var auth_ticket := ""
+var auth_friends_claim := ""
 var auth_wallet := ""
 var auth_display_name := ""
 var auth_pass_exp := 0
@@ -288,6 +289,7 @@ var settings: Dictionary = SettingsStore.defaults()
 const SERVER_ROSTER_PATH := "user://server_roster.cfg"
 const SERVER_GUILDS_PATH := "user://server_guilds.cfg"
 const SERVER_FRIENDS_PATH := "user://server_friends.cfg"
+const SERVER_WALLET_LINKS_PATH := "user://server_wallet_links.cfg"
 const SERVER_PARTIES_PATH := "user://server_parties.cfg"
 const SERVER_PRESENCE_PATH := "user://server_presence.cfg"
 const SERVER_WHISPER_PATH := "user://server_whispers.cfg"
@@ -323,6 +325,7 @@ var my_pinned_quests: Array = QuestRules.default_pinned()
 var my_guild := {}
 var my_guild_invites: Array = []
 var _friend_books := {}
+var _wallet_links := {}
 var _parties := {}
 var _presence := {}
 var _social_presence_accum := 0.0
@@ -469,6 +472,10 @@ func _load_client_auth_from_env() -> void:
 	if not raw_update.is_empty():
 		OS.set_environment("LIBER_UPDATE_STATE", "")
 		_apply_update_state_json(raw_update)
+	var raw_friends := OS.get_environment("LIBER_WALLET_FRIENDS").strip_edges()
+	if not raw_friends.is_empty():
+		auth_friends_claim = raw_friends
+		OS.set_environment("LIBER_WALLET_FRIENDS", "")
 	var raw_ticket := OS.get_environment("LIBER_AUTH_TICKET").strip_edges()
 	if raw_ticket.is_empty():
 		return
@@ -898,7 +905,7 @@ func _on_connected_to_server() -> void:
 	var world_in_tree := _world_node() != null
 	if world_in_tree:
 		_world_ready_sent = true
-	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, world_in_tree, auth_ticket, CharacterAppearance.sanitize(my_appearance), my_char_id)
+	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, world_in_tree, auth_ticket, CharacterAppearance.sanitize(my_appearance), my_char_id, auth_friends_claim)
 
 
 ## Called from World._ready() on a connected client once the scene is mounted.
@@ -910,7 +917,7 @@ func notify_world_ready() -> void:
 	if not _registered_self:
 		_registered_self = true
 		_world_ready_sent = true
-		register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, true, auth_ticket, CharacterAppearance.sanitize(my_appearance), my_char_id)
+		register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, true, auth_ticket, CharacterAppearance.sanitize(my_appearance), my_char_id, auth_friends_claim)
 		return
 	_world_ready_sent = true
 	client_world_ready.rpc_id(1)
@@ -987,7 +994,7 @@ func reject_join(reason: String) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}, expect_tower: bool = false, p_build: String = "", world_ready: bool = false, p_auth_ticket: String = "", p_appearance: Dictionary = {}, p_char_id: String = "") -> void:
+func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}, expect_tower: bool = false, p_build: String = "", world_ready: bool = false, p_auth_ticket: String = "", p_appearance: Dictionary = {}, p_char_id: String = "", p_friends_claim: String = "") -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -1019,14 +1026,31 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 		return
 	var acc_key := CharacterRosterRules.account_key(auth_wallet_addr, p_name)
 	var saved_slot := {}
+	# Always refresh this account from disk so characters created or leveled on
+	# another process (Castle 7777 <-> Tower 7778/7779) are immediately visible.
+	var srv_roster := _srv_load_account_roster(acc_key, true)
 	if not p_char_id.is_empty():
-		var srv_roster := _srv_load_account_roster(acc_key)
 		saved_slot = CharacterRosterRules.find_slot(srv_roster, p_char_id)
 		if saved_slot.is_empty() and srv_roster.size() < CharacterRosterRules.MAX_SLOTS:
 			var auto_name := p_name if not p_name.strip_edges().is_empty() else enforced_name
 			var created := _srv_create_character_slot(acc_key, auto_name, p_faction, p_class, p_appearance)
 			if bool(created.get("ok", false)):
 				saved_slot = created["slot"]
+			else:
+				srv_roster = _srv_load_account_roster(acc_key, true)
+				saved_slot = CharacterRosterRules.find_slot(srv_roster, p_char_id)
+				if saved_slot.is_empty():
+					var lower_auto := CharacterRosterRules.sanitize_name(auto_name).to_lower()
+					for s in srv_roster:
+						if typeof(s) == TYPE_DICTIONARY and str((s as Dictionary).get("name", "")).to_lower() == lower_auto:
+							saved_slot = s
+							break
+	elif not srv_roster.is_empty():
+		var lower_req := CharacterRosterRules.sanitize_name(p_name).to_lower()
+		for s in srv_roster:
+			if typeof(s) == TYPE_DICTIONARY and str((s as Dictionary).get("name", "")).to_lower() == lower_req:
+				saved_slot = s
+				break
 	var clean_name := (str(saved_slot.get("name", "")) if not saved_slot.is_empty() else enforced_name).strip_edges().substr(0, 16)
 	if clean_name.is_empty():
 		clean_name = "Player%d" % sender
@@ -1107,6 +1131,8 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 			_push_wallet(sender)
 	else:
 		_adopt_wallet(sender, p_wallet)
+	if require_auth and AuthTicket.is_valid_wallet(auth_wallet_addr):
+		_srv_sync_wallet_friends(auth_wallet_addr, p_friends_claim)
 	if is_peer_connected(sender):
 		join_accepted_rpc.rpc_id(sender)
 	if world_ready:
@@ -1201,9 +1227,13 @@ func _adopt_server_character() -> void:
 	if typeof(entry) != TYPE_DICTIONARY:
 		return
 	var served: Dictionary = entry
+	var nm := str(served.get("name", "")).strip_edges().substr(0, 16)
 	var cls := SkillData.normalize_class(str(served.get("class", my_class)))
 	var fac := str(served.get("faction", my_faction))
 	var changed := false
+	if not nm.is_empty() and nm != my_name:
+		my_name = nm
+		changed = true
 	if cls != my_class:
 		# Evolutions belong to a class: take the server's set with it.
 		my_class = cls
@@ -1212,9 +1242,16 @@ func _adopt_server_character() -> void:
 	if FACTIONS.has(fac) and fac != my_faction:
 		my_faction = fac
 		changed = true
+	if served.has("level"):
+		var slv := clampi(int(served.get("level", my_level)), 1, LevelRules.MAX_LEVEL)
+		if slv != my_level or slv != tower_level:
+			my_level = slv
+			tower_level = slv
+			changed = true
 	if changed:
 		_save_active_to_local_roster()
 		wallet_changed.emit()
+		progression_changed.emit()
 
 
 ## 1-click local helmet / face toggle from the in-game HUD or hotkey H.
@@ -2399,12 +2436,10 @@ func sync_wallet(p_gold: int, p_potions: Dictionary, p_slots: Array, cooldown_le
 			my_materials = ItemRules.sanitize_materials(eth_bag["materials"])
 		if eth_bag.has("level"):
 			my_level = clampi(int(eth_bag["level"]), 1, LevelRules.MAX_LEVEL)
-			if not tower:
-				tower_level = my_level
+			tower_level = my_level
 		if eth_bag.has("exp"):
 			my_exp = maxi(0, int(eth_bag["exp"]))
-			if not tower:
-				tower_exp = my_exp
+			tower_exp = my_exp
 		if eth_bag.has("npc_quests"):
 			my_npc_quests = QuestRules.sanitize_npc_state(eth_bag["npc_quests"])
 		if eth_bag.has("mmorpg"):
@@ -3404,16 +3439,18 @@ func apply_tower_pvp_death(victim_id: int, killer_id: int) -> void:
 	if lost <= 0:
 		return
 	_peer_levels[victim_id] = {"level": int(res["level"]), "exp": int(res["exp"])}
+	players[victim_id]["level"] = int(res["level"])
 	_tower_sync_dirty = true
 	if bool(res["deleveled"]):
+		_sync_players()
 		var world := _world_node()
 		if world != null and world.has_method("refresh_tower_player"):
 			world.refresh_tower_player()
 	push_hero_level(victim_id)
-	_srv_persist_peer_character(victim_id)
+	_srv_persist_peer_character(victim_id, bool(res["deleveled"]))
 	var gain := int(res["killer_gain"])
 	add_exp_for_peer(killer_id, gain, false)
-	_srv_persist_peer_character(killer_id)
+	_srv_persist_peer_character(killer_id, true)
 	var victim_name := str((players[victim_id] as Dictionary).get("name", "?"))
 	var killer_name := str((players[killer_id] as Dictionary).get("name", "?"))
 	if is_peer_live(victim_id):
@@ -3597,8 +3634,10 @@ func sync_tower_state(p_floor: int, p_level: int, p_exp: int, p_hold: bool, p_pe
 	tower = true
 	tower_pvp = p_pvp
 	tower_floor = maxi(1, p_floor)
-	tower_level = maxi(1, p_level)
+	tower_level = clampi(p_level, 1, LevelRules.MAX_LEVEL)
 	tower_exp = maxi(0, p_exp)
+	my_level = tower_level
+	my_exp = tower_exp
 	tower_hold = p_hold
 	tower_stairs_open = p_stairs_open
 	tower_portal_until = p_portal_until
@@ -3606,6 +3645,7 @@ func sync_tower_state(p_floor: int, p_level: int, p_exp: int, p_hold: bool, p_pe
 	c_sim_clock = p_clock
 	c_phase = "em_jogo"
 	_tag_local_tower_floor(tower_floor)
+	progression_changed.emit()
 	tower_state_changed.emit()
 
 
@@ -3665,7 +3705,12 @@ func add_tower_exp(amount: int, buffed: bool = true) -> void:
 	var granted := LevelRules.grant(tower_level, tower_exp, amount)
 	tower_level = int(granted["level"])
 	tower_exp = int(granted["exp"])
+	my_level = tower_level
+	my_exp = tower_exp
 	_tower_sync_dirty = true
+	if preview:
+		_save_active_to_local_roster()
+	progression_changed.emit()
 	if tower_level == before:
 		return
 	var world := _world_node()
@@ -3673,7 +3718,7 @@ func add_tower_exp(amount: int, buffed: bool = true) -> void:
 		world.refresh_tower_player()
 
 
-## Server: bank EXP on one player's own level, rescale and push it to them.
+## Server: bank EXP on one player's own level, rescale, persist, and push it to them.
 func add_exp_for_peer(peer_id: int, amount: int, buffed: bool = true) -> void:
 	if amount <= 0 or not players.has(peer_id):
 		return
@@ -3681,13 +3726,18 @@ func add_exp_for_peer(peer_id: int, amount: int, buffed: bool = true) -> void:
 		amount = DailyRules.apply_buff(amount, int(_server_wallet(peer_id).get("xp_buff_until", 0)), unix_now())
 	var cur: Dictionary = peer_level_state(peer_id)
 	var granted := LevelRules.grant(int(cur["level"]), int(cur["exp"]), amount)
-	var leveled := int(granted["level"]) != int(cur["level"])
-	_peer_levels[peer_id] = {"level": int(granted["level"]), "exp": int(granted["exp"])}
+	var new_lv := int(granted["level"])
+	var new_xp := int(granted["exp"])
+	var leveled := new_lv != int(cur["level"])
+	_peer_levels[peer_id] = {"level": new_lv, "exp": new_xp}
+	players[peer_id]["level"] = new_lv
 	_tower_sync_dirty = true
 	if leveled:
+		_sync_players()
 		var world := _world_node()
 		if world != null and world.has_method("refresh_tower_player"):
 			world.refresh_tower_player()
+	_srv_persist_peer_character(peer_id, leveled)
 	push_hero_level(peer_id)
 
 
@@ -3707,11 +3757,14 @@ func sync_hero_level(p_level: int, p_exp: int) -> void:
 	var before := tower_level
 	tower_level = LevelRules.clamp_level(p_level)
 	tower_exp = maxi(0, p_exp)
+	my_level = tower_level
+	my_exp = tower_exp
 	if tower_level != before:
 		var world := _world_node()
 		if world != null and world.has_method("refresh_tower_player"):
 			world.refresh_tower_player()
 	wallet_changed.emit()
+	progression_changed.emit()
 	tower_state_changed.emit()
 
 
@@ -5001,10 +5054,12 @@ func _save_active_to_local_roster() -> void:
 	slot["class"] = my_class
 	slot["appearance"] = CharacterAppearance.sanitize(my_appearance)
 	slot["evolutions"] = my_evolutions
-	slot["tower_level"] = my_level if (mmorpg or c_server_mmorpg) else tower_level
-	slot["tower_exp"] = my_exp if (mmorpg or c_server_mmorpg) else tower_exp
-	slot["level"] = my_level
-	slot["exp"] = my_exp
+	var unified_lvl := tower_level if tower else my_level
+	var unified_exp := tower_exp if tower else my_exp
+	slot["tower_level"] = unified_lvl
+	slot["tower_exp"] = unified_exp
+	slot["level"] = unified_lvl
+	slot["exp"] = unified_exp
 	slot["equipment"] = ItemRules.sanitize_equipment(my_equipment)
 	slot["inventory"] = ItemRules.sanitize_inventory(my_inventory)
 	slot["materials"] = ItemRules.sanitize_materials(my_materials)
@@ -5079,8 +5134,8 @@ func _srv_ensure_store() -> ServerStore:
 	return _store
 
 
-func _srv_load_account_roster(acc_key: String) -> Array:
-	return _srv_ensure_store().get_roster(acc_key)
+func _srv_load_account_roster(acc_key: String, refresh: bool = false) -> Array:
+	return _srv_ensure_store().get_roster(acc_key, refresh)
 
 
 func _srv_save_account_roster(acc_key: String, roster: Array, flush_now: bool = false) -> void:
@@ -5097,10 +5152,10 @@ func _srv_resolve_roster_account(p_auth_ticket: String, p_fallback_name: String)
 	if require_auth:
 		var auth_res := AuthTicket.verify(p_auth_ticket, _auth_secret)
 		if not bool(auth_res.get("ok", false)):
-			return {"ok": false, "error": str(auth_res.get("error", "auth_invalid")), "key": ""}
+			return {"ok": false, "error": str(auth_res.get("error", "auth_invalid")), "key": "", "wallet": ""}
 		var wallet := str(auth_res.get("wallet", ""))
-		return {"ok": true, "error": "", "key": CharacterRosterRules.account_key(wallet, str(auth_res.get("name", "")))}
-	return {"ok": true, "error": "", "key": CharacterRosterRules.account_key("", p_fallback_name)}
+		return {"ok": true, "error": "", "key": CharacterRosterRules.account_key(wallet, str(auth_res.get("name", ""))), "wallet": wallet}
+	return {"ok": true, "error": "", "key": CharacterRosterRules.account_key("", p_fallback_name), "wallet": ""}
 
 
 func _srv_persist_peer_character(peer_id: int, flush_now: bool = false) -> void:
@@ -5110,7 +5165,7 @@ func _srv_persist_peer_character(peer_id: int, flush_now: bool = false) -> void:
 	var cid := str(_peer_char_ids.get(peer_id, ""))
 	if acc_key.is_empty() or cid.is_empty() or not players.has(peer_id):
 		return
-	var roster := _srv_load_account_roster(acc_key)
+	var roster := _srv_load_account_roster(acc_key, true)
 	var idx := CharacterRosterRules.find_index(roster, cid)
 	if idx < 0:
 		return
@@ -5155,8 +5210,7 @@ func _srv_persist_peer_character(peer_id: int, flush_now: bool = false) -> void:
 	if not ds.is_empty():
 		slot["duel_wins"] = int(ds.get("wins", slot.get("duel_wins", 0)))
 		slot["duel_losses"] = int(ds.get("losses", slot.get("duel_losses", 0)))
-	roster[idx] = CharacterRosterRules.sanitize_slot(slot, cid)
-	_srv_save_account_roster(acc_key, roster, flush_now)
+	_srv_ensure_store().update_slot(acc_key, cid, slot, flush_now and not autotest)
 
 
 ## Client-side pre-join ENet roster operations (talks to port 7777; falls back offline).
@@ -5218,7 +5272,7 @@ func _dispatch_pending_roster_op() -> void:
 	var kind := str(_roster_pending_op.get("kind", ""))
 	var fb := auth_display_name if not auth_display_name.is_empty() else my_name
 	if kind == "sync":
-		roster_sync_request.rpc_id(1, auth_ticket, fb)
+		roster_sync_request.rpc_id(1, auth_ticket, fb, auth_friends_claim)
 	elif kind == "create":
 		roster_create_request.rpc_id(
 			1,
@@ -5227,7 +5281,8 @@ func _dispatch_pending_roster_op() -> void:
 			str(_roster_pending_op.get("name", "")),
 			str(_roster_pending_op.get("faction", "aethor")),
 			str(_roster_pending_op.get("class", "paladin")),
-			_roster_pending_op.get("appearance", {})
+			_roster_pending_op.get("appearance", {}),
+			auth_friends_claim
 		)
 	elif kind == "delete":
 		roster_delete_request.rpc_id(
@@ -5291,20 +5346,7 @@ func _finish_roster_offline_fallback() -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func roster_sync_request(p_auth_ticket: String, p_fallback_name: String) -> void:
-	if not multiplayer.is_server():
-		return
-	var sender := multiplayer.get_remote_sender_id()
-	var acc := _srv_resolve_roster_account(p_auth_ticket, p_fallback_name)
-	if not bool(acc["ok"]):
-		roster_op_reply.rpc_id(sender, false, str(acc["error"]), [], "")
-		return
-	var roster := _srv_load_account_roster(str(acc["key"]))
-	roster_op_reply.rpc_id(sender, true, "", roster, "")
-
-
-@rpc("any_peer", "call_remote", "reliable")
-func roster_create_request(p_auth_ticket: String, p_fallback_name: String, p_name: String, p_faction: String, p_class: String, p_appearance: Dictionary) -> void:
+func roster_sync_request(p_auth_ticket: String, p_fallback_name: String, p_friends_claim: String = "") -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -5313,10 +5355,30 @@ func roster_create_request(p_auth_ticket: String, p_fallback_name: String, p_nam
 		roster_op_reply.rpc_id(sender, false, str(acc["error"]), [], "")
 		return
 	var key := str(acc["key"])
+	var wallet := str(acc.get("wallet", ""))
+	var roster := _srv_load_account_roster(key, true)
+	if require_auth and AuthTicket.is_valid_wallet(wallet):
+		_srv_sync_wallet_friends(wallet, p_friends_claim)
+	roster_op_reply.rpc_id(sender, true, "", roster, "")
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func roster_create_request(p_auth_ticket: String, p_fallback_name: String, p_name: String, p_faction: String, p_class: String, p_appearance: Dictionary, p_friends_claim: String = "") -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	var acc := _srv_resolve_roster_account(p_auth_ticket, p_fallback_name)
+	if not bool(acc["ok"]):
+		roster_op_reply.rpc_id(sender, false, str(acc["error"]), [], "")
+		return
+	var key := str(acc["key"])
+	var wallet := str(acc.get("wallet", ""))
 	var res := _srv_create_character_slot(key, p_name, p_faction, p_class, p_appearance)
 	if not bool(res["ok"]):
 		roster_op_reply.rpc_id(sender, false, str(res["error"]), res["roster"], "")
 		return
+	if require_auth and AuthTicket.is_valid_wallet(wallet):
+		_srv_sync_wallet_friends(wallet, p_friends_claim)
 	roster_op_reply.rpc_id(sender, true, "", res["roster"], str((res["slot"] as Dictionary)["id"]))
 
 
@@ -5347,13 +5409,15 @@ func roster_update_request(p_auth_ticket: String, p_fallback_name: String, char_
 		roster_op_reply.rpc_id(sender, false, str(acc["error"]), [], "")
 		return
 	var key := str(acc["key"])
-	var roster := _srv_load_account_roster(key)
+	var roster := _srv_load_account_roster(key, true)
 	var idx := CharacterRosterRules.find_index(roster, char_id)
 	if idx >= 0:
-		var cls := str((roster[idx] as Dictionary).get("class", "paladin"))
-		roster[idx]["evolutions"] = SkillData.sanitize_evolutions(cls, p_evolutions)
-		roster[idx]["appearance"] = CharacterAppearance.sanitize(p_appearance)
-		_srv_save_account_roster(key, roster)
+		var slot: Dictionary = (roster[idx] as Dictionary).duplicate(true)
+		var cls := str(slot.get("class", "paladin"))
+		slot["evolutions"] = SkillData.sanitize_evolutions(cls, p_evolutions)
+		slot["appearance"] = CharacterAppearance.sanitize(p_appearance)
+		_srv_ensure_store().update_slot(key, char_id, slot, not autotest)
+		roster = _srv_load_account_roster(key, false)
 	roster_op_reply.rpc_id(sender, true, "", roster, char_id)
 
 
@@ -6199,6 +6263,66 @@ func _srv_save_friends() -> void:
 	cfg.save(SERVER_FRIENDS_PATH)
 
 
+func _srv_reload_wallet_links() -> void:
+	var raw: Variant = _srv_load_section(SERVER_WALLET_LINKS_PATH, "wallet_links", "data")
+	if typeof(raw) == TYPE_BOOL:
+		return
+	_wallet_links = WalletFriendsClaim.sanitize_links(raw if typeof(raw) == TYPE_DICTIONARY else {})
+
+
+func _srv_save_wallet_links() -> void:
+	if autotest:
+		return
+	var cfg := ConfigFile.new()
+	cfg.set_value("wallet_links", "data", WalletFriendsClaim.sanitize_links(_wallet_links))
+	cfg.save(SERVER_WALLET_LINKS_PATH)
+
+
+## Verify a signed LiberWallet friends claim (if present), persist wallet links
+## across server processes, and auto-seed mutual `origin: wallet` friendships
+## whenever a LiberWallet friend has or creates a character on this server.
+func _srv_sync_wallet_friends(wallet: String, p_friends_claim: String = "") -> void:
+	if autotest or not is_server:
+		return
+	var owner := wallet.strip_edges().to_lower()
+	if not AuthTicket.is_valid_wallet(owner):
+		return
+	_srv_reload_wallet_links()
+	var claim_str := p_friends_claim.strip_edges()
+	if not claim_str.is_empty() and not _auth_secret.is_empty():
+		var verified := WalletFriendsClaim.verify(claim_str, _auth_secret, owner)
+		if bool(verified.get("ok", false)):
+			_wallet_links = WalletFriendsClaim.merge_links(
+				_wallet_links,
+				owner,
+				verified.get("friends", []),
+				verified.get("blocks", [])
+			)
+			_srv_save_wallet_links()
+	var wallets_to_load: Array = [owner]
+	for fw in WalletFriendsClaim.linked_friend_wallets(_wallet_links, owner):
+		var s := str(fw)
+		if not wallets_to_load.has(s):
+			wallets_to_load.append(s)
+	for bw in WalletFriendsClaim.blocked_wallets(_wallet_links, owner):
+		var s := str(bw)
+		if not wallets_to_load.has(s):
+			wallets_to_load.append(s)
+	if wallets_to_load.size() <= 1:
+		return
+	var rosters := {}
+	for w in wallets_to_load:
+		rosters[str(w)] = _srv_load_account_roster(str(w), true)
+	_srv_reload_friends()
+	var seeded := WalletFriendsClaim.seed_links_into_books(_friend_books, _wallet_links, rosters, owner)
+	if bool(seeded.get("changed", false)):
+		_friend_books = seeded["books"]
+		_srv_save_friends()
+		var affected: Array = seeded.get("affected_keys", [])
+		if not affected.is_empty():
+			_emit_keys(affected)
+
+
 func _srv_reload_parties() -> void:
 	var raw: Variant = _srv_load_section(SERVER_PARTIES_PATH, "parties", "data")
 	if typeof(raw) == TYPE_BOOL:
@@ -6515,6 +6639,10 @@ func _commit_parties(res: Dictionary, sender: int, extra_key: String, ok_code: S
 @rpc("authority", "call_remote", "reliable")
 func sync_social_rpc(snap: Dictionary) -> void:
 	var prev_port := int(my_party.get("room_port", 0))
+	var prev_friend_keys := {}
+	for row in my_friends:
+		if typeof(row) == TYPE_DICTIONARY:
+			prev_friend_keys[str((row as Dictionary).get("key", ""))] = true
 	var prev_in_keys := {}
 	for row in my_friend_incoming:
 		if typeof(row) == TYPE_DICTIONARY:
@@ -6538,6 +6666,23 @@ func sync_social_rpc(snap: Dictionary) -> void:
 
 	var now := int(my_party.get("room_port", 0))
 	if _social_synced_once:
+		for row in my_friends:
+			if typeof(row) != TYPE_DICTIONARY:
+				continue
+			var d: Dictionary = row
+			var fk := str(d.get("key", ""))
+			if not fk.is_empty() and not prev_friend_keys.has(fk) and FriendRules.is_wallet_origin(d):
+				social_toast_received.emit("wallet_friend_joined", d.duplicate(true))
+				chat_received.emit(
+					"",
+					"",
+					Locale.line(lang, "toast_wallet_friend_chat") % [
+						str(d.get("name", "?")),
+						SkillData.display_name(str(d.get("class", "paladin"))),
+						nation_name(str(d.get("nation", "aethor"))),
+					],
+					false
+				)
 		for row in my_friend_incoming:
 			if typeof(row) != TYPE_DICTIONARY:
 				continue

@@ -1051,7 +1051,10 @@ func _on_ticket_response(result: int, response_code: int, body: PackedByteArray)
 		return
 	_auth_ticket = str(data.get("ticket", "")).strip_edges()
 	_auth_server_host = str(data.get("serverHost", "")).strip_edges()
-	_auth_friends_claim = str(data.get("friends", data.get("friendsClaim", ""))).strip_edges()
+	var raw_fc: Variant = data.get("friends", null)
+	if typeof(raw_fc) != TYPE_STRING or str(raw_fc).strip_edges().is_empty():
+		raw_fc = data.get("friendsClaim", "")
+	_auth_friends_claim = str(raw_fc).strip_edges() if typeof(raw_fc) == TYPE_STRING else ""
 	_set_step(2)
 	_headline_lbl.text = "LiberPass verificado!"
 	_status.text = "Iniciando LiberEther MMO…"

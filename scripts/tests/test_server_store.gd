@@ -77,6 +77,33 @@ static func run() -> Dictionary:
 	if bool(clash.get("ok", true)):
 		failures.append("name created by another process must be rejected after refresh_from_disk")
 
+	# Cross-process refresh_account + update_slot (Castle 7777 <-> Tower 7778):
+	# Castle creates a 2nd character "Erza" Lv 1, Tower refreshes from disk,
+	# levels Erza to Lv 5 via update_slot, and Castle sees Lv 5 without
+	# clobbering sibling slot "Aldrin".
+	var castle := _store()
+	var tower := _store()
+	var made_erza := castle.create_character("acc_a", "Erza", "aethor", "warrior", {}, 2100)
+	if not bool(made_erza.get("ok", false)):
+		failures.append("castle create_character Erza must succeed")
+	var erza_id := str((made_erza["slot"] as Dictionary).get("id", ""))
+	var tower_roster := tower.get_roster("acc_a", true)
+	var erza_on_tower := CharacterRosterRules.find_slot(tower_roster, erza_id)
+	if erza_on_tower.is_empty() or str(erza_on_tower.get("name", "")) != "Erza":
+		failures.append("tower get_roster(refresh=true) must see Erza created on castle")
+	erza_on_tower["level"] = 5
+	erza_on_tower["tower_level"] = 5
+	erza_on_tower["exp"] = 42
+	erza_on_tower["tower_exp"] = 42
+	if not tower.update_slot("acc_a", erza_id, erza_on_tower, true):
+		failures.append("tower update_slot must succeed for Erza")
+	var castle_back := castle.get_roster("acc_a", true)
+	var erza_on_castle := CharacterRosterRules.find_slot(castle_back, erza_id)
+	if int(erza_on_castle.get("level", 0)) != 5 or int(erza_on_castle.get("tower_level", 0)) != 5:
+		failures.append("castle get_roster(refresh=true) must read Erza Lv 5 written by tower")
+	if castle_back.size() != 2 or str((castle_back[0] as Dictionary).get("name", "")) != "Aldrin":
+		failures.append("update_slot must preserve sibling slot Aldrin")
+
 	# Corrupt primary falls back to the .bak copy.
 	var writer := _store()
 	var s2 := (writer.get_roster("acc_a")[0] as Dictionary).duplicate(true)
