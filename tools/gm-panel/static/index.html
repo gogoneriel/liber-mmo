@@ -1,0 +1,209 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>LiberEther MMO — GM Operations &amp; Audit Console</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <div id="login-view" class="login-shell hidden">
+    <div class="login-card">
+      <div class="brand">LIBERETHER MMO</div>
+      <h1>GM Operations &amp; Audit Console</h1>
+      <p class="muted">Sign in with your Operator GM Token from <code>/etc/liber-mmo/gm.env</code>.</p>
+      <form id="login-form">
+        <label>Operator Name</label>
+        <input id="login-actor" type="text" value="gm-owner" maxlength="40" required />
+        <label>GM Token</label>
+        <input id="login-token" type="password" placeholder="Paste LIBER_GM_TOKEN" required />
+        <div id="login-error" class="error-msg hidden"></div>
+        <button type="submit" class="btn primary full">Sign In</button>
+      </form>
+    </div>
+  </div>
+
+  <div id="app-view" class="app-shell hidden">
+    <header class="topbar">
+      <div class="topbar-left">
+        <div class="brand">LIBERETHER MMO <span class="badge gold">GM PANEL</span></div>
+        <div id="server-pills" class="server-pills"></div>
+      </div>
+      <div class="topbar-right">
+        <span id="actor-badge" class="muted"></span>
+        <button id="btn-scan" class="btn">Rescan Saves</button>
+        <button id="btn-logout" class="btn danger">Sign Out</button>
+      </div>
+    </header>
+
+    <nav class="tabs">
+      <button class="tab active" data-tab="overview">Overview &amp; Economy</button>
+      <button class="tab" data-tab="characters">Characters &amp; Accounts</button>
+      <button class="tab" data-tab="audit">Global Audit Ledger</button>
+      <button class="tab" data-tab="auctions">Auction House</button>
+      <button class="tab" data-tab="bugs">Bug Reports <span id="bugs-badge" class="pill hidden">0</span></button>
+    </nav>
+
+    <main class="content">
+      <!-- TAB 1: OVERVIEW -->
+      <section id="tab-overview" class="tab-panel active">
+        <div id="kpi-grid" class="kpi-grid"></div>
+        <div class="split-2">
+          <div class="card">
+            <h2>Recent GM Actions</h2>
+            <div class="table-wrap">
+              <table id="overview-gm-table">
+                <thead>
+                  <tr><th>Time</th><th>Character</th><th>Action</th><th>Reason</th><th>Status</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card">
+            <h2>Economy History</h2>
+            <div class="table-wrap">
+              <table id="overview-econ-table">
+                <thead>
+                  <tr><th>Time</th><th>Online</th><th>Total Gold</th><th>Castle Box</th><th>SLETH Pool</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 2: CHARACTERS & INSPECTOR -->
+      <section id="tab-characters" class="tab-panel">
+        <div class="filter-bar">
+          <input id="char-q" type="text" placeholder="Search name, account key, char ID, guild..." />
+          <select id="char-faction">
+            <option value="">All Nations</option>
+            <option value="drakhar">Rocket</option>
+            <option value="aethor">Arbone</option>
+            <option value="uni">Uni</option>
+          </select>
+          <select id="char-class">
+            <option value="">All Classes</option>
+            <option value="paladin">Paladin</option>
+            <option value="warrior">Warrior</option>
+            <option value="assassin">Assassin</option>
+            <option value="archer">Archer</option>
+            <option value="white_mage">White Mage</option>
+            <option value="black_mage">Black Mage</option>
+          </select>
+          <input id="char-item" type="text" placeholder="Filter item / relic..." />
+          <label class="checkbox-inline"><input id="char-online" type="checkbox" /> Online only</label>
+          <button id="btn-char-search" class="btn primary">Search</button>
+        </div>
+
+        <div class="characters-layout">
+          <div class="card">
+            <div class="card-head">
+              <h2>Roster (<span id="char-total">0</span>)</h2>
+            </div>
+            <div class="table-wrap">
+              <table id="chars-table">
+                <thead>
+                  <tr><th>Status</th><th>Name</th><th>Class</th><th>Nation</th><th>Lv</th><th>Gold</th><th>ETH / SLETH</th><th>Zone</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+
+          <div id="char-inspector" class="card inspector">
+            <div class="empty-state">Select a character to inspect inventory, relics, audit timeline, snapshots, and run live GM actions.</div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 3: GLOBAL AUDIT LEDGER -->
+      <section id="tab-audit" class="tab-panel">
+        <div class="filter-bar">
+          <input id="audit-q" type="text" placeholder="Search player, account, reason, payload..." />
+          <select id="audit-kind">
+            <option value="">All Event Kinds</option>
+            <option value="level_change">level_change</option>
+            <option value="gold_change">gold_change</option>
+            <option value="item_change">item_change</option>
+            <option value="relic_change">relic_change</option>
+            <option value="currency_change">currency_change</option>
+            <option value="zone_transfer">zone_transfer</option>
+            <option value="char_lifecycle">char_lifecycle</option>
+            <option value="gm_action">gm_action</option>
+            <option value="bug_report">bug_report</option>
+          </select>
+          <button id="btn-audit-search" class="btn primary">Filter</button>
+        </div>
+        <div class="card">
+          <div class="table-wrap">
+            <table id="audit-table">
+              <thead>
+                <tr><th>Time</th><th>Port</th><th>Character</th><th>Kind</th><th>Reason</th><th>Delta / Details</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 4: AUCTION HOUSE -->
+      <section id="tab-auctions" class="tab-panel">
+        <div class="split-2">
+          <div class="card">
+            <h2>Active Auction Listings</h2>
+            <div class="table-wrap">
+              <table id="auction-listings-table">
+                <thead>
+                  <tr><th>ID</th><th>Seller</th><th>Item</th><th>Price (Gold)</th><th>Expires</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+          <div class="card">
+            <h2>Unclaimed Mailboxes</h2>
+            <div class="table-wrap">
+              <table id="auction-mailboxes-table">
+                <thead>
+                  <tr><th>Account</th><th>Entries</th><th>Details</th></tr>
+                </thead>
+                <tbody></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB 5: BUG REPORTS -->
+      <section id="tab-bugs" class="tab-panel">
+        <div class="filter-bar">
+          <input id="bugs-q" type="text" placeholder="Search ticket ID, character, title, body..." />
+          <select id="bugs-status">
+            <option value="">All Statuses</option>
+            <option value="open">Open</option>
+            <option value="investigating">Investigating</option>
+            <option value="resolved">Resolved</option>
+            <option value="wontfix">Won't Fix</option>
+          </select>
+          <select id="bugs-cat">
+            <option value="">All Categories</option>
+            <option value="level_progress">Level / XP</option>
+            <option value="items_gold">Items / Gold</option>
+            <option value="combat_skills">Combat</option>
+            <option value="network_zone">Zone / Net</option>
+            <option value="ui_other">Other</option>
+          </select>
+          <button id="btn-bugs-search" class="btn primary">Filter</button>
+        </div>
+        <div id="bugs-list" class="bugs-list"></div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

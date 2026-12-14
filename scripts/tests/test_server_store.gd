@@ -6,16 +6,22 @@ const ROSTER := "user://_t_store_roster.cfg"
 const AUCTION := "user://_t_store_auction.cfg"
 const NAMES := "user://_t_store_names.cfg"
 const ECONOMY := "user://_t_store_economy.cfg"
+const GM_QUEUE := "user://_t_store_gm_queue.cfg"
+const GM_RECEIPTS := "user://_t_store_gm_receipts.cfg"
+const GM_NOTICES := "user://_t_store_gm_notices.cfg"
+const PRESENCE := "user://_t_store_presence.cfg"
+const BUGS := "user://_t_store_bugs.cfg"
+const ACTIVITY := "user://_t_store_activity.cfg"
 
 
 static func _reset() -> void:
-	for path in [ROSTER, AUCTION, NAMES, ECONOMY]:
+	for path in [ROSTER, AUCTION, NAMES, ECONOMY, GM_QUEUE, GM_RECEIPTS, GM_NOTICES, PRESENCE, BUGS, ACTIVITY]:
 		ConfigFile.new().save(path)
 		ConfigFile.new().save(ServerStore._bak_path(path))
 
 
 static func _store() -> ServerStore:
-	var store := ServerStore.new(ROSTER, AUCTION, NAMES, true, ECONOMY)
+	var store := ServerStore.new(ROSTER, AUCTION, NAMES, true, ECONOMY, GM_QUEUE, GM_NOTICES, PRESENCE, BUGS, ACTIVITY, GM_RECEIPTS)
 	store.load_all()
 	return store
 
@@ -142,6 +148,51 @@ static func run() -> Dictionary:
 	eco_rec.set_economy(-5, -9)
 	if int(eco_rec.get_economy()["castle_box"]) != 0:
 		failures.append("negative pools must clamp to zero")
+
+	# GM action queue + single-writer receipts + offline notices + presence + bugs + activity.
+	var gm := _store()
+	var enq := gm.enqueue_gm_action({
+		"action_id": "gm_test_1",
+		"account_key": "acc_a",
+		"char_id": "c1",
+		"type": "set_level_exp",
+		"reason": "Restore lost level",
+		"gm_actor": "gm-owner",
+		"params": {"level": 5, "exp": 0},
+		"created_at": 2000,
+	})
+	if not bool(enq.get("ok", false)):
+		failures.append("enqueue_gm_action must accept valid action")
+	if gm.list_pending_gm_actions().size() != 1:
+		failures.append("list_pending_gm_actions must return 1 pending action")
+	gm.complete_gm_action("gm_test_1", "applied", 7777, 2005, "Level 1 -> 5")
+	if not gm.list_pending_gm_actions().is_empty():
+		failures.append("completed GM action must no longer appear pending")
+	var rec := gm.get_gm_receipt("gm_test_1")
+	if str(rec.get("status", "")) != "applied" or int(rec.get("applied_port", 0)) != 7777:
+		failures.append("gm receipt must record applied status and port")
+
+	gm.queue_gm_notice("acc_a", "c1", {"id": "gm_test_1", "text": "Restored to Lv 5"})
+	var popped := gm.pop_gm_notices("acc_a", "c1")
+	if popped.size() != 1 or str((popped[0] as Dictionary).get("text", "")) != "Restored to Lv 5":
+		failures.append("pop_gm_notices must return queued notice once")
+	if not gm.pop_gm_notices("acc_a", "c1").is_empty():
+		failures.append("pop_gm_notices must clear delivered notices")
+
+	gm.write_presence(7778, {"acc_a:c1": {"account_key": "acc_a", "char_id": "c1", "zone_id": "tower", "port": 7778}}, 3000)
+	if not gm.is_character_online_elsewhere("acc_a", "c1", 7777, 3005):
+		failures.append("character online on 7778 must be detected as online elsewhere from 7777")
+	if gm.is_character_online_elsewhere("acc_a", "c1", 7777, 3050):
+		failures.append("stale presence lease must not block offline GM action")
+
+	gm.add_bug_report(BugReportRules.make_ticket("bug_t1", "acc_a", "c1", "Aldrin", "level_progress", "Test", "Lost level", {}, 3010))
+	if gm.list_bug_reports().size() != 1:
+		failures.append("bug report must persist in server_bug_reports.cfg")
+
+	gm.append_activity("acc_a", "c1", AuditRules.make_activity_entry(3020, "level_change", "Level 1 -> 5"))
+	var act := gm.get_activity("acc_a", "c1", 10)
+	if act.size() != 1 or str((act[0] as Dictionary).get("summary", "")) != "Level 1 -> 5":
+		failures.append("activity log must persist per character")
 
 	# Disabled store (autotest) never touches disk.
 	var off := ServerStore.new(ROSTER, AUCTION, NAMES, false)

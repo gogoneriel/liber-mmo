@@ -79,6 +79,14 @@ signal progression_changed
 signal zone_changed(zone_id: String)
 signal ground_drops_changed
 signal mmorpg_feedback(message: String)
+signal bug_report_result(ok: bool, ticket_id: String, error: String)
+signal activity_log_received(entries: Array)
+
+var my_activity_log: Array = []
+var _gm_poll_accum := 0.0
+var _presence_accum := 0.0
+var _bug_last_submit := {}
+var _next_bug_seq := 1
 
 var is_server := false
 var autotest := false
@@ -840,8 +848,13 @@ func _on_peer_disconnected(id: int) -> void:
 	var age := maxf(0.0, sim_clock - float(_peer_connect_clock.get(id, sim_clock)))
 	var was_ready := ready_peers.has(id)
 	var was_registered := players.has(id)
+	var disc_acc := str(_peer_account_keys.get(id, ""))
+	var disc_cid := str(_peer_char_ids.get(id, ""))
+	var disc_name := str((players.get(id, {}) as Dictionary).get("name", ""))
 	if was_registered:
 		_srv_persist_peer_character(id, true)
+		if not autotest and not disc_acc.is_empty() and not disc_cid.is_empty():
+			_srv_emit_audit(disc_acc, disc_cid, disc_name, "char_lifecycle", "logout", {}, {}, false)
 	var left_key := _guild_member_key(id) if _peer_account_keys.has(id) or _peer_char_ids.has(id) else ""
 	_peer_connect_clock.erase(id)
 	_peer_timeout_due.erase(id)
@@ -872,6 +885,8 @@ func _on_peer_disconnected(id: int) -> void:
 	print("[game] peer %d disconnected after %.1fs (registered=%s ready=%s players=%d)" % [id, age, str(was_registered), str(was_ready), players.size()])
 	if had:
 		_sync_players()
+	if not autotest and was_registered:
+		_srv_write_presence_heartbeat()
 		_broadcast_guild_updates_for_online()
 		_match_dirty = true
 	var world := _world_node()
@@ -1179,6 +1194,7 @@ func _finish_peer_ready(sender: int) -> void:
 	if not autotest:
 		_srv_touch_presence()
 		_push_social_to_peer(sender)
+		_srv_on_peer_ready_audit_and_notices(sender)
 	print("[game] peer %d world_ready players=%d" % [sender, players.size()])
 	_peer_timeout_due[sender] = sim_clock + PEER_READY_GRACE_SEC
 	if world.has_method("on_peer_world_ready"):
@@ -2084,6 +2100,8 @@ func _server_frame(capped: float) -> void:
 	sim_clock += capped
 	if _store != null:
 		_store.tick(capped)
+	if not autotest:
+		_srv_tick_gm_and_presence(capped)
 	_social_tick(capped)
 	_process_pending_kicks()
 	_process_peer_timeouts()
@@ -5169,7 +5187,9 @@ func _srv_persist_peer_character(peer_id: int, flush_now: bool = false) -> void:
 	var idx := CharacterRosterRules.find_index(roster, cid)
 	if idx < 0:
 		return
-	var slot: Dictionary = (roster[idx] as Dictionary).duplicate(true)
+	var prev_slot: Dictionary = (roster[idx] as Dictionary).duplicate(true)
+	var prev_summary := AuditRules.slot_summary(prev_slot)
+	var slot: Dictionary = prev_slot.duplicate(true)
 	var pinfo: Dictionary = players[peer_id]
 	slot["name"] = str(pinfo.get("name", slot.get("name", "Hero")))
 	slot["faction"] = str(pinfo.get("faction", slot.get("faction", "aethor")))
@@ -5211,6 +5231,7 @@ func _srv_persist_peer_character(peer_id: int, flush_now: bool = false) -> void:
 		slot["duel_wins"] = int(ds.get("wins", slot.get("duel_wins", 0)))
 		slot["duel_losses"] = int(ds.get("losses", slot.get("duel_losses", 0)))
 	_srv_ensure_store().update_slot(acc_key, cid, slot, flush_now and not autotest)
+	_srv_audit_slot_diff(acc_key, cid, str(slot.get("name", "")), prev_summary, AuditRules.slot_summary(slot))
 
 
 ## Client-side pre-join ENet roster operations (talks to port 7777; falls back offline).
@@ -5301,6 +5322,16 @@ func _dispatch_pending_roster_op() -> void:
 			str(_roster_pending_op.get("evolutions", "")),
 			_roster_pending_op.get("appearance", {})
 		)
+	elif kind == "bug_report":
+		roster_bug_report_request.rpc_id(
+			1,
+			auth_ticket,
+			fb,
+			str(_roster_pending_op.get("char_id", my_char_id)),
+			str(_roster_pending_op.get("category", "ui_other")),
+			str(_roster_pending_op.get("title", "")),
+			str(_roster_pending_op.get("body", ""))
+		)
 
 
 func _finish_roster_offline_fallback() -> void:
@@ -5341,6 +5372,8 @@ func _finish_roster_offline_fallback() -> void:
 			roster_changed.emit()
 		else:
 			roster_feedback.emit(str(res["error"]))
+	elif kind == "bug_report":
+		bug_report_result.emit(false, "", "server_unreachable")
 	else:
 		load_local_roster()
 
@@ -5379,7 +5412,10 @@ func roster_create_request(p_auth_ticket: String, p_fallback_name: String, p_nam
 		return
 	if require_auth and AuthTicket.is_valid_wallet(wallet):
 		_srv_sync_wallet_friends(wallet, p_friends_claim)
-	roster_op_reply.rpc_id(sender, true, "", res["roster"], str((res["slot"] as Dictionary)["id"]))
+	var created_slot: Dictionary = res["slot"]
+	if not autotest:
+		_srv_emit_audit(key, str(created_slot.get("id", "")), str(created_slot.get("name", "")), "char_lifecycle", "create", {"class": str(created_slot.get("class", "")), "faction": str(created_slot.get("faction", ""))}, AuditRules.slot_summary(created_slot), true, "Character created (%s)" % str(created_slot.get("class", "")))
+	roster_op_reply.rpc_id(sender, true, "", res["roster"], str(created_slot["id"]))
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -5396,6 +5432,8 @@ func roster_delete_request(p_auth_ticket: String, p_fallback_name: String, char_
 	if not bool(res["ok"]):
 		roster_op_reply.rpc_id(sender, false, str(res["error"]), res["roster"], "")
 		return
+	if not autotest:
+		_srv_emit_audit(key, char_id, confirm_name, "char_lifecycle", "delete", {}, {}, false)
 	roster_op_reply.rpc_id(sender, true, "", res["roster"], "")
 
 
@@ -8358,4 +8396,379 @@ func sync_peer_zone(zone_id: String, tower_floor_n: int, dest: Vector3) -> void:
 	zone_changed.emit(my_zone_id)
 	var zname := str(ZoneRules.zone_spec(my_zone_id).get("name", my_zone_id))
 	mmorpg_feedback.emit("Zona: %s" % zname)
+
+
+## --- MMORPG Audit Ledger, Live GM Action Queue, Bug Reports, Activity Log ---
+func _srv_emit_audit(
+	acc_key: String,
+	char_id: String,
+	char_name: String,
+	kind: String,
+	reason: String,
+	delta: Dictionary = {},
+	after: Dictionary = {},
+	add_activity: bool = true,
+	activity_summary: String = ""
+) -> void:
+	if not (is_server and multiplayer.is_server()) or autotest:
+		return
+	var now := unix_now()
+	var ev := AuditRules.build_event(now, server_port, acc_key, char_id, char_name, kind, reason, delta, after)
+	print(AuditRules.format_log_line(ev))
+	if add_activity and not acc_key.is_empty() and not char_id.is_empty():
+		var text := activity_summary if not activity_summary.is_empty() else reason
+		var entry := AuditRules.make_activity_entry(now, kind, text, delta)
+		_srv_ensure_store().append_activity(acc_key, char_id, entry)
+
+
+func _srv_audit_slot_diff(acc_key: String, char_id: String, char_name: String, prev: Dictionary, after: Dictionary) -> void:
+	if not (is_server and multiplayer.is_server()) or autotest:
+		return
+	var p_lv := int(prev.get("level", 1))
+	var a_lv := int(after.get("level", 1))
+	if a_lv != p_lv:
+		_srv_emit_audit(acc_key, char_id, char_name, "level_change", "progression", {
+			"from_level": p_lv, "to_level": a_lv, "delta": a_lv - p_lv,
+		}, after, true, "Level %d -> %d" % [p_lv, a_lv])
+	var p_gold := int(prev.get("gold", 0))
+	var a_gold := int(after.get("gold", 0))
+	if a_gold != p_gold:
+		var dg := a_gold - p_gold
+		_srv_emit_audit(acc_key, char_id, char_name, "gold_change", "economy", {
+			"from_gold": p_gold, "to_gold": a_gold, "delta": dg,
+		}, after, true, "Gold %+d (%d)" % [dg, a_gold])
+	var p_sh := int(prev.get("eth_shards", 0))
+	var a_sh := int(after.get("eth_shards", 0))
+	var p_sg := int(prev.get("safeguards", 0))
+	var a_sg := int(after.get("safeguards", 0))
+	if a_sh != p_sh or a_sg != p_sg:
+		_srv_emit_audit(acc_key, char_id, char_name, "currency_change", "economy", {
+			"eth_shards_delta": a_sh - p_sh, "safeguards_delta": a_sg - p_sg,
+		}, after, true, "ETH Shards %+d, SLETH %+d" % [a_sh - p_sh, a_sg - p_sg])
+	var p_rel: Dictionary = prev.get("eth_equipped", {})
+	var a_rel: Dictionary = after.get("eth_equipped", {})
+	var p_sp := int(prev.get("eth_spares_count", 0))
+	var a_sp := int(after.get("eth_spares_count", 0))
+	if p_rel != a_rel or p_sp != a_sp:
+		_srv_emit_audit(acc_key, char_id, char_name, "relic_change", "eth_relic", {
+			"from_equipped": p_rel, "to_equipped": a_rel, "spares_delta": a_sp - p_sp,
+		}, after, true, "ETH Relic updated (+%d equipped, %d spares)" % [int(a_rel.get("refine", 0)), a_sp])
+	var p_eq := int(prev.get("equipped_count", 0))
+	var a_eq := int(after.get("equipped_count", 0))
+	var p_bag := int(prev.get("bag_count", 0))
+	var a_bag := int(after.get("bag_count", 0))
+	if p_eq != a_eq or p_bag != a_bag:
+		_srv_emit_audit(acc_key, char_id, char_name, "item_change", "inventory", {
+			"equipped_delta": a_eq - p_eq, "bag_delta": a_bag - p_bag,
+		}, after, true, "Items updated (eq %d, bag %d)" % [a_eq, a_bag])
+	var p_zone := str(prev.get("zone_id", ""))
+	var a_zone := str(after.get("zone_id", ""))
+	if not p_zone.is_empty() and not a_zone.is_empty() and p_zone != a_zone:
+		_srv_emit_audit(acc_key, char_id, char_name, "zone_transfer", "zone", {
+			"from_zone": p_zone, "to_zone": a_zone,
+		}, after, false)
+
+
+func _srv_on_peer_ready_audit_and_notices(sender: int) -> void:
+	if not (is_server and multiplayer.is_server()) or autotest:
+		return
+	var acc_key := str(_peer_account_keys.get(sender, ""))
+	var cid := str(_peer_char_ids.get(sender, ""))
+	var cname := str((players.get(sender, {}) as Dictionary).get("name", ""))
+	if not acc_key.is_empty() and not cid.is_empty():
+		var lv := peer_level_state(sender)
+		var w: Dictionary = _wallets.get(sender, {})
+		_srv_emit_audit(acc_key, cid, cname, "char_lifecycle", "login", {
+			"zone_id": player_zone(sender),
+		}, {
+			"level": int(lv["level"]),
+			"exp": int(lv["exp"]),
+			"gold": int(w.get("gold", 0)),
+			"eth_shards": int(w.get("eth_shards", 0)),
+			"safeguards": int(w.get("safeguards", 0)),
+		}, false)
+		var notices := _srv_ensure_store().pop_gm_notices(acc_key, cid)
+		for notice in notices:
+			if is_peer_live(sender):
+				gm_notice_received.rpc_id(sender, notice)
+	_srv_write_presence_heartbeat()
+
+
+func _srv_write_presence_heartbeat() -> void:
+	if not (is_server and multiplayer.is_server()) or autotest:
+		return
+	var online := {}
+	for pid in players.keys():
+		var p := int(pid)
+		var acc_key := str(_peer_account_keys.get(p, ""))
+		var cid := str(_peer_char_ids.get(p, ""))
+		if acc_key.is_empty() or cid.is_empty():
+			continue
+		var key := "%s:%s" % [acc_key, cid]
+		online[key] = {
+			"account_key": acc_key,
+			"char_id": cid,
+			"name": str((players[p] as Dictionary).get("name", "")),
+			"zone_id": player_zone(p),
+			"port": server_port,
+		}
+	_srv_ensure_store().write_presence(server_port, online, unix_now())
+
+
+func _srv_tick_gm_and_presence(capped: float) -> void:
+	if not (is_server and multiplayer.is_server()) or autotest:
+		return
+	_presence_accum += capped
+	if _presence_accum >= 5.0:
+		_presence_accum = 0.0
+		_srv_write_presence_heartbeat()
+	_gm_poll_accum += capped
+	if _gm_poll_accum >= 2.0:
+		_gm_poll_accum = 0.0
+		_srv_poll_gm_queue()
+
+
+func _srv_find_online_peer(acc_key: String, char_id: String) -> int:
+	for pid in players.keys():
+		var p := int(pid)
+		if str(_peer_account_keys.get(p, "")) == acc_key and str(_peer_char_ids.get(p, "")) == char_id:
+			return p
+	return 0
+
+
+func _srv_apply_slot_to_online_peer(peer_id: int, slot: Dictionary) -> void:
+	if not players.has(peer_id):
+		return
+	var lv := clampi(int(slot.get("level", 1)), 1, LevelRules.MAX_LEVEL)
+	var xp := maxi(0, int(slot.get("exp", 0)))
+	_peer_levels[peer_id] = {"level": lv, "exp": xp}
+	players[peer_id]["level"] = lv
+	_peer_best_floor[peer_id] = clampi(int(slot.get("best_floor", 0)), 0, 999)
+	var w := _server_wallet(peer_id)
+	w["gold"] = clampi(int(slot.get("gold", 0)), 0, GOLD_CAP)
+	w["potions"] = (slot.get("potions", {}) as Dictionary).duplicate(true)
+	w["slots"] = (slot.get("potion_slots", PotionRules.empty_slots()) as Array).duplicate()
+	w["eth_shards"] = clampi(int(slot.get("eth_shards", 0)), 0, EthRelicRules.SHARDS_CAP)
+	w["eth_equipped"] = EthRelicRules.sanitize_relic(slot.get("eth_equipped", {}))
+	w["eth_spares"] = (slot.get("eth_spares", []) as Array).duplicate(true)
+	w["safeguards"] = clampi(int(slot.get("safeguards", 0)), 0, EthRelicRules.SAFEGUARD_CAP)
+	w["equipment"] = ItemRules.sanitize_equipment(slot.get("equipment", {}))
+	w["inventory"] = ItemRules.sanitize_inventory(slot.get("inventory", []))
+	w["materials"] = ItemRules.sanitize_materials(slot.get("materials", {}))
+	_wallets[peer_id] = w
+	_tower_sync_dirty = true
+	_sync_players()
+	push_hero_level(peer_id)
+	_push_wallet(peer_id)
+	var world := _world_node()
+	if world != null and world.has_method("refresh_tower_player"):
+		world.refresh_tower_player()
+
+
+func _srv_poll_gm_queue() -> void:
+	var store := _srv_ensure_store()
+	var pending := store.list_pending_gm_actions()
+	if pending.is_empty():
+		return
+	var now := unix_now()
+	var is_primary_offline_handler := mmorpg or not tower
+	for raw_action in pending:
+		var checked := AuditRules.validate_gm_action(raw_action)
+		var aid := str((raw_action as Dictionary).get("action_id", ""))
+		if not bool(checked.get("ok", false)):
+			if is_primary_offline_handler and not aid.is_empty():
+				store.complete_gm_action(aid, "failed", server_port, now, "", str(checked.get("error", "invalid_action")))
+			continue
+		var action: Dictionary = checked["action"]
+		var acc_key := str(action["account_key"])
+		var cid := str(action["char_id"])
+		var peer_id := _srv_find_online_peer(acc_key, cid)
+		if peer_id > 0:
+			# Flush current live state before applying so no recent gains are lost.
+			_srv_persist_peer_character(peer_id, false)
+			var roster := store.get_roster(acc_key, false)
+			var slot := CharacterRosterRules.find_slot(roster, cid)
+			if slot.is_empty():
+				store.complete_gm_action(aid, "failed", server_port, now, "", "char_not_found")
+				continue
+			var res := AuditRules.apply_action_to_slot(slot, action)
+			if not bool(res.get("ok", false)):
+				store.complete_gm_action(aid, "failed", server_port, now, "", str(res.get("error", "apply_failed")), res.get("before", {}), res.get("after", {}))
+				continue
+			var updated_slot: Dictionary = res["slot"]
+			store.update_slot(acc_key, cid, updated_slot, true)
+			_srv_apply_slot_to_online_peer(peer_id, updated_slot)
+			var notice := {
+				"id": aid,
+				"ts": now,
+				"text": str(res["notice_text"]),
+				"gm_actor": str(action["gm_actor"]),
+				"action_id": aid,
+			}
+			if is_peer_live(peer_id):
+				gm_notice_received.rpc_id(peer_id, notice)
+			_srv_emit_audit(acc_key, cid, str(updated_slot.get("name", "")), "gm_action", str(action["reason"]), {
+				"action_id": aid,
+				"type": str(action["type"]),
+				"gm_actor": str(action["gm_actor"]),
+				"summary": str(res["summary"]),
+				"before": res["before"],
+			}, res["after"], true, "GM: %s (%s)" % [str(res["summary"]), str(action["reason"])])
+			store.complete_gm_action(aid, "applied", server_port, now, str(res["summary"]), "", res["before"], res["after"])
+		elif is_primary_offline_handler:
+			if store.is_character_online_elsewhere(acc_key, cid, server_port, now):
+				continue
+			var roster := store.get_roster(acc_key, true)
+			var slot := CharacterRosterRules.find_slot(roster, cid)
+			if slot.is_empty():
+				store.complete_gm_action(aid, "failed", server_port, now, "", "char_not_found")
+				continue
+			var res := AuditRules.apply_action_to_slot(slot, action)
+			if not bool(res.get("ok", false)):
+				store.complete_gm_action(aid, "failed", server_port, now, "", str(res.get("error", "apply_failed")), res.get("before", {}), res.get("after", {}))
+				continue
+			var updated_slot: Dictionary = res["slot"]
+			store.update_slot(acc_key, cid, updated_slot, true)
+			var notice := {
+				"id": aid,
+				"ts": now,
+				"text": str(res["notice_text"]),
+				"gm_actor": str(action["gm_actor"]),
+				"action_id": aid,
+			}
+			store.queue_gm_notice(acc_key, cid, notice)
+			_srv_emit_audit(acc_key, cid, str(updated_slot.get("name", "")), "gm_action", str(action["reason"]), {
+				"action_id": aid,
+				"type": str(action["type"]),
+				"gm_actor": str(action["gm_actor"]),
+				"summary": str(res["summary"]),
+				"before": res["before"],
+			}, res["after"], true, "GM: %s (%s)" % [str(res["summary"]), str(action["reason"])])
+			store.complete_gm_action(aid, "applied", server_port, now, str(res["summary"]), "", res["before"], res["after"])
+
+
+## --- Client & Server Bug Reports + Self Activity Log + GM Notices -----------
+func request_submit_bug_report(host: String, category: String, title: String, body: String) -> void:
+	if preview or (not is_client_connected() and host.is_empty()):
+		bug_report_result.emit(false, "", "server_unreachable")
+		return
+	if is_client_connected() and not _roster_mode:
+		submit_bug_report_world.rpc_id(1, category, title, body)
+		return
+	_start_roster_op(host, {
+		"kind": "bug_report",
+		"char_id": my_char_id,
+		"category": category,
+		"title": title,
+		"body": body,
+	})
+
+
+func request_my_activity_log() -> void:
+	if preview or not is_client_connected() or _roster_mode:
+		activity_log_received.emit(my_activity_log)
+		return
+	request_my_activity_log_rpc.rpc_id(1)
+
+
+func _srv_record_bug_report(acc_key: String, cid: String, slot: Dictionary, zone_id: String, category: String, title: String, body: String) -> Dictionary:
+	var now := unix_now()
+	var last_ts := int(_bug_last_submit.get(acc_key, 0))
+	var check := BugReportRules.validate_submission(category, title, body, last_ts, now)
+	if not bool(check.get("ok", false)):
+		return check
+	_bug_last_submit[acc_key] = now
+	var tid := "bug_%d_%d_%d" % [now, server_port, _next_bug_seq]
+	_next_bug_seq += 1
+	var store := _srv_ensure_store()
+	var recent := store.get_activity(acc_key, cid, 10)
+	var snap := BugReportRules.build_snapshot(slot, acc_key, BUILD_ID, server_port, zone_id, recent)
+	var cname := str(slot.get("name", ""))
+	var ticket := BugReportRules.make_ticket(
+		tid, acc_key, cid, cname,
+		str(check["category"]), str(check["title"]), str(check["body"]),
+		snap, now
+	)
+	store.add_bug_report(ticket)
+	_srv_emit_audit(acc_key, cid, cname, "bug_report", str(check["title"]), {
+		"ticket_id": tid,
+		"category": str(check["category"]),
+	}, AuditRules.slot_summary(slot) if not slot.is_empty() else {}, true, "Bug reported: %s (%s)" % [str(check["title"]), tid])
+	return {"ok": true, "ticket_id": tid, "error": ""}
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func submit_bug_report_world(category: String, title: String, body: String) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not is_peer_connected(sender) or not players.has(sender):
+		return
+	_srv_persist_peer_character(sender, false)
+	var acc_key := str(_peer_account_keys.get(sender, ""))
+	var cid := str(_peer_char_ids.get(sender, ""))
+	var roster := _srv_load_account_roster(acc_key, false)
+	var slot := CharacterRosterRules.find_slot(roster, cid)
+	var res := _srv_record_bug_report(acc_key, cid, slot, player_zone(sender), category, title, body)
+	bug_report_reply.rpc_id(sender, bool(res.get("ok", false)), str(res.get("ticket_id", "")), str(res.get("error", "")))
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func roster_bug_report_request(p_auth_ticket: String, p_fallback_name: String, char_id: String, category: String, title: String, body: String) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	var acc := _srv_resolve_roster_account(p_auth_ticket, p_fallback_name)
+	if not bool(acc["ok"]):
+		roster_bug_report_reply.rpc_id(sender, false, "", str(acc["error"]))
+		return
+	var acc_key := str(acc["key"])
+	var roster := _srv_load_account_roster(acc_key, true)
+	var slot := CharacterRosterRules.find_slot(roster, char_id)
+	if slot.is_empty() and not roster.is_empty():
+		slot = roster[0]
+	var cid := str(slot.get("id", char_id))
+	var res := _srv_record_bug_report(acc_key, cid, slot, str(slot.get("zone_id", ZoneRules.ZONE_CASTLE)), category, title, body)
+	roster_bug_report_reply.rpc_id(sender, bool(res.get("ok", false)), str(res.get("ticket_id", "")), str(res.get("error", "")))
+
+
+@rpc("authority", "call_remote", "reliable")
+func bug_report_reply(ok: bool, ticket_id: String, err_code: String) -> void:
+	bug_report_result.emit(ok, ticket_id, err_code)
+
+
+@rpc("authority", "call_remote", "reliable")
+func roster_bug_report_reply(ok: bool, ticket_id: String, err_code: String) -> void:
+	_roster_mode = false
+	_roster_pending_op = {}
+	close_peer()
+	bug_report_result.emit(ok, ticket_id, err_code)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func request_my_activity_log_rpc() -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not is_peer_connected(sender) or not players.has(sender):
+		return
+	var acc_key := str(_peer_account_keys.get(sender, ""))
+	var cid := str(_peer_char_ids.get(sender, ""))
+	var entries := _srv_ensure_store().get_activity(acc_key, cid, 30)
+	my_activity_log_reply.rpc_id(sender, entries)
+
+
+@rpc("authority", "call_remote", "reliable")
+func my_activity_log_reply(entries: Array) -> void:
+	my_activity_log = entries.duplicate(true)
+	activity_log_received.emit(my_activity_log)
+
+
+@rpc("authority", "call_remote", "reliable")
+func gm_notice_received(notice: Dictionary) -> void:
+	var text := str(notice.get("text", "")).strip_edges()
+	if text.is_empty():
+		return
+	social_toast_received.emit("gm_notice", notice.duplicate(true))
+	mmorpg_feedback.emit("[GM] %s" % text)
 

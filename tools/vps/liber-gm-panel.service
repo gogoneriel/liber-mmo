@@ -1,0 +1,22 @@
+[Unit]
+Description=LiberEther MMO GM Operations Panel & SQLite Audit Indexer
+After=network-online.target liber-mmorpg.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=liber
+Group=liber
+SupplementaryGroups=systemd-journal
+WorkingDirectory=/opt/liber-mmo/tools/gm-panel
+EnvironmentFile=/etc/liber-mmo/gm.env
+EnvironmentFile=-/etc/liber-mmo/auth.env
+ExecStart=/usr/bin/python3 /opt/liber-mmo/tools/gm-panel/server.py --bind 127.0.0.1 --port 8787
+Restart=always
+RestartSec=3
+MemoryMax=512M
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -31,13 +31,27 @@ BACKUP_DIR="/var/backups/liber-mmo/$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$BACKUP_DIR"
 if [ -n "$LIBER_HOME" ] && [ -d "$LIBER_HOME/.local/share/godot/app_userdata" ]; then
   find "$LIBER_HOME/.local/share/godot/app_userdata" -maxdepth 2 \
-    \( -name 'server_roster*.cfg' -o -name 'server_auction*.cfg' -o -name 'server_names*.cfg' -o -name 'wallets*.cfg' \) \
+    \( -name 'server_roster*.cfg' -o -name 'server_auction*.cfg' -o -name 'server_names*.cfg' -o -name 'server_economy*.cfg' -o -name 'server_bug_reports*.cfg' -o -name 'server_activity*.cfg' -o -name 'server_gm_*.cfg' -o -name 'wallets*.cfg' \) \
     -exec cp -a {} "$BACKUP_DIR"/ \; 2>/dev/null || true
 fi
+if [ -f /var/lib/liber-mmo/gm_panel.db ]; then
+  cp -a /var/lib/liber-mmo/gm_panel.db "$BACKUP_DIR"/ 2>/dev/null || true
+fi
 echo "Backup written to ${BACKUP_DIR} ($(ls -1 "$BACKUP_DIR" | wc -l) files)"
+install -d -m 0750 -o liber -g liber /var/lib/liber-mmo
+if [ ! -f /etc/liber-mmo/gm.env ]; then
+  install -d -m 0750 -o root -g liber /etc/liber-mmo
+  GM_TOK="$(openssl rand -hex 32)"
+  umask 027
+  printf 'LIBER_GM_TOKEN=%s\n' "$GM_TOK" > /etc/liber-mmo/gm.env
+  chown root:liber /etc/liber-mmo/gm.env
+  chmod 0640 /etc/liber-mmo/gm.env
+  echo "Generated new /etc/liber-mmo/gm.env for the GM Panel."
+fi
 install -m 0644 "${APP_DIR}/tools/vps/liber-mmorpg.service" /etc/systemd/system/liber-mmorpg.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-tower@.service" /etc/systemd/system/liber-tower@.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-tower-pvp.service" /etc/systemd/system/liber-tower-pvp.service
+install -m 0644 "${APP_DIR}/tools/vps/liber-gm-panel.service" /etc/systemd/system/liber-gm-panel.service
 # The old War-only server shared UDP 7777; the unified MMORPG server replaces it.
 systemctl disable --now liber-war.service 2>/dev/null || true
 rm -f /etc/systemd/system/liber-war.service
@@ -54,12 +68,15 @@ systemctl enable --now "liber-tower@7778.service"
 systemctl restart "liber-tower@7778.service"
 systemctl enable --now liber-tower-pvp.service
 systemctl restart liber-tower-pvp.service
+systemctl enable --now liber-gm-panel.service
+systemctl restart liber-gm-panel.service
 
 echo "[4/4] Verifying active services & UDP ports..."
 sleep 2
 systemctl is-active --quiet liber-mmorpg.service
 systemctl is-active --quiet liber-tower@7778.service
 systemctl is-active --quiet liber-tower-pvp.service
+systemctl is-active --quiet liber-gm-panel.service
 ss -ulnp | grep -E ':(7777|7778|7779)\b' || true
 systemctl list-units 'liber-*' --no-pager
 echo "VPS update complete: ${HEAD_SHA} (${BUILD_ID})"

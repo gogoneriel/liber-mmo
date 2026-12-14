@@ -45,8 +45,9 @@ fi
 chown -R liber:liber "$APP_DIR"
 su -s /bin/bash liber -c "/usr/local/bin/godot46 --headless --path '$APP_DIR' --import"
 
-echo "[5/7] Writing /etc/liber-mmo/auth.env..."
+echo "[5/7] Writing /etc/liber-mmo/auth.env and /etc/liber-mmo/gm.env..."
 install -d -m 0750 -o root -g liber /etc/liber-mmo
+install -d -m 0750 -o liber -g liber /var/lib/liber-mmo
 if [ -n "${LIBER_MMO_AUTH_SECRET:-}" ]; then
   umask 027
   printf 'LIBER_MMO_AUTH_SECRET=%s\n' "$LIBER_MMO_AUTH_SECRET" > /etc/liber-mmo/auth.env
@@ -60,6 +61,19 @@ elif [ ! -f /etc/liber-mmo/auth.env ]; then
   chmod 0640 /etc/liber-mmo/auth.env
   echo "Generated new /etc/liber-mmo/auth.env — copy its LIBER_MMO_AUTH_SECRET into Vercel (Liberview)."
 fi
+if [ -n "${LIBER_GM_TOKEN:-}" ]; then
+  umask 027
+  printf 'LIBER_GM_TOKEN=%s\n' "$LIBER_GM_TOKEN" > /etc/liber-mmo/gm.env
+  chown root:liber /etc/liber-mmo/gm.env
+  chmod 0640 /etc/liber-mmo/gm.env
+elif [ ! -f /etc/liber-mmo/gm.env ]; then
+  GM_TOK="$(openssl rand -hex 32)"
+  umask 027
+  printf 'LIBER_GM_TOKEN=%s\n' "$GM_TOK" > /etc/liber-mmo/gm.env
+  chown root:liber /etc/liber-mmo/gm.env
+  chmod 0640 /etc/liber-mmo/gm.env
+  echo "Generated new /etc/liber-mmo/gm.env — read LIBER_GM_TOKEN as root to sign in to the GM Panel."
+fi
 
 echo "[6/7] Applying UDP kernel tuning & UFW firewall (22/tcp, 7777/udp, 7778/udp, 7779/udp)..."
 install -m 0644 "${APP_DIR}/tools/vps/99-liber-mmo.conf" /etc/sysctl.d/99-liber-mmo.conf
@@ -70,14 +84,16 @@ ufw allow 7778/udp
 ufw allow 7779/udp
 ufw --force enable
 
-echo "[7/7] Installing & starting systemd services (MMORPG 7777 + Tower PvE 7778 + Tower PvP 7779)..."
+echo "[7/7] Installing & starting systemd services (MMORPG 7777 + Tower PvE 7778 + Tower PvP 7779 + GM Panel 8787)..."
 install -m 0644 "${APP_DIR}/tools/vps/liber-mmorpg.service" /etc/systemd/system/liber-mmorpg.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-tower@.service" /etc/systemd/system/liber-tower@.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-tower-pvp.service" /etc/systemd/system/liber-tower-pvp.service
+install -m 0644 "${APP_DIR}/tools/vps/liber-gm-panel.service" /etc/systemd/system/liber-gm-panel.service
 systemctl daemon-reload
 systemctl enable --now liber-mmorpg.service
 systemctl enable --now "liber-tower@7778.service"
 systemctl enable --now liber-tower-pvp.service
+systemctl enable --now liber-gm-panel.service
 
 echo "Done. Active LiberEther MMO units:"
 systemctl list-units 'liber-*' --no-pager
