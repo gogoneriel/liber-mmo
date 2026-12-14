@@ -1,5 +1,31 @@
 [
   {
+    "build": "21",
+    "date": "2026-12-14",
+    "title": {
+      "pt-BR": "Reportar Bug no jogo, Histórico do Herói e Progresso Blindado",
+      "en": "In-Game Bug Reporting, Hero Activity Log & Protected Progression"
+    },
+    "summary": {
+      "pt-BR": "Seu nível, XP e ouro agora sincronizam com segurança entre a Praça do Castelo e as Torres. Você também pode reportar bugs direto no jogo e acompanhar o histórico do seu herói.",
+      "en": "Your level, XP, and gold now sync safely across Castle Square and the Towers. You can also report bugs directly in-game and view your hero's recent activity log."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Novo botão Reportar Bug na barra inferior, no menu ESC e na seleção de personagem",
+        "Nova aba Histórico na ficha do Herói (C) mostrando seus últimos eventos de nível, ouro e itens",
+        "Notificações ao vivo do GM para suporte, compensações e respostas de tickets",
+        "Correção definitiva de sincronização de nível entre Castelo e Torres, placa de nível e amigos da LiberWallet"
+      ],
+      "en": [
+        "New Report Bug button in the bottom HUD bar, ESC menu, and Character Select screen",
+        "New Activity Log tab in the Hero Sheet (C) showing your latest level, gold, and item events",
+        "Live GM notifications for support responses, recoveries, and bug ticket updates",
+        "Fixed cross-server level persistence between Castle and Towers, nameplate levels, and LiberWallet friends sync"
+      ]
+    }
+  },
+  {
     "build": "20",
     "date": "2026-12-13",
     "title": {
