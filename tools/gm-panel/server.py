@@ -41,6 +41,7 @@ VALID_GM_ACTION_TYPES = {
     "grant_relic",
     "remove_relic",
     "set_best_floor",
+    "rename_character",
     "rollback_snapshot",
     "send_notice",
 }

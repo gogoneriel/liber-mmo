@@ -131,7 +131,13 @@ class GmIndexer:
     def scan_once(self, now_unix: int | None = None) -> dict[str, int]:
         now = int(time.time()) if now_unix is None else int(now_unix)
         roster_cfg = load_cfg_with_backup(self.userdata_dir / "server_roster.cfg")
-        presence_cfg = load_cfg(self.userdata_dir / "server_presence.cfg")
+        presence_cfg: dict[str, dict[str, Any]] = {}
+        for hb_path in sorted(self.userdata_dir.glob("server_heartbeat_*.cfg")):
+            presence_cfg.update(load_cfg(hb_path))
+        if not presence_cfg:
+            presence_cfg.update(load_cfg(self.userdata_dir / "server_heartbeat.cfg"))
+        if not presence_cfg:
+            presence_cfg.update(load_cfg(self.userdata_dir / "server_presence.cfg"))
         auction_cfg = load_cfg_with_backup(self.userdata_dir / "server_auction.cfg")
         econ_cfg = load_cfg_with_backup(self.userdata_dir / "server_economy.cfg")
         bugs_cfg = load_cfg_with_backup(self.userdata_dir / "server_bug_reports.cfg")

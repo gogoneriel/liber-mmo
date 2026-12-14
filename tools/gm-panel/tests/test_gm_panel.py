@@ -116,6 +116,11 @@ class IndexerAndApiTests(unittest.TestCase):
             self.userdata / "server_economy.cfg",
             {"economy": {"castle_box": 800, "sleth_staker_pool": 240}},
         )
+        for port in (7777, 7778, 7779):
+            write_cfg_atomic(
+                self.userdata / f"server_heartbeat_{port}.cfg",
+                {f"port_{port}": {"port": port, "updated_at": 1700000198, "online": {}}},
+            )
         write_cfg_atomic(
             self.userdata / "server_bug_reports.cfg",
             {
@@ -177,6 +182,9 @@ class IndexerAndApiTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(data["totals"]["characters"], 2)
         self.assertEqual(data["economy"]["castle_box"], 800)
+        for p in ("7777", "7778", "7779"):
+            self.assertIn(p, data["servers"])
+            self.assertTrue(data["servers"][p]["alive"])
 
         # Verify LiberWallet HMAC ticket auth for admin wallet
         payload = {"w": "0x1111111111111111111111111111111111111111", "te": int(time.time()) + 300}

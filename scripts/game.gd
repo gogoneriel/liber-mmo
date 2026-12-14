@@ -8543,6 +8543,9 @@ func _srv_apply_slot_to_online_peer(peer_id: int, slot: Dictionary) -> void:
 	var xp := maxi(0, int(slot.get("exp", 0)))
 	_peer_levels[peer_id] = {"level": lv, "exp": xp}
 	players[peer_id]["level"] = lv
+	var updated_name := CharacterRosterRules.sanitize_name(str(slot.get("name", "")))
+	if not updated_name.is_empty():
+		players[peer_id]["name"] = updated_name
 	_peer_best_floor[peer_id] = clampi(int(slot.get("best_floor", 0)), 0, 999)
 	var w := _server_wallet(peer_id)
 	w["gold"] = clampi(int(slot.get("gold", 0)), 0, GOLD_CAP)
@@ -8597,6 +8600,8 @@ func _srv_poll_gm_queue() -> void:
 				continue
 			var updated_slot: Dictionary = res["slot"]
 			store.update_slot(acc_key, cid, updated_slot, true)
+			if str(action["type"]) == "rename_character":
+				store.rename_character_index(acc_key, cid, str(slot.get("name", "")), str(updated_slot.get("name", "")), true)
 			_srv_apply_slot_to_online_peer(peer_id, updated_slot)
 			var notice := {
 				"id": aid,
@@ -8629,6 +8634,8 @@ func _srv_poll_gm_queue() -> void:
 				continue
 			var updated_slot: Dictionary = res["slot"]
 			store.update_slot(acc_key, cid, updated_slot, true)
+			if str(action["type"]) == "rename_character":
+				store.rename_character_index(acc_key, cid, str(slot.get("name", "")), str(updated_slot.get("name", "")), true)
 			var notice := {
 				"id": aid,
 				"ts": now,

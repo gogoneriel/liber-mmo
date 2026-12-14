@@ -13,11 +13,12 @@ const DEFAULT_ECONOMY_PATH := "user://server_economy.cfg"
 const DEFAULT_GM_QUEUE_PATH := "user://server_gm_queue.cfg"
 const DEFAULT_GM_RECEIPTS_PATH := "user://server_gm_receipts.cfg"
 const DEFAULT_GM_NOTICES_PATH := "user://server_gm_notices.cfg"
-const DEFAULT_PRESENCE_PATH := "user://server_presence.cfg"
+const DEFAULT_PRESENCE_PATH := "user://server_heartbeat.cfg"
 const DEFAULT_BUG_REPORTS_PATH := "user://server_bug_reports.cfg"
 const DEFAULT_ACTIVITY_PATH := "user://server_activity.cfg"
 const FLUSH_INTERVAL_SECONDS := 15.0
 const PRESENCE_STALE_SECONDS := 15
+const KNOWN_SERVER_PORTS := [7777, 7778, 7779]
 
 var roster_path := DEFAULT_ROSTER_PATH
 var auction_path := DEFAULT_AUCTION_PATH
@@ -430,36 +431,74 @@ func get_activity(acc_key: String, char_id: String, limit: int = 30) -> Array:
 
 
 ## --- Cross-process online presence heartbeats -------------------------------
+## Each server process exclusively owns its own per-port heartbeat file so
+## Castle (7777), Tower PvE (7778), and Tower PvP (7779) never clobber each
+## other's writes or collide with the social friend presence file.
+func _presence_port_path(port: int) -> String:
+	if presence_path.ends_with(".cfg"):
+		return "%s_%d.cfg" % [presence_path.substr(0, presence_path.length() - 4), port]
+	return "%s_%d.cfg" % [presence_path, port]
+
+
 func write_presence(port: int, online_entries: Dictionary, now_unix: int) -> void:
 	if not _enabled or port <= 0:
 		return
 	var cfg := ConfigFile.new()
-	cfg.load(presence_path)
 	var sec := "port_%d" % port
 	cfg.set_value(sec, "port", port)
 	cfg.set_value(sec, "updated_at", maxi(0, now_unix))
 	cfg.set_value(sec, "online", online_entries.duplicate(true))
-	cfg.save(presence_path)
+	cfg.save(_presence_port_path(port))
 
 
 func is_character_online_elsewhere(acc_key: String, char_id: String, my_port: int, now_unix: int) -> bool:
 	if not _enabled or acc_key.is_empty() or char_id.is_empty():
 		return false
-	var cfg := ConfigFile.new()
-	if cfg.load(presence_path) != OK:
-		return false
 	var needle := "%s:%s" % [acc_key, char_id]
-	for sec in cfg.get_sections():
-		var p := int(cfg.get_value(sec, "port", 0))
-		if p == my_port:
+	var candidate_paths: Array[String] = []
+	for p in KNOWN_SERVER_PORTS:
+		if int(p) != my_port:
+			candidate_paths.append(_presence_port_path(int(p)))
+	candidate_paths.append(presence_path)
+	for path in candidate_paths:
+		var cfg := ConfigFile.new()
+		if cfg.load(path) != OK:
 			continue
-		var updated := int(cfg.get_value(sec, "updated_at", 0))
-		if updated <= 0 or (now_unix - updated) > PRESENCE_STALE_SECONDS:
-			continue
-		var online: Variant = cfg.get_value(sec, "online", {})
-		if typeof(online) == TYPE_DICTIONARY and (online as Dictionary).has(needle):
-			return true
+		for sec in cfg.get_sections():
+			var p := int(cfg.get_value(sec, "port", 0))
+			if p == my_port:
+				continue
+			var updated := int(cfg.get_value(sec, "updated_at", 0))
+			if updated <= 0 or (now_unix - updated) > PRESENCE_STALE_SECONDS:
+				continue
+			var online: Variant = cfg.get_value(sec, "online", {})
+			if typeof(online) == TYPE_DICTIONARY and (online as Dictionary).has(needle):
+				return true
 	return false
+
+
+func rename_character_index(acc_key: String, char_id: String, old_name: String, new_name: String, flush_now: bool = true) -> void:
+	if not _loaded:
+		load_all()
+	var clean_new := CharacterRosterRules.sanitize_name(new_name)
+	if clean_new.is_empty():
+		return
+	var old_lower := CharacterRosterRules.sanitize_name(old_name).to_lower()
+	if not old_lower.is_empty() and _name_index.has(old_lower):
+		var cur: Variant = _name_index[old_lower]
+		if typeof(cur) == TYPE_DICTIONARY and str((cur as Dictionary).get("char_id", "")) == char_id:
+			_name_index.erase(old_lower)
+			# If another character on the same account still owns old_lower, restore its index entry.
+			for s in get_roster(acc_key, false):
+				if typeof(s) == TYPE_DICTIONARY:
+					var sd: Dictionary = s
+					if str(sd.get("id", "")) != char_id and CharacterRosterRules.sanitize_name(str(sd.get("name", ""))).to_lower() == old_lower:
+						_name_index[old_lower] = {"account": acc_key, "char_id": str(sd.get("id", "")), "name": str(sd.get("name", ""))}
+						break
+	_name_index[clean_new.to_lower()] = {"account": acc_key, "char_id": char_id, "name": clean_new}
+	_dirty_names = true
+	if flush_now and _enabled:
+		flush(true)
 
 
 ## --- Live/offline GM action queue (sidecar writes queue, servers write receipts)
