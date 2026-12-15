@@ -160,4 +160,36 @@ static func run() -> Dictionary:
 	if not bool(res_rn.get("ok", false)) or str((res_rn["slot"] as Dictionary).get("name", "")) != "Erza":
 		failures.append("rename_character failed: %s" % str(res_rn))
 
+	# 12. change_nation switches faction, clears guild_id, and rejects invalid/same nation
+	slot = (res_rn["slot"] as Dictionary).duplicate(true)
+	slot["faction"] = "drakhar"
+	slot["guild_id"] = "g_rocket_1"
+	var res_cn_bad := AuditRules.apply_action_to_slot(slot, {
+		"action_id": "gm_cn_bad", "account_key": "w_owner", "char_id": "c2",
+		"type": "change_nation", "reason": "Invalid nation test",
+		"params": {"faction": "invalid"},
+	})
+	if bool(res_cn_bad.get("ok", true)) or str(res_cn_bad.get("error", "")) != "invalid_nation":
+		failures.append("change_nation must reject invalid nation: %s" % str(res_cn_bad))
+	var res_cn_same := AuditRules.apply_action_to_slot(slot, {
+		"action_id": "gm_cn_same", "account_key": "w_owner", "char_id": "c2",
+		"type": "change_nation", "reason": "Same nation test",
+		"params": {"faction": "drakhar"},
+	})
+	if bool(res_cn_same.get("ok", true)) or str(res_cn_same.get("error", "")) != "same_nation":
+		failures.append("change_nation must reject same nation: %s" % str(res_cn_same))
+	var res_cn := AuditRules.apply_action_to_slot(slot, {
+		"action_id": "gm_cn1", "account_key": "w_owner", "char_id": "c2",
+		"type": "change_nation", "reason": "Move Erza from Rocket to Arbone",
+		"params": {"faction": "aethor"},
+	})
+	if not bool(res_cn.get("ok", false)):
+		failures.append("change_nation failed: %s" % str(res_cn))
+	else:
+		var cn_slot: Dictionary = res_cn["slot"]
+		if str(cn_slot.get("faction", "")) != "aethor" or not str(cn_slot.get("guild_id", "")).is_empty():
+			failures.append("change_nation must set faction=aethor and clear guild_id: %s" % str(cn_slot))
+		if str(res_cn.get("summary", "")) != "Nation Rocket -> Arbone":
+			failures.append("change_nation summary mismatch: %s" % str(res_cn.get("summary", "")))
+
 	return {"pass": failures.is_empty(), "failures": failures}

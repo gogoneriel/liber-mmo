@@ -8610,6 +8610,12 @@ func _srv_apply_slot_to_online_peer(peer_id: int, slot: Dictionary) -> void:
 	var updated_name := CharacterRosterRules.sanitize_name(str(slot.get("name", "")))
 	if not updated_name.is_empty():
 		players[peer_id]["name"] = updated_name
+	var updated_faction := str(slot.get("faction", ""))
+	if FACTIONS.has(updated_faction):
+		players[peer_id]["faction"] = updated_faction
+	if str(slot.get("guild_id", "")).is_empty() and not str(players[peer_id].get("guild_id", "")).is_empty():
+		players[peer_id]["guild_id"] = ""
+		players[peer_id]["guild_tag"] = ""
 	_peer_best_floor[peer_id] = clampi(int(slot.get("best_floor", 0)), 0, 999)
 	var w := _server_wallet(peer_id)
 	w["gold"] = clampi(int(slot.get("gold", 0)), 0, GOLD_CAP)
@@ -8630,6 +8636,56 @@ func _srv_apply_slot_to_online_peer(peer_id: int, slot: Dictionary) -> void:
 	var world := _world_node()
 	if world != null and world.has_method("refresh_tower_player"):
 		world.refresh_tower_player()
+
+
+func _srv_sync_character_nation(acc_key: String, cid: String, new_faction: String, online_peer_id: int = 0) -> void:
+	if not FACTIONS.has(new_faction) or acc_key.is_empty() or cid.is_empty():
+		return
+	var mkey := "%s:%s" % [acc_key, cid]
+	# Guilds are single-nation: remove the character if their guild belongs to another nation.
+	_srv_ensure_guilds_loaded()
+	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+	if not gid.is_empty() and _guilds.has(gid):
+		var g_nation := str((_guilds[gid] as Dictionary).get("nation", ""))
+		if g_nation != new_faction:
+			var leave_res := GuildRules.leave_guild(_guilds, gid, mkey)
+			if bool(leave_res.get("ok", false)):
+				_guilds = leave_res["guilds"]
+				_srv_save_guilds()
+				if online_peer_id > 0 and players.has(online_peer_id):
+					players[online_peer_id]["guild_id"] = ""
+					players[online_peer_id]["guild_tag"] = ""
+	# Keep party and friend rosters aligned with the updated nation.
+	_srv_reload_parties()
+	var parties_dirty := false
+	for pid in _parties.keys():
+		var party: Variant = _parties[pid]
+		if typeof(party) != TYPE_DICTIONARY:
+			continue
+		for bucket in ["members", "invites"]:
+			var b: Variant = (party as Dictionary).get(bucket, {})
+			if typeof(b) == TYPE_DICTIONARY and (b as Dictionary).has(mkey):
+				var entry: Variant = (b as Dictionary)[mkey]
+				if typeof(entry) == TYPE_DICTIONARY and str((entry as Dictionary).get("nation", "")) != new_faction:
+					(entry as Dictionary)["nation"] = new_faction
+					parties_dirty = true
+	if parties_dirty:
+		_srv_save_parties()
+	_srv_reload_friends()
+	var friends_dirty := false
+	for owner_key in _friend_books.keys():
+		var book: Variant = _friend_books[owner_key]
+		if typeof(book) != TYPE_DICTIONARY:
+			continue
+		for bucket in ["friends", "incoming", "outgoing", "blocked"]:
+			var b: Variant = (book as Dictionary).get(bucket, {})
+			if typeof(b) == TYPE_DICTIONARY and (b as Dictionary).has(mkey):
+				var entry: Variant = (b as Dictionary)[mkey]
+				if typeof(entry) == TYPE_DICTIONARY and str((entry as Dictionary).get("nation", "")) != new_faction:
+					(entry as Dictionary)["nation"] = new_faction
+					friends_dirty = true
+	if friends_dirty:
+		_srv_save_friends()
 
 
 func _srv_poll_gm_queue() -> void:
@@ -8666,6 +8722,8 @@ func _srv_poll_gm_queue() -> void:
 			store.update_slot(acc_key, cid, updated_slot, true)
 			if str(action["type"]) == "rename_character":
 				store.rename_character_index(acc_key, cid, str(slot.get("name", "")), str(updated_slot.get("name", "")), true)
+			elif str(action["type"]) == "change_nation":
+				_srv_sync_character_nation(acc_key, cid, str(updated_slot.get("faction", "aethor")), peer_id)
 			_srv_apply_slot_to_online_peer(peer_id, updated_slot)
 			var notice := {
 				"id": aid,
@@ -8700,6 +8758,8 @@ func _srv_poll_gm_queue() -> void:
 			store.update_slot(acc_key, cid, updated_slot, true)
 			if str(action["type"]) == "rename_character":
 				store.rename_character_index(acc_key, cid, str(slot.get("name", "")), str(updated_slot.get("name", "")), true)
+			elif str(action["type"]) == "change_nation":
+				_srv_sync_character_nation(acc_key, cid, str(updated_slot.get("faction", "aethor")), 0)
 			var notice := {
 				"id": aid,
 				"ts": now,

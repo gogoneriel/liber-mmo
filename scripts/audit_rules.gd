@@ -33,6 +33,7 @@ const GM_ACTION_TYPES := [
 	"remove_relic",
 	"set_best_floor",
 	"rename_character",
+	"change_nation",
 	"rollback_snapshot",
 	"send_notice",
 ]
@@ -119,6 +120,7 @@ static func slot_summary(slot: Dictionary) -> Dictionary:
 		if typeof(eq[k]) == TYPE_DICTIONARY and not (eq[k] as Dictionary).is_empty():
 			equipped_count += 1
 	return {
+		"faction": str(clean.get("faction", "aethor")),
 		"level": int(clean.get("level", 1)),
 		"exp": int(clean.get("exp", 0)),
 		"gold": int(clean.get("gold", 0)),
@@ -410,6 +412,19 @@ static func apply_action_to_slot(slot: Dictionary, raw_action: Dictionary) -> Di
 			summary = "Name '%s' -> '%s'" % [prev_name, new_name]
 			notice_text = "GM renamed character to %s (%s)" % [new_name, str(action["reason"])]
 
+		"change_nation":
+			var raw_faction := str(params.get("faction", params.get("nation", ""))).strip_edges().to_lower()
+			if not CharacterRosterRules.VALID_FACTIONS.has(raw_faction):
+				return _fail_result(next, before, "invalid_nation")
+			var prev_faction := CharacterRosterRules.normalize_faction(str(next.get("faction", "aethor")))
+			if raw_faction == prev_faction:
+				return _fail_result(next, before, "same_nation")
+			next["faction"] = raw_faction
+			if not str(next.get("guild_id", "")).is_empty():
+				next["guild_id"] = ""
+			summary = "Nation %s -> %s" % [_nation_label(prev_faction), _nation_label(raw_faction)]
+			notice_text = "GM changed nation to %s (%s)" % [_nation_label(raw_faction), str(action["reason"])]
+
 		"rollback_snapshot":
 			var snap: Variant = params.get("snapshot", {})
 			if typeof(snap) != TYPE_DICTIONARY or (snap as Dictionary).is_empty():
@@ -443,6 +458,18 @@ static func apply_action_to_slot(slot: Dictionary, raw_action: Dictionary) -> Di
 		"summary": summary,
 		"notice_text": sanitize_text(notice_text, MAX_NOTICE_LEN),
 	}
+
+
+static func _nation_label(code: String) -> String:
+	match code:
+		"drakhar":
+			return "Rocket"
+		"aethor":
+			return "Arbone"
+		"uni":
+			return "Uni"
+		_:
+			return code
 
 
 static func _fail_result(slot: Dictionary, before: Dictionary, err: String) -> Dictionary:
