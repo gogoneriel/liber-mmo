@@ -32,8 +32,11 @@ static func run() -> Dictionary:
 
 	var wind: Dictionary = kit[3]
 	if str(wind.get("key")) != "second_wind" or int(wind.get("mp")) != 20 or not is_equal_approx(float(wind.get("cooldown")), 120.0) \
-			or int(wind.get("hot")) != 4 or not is_equal_approx(float(wind.get("hot_time")), 60.0):
-		failures.append("Second Wind does not match the brief")
+			or not is_equal_approx(float(wind.get("regen")), 0.02) or not is_equal_approx(float(wind.get("regen_time")), 60.0):
+		failures.append("Second Wind does not match 2% HP/s for 60s on 120s cooldown")
+	var wind_tick := maxi(1, int(round(float(wind.get("regen")) * 1000.0)))
+	if wind_tick != 20:
+		failures.append("Second Wind 2% of 1000 max HP must tick 20 HP/s, got %d" % wind_tick)
 
 	var edge: Dictionary = kit[4]
 	if str(edge.get("key")) != "keen_edge" or int(edge.get("mp")) != 18 or not is_equal_approx(float(edge.get("cooldown")), 120.0) \
@@ -58,8 +61,8 @@ static func run() -> Dictionary:
 	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 3, "crushing_leap=area").get("radius")), 7.0) \
 			or not (SkillData.get_class_slot("warrior", 3, "crushing_leap=damage").get("damage") == Vector2i(55, 55)):
 		failures.append("Crushing Leap evolutions did not apply")
-	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 4, "second_wind=duration").get("hot_time")), 90.0) \
-			or int(SkillData.get_class_slot("warrior", 4, "second_wind=ratio").get("hot")) != 6:
+	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 4, "second_wind=duration").get("regen_time")), 90.0) \
+			or not is_equal_approx(float(SkillData.get_class_slot("warrior", 4, "second_wind=ratio").get("regen")), 0.03):
 		failures.append("Second Wind evolutions did not apply")
 	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 5, "keen_edge=damage").get("crit_mult")), 2.0) \
 			or not is_equal_approx(float(SkillData.get_class_slot("warrior", 5, "keen_edge=crit").get("crit_chance")), 0.40):

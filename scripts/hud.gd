@@ -1895,7 +1895,8 @@ func _tooltip_lines(skill: Dictionary) -> Array:
 	if bool(skill.get("stealth_persist", false)):
 		lines.append("Atacar não quebra a furtividade")
 	if skill.has("regen"):
-		lines.append("Regenera vida por %s s" % _fmt_secs(float(skill["regen_time"])))
+		lines.append("Regenera %d%% do HP/s por %s s" % [
+			int(round(float(skill["regen"]) * 100.0)), _fmt_secs(float(skill["regen_time"]))])
 	if skill.has("hot"):
 		lines.append("Cura %.0f a cada %s s" % [float(skill["hot"]), _fmt_secs(float(skill.get("hot_interval", 0.0)))])
 	if skill.has("silence"):

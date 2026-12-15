@@ -303,6 +303,8 @@ func _describe_skill(skill: Dictionary) -> String:
 		parts.append("%s %d" % [Locale.line(_lang, "stat_absorb"), int(skill["absorb"])])
 	if skill.has("pulse"):
 		parts.append("%d/s × %ss" % [int(skill["pulse"]), _fmt_num(float(skill.get("pulse_time", 10.0)))])
+	if skill.has("regen"):
+		parts.append("+%d%% HP/s (%ss)" % [int(round(float(skill["regen"]) * 100.0)), _fmt_num(float(skill.get("regen_time", 60.0)))])
 	if skill.has("hot"):
 		parts.append("+%d HP/s (%ss)" % [int(skill["hot"]), _fmt_num(float(skill.get("hot_time", 60.0)))])
 	if skill.has("crit_chance"):

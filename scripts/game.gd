@@ -5355,7 +5355,8 @@ func _dispatch_pending_roster_op() -> void:
 			str(_roster_pending_op.get("char_id", my_char_id)),
 			str(_roster_pending_op.get("category", "ui_other")),
 			str(_roster_pending_op.get("title", "")),
-			str(_roster_pending_op.get("body", ""))
+			str(_roster_pending_op.get("body", "")),
+			str(_roster_pending_op.get("screenshot_b64", ""))
 		)
 
 
@@ -8779,12 +8780,13 @@ func _srv_poll_gm_queue() -> void:
 
 
 ## --- Client & Server Bug Reports + Self Activity Log + GM Notices -----------
-func request_submit_bug_report(host: String, category: String, title: String, body: String) -> void:
+func request_submit_bug_report(host: String, category: String, title: String, body: String, screenshot_b64: String = "") -> void:
 	if preview or (not is_client_connected() and host.is_empty()):
 		bug_report_result.emit(false, "", "server_unreachable")
 		return
+	var clean_shot := BugReportRules.sanitize_screenshot_b64(screenshot_b64)
 	if is_client_connected() and not _roster_mode:
-		submit_bug_report_world.rpc_id(1, category, title, body)
+		submit_bug_report_world.rpc_id(1, category, title, body, clean_shot)
 		return
 	_start_roster_op(host, {
 		"kind": "bug_report",
@@ -8792,6 +8794,7 @@ func request_submit_bug_report(host: String, category: String, title: String, bo
 		"category": category,
 		"title": title,
 		"body": body,
+		"screenshot_b64": clean_shot,
 	})
 
 
@@ -8802,7 +8805,7 @@ func request_my_activity_log() -> void:
 	request_my_activity_log_rpc.rpc_id(1)
 
 
-func _srv_record_bug_report(acc_key: String, cid: String, slot: Dictionary, zone_id: String, category: String, title: String, body: String) -> Dictionary:
+func _srv_record_bug_report(acc_key: String, cid: String, slot: Dictionary, zone_id: String, category: String, title: String, body: String, screenshot_b64: String = "") -> Dictionary:
 	var now := unix_now()
 	var last_ts := int(_bug_last_submit.get(acc_key, 0))
 	var check := BugReportRules.validate_submission(category, title, body, last_ts, now)
@@ -8815,21 +8818,23 @@ func _srv_record_bug_report(acc_key: String, cid: String, slot: Dictionary, zone
 	var recent := store.get_activity(acc_key, cid, 10)
 	var snap := BugReportRules.build_snapshot(slot, acc_key, BUILD_ID, server_port, zone_id, recent)
 	var cname := str(slot.get("name", ""))
+	var clean_shot := BugReportRules.sanitize_screenshot_b64(screenshot_b64)
 	var ticket := BugReportRules.make_ticket(
 		tid, acc_key, cid, cname,
 		str(check["category"]), str(check["title"]), str(check["body"]),
-		snap, now
+		snap, now, clean_shot
 	)
 	store.add_bug_report(ticket)
 	_srv_emit_audit(acc_key, cid, cname, "bug_report", str(check["title"]), {
 		"ticket_id": tid,
 		"category": str(check["category"]),
+		"has_screenshot": not clean_shot.is_empty(),
 	}, AuditRules.slot_summary(slot) if not slot.is_empty() else {}, true, "Bug reported: %s (%s)" % [str(check["title"]), tid])
 	return {"ok": true, "ticket_id": tid, "error": ""}
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func submit_bug_report_world(category: String, title: String, body: String) -> void:
+func submit_bug_report_world(category: String, title: String, body: String, screenshot_b64: String = "") -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -8840,12 +8845,12 @@ func submit_bug_report_world(category: String, title: String, body: String) -> v
 	var cid := str(_peer_char_ids.get(sender, ""))
 	var roster := _srv_load_account_roster(acc_key, false)
 	var slot := CharacterRosterRules.find_slot(roster, cid)
-	var res := _srv_record_bug_report(acc_key, cid, slot, player_zone(sender), category, title, body)
+	var res := _srv_record_bug_report(acc_key, cid, slot, player_zone(sender), category, title, body, screenshot_b64)
 	bug_report_reply.rpc_id(sender, bool(res.get("ok", false)), str(res.get("ticket_id", "")), str(res.get("error", "")))
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func roster_bug_report_request(p_auth_ticket: String, p_fallback_name: String, char_id: String, category: String, title: String, body: String) -> void:
+func roster_bug_report_request(p_auth_ticket: String, p_fallback_name: String, char_id: String, category: String, title: String, body: String, screenshot_b64: String = "") -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -8859,7 +8864,7 @@ func roster_bug_report_request(p_auth_ticket: String, p_fallback_name: String, c
 	if slot.is_empty() and not roster.is_empty():
 		slot = roster[0]
 	var cid := str(slot.get("id", char_id))
-	var res := _srv_record_bug_report(acc_key, cid, slot, str(slot.get("zone_id", ZoneRules.ZONE_CASTLE)), category, title, body)
+	var res := _srv_record_bug_report(acc_key, cid, slot, str(slot.get("zone_id", ZoneRules.ZONE_CASTLE)), category, title, body, screenshot_b64)
 	roster_bug_report_reply.rpc_id(sender, bool(res.get("ok", false)), str(res.get("ticket_id", "")), str(res.get("error", "")))
 
 

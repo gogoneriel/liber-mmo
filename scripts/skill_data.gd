@@ -149,10 +149,10 @@ const _KITS := {
 		{
 			"key": "second_wind", "name": "Second Wind", "mp": 20, "cooldown": 120.0,
 			"target": "self", "range": 0.0, "delivery": "instant",
-			"hot": 4, "hot_interval": 1.0, "hot_time": 60.0,
+			"regen": 0.02, "regen_interval": 1.0, "regen_time": 60.0,
 			"evolutions": {
-				"duration": {"label": "90 s", "hot_time": 90.0},
-				"ratio": {"label": "6 HP/s", "hot": 6},
+				"duration": {"label": "90 s", "regen_time": 90.0},
+				"ratio": {"label": "3% HP/s", "regen": 0.03},
 			},
 		},
 		{
