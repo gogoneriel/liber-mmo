@@ -23,7 +23,8 @@ const STANCE_WINDOW := 5.0
 const POLYMORPH_SPEED := 0.8
 
 ## Beneficial keys Dispel Shot can remove.
-const BENEFICIAL := ["bless", "guardian", "haste", "evasion", "absorb", "mana_shield", "stance", "regen", "hot", "leech", "aegis", "skill_ward", "blade_storm", "crit_buff", "damage_buff", "sanctuary", "unbreakable"]
+## "unbreakable" is intentionally omitted so Dispel Shot cannot strip it.
+const BENEFICIAL := ["bless", "guardian", "haste", "evasion", "absorb", "mana_shield", "stance", "regen", "hot", "leech", "aegis", "skill_ward", "blade_storm", "crit_buff", "damage_buff", "sanctuary"]
 
 ## Harmful keys Cleanse removes, stun first so "the first debuff" can be a stun.
 const HARMFUL := ["stun", "sleep", "polymorph", "root", "silence", "blind", "shrink", "slow", "vulnerability", "dot", "provoke"]

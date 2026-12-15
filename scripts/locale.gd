@@ -558,6 +558,8 @@ const LINES := {
 		"stat_trap": "Armadilha",
 		"stat_cleanse": "Remove 1 efeito",
 		"stat_cleanse_all": "Remove todos os efeitos",
+		"stat_immune": "Imune a efeitos",
+		"stat_cc_break": "Usável sob controle",
 		"stat_shrink": "Encolhe",
 		# Magnolia Map
 		"map_subtitle": "Continente Aberto das Três Nações · Explore reinos e arenas",
@@ -1228,6 +1230,8 @@ const LINES := {
 		"stat_trap": "Trap",
 		"stat_cleanse": "Clears 1 debuff",
 		"stat_cleanse_all": "Clears all debuffs",
+		"stat_immune": "Effect immune",
+		"stat_cc_break": "Usable under CC",
 		"stat_shrink": "Shrink",
 		# Magnolia Map
 		"map_subtitle": "Open Continent of the Three Nations · Explore realms & arenas",
@@ -1898,6 +1902,8 @@ const LINES := {
 		"stat_trap": "Trampa",
 		"stat_cleanse": "Quita 1 efecto",
 		"stat_cleanse_all": "Quita todos los efectos",
+		"stat_immune": "Inmune a efectos",
+		"stat_cc_break": "Usable bajo control",
 		"stat_shrink": "Encoge",
 		# Magnolia Map
 		"map_subtitle": "Continente Abierto de las Tres Naciones · Explorá reinos y arenas",
@@ -2568,6 +2574,8 @@ const LINES := {
 		"stat_trap": "Piège",
 		"stat_cleanse": "Retire 1 effet",
 		"stat_cleanse_all": "Retire tous les effets",
+		"stat_immune": "Immunisé aux effets",
+		"stat_cc_break": "Utilisable sous contrôle",
 		"stat_shrink": "Réduit",
 		# Magnolia Map
 		"map_subtitle": "Continent Ouvert des Trois Nations · Explorez royaumes et arènes",
@@ -3238,6 +3246,8 @@ const LINES := {
 		"stat_trap": "Falle",
 		"stat_cleanse": "Entfernt 1 Effekt",
 		"stat_cleanse_all": "Entfernt alle Effekte",
+		"stat_immune": "Effekt-immun",
+		"stat_cc_break": "Unter CC nutzbar",
 		"stat_shrink": "Schrumpft",
 		# Magnolia Map
 		"map_subtitle": "Offener Kontinent der Drei Nationen · Erkunde Reiche & Arenen",

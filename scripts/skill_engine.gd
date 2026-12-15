@@ -29,10 +29,11 @@ static func can_cast(caster: Dictionary, skill: Dictionary, slot: int, now: floa
 	if not bool(caster.get("alive", false)):
 		return "dead"
 	var statuses: Dictionary = caster.get("statuses", {})
-	if not StatusEffects.can_act(statuses, now):
+	var ignore_cc := bool(skill.get("cast_under_cc", false))
+	if not ignore_cc and not StatusEffects.can_act(statuses, now):
 		return "cc"
 	# Silence blocks skills only. The Golpe never asks can_cast.
-	if StatusEffects.has(statuses, "silence", now):
+	if not ignore_cc and StatusEffects.has(statuses, "silence", now):
 		return "silence"
 	if float(caster.get("mp", 0.0)) < float(skill.get("mp", 0.0)):
 		return "mp"

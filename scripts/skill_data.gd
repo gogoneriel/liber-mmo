@@ -166,10 +166,10 @@ const _KITS := {
 		},
 		{
 			"key": "unbreakable", "name": "Unbreakable", "mp": 30, "cooldown": 120.0,
-			"target": "self", "range": 0.0, "delivery": "instant", "radius": 6.0,
-			"cleanse": 99, "immune_time": 10.0,
+			"target": "self", "range": 0.0, "delivery": "instant",
+			"cleanse": 99, "immune_time": 10.0, "cast_under_cc": true,
 			"evolutions": {
-				"area": {"label": "Radius 8 m", "radius": 8.0},
+				"cooldown": {"label": "90 s cooldown", "cooldown": 90.0},
 				"duration": {"label": "15 s", "immune_time": 15.0},
 			},
 		},
