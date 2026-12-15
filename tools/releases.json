@@ -1,5 +1,31 @@
 [
   {
+    "build": "23",
+    "date": "2026-12-15",
+    "title": {
+      "pt-BR": "Reportar Bug com Screenshot + Pintura e Balanceamento do Guerreiro",
+      "en": "Bug Report Screenshot Painter & Warrior Kit Upgrades"
+    },
+    "summary": {
+      "pt-BR": "Agora é possível capturar e riscar um print diretamente no Reportar Bug, o Guerreiro ganhou Second Wind em % do HP máximo e Unbreakable pode ser usado mesmo sob stun ou silêncio.",
+      "en": "In-game Bug Reports now capture a screenshot you can draw on to highlight issues, Warrior's Second Wind now heals by max HP percentage, and Unbreakable can break free from any CC or silence."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Reportar Bug com captura automática de tela e pincel simples (cores, espessura, desfazer, limpar e refazer) anexado ao ticket",
+        "Guerreiro — Second Wind alterado para regenerar 2% do HP máximo por segundo durante 60 s (recarga de 120 s; evoluções para 90 s ou 3% HP/s)",
+        "Guerreiro — Unbreakable agora é só em si mesmo, pode ser usado sob stun, sono, polimorfia ou silêncio, quebra efeitos e garante imunidade indispelável (ainda sofre dano direto)",
+        "Launcher Windows 10 mais resiliente com fallback automático via curl.exe Schannel e diagnósticos de download"
+      ],
+      "en": [
+        "In-game Bug Report now captures a clean screenshot with a built-in paint toolbar (colors, brush sizes, undo, clear, retake) attached to the ticket",
+        "Warrior — Second Wind now restores 2% of max HP per second for 60 s on a 120 s cooldown (evolutions: 90 s or 3% HP/s)",
+        "Warrior — Unbreakable is now self-only, usable while stunned, asleep, polymorphed, or silenced, and grants undispellable effect immunity while still taking direct damage",
+        "Hardened Windows 10 Launcher downloads with automatic curl.exe Schannel fallback and clearer diagnostics"
+      ]
+    }
+  },
+  {
     "build": "22",
     "date": "2026-12-14",
     "title": {
