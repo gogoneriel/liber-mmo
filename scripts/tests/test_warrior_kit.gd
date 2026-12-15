@@ -46,9 +46,10 @@ static func run() -> Dictionary:
 
 	var ward: Dictionary = kit[5]
 	if str(ward.get("key")) != "unbreakable" or int(ward.get("mp")) != 30 or not is_equal_approx(float(ward.get("cooldown")), 120.0) \
-			or not is_equal_approx(float(ward.get("radius")), 6.0) or not is_equal_approx(float(ward.get("immune_time")), 10.0) \
+			or ward.has("radius") or not is_equal_approx(float(ward.get("immune_time")), 10.0) \
+			or not bool(ward.get("cast_under_cc", false)) \
 			or str(ward.get("target")) != "self" or ward.has("damage"):
-		failures.append("Unbreakable does not match the brief")
+		failures.append("Unbreakable does not match self-only CC-break brief")
 	if SkillData.get_class_slot("warrior", 6)["key"] != "unbreakable":
 		failures.append("Unbreakable is not slot 7")
 
@@ -67,7 +68,7 @@ static func run() -> Dictionary:
 	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 5, "keen_edge=damage").get("crit_mult")), 2.0) \
 			or not is_equal_approx(float(SkillData.get_class_slot("warrior", 5, "keen_edge=crit").get("crit_chance")), 0.40):
 		failures.append("Keen Edge evolutions did not apply")
-	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 6, "unbreakable=area").get("radius")), 8.0) \
+	if not is_equal_approx(float(SkillData.get_class_slot("warrior", 6, "unbreakable=cooldown").get("cooldown")), 90.0) \
 			or not is_equal_approx(float(SkillData.get_class_slot("warrior", 6, "unbreakable=duration").get("immune_time")), 15.0):
 		failures.append("Unbreakable evolutions did not apply")
 
@@ -79,16 +80,36 @@ static func run() -> Dictionary:
 	if not StatusEffects.can_act(stunned, 3.0):
 		failures.append("Charge stun lasted past 3 s")
 
-	# Unbreakable clears a stun, refuses a new one, and still takes a direct hit.
+	# Unbreakable can be cast while stunned, asleep, polymorphed, or silenced
+	# (while normal skills like Charge are still blocked by those effects).
+	var ult_skill := SkillData.get_class_slot("warrior", 6)
+	var charge_skill := SkillData.get_class_slot("warrior", 1)
+	for cc_key in ["stun", "sleep", "polymorph", "silence"]:
+		var cc_statuses := {}
+		StatusEffects.apply(cc_statuses, cc_key, 0.0, 5.0)
+		var cc_caster := {
+			"alive": true, "mp": 50.0, "statuses": cc_statuses, "next_cast": {}, "shards": 1,
+		}
+		if SkillEngine.can_cast(cc_caster, ult_skill, 6, 1.0, true) != "":
+			failures.append("Unbreakable could not be cast under %s" % cc_key)
+		if SkillEngine.can_cast(cc_caster, charge_skill, 1, 1.0, true) == "":
+			failures.append("Charge was unexpectedly allowed under %s" % cc_key)
+
+	# Unbreakable clears all debuffs, refuses new ones, cannot be dispelled,
+	# and still takes direct hits.
 	var immune := {}
 	StatusEffects.apply(immune, "stun", 0.0, 3.0)
+	StatusEffects.apply(immune, "silence", 0.0, 4.0)
 	StatusEffects.cleanse(immune, 0.0, true)
-	if StatusEffects.has(immune, "stun", 0.0):
-		failures.append("Unbreakable cleanse left the stun")
+	if StatusEffects.has(immune, "stun", 0.0) or StatusEffects.has(immune, "silence", 0.0):
+		failures.append("Unbreakable cleanse left stun or silence")
 	StatusEffects.apply(immune, "unbreakable", 0.0, 10.0)
 	StatusEffects.apply(immune, "stun", 1.0, 3.0)
-	if StatusEffects.has(immune, "stun", 1.0):
-		failures.append("Unbreakable let a stun land")
+	StatusEffects.apply(immune, "silence", 1.0, 4.0)
+	if StatusEffects.has(immune, "stun", 1.0) or StatusEffects.has(immune, "silence", 1.0):
+		failures.append("Unbreakable let a debuff land")
+	if not StatusEffects.dispel(immune, 1.0).is_empty() or not StatusEffects.has(immune, "unbreakable", 1.0):
+		failures.append("Unbreakable was stripped by Dispel")
 	var roll := RandomNumberGenerator.new()
 	var body := {
 		"id": 1, "hp": 130, "mp": 50.0, "max_hp": 130, "max_mp": 50,

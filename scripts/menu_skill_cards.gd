@@ -319,8 +319,12 @@ func _describe_skill(skill: Dictionary) -> String:
 		parts.append("%d %s (%ss)" % [int(skill["clones"]), Locale.line(_lang, "stat_clones"), _fmt_num(float(skill.get("clone_time", 30.0)))])
 	if skill.has("trap_damage"):
 		parts.append("%s %d (%sm)" % [Locale.line(_lang, "stat_trap"), int(skill["trap_damage"]), _fmt_num(float(skill.get("trap_radius", 3.0)))])
+	if bool(skill.get("cast_under_cc", false)):
+		parts.append(Locale.line(_lang, "stat_cc_break"))
 	if skill.has("cleanse"):
 		parts.append(Locale.line(_lang, "stat_cleanse_all") if int(skill["cleanse"]) > 1 else Locale.line(_lang, "stat_cleanse"))
+	if skill.has("immune_time"):
+		parts.append("%s %ss" % [Locale.line(_lang, "stat_immune"), _fmt_num(float(skill["immune_time"]))])
 	if skill.has("sanctuary_hp"):
 		parts.append("+%d HP / +%d MP/s (%ss)" % [int(skill["sanctuary_hp"]), int(skill.get("sanctuary_mp", 0)), _fmt_num(float(skill.get("sanctuary_time", 5.0)))])
 	if skill.has("mana_shield"):

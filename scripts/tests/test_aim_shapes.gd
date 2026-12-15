@@ -29,11 +29,11 @@ static func run() -> Dictionary:
 			or pinning.has("blast_radius"):
 		failures.append("Pinning Shot did not map to a 20 m lane")
 
-	# Unbreakable -> 6 m circle on the caster.
+	# Unbreakable -> self-only feet circle (SELF_RADIUS).
 	var unbreakable := AimShapes.shape_for(SkillData.get_class_slot("warrior", 6))
 	if str(unbreakable.get("kind", "")) != "circle" \
-			or not is_equal_approx(float(unbreakable.get("radius", 0.0)), 6.0):
-		failures.append("Unbreakable did not map to a 6 m circle")
+			or not is_equal_approx(float(unbreakable.get("radius", 0.0)), AimShapes.SELF_RADIUS):
+		failures.append("Unbreakable did not map to SELF_RADIUS circle")
 
 	# Dark Bolt -> 16 m lane without blast_radius.
 	var bolt := AimShapes.shape_for(SkillData.get_class_slot("black_mage", 4))

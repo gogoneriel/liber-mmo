@@ -2458,26 +2458,16 @@ func _clone_ai_step(now: float, phase_running: bool) -> void:
 		rotation.y = lerp_angle(rotation.y, owner_pawn.rotation.y, 0.18)
 
 
-## Snapshot: the caster and living same-nation pawns inside the radius are
-## cleansed, then immune to new debuffs and pulls for the window. Direct
-## damage still lands. Walking out does not drop the buff.
+## Self-only CC break: cleanses every harmful effect on the caster (usable
+## even while stunned, asleep, polymorphed, or silenced) and grants
+## undispellable immunity to new debuffs and pulls for the window. Direct
+## damage still lands normally.
 func _cast_unbreakable(skill: Dictionary, now: float) -> void:
-	var radius := float(skill.get("radius", 6.0))
 	var window := float(skill.get("immune_time", 10.0))
-	var faction := str(info.get("faction", ""))
-	_mark_area(position, radius, window, "", str(skill.get("key", "")))
-	for node in get_tree().get_nodes_in_group("players"):
-		var other := node as CharacterBody3D
-		if other == null or not other.alive:
-			continue
-		if other != self and not Game.are_allies(str(other.info.get("faction", "")), faction):
-			continue
-		if other != self and Vector2(other.position.x - position.x, other.position.z - position.z).length() > radius:
-			continue
-		StatusEffects.cleanse(other.state["statuses"], now, true)
-		StatusEffects.apply(other.state["statuses"], "unbreakable", now, window)
-		other._sync_status_flags(now)
-		other._sync_vitals(now)
+	StatusEffects.cleanse(state["statuses"], now, true)
+	StatusEffects.apply(state["statuses"], "unbreakable", now, window)
+	_sync_status_flags(now)
+	_sync_vitals(now)
 
 
 func _cast_cleanse(skill: Dictionary, now: float) -> void:
