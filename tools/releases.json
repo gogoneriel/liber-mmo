@@ -1,5 +1,31 @@
 [
   {
+    "build": "22",
+    "date": "2026-12-14",
+    "title": {
+      "pt-BR": "Torre sem travamentos, visibilidade entre andares e voz em grupo",
+      "en": "Smooth Tower Ascent, Cross-Floor Visibility & Party Voice Overhaul"
+    },
+    "summary": {
+      "pt-BR": "Subir de andar na Torre Infinita agora funciona sem travar no portal, todos os jogadores, mobs e Alquimistas ficam visíveis ao trocar de andar, e a chamada de voz em grupo entra automaticamente com áudio limpo.",
+      "en": "Climbing floors in the Infinity Tower no longer stalls at the portal, all teammates, mobs, and Alchemists stay visible across floors, and party voice now auto-joins with smoother multi-speaker audio."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Portal da Torre (3º → 4º andar e superiores) corrigido: relógio sincronizado, barra do chefe e minimapa filtrados por andar",
+        "Alquimista, monstros e membros do grupo sempre visíveis ao subir de andar na Torre ou trocar de zona",
+        "Voz do grupo entra automaticamente ao formar grupo, mantém Mic Aberto entre Castelo e Torres e não é sequestrada por chamada 1:1",
+        "Sensibilidade do microfone melhorada, Push-to-Talk (V) sem cortes e reprodução estável com vários jogadores falando ao mesmo tempo"
+      ],
+      "en": [
+        "Fixed Tower portal stalls (Floor 3 → 4 and beyond) with synced countdown timers and per-floor Boss HP bar and minimap filtering",
+        "Fixed invisible Alchemists, mobs, and party members after ascending Tower floors or switching zones",
+        "Party voice now auto-joins on party membership, preserves Open Mic across Castle ↔ Tower travel, and prevents 1:1 calls from hijacking group voice",
+        "Improved microphone sensitivity, noise-gate bypass while holding Push-to-Talk (V), and smoother multi-speaker audio playback"
+      ]
+    }
+  },
+  {
     "build": "21",
     "date": "2026-12-14",
     "title": {
