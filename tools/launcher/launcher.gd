@@ -86,7 +86,16 @@ var _file_tmp := ""
 var _file_expected_sha := ""
 var _file_expected_size := -1
 var _file_label := ""
+var _file_url := ""
 var _update_mode := "" ## "zip" | "files"
+var _curl_thread: Thread = null
+var _curl_active := false
+var _curl_done := false
+var _curl_exit := -1
+var _curl_err := ""
+var _curl_mode := "" ## "file" | "zip"
+var _curl_tmp := ""
+var _curl_last_reason := ""
 
 var _loopback: TCPServer
 var _loopback_port := 0
@@ -120,6 +129,10 @@ func _ready() -> void:
 
 func _exit_tree() -> void:
 	_stop_loopback()
+	if _curl_thread != null:
+		if _curl_thread.is_started():
+			_curl_thread.wait_to_finish()
+		_curl_thread = null
 
 
 ## --- Dark Arcane UI ---------------------------------------------------------
@@ -573,6 +586,23 @@ func _process(delta: float) -> void:
 	if _watching_game:
 		_poll_game()
 		return
+	if _curl_active:
+		if _curl_done:
+			_finish_curl_download()
+			return
+		var got_c := _file_size(_curl_tmp) if FileAccess.file_exists(_curl_tmp) else 0
+		var total_c := _file_expected_size if _curl_mode == "file" else -1
+		if total_c > 0:
+			_bar.max_value = float(total_c)
+			_bar.value = float(mini(got_c, total_c))
+			var pct_c := clampi(int(round(100.0 * float(got_c) / float(total_c))), 0, 100)
+			_progress_lbl.text = "%s (%d/%d)  ·  %.1f / %.1f MB  (%d%%) · modo compatível" % [
+				_file_label, _file_index + 1, _file_queue.size(),
+				float(got_c) / 1048576.0, float(total_c) / 1048576.0, pct_c
+			]
+		else:
+			_progress_lbl.text = "Baixando (modo compatível)… %.1f MB" % (float(maxi(0, got_c)) / 1048576.0)
+		return
 	if _downloading:
 		var got := _http.get_downloaded_bytes()
 		var total := _http.get_body_size()
@@ -686,11 +716,11 @@ func _on_version(result: int, response_code: int, body: PackedByteArray) -> void
 		_file_queue = plan.get("files", []) as Array
 		var total_mb := _queue_total_mb(_file_queue)
 		_status.text = "Baixando apenas os arquivos alterados (%.1f MB) — confira as novidades ao lado!" % total_mb
-		_begin_file_downloads()
+		call_deferred("_begin_file_downloads")
 		return
 
 	_status.text = "Baixando o pacote completo da Build %s — confira as novidades ao lado!" % published
-	_begin_download()
+	call_deferred("_begin_download")
 
 
 static func _queue_total_mb(queue: Array) -> float:
@@ -750,10 +780,13 @@ func _begin_download() -> void:
 	_no.visible = false
 	_resume_btn.visible = false
 	_recheck_btn.visible = false
+	if not _is_dir_writable(_install_dir()):
+		_fail_download("Sem permissão de escrita na pasta do jogo (%s). Extraia o ZIP para uma pasta simples como C:\\LiberEther e abra novamente." % _install_dir())
+		return
 	_update_mode = "zip"
 	var url := _download_url()
 	if url.is_empty():
-		_fail_download()
+		_fail_download("URL de download indisponível para este sistema.")
 		return
 	_bar.visible = true
 	_bar.value = 0
@@ -764,10 +797,10 @@ func _begin_download() -> void:
 	_redirects = 0
 	_http.timeout = 0.0
 	_http.download_file = _zip_path()
-	var err := _http.request(url)
+	var err := _http.request(url, _request_headers())
 	if err != OK:
 		_downloading = false
-		_fail_download()
+		_start_curl_fallback("zip", url, _zip_path(), "HTTPRequest.request erro %d" % err)
 
 
 func _begin_file_downloads() -> void:
@@ -775,6 +808,9 @@ func _begin_file_downloads() -> void:
 	_no.visible = false
 	_resume_btn.visible = false
 	_recheck_btn.visible = false
+	if not _is_dir_writable(_install_dir()):
+		_fail_download("Sem permissão de escrita na pasta do jogo (%s). Extraia o ZIP para uma pasta simples como C:\\LiberEther e abra novamente." % _install_dir())
+		return
 	_update_mode = "files"
 	_file_index = 0
 	if _file_queue.is_empty():
@@ -798,13 +834,14 @@ func _start_next_file() -> void:
 		var sha := str(info.get("sha256", "")).strip_edges().to_lower()
 		var size := int(info.get("size", -1))
 		if not _file_entry_ok(rel, url, sha):
-			_fail_download()
+			_fail_download("Entrada de manifesto inválida para %s." % rel)
 			return
 		_file_dest = _install_dir().path_join(rel)
 		_file_tmp = _file_dest + ".part"
 		_file_expected_sha = sha
 		_file_expected_size = size
 		_file_label = rel.get_file()
+		_file_url = url
 		_progress_lbl.text = "%s (%d/%d)…" % [_file_label, _file_index + 1, _file_queue.size()]
 		_downloading = true
 		_phase = "file"
@@ -813,11 +850,15 @@ func _start_next_file() -> void:
 		_http.download_file = _file_tmp
 		var parent := _file_tmp.get_base_dir()
 		if not DirAccess.dir_exists_absolute(parent):
-			DirAccess.make_dir_recursive_absolute(parent)
-		var err := _http.request(url)
+			var mk := DirAccess.make_dir_recursive_absolute(parent)
+			if mk != OK:
+				_downloading = false
+				_fail_download("Não foi possível criar a pasta %s (erro %d). Extraia o jogo em C:\\LiberEther." % [parent, mk])
+				return
+		var err := _http.request(url, _request_headers())
 		if err != OK:
 			_downloading = false
-			_fail_download()
+			_start_curl_fallback("file", url, _file_tmp, "HTTPRequest.request erro %d" % err)
 		return
 	_finish_file_updates()
 
@@ -829,24 +870,31 @@ func _on_file_download(result: int, response_code: int, headers: PackedStringArr
 		_delete_path(_file_tmp)
 		_downloading = true
 		_http.download_file = _file_tmp
-		var err := _http.request(next_url)
+		var err := _http.request(next_url, _request_headers())
 		if err != OK:
-			_fail_download()
+			_downloading = false
+			_start_curl_fallback("file", _file_url, _file_tmp, "Redirect erro %d" % err)
 		return
 	_downloading = false
 	_http.download_file = ""
 	_redirects = 0
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
-		_fail_download()
+		var reason := "%s / HTTP %d (%s)" % [_http_result_name(result), response_code, _file_label]
+		_log("HTTPRequest file failed: " + reason + " -> trying curl fallback")
+		_start_curl_fallback("file", _file_url, _file_tmp, reason)
 		return
+	_install_downloaded_file_part()
+
+
+func _install_downloaded_file_part() -> void:
 	if not _verify_and_install_part(_file_tmp, _file_dest, _file_expected_sha, _file_expected_size):
-		# Partial update failed verification — fall back to full archive once.
+		_log("verify_and_install_part failed for %s -> falling back to full zip" % _file_label)
 		_delete_path(_file_tmp)
 		_file_queue.clear()
-		_begin_download()
+		call_deferred("_begin_download")
 		return
 	_file_index += 1
-	_start_next_file()
+	call_deferred("_start_next_file")
 
 
 func _finish_file_updates() -> void:
@@ -867,19 +915,26 @@ func _on_download(result: int, response_code: int, headers: PackedStringArray) -
 		_delete_zip()
 		_downloading = true
 		_http.download_file = _zip_path()
-		var err := _http.request(next_url)
+		var err := _http.request(next_url, _request_headers())
 		if err != OK:
-			_fail_download()
+			_downloading = false
+			_start_curl_fallback("zip", _download_url(), _zip_path(), "Redirect erro %d" % err)
 		return
 	_downloading = false
 	_http.download_file = ""
 	_redirects = 0
 	if result != HTTPRequest.RESULT_SUCCESS or response_code != 200:
-		_fail_download()
+		var reason := "%s / HTTP %d (pacote completo)" % [_http_result_name(result), response_code]
+		_log("HTTPRequest zip failed: " + reason + " -> trying curl fallback")
+		_start_curl_fallback("zip", _download_url(), _zip_path(), reason)
 		return
+	_install_downloaded_zip()
+
+
+func _install_downloaded_zip() -> void:
 	_progress_lbl.text = "Extraindo e instalando atualização…"
 	if not _install_zip(_zip_path()):
-		_fail_download()
+		_fail_download("Falha ao extrair a atualização. Feche o jogo no Gerenciador de Tarefas ou extraia para C:\\LiberEther.")
 		return
 	_delete_zip()
 	_local_build = _read_local_build()
@@ -890,15 +945,79 @@ func _on_download(result: int, response_code: int, headers: PackedStringArray) -
 	_after_install()
 
 
-func _fail_download() -> void:
+func _start_curl_fallback(mode: String, url: String, tmp_path: String, primary_reason: String) -> void:
+	var curl_bin := _curl_executable(OS.get_name())
+	if curl_bin.is_empty() or url.is_empty():
+		_fail_download(primary_reason)
+		return
+	if _curl_thread != null and _curl_thread.is_started():
+		_curl_thread.wait_to_finish()
+	_delete_path(tmp_path)
+	_curl_mode = mode
+	_curl_tmp = tmp_path
+	_curl_last_reason = primary_reason
+	_curl_done = false
+	_curl_exit = -1
+	_curl_err = ""
+	_curl_active = true
+	_bar.visible = true
+	_progress_lbl.visible = true
+	_progress_lbl.text = "Tentando modo compatível (Windows/TLS)…"
+	var args := _curl_args(OS.get_name(), url, tmp_path)
+	_curl_thread = Thread.new()
+	var start_err := _curl_thread.start(_run_curl_worker.bind(curl_bin, args))
+	if start_err != OK:
+		_curl_active = false
+		_fail_download(primary_reason + " · fallback thread erro %d" % start_err)
+
+
+func _run_curl_worker(curl_bin: String, args: PackedStringArray) -> void:
+	var output: Array = []
+	var code := OS.execute(curl_bin, args, output, true)
+	var snippet := ""
+	if not output.is_empty():
+		snippet = str(output[0]).strip_edges().replace("\r", " ").replace("\n", " ").substr(0, 180)
+	_curl_exit = code
+	_curl_err = snippet
+	_curl_done = true
+
+
+func _finish_curl_download() -> void:
+	_curl_active = false
+	if _curl_thread != null:
+		if _curl_thread.is_started():
+			_curl_thread.wait_to_finish()
+		_curl_thread = null
+	if _curl_exit != 0 or not FileAccess.file_exists(_curl_tmp):
+		var detail := _curl_last_reason
+		if _curl_exit != 0:
+			detail += " · curl=%d" % _curl_exit
+		if not _curl_err.is_empty():
+			detail += " (%s)" % _curl_err.substr(0, 90)
+		_log("curl fallback failed: " + detail)
+		_fail_download(detail)
+		return
+	_log("curl fallback succeeded for %s" % _curl_tmp)
+	if _curl_mode == "file":
+		_install_downloaded_file_part()
+	else:
+		_install_downloaded_zip()
+
+
+func _fail_download(detail: String = "") -> void:
 	_delete_zip()
 	_delete_path(_file_tmp)
 	_downloading = false
+	_curl_active = false
 	_bar.visible = false
 	_progress_lbl.visible = false
 	_file_queue.clear()
 	_headline_lbl.text = "Não foi possível baixar"
-	_status.text = "Verifique sua conexão e tente novamente."
+	if detail.is_empty():
+		_status.text = "Verifique sua conexão e tente novamente."
+	else:
+		_log("FAIL: " + detail)
+		_status.text = "Verifique sua conexão ou permissões da pasta.\nDetalhe: %s" % detail
 	_yes.text = "Tentar novamente"
 	_yes.visible = true
 	_no.text = "Fechar"
@@ -1370,10 +1489,16 @@ static func _verify_and_install_part(tmp_path: String, dest_path: String, expect
 	if not DirAccess.dir_exists_absolute(parent):
 		if DirAccess.make_dir_recursive_absolute(parent) != OK:
 			return false
-	if FileAccess.file_exists(dest_path):
-		DirAccess.remove_absolute(dest_path)
-	var renamed := DirAccess.rename_absolute(tmp_path, dest_path)
-	if renamed != OK:
+	# Retry a few times on Windows in case Defender briefly locks the new .part file.
+	var moved := false
+	for _attempt in range(5):
+		if FileAccess.file_exists(dest_path):
+			DirAccess.remove_absolute(dest_path)
+		if DirAccess.rename_absolute(tmp_path, dest_path) == OK:
+			moved = true
+			break
+		OS.delay_msec(150)
+	if not moved:
 		var src := FileAccess.open(tmp_path, FileAccess.READ)
 		var dst := FileAccess.open(dest_path, FileAccess.WRITE)
 		if src == null or dst == null:
@@ -1456,8 +1581,103 @@ func _ensure_http() -> void:
 		return
 	_http = HTTPRequest.new()
 	_http.timeout = 12.0
+	_http.max_redirects = 8
+	_http.accept_gzip = false
+	_http.use_threads = true
 	_http.request_completed.connect(_on_request_completed)
 	add_child(_http)
+
+
+static func _request_headers() -> PackedStringArray:
+	return PackedStringArray(["User-Agent: LiberEtherLauncher/1.0"])
+
+
+static func _http_result_name(result: int) -> String:
+	match result:
+		HTTPRequest.RESULT_SUCCESS:
+			return "OK"
+		HTTPRequest.RESULT_CHUNKED_BODY_SIZE_MISMATCH:
+			return "CHUNKED_MISMATCH"
+		HTTPRequest.RESULT_CANT_CONNECT:
+			return "CANT_CONNECT"
+		HTTPRequest.RESULT_CANT_RESOLVE:
+			return "CANT_RESOLVE"
+		HTTPRequest.RESULT_CONNECTION_ERROR:
+			return "CONNECTION_ERROR"
+		HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR:
+			return "TLS_HANDSHAKE_ERROR"
+		HTTPRequest.RESULT_NO_RESPONSE:
+			return "NO_RESPONSE"
+		HTTPRequest.RESULT_BODY_SIZE_LIMIT_EXCEEDED:
+			return "BODY_LIMIT"
+		HTTPRequest.RESULT_REQUEST_FAILED:
+			return "REQUEST_FAILED"
+		HTTPRequest.RESULT_DOWNLOAD_FILE_CANT_OPEN:
+			return "FILE_CANT_OPEN"
+		HTTPRequest.RESULT_DOWNLOAD_FILE_WRITE_ERROR:
+			return "FILE_WRITE_ERROR"
+		HTTPRequest.RESULT_REDIRECT_LIMIT_REACHED:
+			return "REDIRECT_LIMIT"
+		HTTPRequest.RESULT_TIMEOUT:
+			return "TIMEOUT"
+		_:
+			return "ERR_%d" % result
+
+
+static func _is_dir_writable(dir_path: String) -> bool:
+	if dir_path.is_empty():
+		return false
+	if not DirAccess.dir_exists_absolute(dir_path):
+		if DirAccess.make_dir_recursive_absolute(dir_path) != OK:
+			return false
+	var probe := dir_path.path_join(".liber_write_probe.tmp")
+	var f := FileAccess.open(probe, FileAccess.WRITE)
+	if f == null:
+		return false
+	f.store_string("ok")
+	f.close()
+	DirAccess.remove_absolute(probe)
+	return true
+
+
+static func _curl_executable(os_name: String) -> String:
+	if os_name == "Windows":
+		if FileAccess.file_exists("C:/Windows/System32/curl.exe"):
+			return "C:/Windows/System32/curl.exe"
+		return "curl.exe"
+	if FileAccess.file_exists("/usr/bin/curl"):
+		return "/usr/bin/curl"
+	return "curl"
+
+
+static func _curl_args(os_name: String, url: String, out_path: String) -> PackedStringArray:
+	var args := PackedStringArray([
+		"-fSL",
+		"--retry", "3",
+		"--retry-delay", "2",
+		"--connect-timeout", "15",
+		"--max-time", "900",
+		"-A", "LiberEtherLauncher/1.0",
+	])
+	if os_name == "Windows":
+		# Windows 10 Schannel often fails offline CRL revocation checks behind AV/proxies.
+		args.append("--ssl-no-revoke")
+	args.append("-o")
+	args.append(out_path)
+	args.append(url)
+	return args
+
+
+func _log(msg: String) -> void:
+	var line := "[%s] %s\n" % [Time.get_datetime_string_from_system(true), msg]
+	print("launcher: " + msg)
+	var f := FileAccess.open("user://launcher.log", FileAccess.READ_WRITE)
+	if f == null:
+		f = FileAccess.open("user://launcher.log", FileAccess.WRITE)
+	if f != null:
+		f.seek_end()
+		f.store_string(line)
+		f.close()
 
 
 func _running_dev_checkout() -> bool:
@@ -1718,6 +1938,15 @@ func _self_test() -> bool:
 		var perms := FileAccess.get_unix_permissions(linux_game)
 		if (perms & FileAccess.UNIX_EXECUTE_OWNER) == 0:
 			return false
+
+	# Windows fallback helpers & writable-dir probe.
+	if not _is_dir_writable(root):
+		return false
+	if _http_result_name(HTTPRequest.RESULT_TLS_HANDSHAKE_ERROR) != "TLS_HANDSHAKE_ERROR":
+		return false
+	var win_args := _curl_args("Windows", DOWNLOAD_PREFIX + "build.txt", root.path_join("build.txt.part"))
+	if not ("--ssl-no-revoke" in win_args) or not ("-fSL" in win_args):
+		return false
 
 	_wipe_dir(root)
 	return true
