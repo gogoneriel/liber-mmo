@@ -306,8 +306,14 @@ func _ready() -> void:
 	elif Game.preview:
 		info = {"name": Game.my_name, "faction": Game.my_faction, "class": Game.my_class, "evolutions": Game.my_evolutions}
 	else:
-		info = Game.players.get(owner_id,
-			Game.npcs.get(owner_id, {"name": "Player%d" % owner_id, "faction": "aethor", "class": "paladin"}))
+		var roster_entry: Variant = Game.players.get(owner_id, Game.npcs.get(owner_id, {}))
+		if roster_entry is Dictionary and not (roster_entry as Dictionary).is_empty():
+			var merged := info.duplicate(true)
+			for k in (roster_entry as Dictionary).keys():
+				merged[k] = (roster_entry as Dictionary)[k]
+			info = merged
+		elif info.is_empty():
+			info = {"name": "Player%d" % owner_id, "faction": "aethor", "class": "paladin"}
 	if not Game.players_changed.is_connected(_refresh_info):
 		Game.players_changed.connect(_refresh_info)
 	class_code = SkillData.normalize_class(str(info.get("class", "paladin")))
@@ -422,7 +428,16 @@ func _refresh_info() -> void:
 	var prev_boss := bool(info.get("boss", false))
 	var prev_no_weapon := bool(info.get("no_weapon", false))
 	var prev_mesh_path := str(info.get("mesh_path", ""))
-	info = fresh
+	var prev_tfloor := int(info.get("tower_floor", 0))
+	var prev_floor := int(info.get("floor", 0))
+	var prev_zone := str(info.get("zone_id", ""))
+	info = (fresh as Dictionary).duplicate(true)
+	if prev_tfloor > 0 and not info.has("tower_floor"):
+		info["tower_floor"] = prev_tfloor
+	if prev_floor > 0 and not info.has("floor"):
+		info["floor"] = prev_floor
+	if not prev_zone.is_empty() and not info.has("zone_id"):
+		info["zone_id"] = prev_zone
 	evolutions = str((fresh as Dictionary).get("evolutions", ""))
 	is_mob = is_mob or str((fresh as Dictionary).get("faction", "")) == MobData.FACTION
 	if _is_bystander():
@@ -960,6 +975,11 @@ func apply_spawn_spec(spec: Dictionary) -> void:
 	remote_has_target = true
 	_remote_sprint = sprint
 	NetInterp.push(_net_buf, server_t, pos, yaw, Vector3.ZERO, sprint, true)
+	var spec_info_v: Variant = spec.get("info", {})
+	if spec_info_v is Dictionary and not (spec_info_v as Dictionary).is_empty():
+		var sd: Dictionary = spec_info_v
+		for k in sd.keys():
+			info[k] = sd[k]
 	last_anim_pos = global_position
 	_foot_dist = 0.0
 	_foot_armed = false
@@ -983,6 +1003,7 @@ func apply_spawn_spec(spec: Dictionary) -> void:
 		sync_eth_companion()
 	_set_telegraph(bool(spec.get("telegraph_active", false)), float(spec.get("telegraph_yaw", 0.0)))
 	_apply_camera_rig()
+	_apply_visual_state()
 
 
 ## Client: accept a batched snapshot or explicit teleport snap from Game.
@@ -1001,6 +1022,28 @@ func apply_net_state(server_t: float, pos: Vector3, yaw: float, vel: Vector3, sp
 		_foot_dist = 0.0
 		_foot_wait = 0.25
 		_apply_camera_rig()
+	if Game.tower and not Game.is_server and arm == null:
+		var y_floor := TowerData.floor_from_y(pos.y)
+		var cur_floor := int(info.get("tower_floor", info.get("floor", 0)))
+		var should_show := y_floor == Game.tower_floor
+		if cur_floor != y_floor or visible != should_show:
+			info["tower_floor"] = y_floor
+			_apply_visual_state()
+
+
+func apply_tower_floor_update(floor_n: int) -> void:
+	info["tower_floor"] = maxi(1, floor_n)
+	_apply_visual_state()
+
+
+func _resolved_tower_floor() -> int:
+	var tagged := int(info.get("tower_floor", info.get("floor", 0)))
+	if Game.tower:
+		if tagged <= 0 or absf(position.y - TowerData.floor_y(tagged)) > 50.0:
+			var from_y := TowerData.floor_from_y(position.y)
+			info["tower_floor"] = from_y
+			return from_y
+	return maxi(1, tagged)
 
 
 func _start_travel(from_pos: Vector3, to_pos: Vector3, kind: String) -> void:
@@ -5399,10 +5442,12 @@ func _apply_visual_state() -> void:
 	var is_local := (Game.preview and not is_mob and not is_clone) \
 			or (not Game.preview and not Game.is_server and not is_clone and multiplayer.multiplayer_peer != null and owner_id == multiplayer.get_unique_id())
 	if Game.tower and not is_local and not Game.is_server:
-		var my_floor := maxi(1, int(info.get("tower_floor", info.get("floor", 1))))
+		var my_floor := _resolved_tower_floor()
 		if my_floor != Game.tower_floor:
 			visible = false
 			return
+		visible = true
+	elif not visible:
 		visible = true
 	var same_faction := Game.are_allies(str(info.get("faction", "aethor")), str(Game.my_faction))
 	# You and your allies see a ghost. Enemies lose the body, the name and the bar.

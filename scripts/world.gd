@@ -105,6 +105,7 @@ var _local_pawn_spawned := false
 var _pending_spawn_specs: Array = []
 var _reconnecting := false
 var _reconnect_attempt := 0
+var _ascend_cooldown := 0.0
 
 
 func _should_slice_build() -> bool:
@@ -191,8 +192,38 @@ func _after_environment_ready() -> void:
 func _process(_delta: float) -> void:
 	_spin_ground_drops(_delta)
 	if not _pending_spawn_specs.is_empty():
-		var spec: Dictionary = _pending_spawn_specs.pop_front()
-		_materialize_remote_pawn(spec)
+		var built := 0
+		var budget := 3 if Game.tower else 1
+		while built < budget and not _pending_spawn_specs.is_empty():
+			var idx := _next_pending_spawn_index()
+			var spec: Dictionary = _pending_spawn_specs[idx]
+			_pending_spawn_specs.remove_at(idx)
+			_materialize_remote_pawn(spec)
+			built += 1
+			if not Game.tower:
+				break
+
+
+func _next_pending_spawn_index() -> int:
+	if Game.tower:
+		for i in range(_pending_spawn_specs.size()):
+			var s: Dictionary = _pending_spawn_specs[i]
+			var inf: Variant = s.get("info", {})
+			var sf := 0
+			if inf is Dictionary:
+				sf = int((inf as Dictionary).get("tower_floor", (inf as Dictionary).get("floor", 0)))
+			if sf <= 0 and s.get("pos") is Vector3:
+				sf = TowerData.floor_from_y((s.get("pos") as Vector3).y)
+			if sf == Game.tower_floor:
+				return i
+	elif Game.is_mmorpg_active():
+		var my_zone := Game.my_zone_id
+		for i in range(_pending_spawn_specs.size()):
+			var s: Dictionary = _pending_spawn_specs[i]
+			var inf: Variant = s.get("info", {})
+			if inf is Dictionary and str((inf as Dictionary).get("zone_id", "")) == my_zone:
+				return i
+	return 0
 
 
 func _check_client_entry_ready() -> void:
@@ -272,6 +303,15 @@ func _on_tower_state_changed() -> void:
 	if _tower_floor_root != null and _tower_rendered_floor != Game.tower_floor:
 		_rebuild_tower_floor_arena(Game.tower_floor)
 	_sync_stairs_portal_visual()
+	_refresh_tower_pawn_visibility()
+
+
+func _refresh_tower_pawn_visibility() -> void:
+	if players_root == null:
+		return
+	for child in players_root.get_children():
+		if is_instance_valid(child) and not child.is_queued_for_deletion() and child.has_method("_apply_visual_state"):
+			child._apply_visual_state()
 
 
 func get_tower_obstacles() -> Array:
@@ -280,6 +320,8 @@ func get_tower_obstacles() -> Array:
 
 func is_near_stairs() -> bool:
 	if not Game.tower or not Game.tower_stairs_open or Game.tower_hold:
+		return false
+	if Game.tower_portal_until > 0.0 and Game.clock() >= Game.tower_portal_until:
 		return false
 	var me := _local_tower_pawn()
 	if me == null or not me.alive:
@@ -328,13 +370,20 @@ func _unhandled_input(event: InputEvent) -> void:
 func request_ascend_stairs() -> void:
 	if not Game.tower or not Game.tower_stairs_open or Game.tower_hold:
 		return
+	if Game.tower_portal_until > 0.0 and Game.clock() >= Game.tower_portal_until:
+		return
 	if Game.preview:
 		_begin_tower_ascent()
 	elif Game.is_client_connected():
+		if _ascend_cooldown > 0.0:
+			return
+		_ascend_cooldown = 0.45
 		Game.request_tower_ascend()
 
 
 func _physics_process(delta: float) -> void:
+	if _ascend_cooldown > 0.0:
+		_ascend_cooldown = maxf(0.0, _ascend_cooldown - delta)
 	if Game.tower and _stairs_portal_root != null:
 		_step_stairs_portal_fx(delta)
 	if Game.preview and Game.tower and not Game.tower_hold:
@@ -351,8 +400,11 @@ func _physics_process(delta: float) -> void:
 		_server_tower_step(delta)
 	elif Game.tower and not Game.is_server and Game.tower_stairs_open and not Game.tower_hold:
 		var me_c := _local_tower_pawn()
-		if me_c != null and me_c.alive and is_near_stairs():
-			Game.request_tower_ascend()
+		if me_c != null and me_c.alive and _ascend_cooldown <= 0.0 and is_near_stairs():
+			var stairs_c := TowerFloors.STAIRS_POS + TowerData.floor_offset(_pawn_floor(me_c))
+			var d_c := Vector2(me_c.position.x - stairs_c.x, me_c.position.z - stairs_c.z).length()
+			if d_c <= TowerFloors.STAIRS_REACH * 0.85:
+				request_ascend_stairs()
 	# The local client reads its own input and sends the intent to the server
 	# at 20 Hz (plus immediately on input change, capped) via Game.
 	if not Game.is_client_connected():
@@ -779,11 +831,11 @@ func apply_remote_tower_card(mode: String, floor_n: int, leveled: bool, level_n:
 	_spawn_after_card = false
 	if mode == "clear":
 		AudioDirector.play_ui("floor_reward")
-		_tower_card.open_clear(floor_n, leveled, level_n, gold_gain, perfect, hold_seconds, false)
+		_tower_card.open_clear(floor_n, leveled, level_n, gold_gain, perfect, hold_seconds, false, false)
 	elif mode == "death":
 		_tower_card.open_death(floor_n, level_n, hold_seconds, false)
 	else:
-		_tower_card.open_enter(perfect, hold_seconds, false)
+		_tower_card.open_enter(perfect, hold_seconds, false, Game.tower_hold)
 	_tower_card.arm()
 
 
@@ -839,11 +891,19 @@ func server_try_ascend_tower(peer_id: int) -> void:
 	if pawn == null or not pawn.alive:
 		return
 	var floor_n := Game.player_tower_floor(peer_id)
+	var y_floor := TowerData.floor_from_y(pawn.position.y)
+	if y_floor != floor_n and y_floor >= 1:
+		floor_n = y_floor
+		Game.set_player_tower_floor(peer_id, floor_n)
+		if "info" in pawn and typeof(pawn.info) == TYPE_DICTIONARY:
+			pawn.info["tower_floor"] = floor_n
 	if not floor_portal_open(floor_n):
+		# Re-sync the client if it still displays a stale open portal.
+		Game.push_tower_state(peer_id)
 		return
 	var stairs := TowerFloors.STAIRS_POS + TowerData.floor_offset(floor_n)
 	var d := Vector2(pawn.position.x - stairs.x, pawn.position.z - stairs.z).length()
-	if d > TowerFloors.STAIRS_REACH + 2.5:
+	if d > TowerFloors.STAIRS_REACH + 3.0:
 		return
 	_ascend_player(peer_id, floor_n)
 
@@ -859,18 +919,24 @@ func on_tower_player_joined(peer_id: int) -> void:
 		pawn.stand_at_tower_entrance(slot, 1)
 		if "info" in pawn and typeof(pawn.info) == TYPE_DICTIONARY:
 			pawn.info["tower_floor"] = 1
+		if pawn.has_method("_note_position"):
+			pawn._note_position()
+	Game.broadcast_peer_tower_floor(peer_id, 1)
 	var party_n := _party_size_for_floor(1)
 	for child in players_root.get_children():
 		if not child.is_queued_for_deletion() and child.is_mob and int(child.info.get("floor", 0)) == 1 and child.has_method("rescale_tower_mob"):
 			child.rescale_tower_mob(party_n)
-	if _server_card_mode == "":
+	if _server_card_mode == "" and Game.players.size() <= 1:
 		Game.tower_hold = true
 		_server_card_mode = "enter"
 		_server_card_left = TowerCard.HOLD
 		Game.push_tower_state()
 		Game.broadcast_tower_card("enter", 1, false, Game.pawn_level(peer_id), 0, Game.tower_perfect_party, TowerCard.HOLD, peer_id)
-	elif _server_card_left > 0.25:
-		Game.broadcast_tower_card(_server_card_mode, Game.tower_floor, false, Game.pawn_level(peer_id), 0, Game.tower_perfect_party, _server_card_left, peer_id)
+	else:
+		# Other climbers are already running the Tower: never freeze their floors.
+		Game.push_tower_state(peer_id)
+		var card_hold := _server_card_left if _server_card_left > 0.25 else TowerCard.HOLD * 0.5
+		Game.broadcast_tower_card("enter", 1, false, Game.pawn_level(peer_id), 0, Game.tower_perfect_party, card_hold, peer_id)
 
 
 func on_tower_player_left(peer_id: int) -> void:
@@ -940,7 +1006,7 @@ func _on_tower_card_finished() -> void:
 			_rebuild_tower_floor_arena(Game.tower_floor)
 			_spawn_tower_floor()
 			_floor_start_level = Game.tower_level
-		Game.tower_hold = false
+	Game.tower_hold = false
 
 
 ## Death covers the camp, then the menu. The floor and level are the ones reached.
@@ -1052,6 +1118,8 @@ func _ascend_local_preview() -> void:
 
 ## Server: one climber walks up; other floors keep their mobs.
 func _ascend_player(peer_id: int, from_floor: int) -> void:
+	if Game.player_tower_floor(peer_id) != from_floor:
+		return
 	var next_floor := from_floor + 1
 	Game.set_player_tower_floor(peer_id, next_floor)
 	Game.record_peer_tower_floor(peer_id, next_floor)
@@ -1067,10 +1135,14 @@ func _ascend_player(peer_id: int, from_floor: int) -> void:
 			pawn.position = TowerData.entrance_on_floor(slot, next_floor)
 		if pawn.has_method("apply_tower_growth"):
 			pawn.apply_tower_growth()
-	Game.sync_peer_tower_floor.rpc_id(peer_id, next_floor, float(_floor_portal_until.get(next_floor, 0.0)))
+		if pawn.has_method("_note_position"):
+			pawn._note_position()
+		Game.send_pawn_tower_entrance(peer_id)
+	Game.broadcast_peer_tower_floor(peer_id, next_floor)
+	Game.sync_peer_tower_floor.rpc_id(peer_id, next_floor, float(_floor_portal_until.get(next_floor, 0.0)), Game.sim_clock)
 	var bonus := GoldRules.clear_gold(from_floor)
 	Game.broadcast_tower_card("clear", next_floor, false, Game.pawn_level(peer_id), bonus, Game.tower_perfect_party, TowerCard.HOLD * 0.55, peer_id)
-	Game.push_tower_state()
+	Game.push_tower_state(peer_id)
 
 
 ## Build the three dummies as plain pawns with a fixed identity and post.
@@ -1228,7 +1300,14 @@ func _materialize_remote_pawn(spec: Dictionary) -> void:
 	pawn.clone_until = float(spec.get("clone_until", 0.0))
 	var spec_info: Variant = spec.get("info", {})
 	if spec_info is Dictionary and not (spec_info as Dictionary).is_empty():
-		pawn.custom_info = (spec_info as Dictionary).duplicate(true)
+		var sd := (spec_info as Dictionary).duplicate(true)
+		# Keep custom_info only for NPCs, mobs, and clones so remote human
+		# players keep receiving live Game.players updates (tower_floor,
+		# zone_id, guild_tag, appearance) via _refresh_info().
+		if pawn.is_mob or pawn.is_clone or str(sd.get("faction", "")) == "npc":
+			pawn.custom_info = sd
+		else:
+			pawn.info = sd
 	pawn.position = spec.get("pos", Vector3(0.0, 1.5, 0.0))
 	pawn.rotation.y = float(spec.get("yaw", 0.0))
 	players_root.add_child(pawn)
@@ -2274,7 +2353,7 @@ func _build_stairs_portal() -> void:
 func _sync_stairs_portal_visual() -> void:
 	if _stairs_portal_root == null:
 		return
-	var open := Game.tower_stairs_open
+	var open := Game.tower_stairs_open and (Game.tower_portal_until <= 0.0 or Game.clock() < Game.tower_portal_until)
 	if _stairs_beam != null:
 		_stairs_beam.visible = open
 	if _stairs_ring != null:
@@ -2503,6 +2582,7 @@ func ensure_mmorpg_zone_server(_zone_id: String, _floor_n: int = 1) -> void:
 func enter_mmorpg_zone_client(zone_id: String, _floor_n: int = 1) -> void:
 	_ensure_mmorpg_scenery()
 	_apply_zone_atmosphere(zone_id)
+	_refresh_tower_pawn_visibility()
 	if Game.preview:
 		_boot_mmorpg_preview()
 

@@ -18,6 +18,7 @@ var _armed := false
 var _arm_ms := 0
 var _hold_duration := HOLD
 var _skippable := true
+var _locked_hold := false
 var _title: Label
 var _body: VBoxContainer
 var _bar: ColorRect
@@ -68,17 +69,17 @@ func _ready() -> void:
 	column.add_child(_body)
 
 
-func open_enter(perfect_party: bool = false, hold_seconds: float = HOLD, skippable: bool = true) -> void:
+func open_enter(perfect_party: bool = false, hold_seconds: float = HOLD, skippable: bool = true, lock_hold: bool = true) -> void:
 	var floor_n := maxi(1, Game.tower_floor)
 	var lines: PackedStringArray = _floor_header_lines(floor_n)
 	lines.append("%s %d" % [Locale.line(Game.lang, "level"), maxi(1, Game.tower_level)])
 	lines.append(_foe_line(floor_n))
 	if perfect_party:
 		lines.append(Locale.line(Game.lang, "perfect_party_bonus"))
-	_show(Locale.line(Game.lang, "enter"), lines, hold_seconds, skippable)
+	_show(Locale.line(Game.lang, "enter"), lines, hold_seconds, skippable, lock_hold)
 
 
-func open_clear(floor_n: int, leveled: bool, level_n: int, gold_gain: int = 0, perfect_party: bool = false, hold_seconds: float = HOLD, skippable: bool = true) -> void:
+func open_clear(floor_n: int, leveled: bool, level_n: int, gold_gain: int = 0, perfect_party: bool = false, hold_seconds: float = HOLD, skippable: bool = true, lock_hold: bool = true) -> void:
 	var lines: PackedStringArray = _floor_header_lines(floor_n)
 	lines.append(_foe_line(floor_n))
 	if gold_gain > 0:
@@ -88,7 +89,7 @@ func open_clear(floor_n: int, leveled: bool, level_n: int, gold_gain: int = 0, p
 		lines.append(Locale.line(Game.lang, "bonus"))
 	if perfect_party:
 		lines.append(Locale.line(Game.lang, "perfect_party_bonus"))
-	_show(Locale.line(Game.lang, "stair"), lines, hold_seconds, skippable)
+	_show(Locale.line(Game.lang, "stair"), lines, hold_seconds, skippable, lock_hold)
 
 
 func open_death(floor_n: int, level_n: int, hold_seconds: float = HOLD, skippable: bool = true) -> void:
@@ -96,10 +97,10 @@ func open_death(floor_n: int, level_n: int, hold_seconds: float = HOLD, skippabl
 		"%s %d" % [Locale.line(Game.lang, "floor"), floor_n],
 		"%s %d" % [Locale.line(Game.lang, "level"), level_n],
 	]
-	_show(Locale.line(Game.lang, "leave"), lines, hold_seconds, skippable)
+	_show(Locale.line(Game.lang, "leave"), lines, hold_seconds, skippable, true)
 
 
-func _show(title: String, lines: PackedStringArray, hold_seconds: float = HOLD, skippable: bool = true) -> void:
+func _show(title: String, lines: PackedStringArray, hold_seconds: float = HOLD, skippable: bool = true, lock_hold: bool = true) -> void:
 	_title.text = title
 	_hold_duration = maxf(0.5, hold_seconds)
 	_skippable = skippable
@@ -126,8 +127,11 @@ func _show(title: String, lines: PackedStringArray, hold_seconds: float = HOLD, 
 	_armed = false
 	_arm_ms = 0
 	visible = true
+	mouse_filter = Control.MOUSE_FILTER_STOP if lock_hold else Control.MOUSE_FILTER_IGNORE
 	_fit()
-	Game.tower_hold = true
+	_locked_hold = lock_hold
+	if lock_hold:
+		Game.tower_hold = true
 
 
 ## The painting is already on screen. Four seconds of real time from here.
@@ -157,7 +161,7 @@ func _process(_delta: float) -> void:
 
 
 func _input(event: InputEvent) -> void:
-	if not _open:
+	if not _open or not _locked_hold:
 		return
 	if not (event is InputEventKey or event is InputEventMouseButton):
 		return
@@ -186,6 +190,9 @@ func _close() -> void:
 		return
 	_open = false
 	visible = false
+	if _locked_hold:
+		_locked_hold = false
+		Game.tower_hold = false
 	finished.emit()
 
 

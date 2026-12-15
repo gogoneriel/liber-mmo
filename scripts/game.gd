@@ -3322,7 +3322,28 @@ func player_tower_floor(peer_id: int) -> int:
 
 
 func set_player_tower_floor(peer_id: int, floor_n: int) -> void:
-	_peer_tower_floors[peer_id] = maxi(1, floor_n)
+	var n := maxi(1, floor_n)
+	_peer_tower_floors[peer_id] = n
+	if players.has(peer_id) and typeof(players[peer_id]) == TYPE_DICTIONARY:
+		(players[peer_id] as Dictionary)["tower_floor"] = n
+
+
+func broadcast_peer_tower_floor(peer_id: int, floor_n: int) -> void:
+	if not (is_server and multiplayer.is_server() and tower):
+		return
+	var n := maxi(1, floor_n)
+	for pid in live_peers():
+		sync_pawn_tower_floor.rpc_id(pid, peer_id, n)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_pawn_tower_floor(peer_id: int, floor_n: int) -> void:
+	var n := maxi(1, floor_n)
+	if players.has(peer_id) and typeof(players[peer_id]) == TYPE_DICTIONARY:
+		(players[peer_id] as Dictionary)["tower_floor"] = n
+	var pawn := _pawn_node(peer_id)
+	if pawn != null and pawn.has_method("apply_tower_floor_update"):
+		pawn.apply_tower_floor_update(n)
 
 
 func clear_player_tower_floor(peer_id: int) -> void:
@@ -3502,10 +3523,12 @@ func record_peer_tower_floor(peer_id: int, floor_n: int) -> void:
 
 
 @rpc("authority", "call_remote", "reliable")
-func sync_peer_tower_floor(p_floor: int, portal_until: float = 0.0) -> void:
+func sync_peer_tower_floor(p_floor: int, portal_until: float = 0.0, p_clock: float = -1.0) -> void:
+	if p_clock >= 0.0:
+		c_sim_clock = p_clock
 	tower_floor = maxi(1, p_floor)
 	tower_portal_until = portal_until
-	tower_stairs_open = sim_clock < portal_until
+	tower_stairs_open = portal_until > 0.0 and clock() < portal_until
 	_tag_local_tower_floor(tower_floor)
 	tower_state_changed.emit()
 	var world := _world_node()
@@ -3515,6 +3538,8 @@ func sync_peer_tower_floor(p_floor: int, portal_until: float = 0.0) -> void:
 			world._ensure_floor_ground(tower_floor)
 		if world.has_method("_sync_stairs_portal_visual"):
 			world._sync_stairs_portal_visual()
+		if world.has_method("_refresh_tower_pawn_visibility"):
+			world._refresh_tower_pawn_visibility()
 
 
 ## Kill credit: the chat line for a death, by name.
@@ -3657,10 +3682,10 @@ func sync_tower_state(p_floor: int, p_level: int, p_exp: int, p_hold: bool, p_pe
 	my_level = tower_level
 	my_exp = tower_exp
 	tower_hold = p_hold
-	tower_stairs_open = p_stairs_open
-	tower_portal_until = p_portal_until
-	tower_perfect_party = p_perfect
 	c_sim_clock = p_clock
+	tower_portal_until = p_portal_until
+	tower_stairs_open = p_stairs_open and (p_portal_until <= 0.0 or c_sim_clock < p_portal_until)
+	tower_perfect_party = p_perfect
 	c_phase = "em_jogo"
 	_tag_local_tower_floor(tower_floor)
 	progression_changed.emit()
@@ -6366,9 +6391,11 @@ func _srv_reload_parties() -> void:
 	if typeof(raw) == TYPE_BOOL:
 		return
 	_parties = PartyRules.sanitize(raw if typeof(raw) == TYPE_DICTIONARY else {})
+	_voice_members_at = -1000
 
 
 func _srv_save_parties() -> void:
+	_voice_members_at = -1000
 	if autotest:
 		return
 	var cfg := ConfigFile.new()
@@ -7351,6 +7378,8 @@ var _voice_members_at := -1000
 var _voice_note_channel := "dm"
 var _voice_note_target := ""
 var _voice_note_blob := PackedByteArray()
+## Party id the player explicitly left voice for (cleared when leaving/switching party).
+var _voice_party_opted_out_id := ""
 
 
 func _voice_setup() -> void:
@@ -7407,18 +7436,30 @@ func voice_player_name(peer_id: int) -> String:
 
 # --- client API -------------------------------------------------------------
 
+func _voice_open_mic_pref() -> bool:
+	return bool(settings.get("voice_open_mic", true))
+
+
 func join_party_voice() -> void:
 	var res := VoiceCallRules.can_join_party_voice(not my_party.is_empty())
 	if not bool(res.get("ok", false)):
 		social_feedback.emit(str(res.get("error", "voice_need_party")))
 		return
-	voice_peer.set_party_voice(true)
+	# Never let an active 1:1 call hijack group voice when joining party voice.
+	if voice_call_state != "":
+		voice_hangup()
+	_voice_party_opted_out_id = ""
+	if voice_peer != null:
+		voice_peer.set_party_voice(true)
+		voice_peer.set_open_mic(_voice_open_mic_pref())
 	if is_client_connected():
 		voice_set_party.rpc_id(1, true)
 
 
 ## Leave party voice and hang up. The mic closes.
 func leave_voice() -> void:
+	if not my_party.is_empty():
+		_voice_party_opted_out_id = str(my_party.get("id", ""))
 	if voice_call_state != "":
 		voice_hangup()
 	if voice_peer != null:
@@ -7430,7 +7471,11 @@ func leave_voice() -> void:
 
 func toggle_voice_open_mic() -> void:
 	if voice_peer != null:
-		voice_peer.set_open_mic(not voice_peer.open_mic)
+		var next := not voice_peer.open_mic
+		voice_peer.set_open_mic(next)
+		settings["voice_open_mic"] = next
+		SettingsStore.save_settings(settings)
+		settings_changed.emit()
 
 
 func voice_toggle_mute() -> void:
@@ -7501,10 +7546,24 @@ func _on_voice_frame_ready(kind: int, seq: int, data: PackedByteArray) -> void:
 
 
 func _voice_on_social_changed() -> void:
-	if my_party.is_empty() and voice_peer != null and voice_peer.party_voice:
-		voice_peer.set_party_voice(false)
-		if is_client_connected():
-			voice_set_party.rpc_id(1, false)
+	if voice_peer == null:
+		return
+	if my_party.is_empty():
+		_voice_party_opted_out_id = ""
+		if voice_peer.party_voice:
+			voice_peer.set_party_voice(false)
+			if voice_call_state == "":
+				voice_peer.set_open_mic(false)
+			if is_client_connected():
+				voice_set_party.rpc_id(1, false)
+		return
+	var party_id := str(my_party.get("id", ""))
+	if not party_id.is_empty() and party_id != _voice_party_opted_out_id:
+		if not voice_peer.party_voice:
+			join_party_voice()
+		elif is_client_connected():
+			# Ensure the server still knows we are in party voice after syncs.
+			voice_set_party.rpc_id(1, true)
 
 
 func _voice_set_call(state: String, other: int, other_name: String) -> void:
@@ -7729,12 +7788,14 @@ func voice_call_update(state: String, other: int, other_name: String, code: Stri
 		return
 	if state == "ended":
 		_voice_set_call("", 0, "")
-		if voice_peer != null:
+		if voice_peer != null and not voice_peer.party_voice:
 			voice_peer.set_open_mic(false)
 	else:
 		_voice_set_call(state, other, other_name)
 		if state == "active":
 			AudioDirector.play_ui("ui_confirm")
+			if voice_peer != null:
+				voice_peer.set_open_mic(_voice_open_mic_pref())
 	if not code.is_empty():
 		social_feedback.emit(code)
 
@@ -8356,6 +8417,9 @@ func _srv_travel_peer(sender: int, z: String, fn: int) -> void:
 	_peer_zones[sender] = z
 	players[sender]["zone_id"] = z
 	players[sender]["tower_floor"] = fn
+	_voice_members_at = -1000
+	if z == ZoneRules.ZONE_TOWER:
+		broadcast_peer_tower_floor(sender, fn)
 	var faction := str((players[sender] as Dictionary).get("faction", "aethor"))
 	var dest := ZoneRules.spawn_point(z, sender, faction, fn)
 	pawn.info["zone_id"] = z

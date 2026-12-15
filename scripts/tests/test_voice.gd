@@ -145,6 +145,22 @@ static func _processor(failures: Array[String]) -> void:
 		sent += hum.process(_tone(60.0, 0.006, 320, k * 320)).size()
 	if sent != 0:
 		failures.append("a faint steady hum must not open the gate")
+	# Quiet headset speech (0.015 amp) must still open the tuned gate at default sensitivity.
+	var quiet_gate := VoiceMicProcessor.new()
+	var quiet_frames := quiet_gate.process(_tone(350.0, 0.015, 320))
+	if quiet_frames.is_empty():
+		failures.append("a quiet voice (0.015 amp) should open the tuned gate at default sensitivity")
+	# Holding PTT / Radio bypasses the noise gate so soft speech is never dropped.
+	var ptt := VoiceMicProcessor.new()
+	var ptt_frames := ptt.process(_tone(300.0, 0.003, 320), true)
+	if ptt_frames.is_empty():
+		failures.append("PTT bypass_gate=true must always transmit frames without gate drop")
+	# voice_open_mic setting defaults to true and sanitizes cleanly.
+	var s_def := SettingsStore.defaults()
+	if not bool(s_def.get("voice_open_mic", false)):
+		failures.append("SettingsStore voice_open_mic must default to true")
+	if bool(SettingsStore.sanitize({"voice_open_mic": false}).get("voice_open_mic", true)):
+		failures.append("SettingsStore.sanitize must preserve voice_open_mic=false")
 	var ds := VoiceMicProcessor.Downsampler.new(48000.0, 16000.0)
 	var block := PackedVector2Array()
 	block.resize(4800)

@@ -38,6 +38,7 @@ static func defaults() -> Dictionary:
 		"voice_volume": 0.9,
 		"voice_sensitivity": 1.0,
 		"voice_input": "",
+		"voice_open_mic": true,
 	}
 
 
@@ -76,6 +77,7 @@ static func sanitize(raw: Variant) -> Dictionary:
 	out["voice_volume"] = clampf(float(d.get("voice_volume", out["voice_volume"])), 0.0, 2.0)
 	out["voice_sensitivity"] = clampf(float(d.get("voice_sensitivity", out["voice_sensitivity"])), 0.25, 4.0)
 	out["voice_input"] = str(d.get("voice_input", out["voice_input"])).substr(0, 120)
+	out["voice_open_mic"] = bool(d.get("voice_open_mic", out["voice_open_mic"]))
 	return out
 
 

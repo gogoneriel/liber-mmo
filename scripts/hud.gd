@@ -998,8 +998,10 @@ func _refresh_tower_header() -> void:
 	else:
 		tower_floor_sub.add_theme_color_override("font_color", Color(0.8, 0.86, 0.96))
 
-	if Game.tower_stairs_open:
-		var left := maxf(0.0, Game.tower_portal_until - Game.sim_clock)
+	var portal_now := Game.clock()
+	var portal_open := Game.tower_stairs_open and (Game.tower_portal_until <= 0.0 or portal_now < Game.tower_portal_until)
+	if portal_open:
+		var left := maxf(0.0, Game.tower_portal_until - portal_now)
 		if left <= 0.0 and Game.tower_portal_until <= 0.0:
 			left = TowerData.PORTAL_SECONDS
 		tower_portal_label.text = "✦  %s · %ds" % [Locale.line(Game.lang, "stairs_open"), int(ceil(left))]
@@ -1015,9 +1017,12 @@ func _refresh_tower_header() -> void:
 			var inf = node.get("info")
 			if typeof(inf) != TYPE_DICTIONARY:
 				continue
-			if int(inf.get("floor", Game.tower_floor)) != Game.tower_floor:
+			var mf := int((inf as Dictionary).get("floor", (inf as Dictionary).get("tower_floor", 0)))
+			if mf <= 0 and node is Node3D:
+				mf = TowerData.floor_from_y((node as Node3D).position.y)
+			if mf != Game.tower_floor:
 				continue
-			if bool(inf.get("boss", false)):
+			if bool((inf as Dictionary).get("boss", false)):
 				alive_bosses += 1
 		tower_portal_label.text = "%s (%d)" % [Locale.line(Game.lang, "stairs_locked"), alive_bosses]
 		tower_portal_label.add_theme_color_override("font_color", Color(0.95, 0.85, 0.62))
@@ -1028,14 +1033,23 @@ func _refresh_tower_header() -> void:
 	if coords_label != null:
 		coords_label.text = "%s %d · %s" % [floor_word, Game.tower_floor, tname]
 
-	# Live Floor Boss HP bar
+	# Live Floor Boss HP bar (strictly for the local player's current floor)
 	var live_boss: Node = null
 	for node in get_tree().get_nodes_in_group("players"):
 		if is_instance_valid(node) and bool(node.get("is_mob")) and bool(node.get("alive")):
-			var info_d: Dictionary = node.get("info")
-			if bool(info_d.get("boss", false)):
-				live_boss = node
-				break
+			var info_d: Variant = node.get("info")
+			if typeof(info_d) != TYPE_DICTIONARY:
+				continue
+			var d: Dictionary = info_d
+			if not bool(d.get("boss", false)):
+				continue
+			var bf := int(d.get("floor", d.get("tower_floor", 0)))
+			if bf <= 0 and node is Node3D:
+				bf = TowerData.floor_from_y((node as Node3D).position.y)
+			if bf != Game.tower_floor:
+				continue
+			live_boss = node
+			break
 	if live_boss != null:
 		var st: Dictionary = live_boss.get("state")
 		var b_hp := float(st.get("hp", 0))
@@ -1066,7 +1080,8 @@ func _refresh_stairs_prompt() -> void:
 	if stairs_prompt_pill == null:
 		return
 	var world := get_tree().current_scene
-	var show_it := Game.tower and Game.tower_stairs_open and not Game.tower_hold and not Game.ui_modal_open \
+	var portal_ok := Game.tower_stairs_open and (Game.tower_portal_until <= 0.0 or Game.clock() < Game.tower_portal_until)
+	var show_it := Game.tower and portal_ok and not Game.tower_hold and not Game.ui_modal_open \
 		and world != null and world.has_method("is_near_stairs") and bool(world.call("is_near_stairs"))
 	stairs_prompt_pill.visible = show_it
 	if show_it:
@@ -3348,10 +3363,20 @@ class Minimap:
 			draw_circle(kp, 4.0, Color(1.0, 0.82, 0.30, 0.95))
 			draw_arc(kp, 5.5, 0.0, TAU, 16, Color(1.0, 0.95, 0.65, 0.8), 1.0, true)
 
-		# Players, Mobs, and Floor Boss
+		# Players, Mobs, and Floor Boss (strictly on the local player's floor)
 		for pawn in get_tree().get_nodes_in_group("players"):
 			if not is_instance_valid(pawn):
 				continue
+			if pawn is Node3D and not (pawn as Node3D).visible:
+				continue
+			var pinfo_v: Variant = pawn.get("info")
+			if typeof(pinfo_v) == TYPE_DICTIONARY:
+				var pinfo_d: Dictionary = pinfo_v
+				var pfloor := int(pinfo_d.get("tower_floor", pinfo_d.get("floor", 0)))
+				if pfloor <= 0 and pawn is Node3D:
+					pfloor = TowerData.floor_from_y((pawn as Node3D).position.y)
+				if pfloor != Game.tower_floor:
+					continue
 			var pt := map_pos.call(pawn.position.x, pawn.position.z) as Vector2
 			var is_mob := bool(pawn.get("is_mob"))
 			var is_alive := bool(pawn.get("alive"))

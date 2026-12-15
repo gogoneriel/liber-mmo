@@ -31,6 +31,7 @@ func _ready() -> void:
 	Game.voice_speaking_changed.connect(func(_p: int, _on: bool) -> void: _mark())
 	Game.voice_peer.state_changed.connect(_mark)
 	Game.settings_changed.connect(_mark)
+	Game.social_changed.connect(_mark)
 	resized.connect(_layout)
 	call_deferred("_layout")
 
@@ -42,6 +43,8 @@ func _exit_tree() -> void:
 		Game.voice_peer.state_changed.disconnect(_mark)
 	if Game.settings_changed.is_connected(_mark):
 		Game.settings_changed.disconnect(_mark)
+	if Game.social_changed.is_connected(_mark):
+		Game.social_changed.disconnect(_mark)
 
 
 func _mark() -> void:
@@ -85,7 +88,14 @@ func _build() -> void:
 	_btn_mute = _small(func() -> void: Game.voice_toggle_mute())
 	_btn_deaf = _small(func() -> void: Game.voice_toggle_deafen())
 	_btn_open = _small(func() -> void: Game.toggle_voice_open_mic())
-	_btn_hang = _small(func() -> void: Game.voice_hangup())
+	_btn_hang = _small(func() -> void:
+		if Game.voice_call_state != "":
+			Game.voice_hangup()
+		elif Game.voice_peer != null and Game.voice_peer.party_voice:
+			Game.leave_voice()
+		elif not Game.my_party.is_empty():
+			Game.join_party_voice()
+	)
 	row.add_child(_btn_mute)
 	row.add_child(_btn_deaf)
 	row.add_child(_btn_open)
@@ -113,7 +123,7 @@ func _process(_delta: float) -> void:
 	if vp == null:
 		return
 	var rec := vp.recording_note
-	_meter.value = clampf(vp.mic_level * 6.0, 0.0, 1.0) if (vp.transmitting or rec) else 0.0
+	_meter.value = clampf(vp.mic_level * 6.0, 0.0, 1.0) if (vp.transmitting or rec or vp.is_wanting_to_talk()) else 0.0
 	var sig := ",".join(PackedStringArray(vp.speaking_peers().map(func(p: int) -> String: return str(p))))
 	if sig != _speaker_sig:
 		_speaker_sig = sig
@@ -164,7 +174,11 @@ func _refresh() -> void:
 		"active":
 			_call_label.text = Locale.line(lang, "voice_in_call") % Game.voice_call_name
 		_:
-			_call_label.text = ""
+			if vp.party_voice and not Game.my_party.is_empty():
+				var members_n := (Game.my_party.get("members", []) as Array).size()
+				_call_label.text = "%s (%d/%d)" % [Locale.line(lang, "voice_ch_party"), members_n, PartyRules.MAX_MEMBERS]
+			else:
+				_call_label.text = ""
 	_call_label.visible = not _call_label.text.is_empty()
 
 	for c in _speakers.get_children():
@@ -180,8 +194,17 @@ func _refresh() -> void:
 	_btn_mute.text = Locale.line(lang, "voice_unmute") if vp.muted else Locale.line(lang, "voice_mute")
 	_btn_deaf.text = Locale.line(lang, "voice_undeafen") if vp.deafened else Locale.line(lang, "voice_deafen")
 	_btn_open.text = Locale.line(lang, "voice_open_on") if vp.open_mic else Locale.line(lang, "voice_open_off")
-	_btn_hang.visible = Game.voice_call_state != ""
-	_btn_hang.text = Locale.line(lang, "voice_hangup")
+	if Game.voice_call_state != "":
+		_btn_hang.visible = true
+		_btn_hang.text = Locale.line(lang, "voice_hangup")
+	elif vp.party_voice:
+		_btn_hang.visible = true
+		_btn_hang.text = Locale.line(lang, "voice_leave")
+	elif not Game.my_party.is_empty():
+		_btn_hang.visible = true
+		_btn_hang.text = Locale.line(lang, "voice_ch_party")
+	else:
+		_btn_hang.visible = false
 	# Hide the whole card in the solo preview and when the hint is switched off
 	# and nothing voice-related is going on.
 	var show_hints := bool(Game.settings.get("hud_hints", true))
