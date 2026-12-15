@@ -43,6 +43,12 @@ static func run() -> Dictionary:
 		failures.append("tower mob ids collide across floors")
 	if TowerData.floor_y(1) != 0.0 or not is_equal_approx(TowerData.floor_y(2), TowerData.FLOOR_Y_GAP):
 		failures.append("floor Y isolation gap drifted")
+	for fl in range(1, 21):
+		var fy := TowerData.floor_y(fl)
+		if TowerData.floor_from_y(fy) != fl or TowerData.floor_from_y(fy + 1.5) != fl or TowerData.floor_from_y(fy + 35.0) != fl:
+			failures.append("floor_from_y failed to map floor %d height %.1f back to %d" % [fl, fy, fl])
+	if TowerData.floor_from_y(-20.0) != 1:
+		failures.append("floor_from_y must clamp below-ground heights to floor 1")
 
 	if TowerData.xp_to_next(1) != 50 or TowerData.xp_to_next(2) != 57 or TowerData.xp_to_next(10) != 176:
 		failures.append("the tower level cost is not the global 15% curve")

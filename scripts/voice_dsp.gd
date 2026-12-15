@@ -5,10 +5,11 @@ extends RefCounted
 ## a soft limiter. The gate is also the voice activity detector, so silence is
 ## never sent (about 0 kbps while nobody speaks). Pure math, no engine nodes.
 
-const MIN_OPEN_LEVEL := 0.010
-const NOISE_MARGIN := 3.0
+const MIN_OPEN_LEVEL := 0.006
+const NOISE_MARGIN := 2.2
 const CLOSE_RATIO := 0.6
-const HOLD_FRAMES := 12  # 240 ms of tail so word endings are not clipped
+const HOLD_FRAMES := 18  # 360 ms of tail so word endings are not clipped
+const MAX_NOISE_FLOOR := 0.018
 const TARGET_RMS := 0.18
 const MIN_GAIN := 0.5
 const MAX_GAIN := 12.0
@@ -87,29 +88,35 @@ func condition(input: PackedFloat32Array) -> PackedFloat32Array:
 
 ## Returns the frames to transmit for this input frame: [] while the gate is
 ## shut, [frame] while open, [pre-roll, frame] on the frame the gate opens.
-func process(input: PackedFloat32Array) -> Array:
+## When `bypass_gate` is true (e.g. holding Push-to-Talk or Radio), audio always
+## transmits without the noise gate dropping quiet speech.
+func process(input: PackedFloat32Array, bypass_gate: bool = false) -> Array:
 	var n := input.size()
 	var out := condition(input)
-	var open_level := maxf(MIN_OPEN_LEVEL, noise_floor * NOISE_MARGIN) / maxf(0.25, sensitivity)
 	var was_open := gate_open
-	if level >= open_level:
+	if bypass_gate:
 		gate_open = true
 		_hold = HOLD_FRAMES
-	elif gate_open and level >= open_level * CLOSE_RATIO:
-		_hold = HOLD_FRAMES
-	elif gate_open:
-		_hold -= 1
-		if _hold <= 0:
-			gate_open = false
-	if not gate_open:
-		# Track the room noise only while the gate is shut.
-		if level < noise_floor:
-			noise_floor = lerpf(noise_floor, level, 0.2)
-		else:
-			noise_floor = minf(0.05, lerpf(noise_floor, level, 0.02))
-		_preroll = out
-		_had_preroll = true
-		return []
+	else:
+		var open_level := maxf(MIN_OPEN_LEVEL, noise_floor * NOISE_MARGIN) / maxf(0.25, sensitivity)
+		if level >= open_level:
+			gate_open = true
+			_hold = HOLD_FRAMES
+		elif gate_open and level >= open_level * CLOSE_RATIO:
+			_hold = HOLD_FRAMES
+		elif gate_open:
+			_hold -= 1
+			if _hold <= 0:
+				gate_open = false
+		if not gate_open:
+			# Track the room noise only while the gate is shut.
+			if level < noise_floor:
+				noise_floor = lerpf(noise_floor, level, 0.2)
+			else:
+				noise_floor = minf(MAX_NOISE_FLOOR, lerpf(noise_floor, level, 0.02))
+			_preroll = out
+			_had_preroll = true
+			return []
 	apply_gain(out)
 	var frames: Array = []
 	if not was_open and _had_preroll and _preroll.size() == n:

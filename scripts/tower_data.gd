@@ -234,6 +234,11 @@ static func floor_y(floor_n: int) -> float:
 	return float(maxi(floor_n, 1) - 1) * FLOOR_Y_GAP
 
 
+## Recover the 1-based floor index from a pawn's world Y coordinate.
+static func floor_from_y(y: float) -> int:
+	return maxi(1, int(floor((y + FLOOR_Y_GAP * 0.25) / FLOOR_Y_GAP)) + 1)
+
+
 static func floor_offset(floor_n: int) -> Vector3:
 	return Vector3(0.0, floor_y(floor_n), 0.0)
 

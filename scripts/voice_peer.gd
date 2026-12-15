@@ -20,6 +20,9 @@ const MIC_IDLE_STOP_SEC := 3.0
 const SPEAK_HOLD_MS := 220
 const VOICE_IDLE_FREE_MS := 8000
 const MAX_INBOX := 6
+const GEN_BUFFER_SEC := 0.5
+const GEN_CAPACITY := int(GEN_BUFFER_SEC * SAMPLE_HZ)
+const TARGET_PLAYBACK_FRAMES := FRAME * 4  # 80 ms cushion to avoid 30-45 FPS underruns
 
 ## Hot mic: transmit by voice activity on the best channel, no key needed.
 var open_mic := false
@@ -180,10 +183,13 @@ func _poll_keys() -> void:
 
 func _pump_mic(delta: float) -> void:
 	var want := is_wanting_to_talk() or recording_note
-	if want:
+	var keep_warm := want or (not muted and (party_voice or open_mic))
+	if keep_warm:
 		_mic_idle = 0.0
 		if not _mic_running:
 			_start_mic()
+		elif _mic_player != null and not _mic_player.playing:
+			_mic_player.play()
 	elif _mic_running:
 		_mic_idle += delta
 		if _mic_idle >= MIC_IDLE_STOP_SEC:
@@ -218,7 +224,8 @@ func _send_chunk(chunk: PackedFloat32Array, want: bool) -> void:
 		_tail = PTT_TAIL_FRAMES
 	else:
 		_tail -= 1
-	var frames := _proc.process(chunk)
+	var manual_key := ptt_held or radio_held
+	var frames := _proc.process(chunk, manual_key)
 	mic_level = _proc.level
 	_set_transmitting(not frames.is_empty())
 	if frames.is_empty():
@@ -398,24 +405,33 @@ func _pump_playback() -> void:
 		var v: Dictionary = _voices[pid]
 		var jb: VoiceJitterBuffer = v["jb"]
 		var playback: AudioStreamGeneratorPlayback = v.get("playback")
+		if playback == null and jb.queued() >= jb.depth:
+			if _ensure_player(int(pid), v):
+				playback = v.get("playback")
 		if playback != null:
-			var cap := int(0.3 * SAMPLE_HZ)
-			var queued := cap - playback.get_frames_available()
+			if not _ensure_player(int(pid), v):
+				playback = null
+			else:
+				playback = v.get("playback")
+		if playback != null:
+			var avail := playback.get_frames_available()
+			var queued := maxi(0, GEN_CAPACITY - avail)
 			var guard := 0
-			while queued < FRAME * 2 and guard < 4:
+			while queued < TARGET_PLAYBACK_FRAMES and guard < 6:
 				guard += 1
 				var f := jb.pop()
 				if f.is_empty():
 					break
-				if not _ensure_player(int(pid), v):
+				if not playback.can_push_buffer(f.size()):
 					break
-				playback = v["playback"]
-				for s in f:
-					playback.push_frame(Vector2(s, s))
+				var stereo := PackedVector2Array()
+				stereo.resize(f.size())
+				for i in f.size():
+					var s := f[i]
+					stereo[i] = Vector2(s, s)
+				playback.push_buffer(stereo)
 				queued += f.size()
 				v["heard_ms"] = now
-		elif jb.queued() >= jb.depth and _ensure_player(int(pid), v):
-			continue
 		var speaking := now - int(v.get("heard_ms", 0)) < SPEAK_HOLD_MS
 		if speaking != bool(v.get("speaking", false)):
 			v["speaking"] = speaking
@@ -440,7 +456,7 @@ func _ensure_player(pid: int, v: Dictionary) -> bool:
 		player.queue_free()
 	var gen := AudioStreamGenerator.new()
 	gen.mix_rate = SAMPLE_HZ
-	gen.buffer_length = 0.3
+	gen.buffer_length = GEN_BUFFER_SEC
 	if pawn != null:
 		var p3 := AudioStreamPlayer3D.new()
 		p3.stream = gen
