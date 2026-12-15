@@ -266,6 +266,36 @@ class IndexerAndApiTests(unittest.TestCase):
         self.assertEqual(code, 200)
         self.assertEqual(actions["items"][0]["status"], "applied")
 
+        # change_nation validates faction and queues cleanly
+        code, _ = self._req(
+            "/api/gm/actions",
+            method="POST",
+            body={
+                "account_key": "w_owner",
+                "char_id": "c2",
+                "type": "change_nation",
+                "reason": "Invalid nation check",
+                "params": {"faction": "bogus"},
+            },
+        )
+        self.assertEqual(code, 400)
+
+        code, cn_res = self._req(
+            "/api/gm/actions",
+            method="POST",
+            body={
+                "account_key": "w_owner",
+                "char_id": "c2",
+                "type": "change_nation",
+                "reason": "Move Erza to Arbone",
+                "params": {"faction": "aethor"},
+            },
+        )
+        self.assertEqual(code, 201)
+        cn_aid = cn_res["action"]["action_id"]
+        qcfg_cn = load_cfg(self.userdata / "server_gm_queue.cfg")
+        self.assertEqual(qcfg_cn["actions"][cn_aid]["params"]["faction"], "aethor")
+
         # Resolve bug ticket & notify player
         code, bres = self._req(
             "/api/bugs/bug_100/resolve",

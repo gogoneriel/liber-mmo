@@ -266,6 +266,15 @@ function renderInspector(data) {
   const potOpts = (state.catalog?.potions || [])
     .map((p) => `<option value="${esc(p.id)}">${esc(p.name)}</option>`)
     .join("");
+  const nationOpts = (
+    state.catalog?.nations || [
+      { code: "drakhar", name: "Rocket" },
+      { code: "aethor", name: "Arbone" },
+      { code: "uni", name: "Uni" },
+    ]
+  )
+    .map((n) => `<option value="${esc(n.code)}" ${c.faction === n.code ? "selected" : ""}>${esc(n.name)} (${esc(n.code)})</option>`)
+    .join("");
 
   const eqHtml = Object.entries(slot.equipment || {})
     .map(([sl, it]) => `<span class="item-chip"><strong>${esc(sl)}:</strong> ${it && it.item_id ? `${esc(it.item_id)} (${esc(it.rarity)})` : `<span class="muted">empty</span>`}</span>`)
@@ -363,6 +372,11 @@ function renderInspector(data) {
       <div class="form-row">
         <input id="gm-rename-name" type="text" maxlength="16" value="${esc(c.name)}" placeholder="New character name..." />
         <button id="btn-gm-rename" class="btn sm">Rename Character</button>
+      </div>
+
+      <div class="form-row">
+        <select id="gm-nation-select">${nationOpts}</select>
+        <button id="btn-gm-nation" class="btn sm">Change Nation</button>
       </div>
 
       <div class="form-row">
@@ -487,6 +501,9 @@ function renderInspector(data) {
   );
   document.getElementById("btn-gm-rename").addEventListener("click", () =>
     runGm("rename_character", { name: document.getElementById("gm-rename-name").value.trim() })
+  );
+  document.getElementById("btn-gm-nation").addEventListener("click", () =>
+    runGm("change_nation", { faction: document.getElementById("gm-nation-select").value })
   );
   document.getElementById("btn-gm-notice").addEventListener("click", () =>
     runGm("send_notice", { message: document.getElementById("gm-notice-msg").value.trim() })

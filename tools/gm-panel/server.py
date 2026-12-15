@@ -42,9 +42,12 @@ VALID_GM_ACTION_TYPES = {
     "remove_relic",
     "set_best_floor",
     "rename_character",
+    "change_nation",
     "rollback_snapshot",
     "send_notice",
 }
+
+VALID_NATIONS = {"drakhar", "aethor", "uni"}
 
 VALID_BUG_STATUSES = {"open", "investigating", "resolved", "wontfix"}
 
@@ -224,6 +227,11 @@ class GmApp:
 
         # Resolve snapshot payload if rollback_snapshot passed snapshot_id.
         clean_params = dict(params or {})
+        if action_type == "change_nation":
+            faction = str(clean_params.get("faction", clean_params.get("nation", ""))).strip().lower()
+            if faction not in VALID_NATIONS:
+                raise ValueError("Invalid nation; must be drakhar (Rocket), aethor (Arbone), or uni (Uni)")
+            clean_params = {"faction": faction}
         if action_type == "rollback_snapshot" and "snapshot" not in clean_params and "snapshot_id" in clean_params:
             snap_id = int(clean_params["snapshot_id"])
             conn = self.indexer.connect()
