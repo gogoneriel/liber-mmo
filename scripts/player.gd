@@ -2128,6 +2128,11 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 	if skill.has("absorb") and kind == "ally":
 		_cast_absorb(skill, now)
 		return true
+	if kind == "self" and skill.has("regen"):
+		var regen_amt := maxi(1, int(round(float(skill["regen"]) * float(state["max_hp"]))))
+		StatusEffects.apply(statuses, "regen", now, float(skill["regen_time"]),
+			{"amount": regen_amt, "interval": float(skill.get("regen_interval", 1.0))})
+		return true
 	if kind == "self" and skill.has("hot"):
 		StatusEffects.apply(statuses, "hot", now, float(skill["hot_time"]),
 			{"amount": int(skill["hot"]), "interval": float(skill["hot_interval"])})

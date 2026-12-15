@@ -607,6 +607,10 @@ async function loadBugs() {
         <button class="btn sm" data-jump-acc="${esc(t.account_key)}" data-jump-cid="${esc(t.char_id)}">Inspect Character</button>
       </div>
       <div class="bug-body">${esc(t.body)}</div>
+      ${t.has_screenshot ? `<div class="bug-shot-wrap">
+        <div class="muted" style="font-size:12px;margin-bottom:4px">Attached Screenshot (click to enlarge)</div>
+        <img class="bug-shot" src="/api/bugs/${encodeURIComponent(t.ticket_id)}/screenshot" loading="lazy" alt="Bug report screenshot" />
+      </div>` : ""}
       <details>
         <summary class="muted" style="cursor:pointer">Auto-attached Character Snapshot</summary>
         <pre class="snap-pre">${esc(JSON.stringify(t.snapshot || {}, null, 2))}</pre>
@@ -625,6 +629,10 @@ async function loadBugs() {
     </div>`
     )
     .join("") || `<div class="card muted">No bug tickets matching this filter.</div>`;
+
+  root.querySelectorAll(".bug-shot").forEach((img) => {
+    img.addEventListener("click", () => openLightbox(img.src));
+  });
 
   root.querySelectorAll("[data-jump-acc]").forEach((btn) => {
     btn.addEventListener("click", async () => {
@@ -655,5 +663,19 @@ async function loadBugs() {
 }
 
 document.getElementById("btn-bugs-search").addEventListener("click", loadBugs);
+
+function openLightbox(src) {
+  let lb = document.getElementById("shot-lightbox");
+  if (!lb) {
+    lb = document.createElement("div");
+    lb.id = "shot-lightbox";
+    lb.className = "lightbox";
+    lb.innerHTML = `<img alt="Bug screenshot full view" />`;
+    lb.addEventListener("click", () => lb.classList.add("hidden"));
+    document.body.appendChild(lb);
+  }
+  lb.querySelector("img").src = src;
+  lb.classList.remove("hidden");
+}
 
 boot();

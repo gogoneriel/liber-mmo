@@ -137,6 +137,7 @@ class IndexerAndApiTests(unittest.TestCase):
                         "title": "Erza reverted to Lv 1",
                         "body": "Leveled Erza to Lv 5 and came back Lv 1.",
                         "snapshot": {"level": 1, "gold": 50},
+                        "screenshot_b64": "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q==",
                     }
                 }
             },
@@ -295,6 +296,23 @@ class IndexerAndApiTests(unittest.TestCase):
         cn_aid = cn_res["action"]["action_id"]
         qcfg_cn = load_cfg(self.userdata / "server_gm_queue.cfg")
         self.assertEqual(qcfg_cn["actions"][cn_aid]["params"]["faction"], "aethor")
+
+        # Bug list reports has_screenshot=True and screenshot endpoint streams JPEG bytes
+        code, bugs_res = self._req("/api/bugs")
+        self.assertEqual(code, 200)
+        self.assertEqual(len(bugs_res["items"]), 1)
+        self.assertTrue(bugs_res["items"][0]["has_screenshot"])
+        self.assertNotIn("screenshot_b64", bugs_res["items"][0])
+
+        req = urllib.request.Request(
+            f"http://127.0.0.1:{self.port}/api/bugs/bug_100/screenshot",
+            headers={"Authorization": f"Bearer {self.token}"},
+        )
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertEqual(resp.headers.get("Content-Type"), "image/jpeg")
+            raw_img = resp.read()
+            self.assertTrue(raw_img.startswith(b"\xff\xd8\xff"))
 
         # Resolve bug ticket & notify player
         code, bres = self._req(

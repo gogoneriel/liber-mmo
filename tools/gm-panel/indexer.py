@@ -83,6 +83,9 @@ class GmIndexer:
             conn = self.connect()
             try:
                 conn.executescript(sql)
+                cols = {row["name"] for row in conn.execute("PRAGMA table_info(bug_tickets)").fetchall()}
+                if "screenshot_b64" not in cols:
+                    conn.execute("ALTER TABLE bug_tickets ADD COLUMN screenshot_b64 TEXT NOT NULL DEFAULT ''")
                 conn.commit()
             finally:
                 conn.close()
@@ -355,16 +358,19 @@ class GmIndexer:
                     for tid, t in tickets.items():
                         if not isinstance(t, dict):
                             continue
+                        ticket_id = str(t.get("ticket_id", tid))
+                        shot_b64 = str(t.get("screenshot_b64", "")).strip()
                         cur = conn.execute(
                             """
                             INSERT OR IGNORE INTO bug_tickets (
                                 ticket_id, status, created_at, updated_at,
                                 account_key, char_id, char_name, category,
-                                title, body, snapshot_json, resolution_note, resolved_by
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                title, body, snapshot_json, screenshot_b64,
+                                resolution_note, resolved_by
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                             (
-                                str(t.get("ticket_id", tid)),
+                                ticket_id,
                                 str(t.get("status", "open")),
                                 int(t.get("created_at", now)),
                                 int(t.get("updated_at", now)),
@@ -375,12 +381,18 @@ class GmIndexer:
                                 str(t.get("title", "")),
                                 str(t.get("body", "")),
                                 json.dumps(t.get("snapshot", {}), sort_keys=True, ensure_ascii=False),
+                                shot_b64,
                                 str(t.get("resolution_note", "")),
                                 str(t.get("resolved_by", "")),
                             ),
                         )
                         if cur.rowcount > 0:
                             stats["bugs_added"] += 1
+                        elif shot_b64:
+                            conn.execute(
+                                "UPDATE bug_tickets SET screenshot_b64=? WHERE ticket_id=? AND screenshot_b64=''",
+                                (shot_b64, ticket_id),
+                            )
 
                 # Sync queued GM actions + Godot server receipts.
                 actions_sec = queue_cfg.get("actions", {})

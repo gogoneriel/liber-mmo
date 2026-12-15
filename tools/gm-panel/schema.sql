@@ -119,6 +119,7 @@ CREATE TABLE IF NOT EXISTS bug_tickets (
     title TEXT NOT NULL DEFAULT '',
     body TEXT NOT NULL DEFAULT '',
     snapshot_json TEXT NOT NULL DEFAULT '{}',
+    screenshot_b64 TEXT NOT NULL DEFAULT '',
     resolution_note TEXT NOT NULL DEFAULT '',
     resolved_by TEXT NOT NULL DEFAULT ''
 );

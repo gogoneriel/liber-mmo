@@ -677,8 +677,34 @@ def make_handler(app: GmApp) -> type[BaseHTTPRequestHandler]:
                     for r in rows:
                         d = dict(r)
                         d["snapshot"] = json.loads(d.pop("snapshot_json"))
+                        shot = d.pop("screenshot_b64", "") or ""
+                        d["has_screenshot"] = bool(shot)
                         out.append(d)
                     _json_response(self, 200, {"items": out})
+                    return
+
+                if path.startswith("/api/bugs/") and path.endswith("/screenshot"):
+                    ticket_id = unquote(path[len("/api/bugs/") : -len("/screenshot")]).strip("/")
+                    row = conn.execute(
+                        "SELECT screenshot_b64 FROM bug_tickets WHERE ticket_id=?",
+                        (ticket_id,),
+                    ).fetchone()
+                    b64 = str(row["screenshot_b64"]).strip() if row is not None else ""
+                    if not b64:
+                        _json_response(self, 404, {"error": "screenshot_not_found"})
+                        return
+                    try:
+                        img_bytes = base64.b64decode(b64, validate=True)
+                    except Exception:
+                        _json_response(self, 404, {"error": "invalid_screenshot"})
+                        return
+                    ctype = "image/png" if img_bytes.startswith(b"\x89PNG\r\n\x1a\n") else "image/jpeg"
+                    self.send_response(200)
+                    self.send_header("Content-Type", ctype)
+                    self.send_header("Content-Length", str(len(img_bytes)))
+                    self.send_header("Cache-Control", "private, max-age=300")
+                    self.end_headers()
+                    self.wfile.write(img_bytes)
                     return
 
                 if path == "/api/gm/actions":

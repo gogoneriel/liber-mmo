@@ -24,6 +24,30 @@ const MIN_BODY_LEN := 8
 const MAX_TITLE_LEN := 80
 const MAX_BODY_LEN := 600
 const MAX_TICKETS := 500
+const MAX_SCREENSHOT_BYTES := 180000
+const MAX_SCREENSHOT_B64_LEN := 240000
+
+
+static func sanitize_screenshot_b64(raw: Variant) -> String:
+	var s := str(raw).replace("\r", "").replace("\n", "").replace(" ", "").strip_edges()
+	if s.is_empty() or s.length() > MAX_SCREENSHOT_B64_LEN:
+		return ""
+	# Require JPEG (/9j/) or PNG (iVBORw0KGgo) base64 header so only real images are stored.
+	if not (s.begins_with("/9j/") or s.begins_with("iVBORw0KGgo")):
+		return ""
+	for i in s.length():
+		var c := s.unicode_at(i)
+		var ok := (
+			(c >= 65 and c <= 90)
+			or (c >= 97 and c <= 122)
+			or (c >= 48 and c <= 57)
+			or c == 43
+			or c == 47
+			or c == 61
+		)
+		if not ok:
+			return ""
+	return s
 
 
 static func normalize_category(raw: String) -> String:
@@ -116,8 +140,10 @@ static func make_ticket(
 	title: String,
 	body: String,
 	snapshot: Dictionary,
-	now_unix: int
+	now_unix: int,
+	screenshot_b64: String = ""
 ) -> Dictionary:
+	var clean_shot := sanitize_screenshot_b64(screenshot_b64)
 	return {
 		"ticket_id": AuditRules.sanitize_text(ticket_id, 48),
 		"status": "open",
@@ -130,6 +156,8 @@ static func make_ticket(
 		"title": AuditRules.sanitize_text(title, MAX_TITLE_LEN),
 		"body": AuditRules.sanitize_text(body, MAX_BODY_LEN),
 		"snapshot": snapshot.duplicate(true) if typeof(snapshot) == TYPE_DICTIONARY else {},
+		"screenshot_b64": clean_shot,
+		"has_screenshot": not clean_shot.is_empty(),
 		"resolution_note": "",
 		"resolved_by": "",
 	}

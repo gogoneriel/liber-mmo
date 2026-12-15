@@ -38,5 +38,22 @@ static func run() -> Dictionary:
 	var ticket := BugReportRules.make_ticket("bug_1", "w_owner", "c2", "Erza", "level_progress", "Erza Lv 5", "Lost levels.", snap, 1065)
 	if str(ticket.get("status", "")) != "open" or str(ticket.get("ticket_id", "")) != "bug_1":
 		failures.append("make_ticket must default to open status")
+	if bool(ticket.get("has_screenshot", true)):
+		failures.append("ticket without screenshot must report has_screenshot=false")
+
+	# Screenshot base64 sanitization (JPEG / PNG magic prefix + charset + size cap)
+	var valid_jpg := "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAA=="
+	var valid_png := "iVBORw0KGgoAAAANSUhEUgAAAAEAAAAB"
+	if BugReportRules.sanitize_screenshot_b64(valid_jpg) != valid_jpg:
+		failures.append("valid JPEG base64 must be accepted")
+	if BugReportRules.sanitize_screenshot_b64(valid_png) != valid_png:
+		failures.append("valid PNG base64 must be accepted")
+	if not BugReportRules.sanitize_screenshot_b64("<html>alert(1)</html>").is_empty():
+		failures.append("non-image payload must be rejected")
+	if not BugReportRules.sanitize_screenshot_b64("/9j/bad!chars").is_empty():
+		failures.append("invalid base64 characters must be rejected")
+	var shot_ticket := BugReportRules.make_ticket("bug_2", "w_owner", "c2", "Erza", "ui_other", "Painted bug", "Red circle marks the glitch.", snap, 1070, valid_jpg)
+	if not bool(shot_ticket.get("has_screenshot", false)) or str(shot_ticket.get("screenshot_b64", "")) != valid_jpg:
+		failures.append("make_ticket must preserve sanitized screenshot_b64")
 
 	return {"pass": failures.is_empty(), "failures": failures}
