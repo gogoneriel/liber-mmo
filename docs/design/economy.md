@@ -69,18 +69,20 @@ chat. Nations, colors and classes stay exactly as in `vision.md`.
   as `(class base + level growth) * (1 + 0.10 * refine)`. The old crit bonus is
   gone; the elemental on-hit procs stay.
 
-## 5. SLETH protection (simulated)
+## 5. SLETH protection (real Arbitrum sLETH + SlethStakingV3)
 
-- A protected attempt costs 1 SLETH (1 USD in the design).
-- Failure: 80% stays inside the item, 20% goes to the stakers (the nodes).
-- Success: 80% goes to the stakers, 20% stays inside the item.
-- Melting the Ethereum destroys it and returns the whole SLETH stored inside to
-  the wallet. The part under 1 SLETH goes to the stakers, so nothing is lost
-  or made up. If the item breaks, the SLETH it held goes to the stakers.
-- The player gets SLETH in the game for 60 gold each (a stand-in price; there is
-  no purchase). SLETH can still be traded and auctioned as a count.
-- The game keeps the wallet balance, the item stock and a staker pool counter.
-  Nothing leaves the game.
+- A protected attempt from +5 up to +20 costs **1 real sLETH** on Arbitrum One
+  via `LiberEtherItems` (`wallet.liberether.com/dashboard/game-items`).
+- Failure: 80% stays inside the NFT (`storedSleth`), 20% transfers directly to
+  `SlethStakingV3` (`0xf6D7Af30878C20761132348C72ec978f3F02Bf3D`) and streams to
+  stakers on `sync()`.
+- Success: 80% transfers directly to `SlethStakingV3`, 20% stays inside the NFT.
+- Melting the NFT burns it onchain and returns the whole `storedSleth` to the
+  owner's wallet; the fractional remainder (< 1 sLETH) goes to `SlethStakingV3`.
+- The old 60-gold in-game SLETH stand-in purchase is retired. Off-chain relics
+  can be refined +0..+5 in-game; upon reaching +5 the server queues a mint grant
+  so the player mints the +5 NFT in LiberWallet and locks it back into the game
+  via signed `walletNfts` claims.
 
 ## 6. Gold sink and castle box
 

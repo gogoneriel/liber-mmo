@@ -17,10 +17,10 @@ const PREFIX := "v1"
 const MAX_CLAIM_LEN := 16384
 const MAX_NFTS := 100
 const MIN_NFT_LEVEL := 5
-const MAX_NFT_LEVEL := 15
+const MAX_NFT_LEVEL := 20
 const MAX_TOKEN_ID_DIGITS := 78
 const MAX_HUNDREDTHS := 1000000000000
-const ELEMENTS := ["", "fire", "water", "earth", "wind", "light", "dark"]
+const ELEMENTS := ["", "fire", "ice", "lightning", "ether"]
 
 
 static func sign_claim(payload: Dictionary, secret: String) -> String:
@@ -124,11 +124,20 @@ static func _sanitize_nfts(raw: Variant) -> Array:
 	return out
 
 
-## NFTs the owner can bring into the game now: not locked in the escrow.
+## NFTs unlocked in the owner's wallet (not locked in the game escrow).
 static func usable_nfts(result: Dictionary) -> Array:
 	var out: Array = []
 	for n in result.get("nfts", []):
 		if not bool((n as Dictionary).get("locked", false)):
+			out.append(n)
+	return out
+
+
+## NFTs locked in the game escrow (brought into LiberEther MMO for combat use).
+static func locked_nfts(result: Dictionary) -> Array:
+	var out: Array = []
+	for n in result.get("nfts", []):
+		if bool((n as Dictionary).get("locked", false)):
 			out.append(n)
 	return out
 

@@ -19,11 +19,13 @@ static func run() -> Dictionary:
 		"sl": 12345,
 		"nfts": [
 			{"id": "7", "lv": 5, "el": "fire", "ss": 400, "lk": 0},
-			{"id": "123456789012345678901234567890", "lv": 8, "el": "water", "ss": 900, "lk": 1},
+			{"id": "123456789012345678901234567890", "lv": 8, "el": "ice", "ss": 900, "lk": 1},
 			{"id": "7", "lv": 6, "el": "", "ss": 1, "lk": 0},
 			{"id": "0xbad", "lv": 5, "el": "", "ss": 0, "lk": 0},
 			{"id": "9", "lv": 4, "el": "", "ss": 0, "lk": 0},
-			{"id": "10", "lv": 6, "el": "wind", "ss": -50, "lk": 0},
+			{"id": "10", "lv": 6, "el": "lightning", "ss": -50, "lk": 0},
+			{"id": "11", "lv": 20, "el": "ether", "ss": 1200, "lk": 1},
+			{"id": "12", "lv": 21, "el": "fire", "ss": 0, "lk": 0},
 			"junk",
 		],
 	}
@@ -34,19 +36,23 @@ static func run() -> Dictionary:
 	if int(ok.get("sleth", 0)) != 12345:
 		failures.append("SLETH balance in hundredths is kept")
 	var nfts: Array = ok.get("nfts", [])
-	if nfts.size() != 3:
-		failures.append("duplicate, non-decimal and below +5 rows are dropped, got %d" % nfts.size())
+	if nfts.size() != 4:
+		failures.append("duplicate, non-decimal, below +5, and above +20 rows are dropped, got %d" % nfts.size())
 	elif str((nfts[0] as Dictionary)["el"]) != "":
 		failures.append("the element exists only from +7")
-	elif str((nfts[1] as Dictionary)["el"]) != "water" or not bool((nfts[1] as Dictionary)["locked"]):
+	elif str((nfts[1] as Dictionary)["el"]) != "ice" or not bool((nfts[1] as Dictionary)["locked"]):
 		failures.append("a +8 keeps its element and the escrow lock")
 	elif int((nfts[2] as Dictionary)["ss"]) != 0 or str((nfts[2] as Dictionary)["el"]) != "":
 		failures.append("negative stored SLETH clamps to zero and +6 has no element")
+	elif int((nfts[3] as Dictionary)["lv"]) != 20 or str((nfts[3] as Dictionary)["el"]) != "ether":
+		failures.append("a +20 NFT keeps level 20 and ether element")
 	if WalletNftClaim.usable_nfts(ok).size() != 2:
-		failures.append("locked NFTs are not usable")
+		failures.append("unlocked NFTs count is 2")
+	if WalletNftClaim.locked_nfts(ok).size() != 2:
+		failures.append("locked in-game NFTs count is 2")
 	if WalletNftClaim.find_nft(ok, "7").is_empty() or not WalletNftClaim.find_nft(ok, "99").is_empty():
 		failures.append("find_nft by token id")
-	if WalletNftClaim.stored_sleth(ok) != 400 + 900 + 0:
+	if WalletNftClaim.stored_sleth(ok) != 400 + 900 + 0 + 1200:
 		failures.append("stored SLETH sums the NFTs")
 
 	var mismatch := WalletNftClaim.verify(tok, secret, other, now)

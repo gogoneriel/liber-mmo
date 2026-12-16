@@ -1,0 +1,22 @@
+[Unit]
+Description=LiberEther MMO +5 NFT Mint Grant Bridge (Godot -> LiberWallet)
+After=network-online.target liber-mmorpg.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=liber
+Group=liber
+WorkingDirectory=/opt/liber-mmo/tools/vps
+EnvironmentFile=/etc/liber-mmo/auth.env
+Environment=LIBER_WALLET_BASE_URL=https://wallet.liberether.com
+Environment=LIBER_MINT_GRANTS_PATH=/home/liber/.local/share/godot/app_userdata/LiberEther MMO/server_mint_grants.cfg
+ExecStart=/usr/bin/python3 /opt/liber-mmo/tools/vps/mmo_mint_bridge.py
+Restart=always
+RestartSec=3
+MemoryMax=128M
+StandardOutput=journal
+StandardError=journal
+
+[Install]
+WantedBy=multi-user.target

@@ -29,7 +29,6 @@ var _slots: Array = []
 var _open := false
 var _active_tab := "potions"
 var _selected := 0
-var _use_safeguard := false
 var _hint_color := MenuTheme.TEXT_MUTED
 
 
@@ -559,31 +558,30 @@ func _equip_spare(index: int) -> void:
 	_rebuild()
 
 
-func _buy_safeguard() -> void:
-	var err := Game.buy_safeguard()
-	if err == "":
-		AudioDirector.play_ui("shop_buy")
-		_hint_color = Color(0.86, 0.72, 1.0)
-		_hint.text = Locale.line(Game.lang, "eth_safeguard_bought")
-	else:
-		AudioDirector.play_ui("ui_fail")
-		_hint_color = MenuTheme.DANGER
-		_hint.text = Locale.line(Game.lang, "shop_poor")
+func _open_wallet_forge() -> void:
+	AudioDirector.play_ui("ui_confirm")
+	DisplayServer.clipboard_set(Game.WALLET_FORGE_URL)
+	_hint_color = Color(0.86, 0.72, 1.0)
+	_hint.text = (
+		"Link copiado! Abra no navegador: %s" if Game.lang == "pt-BR"
+		else "Link copied! Open in browser: %s"
+	) % Game.WALLET_FORGE_URL
 	_rebuild()
 
 
 func _do_refine() -> void:
-	var err := Game.refine_eth_relic(_use_safeguard)
+	var err := Game.refine_eth_relic(false)
 	if err != "":
+		if err == "wallet_only":
+			_open_wallet_forge()
+			return
 		AudioDirector.play_ui("ui_fail")
 		_hint_color = MenuTheme.DANGER
 		match err:
 			"shards":
 				_hint.text = Locale.line(Game.lang, "eth_forge_need_shards")
-			"poor":
+			"poor", "gold":
 				_hint.text = Locale.line(Game.lang, "shop_poor")
-			"safeguard":
-				_hint.text = Locale.line(Game.lang, "eth_safeguard_title")
 			_:
 				_hint.text = Locale.line(Game.lang, "eth_none_equipped")
 		_rebuild()
@@ -631,7 +629,7 @@ func _rebuild() -> void:
 		return
 	_gold.text = "%s %d" % [Locale.line(Game.lang, "gold_name"), Game.gold]
 	_shards_lbl.text = "ETH %d" % Game.eth_shards
-	_safeguard_lbl.text = "SLETH %d" % Game.safeguards
+	_safeguard_lbl.text = "sLETH %s" % _sleth_text(Game.wallet_sleth_cents)
 
 	for tid in _tab_buttons:
 		var btn := _tab_buttons[tid] as Button
@@ -843,12 +841,12 @@ func _build_quest_tab() -> void:
 	sginfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sginfo.add_theme_constant_override("separation", 3)
 	var sgtitle := Label.new()
-	sgtitle.text = "%s  (%d)" % [Locale.line(Game.lang, "eth_safeguard_title"), Game.safeguards]
+	sgtitle.text = "sLETH Arbitrum  (%s sLETH)" % _sleth_text(Game.wallet_sleth_cents)
 	sgtitle.add_theme_font_size_override("font_size", 15)
 	sgtitle.add_theme_color_override("font_color", Color(0.90, 0.78, 1.0))
 	sginfo.add_child(sgtitle)
 	var sgdesc := Label.new()
-	sgdesc.text = Locale.line(Game.lang, "eth_safeguard_desc")
+	sgdesc.text = "No +5 o Ethereum vira NFT na Arbitrum. Refino protegido custa 1 sLETH real (80% stakers / 20% NFT no sucesso; 80% NFT / 20% stakers na falha)." if Game.lang == "pt-BR" else "At +5 your Ethereum becomes an Arbitrum NFT. Protected refine costs 1 real sLETH (80% stakers / 20% NFT on win; 80% NFT / 20% stakers on fail)."
 	sgdesc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	sgdesc.add_theme_font_size_override("font_size", 12)
 	sgdesc.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
@@ -856,12 +854,11 @@ func _build_quest_tab() -> void:
 	sgrow.add_child(sginfo)
 
 	var sg_btn := Button.new()
-	sg_btn.text = Locale.line(Game.lang, "eth_safeguard_buy") % EthRelicRules.SAFEGUARD_GOLD
-	sg_btn.custom_minimum_size = Vector2(180, 48)
+	sg_btn.text = "Forja NFT · LiberWallet" if Game.lang == "pt-BR" else "NFT Forge · LiberWallet"
+	sg_btn.custom_minimum_size = Vector2(195, 48)
 	sg_btn.focus_mode = Control.FOCUS_NONE
-	sg_btn.disabled = Game.gold < EthRelicRules.SAFEGUARD_GOLD
 	MenuTheme.apply_button(sg_btn, Color(0.84, 0.64, 1.0), 9, 10, 6)
-	sg_btn.pressed.connect(_buy_safeguard)
+	sg_btn.pressed.connect(_open_wallet_forge)
 	sgrow.add_child(sg_btn)
 	sg_card.add_child(sgrow)
 	_tab_body.add_child(sg_card)
@@ -901,6 +898,9 @@ func _melt_relic(spare_index: int) -> void:
 	var src: Dictionary = Game.eth_equipped if spare_index < 0 else Game.eth_spares[spare_index]
 	var back := EthRelicRules.melt(src)
 	var err := Game.melt_eth_relic(spare_index)
+	if err == "wallet_only":
+		_open_wallet_forge()
+		return
 	if err == "":
 		AudioDirector.play_ui("ui_confirm")
 		_hint_color = MenuTheme.SUCCESS
@@ -1058,9 +1058,8 @@ func _build_refine_tab() -> void:
 	if r < EthRelicRules.MAX_REFINE:
 		var band := EthRelicRules.refine_band(r)
 		var rate := int(round(EthRelicRules.refine_success_chance(r) * 100.0))
-		var gold_cost := EthRelicRules.refine_gold_cost(r)
-		var shard_cost := EthRelicRules.refine_shard_cost(r)
-		var band_color := Color(0.35, 0.92, 0.52) if band == "safe" else Color(1.0, 0.34, 0.32)
+		var is_nft_tier := r >= EthRelicRules.NFT_MIN_REFINE or EthRelicRules.is_onchain_nft(relic)
+		var band_color := Color(0.35, 0.92, 0.52) if band == "safe" else (Color(0.84, 0.64, 1.0) if is_nft_tier else Color(1.0, 0.34, 0.32))
 
 		var risk_row := HBoxContainer.new()
 		risk_row.add_theme_constant_override("separation", 12)
@@ -1068,36 +1067,38 @@ func _build_refine_tab() -> void:
 
 		var band_lbl := Label.new()
 		band_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		band_lbl.text = "%s\n%s" % [
-			Locale.line(Game.lang, "eth_band_" + band),
-			Locale.line(Game.lang, "eth_odds_line") % rate,
-		]
+		if is_nft_tier:
+			band_lbl.text = "%s\n%s" % [
+				("Refino Onchain NFT (+%d → +%d) · 1 sLETH protegido na LiberWallet" if Game.lang == "pt-BR" else "Onchain NFT Refine (+%d → +%d) · 1 sLETH protected in LiberWallet") % [r, r + 1],
+				Locale.line(Game.lang, "eth_odds_line") % rate,
+			]
+		else:
+			band_lbl.text = "%s\n%s" % [
+				Locale.line(Game.lang, "eth_band_" + band),
+				Locale.line(Game.lang, "eth_odds_line") % rate,
+			]
 		band_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		band_lbl.add_theme_font_size_override("font_size", 13)
 		band_lbl.add_theme_color_override("font_color", band_color)
 		risk_row.add_child(band_lbl)
 
 		var refine_btn := Button.new()
-		refine_btn.text = Locale.line(Game.lang, "eth_refine_btn") % [r + 1, shard_cost, gold_cost]
-		refine_btn.custom_minimum_size = Vector2(215, 48)
+		refine_btn.custom_minimum_size = Vector2(225, 48)
 		refine_btn.focus_mode = Control.FOCUS_NONE
-		var can_pay := Game.gold >= gold_cost and Game.eth_shards >= shard_cost \
-			and (not _use_safeguard or band != "break" or Game.safeguards >= 1)
-		refine_btn.disabled = not can_pay
-		MenuTheme.apply_button(refine_btn, GOLD_BRIGHT if band != "break" else Color(1.0, 0.55, 0.35), 10, 12, 8)
-		refine_btn.pressed.connect(_do_refine)
+		if is_nft_tier:
+			refine_btn.text = "Refinar +%d na LiberWallet (sLETH)" % (r + 1) if Game.lang == "pt-BR" else "Refine +%d in LiberWallet (sLETH)" % (r + 1)
+			MenuTheme.apply_button(refine_btn, Color(0.84, 0.64, 1.0), 10, 12, 8)
+			refine_btn.pressed.connect(_open_wallet_forge)
+		else:
+			var gold_cost := EthRelicRules.refine_gold_cost(r)
+			var shard_cost := EthRelicRules.refine_shard_cost(r)
+			refine_btn.text = Locale.line(Game.lang, "eth_refine_btn") % [r + 1, shard_cost, gold_cost]
+			var can_pay := Game.gold >= gold_cost and Game.eth_shards >= shard_cost
+			refine_btn.disabled = not can_pay
+			MenuTheme.apply_button(refine_btn, GOLD_BRIGHT if band != "break" else Color(1.0, 0.55, 0.35), 10, 12, 8)
+			refine_btn.pressed.connect(_do_refine)
 		risk_row.add_child(refine_btn)
 		rcol.add_child(risk_row)
-
-		if band == "break":
-			var sg_toggle := CheckBox.new()
-			sg_toggle.button_pressed = _use_safeguard
-			sg_toggle.disabled = Game.safeguards <= 0
-			sg_toggle.text = Locale.line(Game.lang, "eth_safeguard_use") % Game.safeguards
-			sg_toggle.add_theme_font_size_override("font_size", 13)
-			sg_toggle.add_theme_color_override("font_color", Color(0.88, 0.76, 1.0))
-			sg_toggle.toggled.connect(func(on: bool) -> void: _use_safeguard = on; _rebuild())
-			rcol.add_child(sg_toggle)
 	ref_card.add_child(rcol)
 	_tab_body.add_child(ref_card)
 

@@ -84,13 +84,16 @@ static func empty_relic() -> Dictionary:
 
 
 ## `sleth` is the SLETH stored inside the item, in hundredths. The key is
-## left out while it is zero.
-static func new_relic(refine: int = 0, element: String = "", sleth: int = 0) -> Dictionary:
+## left out while it is zero. `token_id` is set only for verified onchain NFTs.
+static func new_relic(refine: int = 0, element: String = "", sleth: int = 0, token_id: String = "") -> Dictionary:
 	var r := clampi(refine, 0, MAX_REFINE)
 	var el := element if (r >= ELEMENTAL_MIN_REFINE and is_valid_element(element)) else ""
 	var out := {"refine": r, "element": el}
 	if sleth > 0:
 		out["sleth"] = sleth
+	var tid := token_id.strip_edges()
+	if not tid.is_empty():
+		out["token_id"] = tid
 	return out
 
 
@@ -100,7 +103,20 @@ static func sanitize_relic(raw: Variant) -> Dictionary:
 	var d: Dictionary = raw
 	if d.is_empty() or not d.has("refine"):
 		return {}
-	return new_relic(int(d.get("refine", 0)), str(d.get("element", "")), maxi(0, int(d.get("sleth", 0))))
+	var out := new_relic(
+		int(d.get("refine", 0)),
+		str(d.get("element", "")),
+		maxi(0, int(d.get("sleth", 0))),
+		str(d.get("token_id", ""))
+	)
+	var mid := str(d.get("mint_item_id", "")).strip_edges()
+	if not mid.is_empty():
+		out["mint_item_id"] = mid
+	return out
+
+
+static func is_onchain_nft(relic: Dictionary) -> bool:
+	return has_relic(relic) and not str(relic.get("token_id", "")).strip_edges().is_empty()
 
 
 static func has_relic(relic: Dictionary) -> bool:
