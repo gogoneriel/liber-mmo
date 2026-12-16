@@ -72,7 +72,9 @@ chat. Nations, colors and classes stay exactly as in `vision.md`.
 ## 5. SLETH protection (real Arbitrum sLETH + SlethStakingV3)
 
 - A protected attempt from +5 up to +20 costs **1 real sLETH** on Arbitrum One
-  via `LiberEtherItems` (`wallet.liberether.com/dashboard/game-items`).
+  via `LiberEtherItems` (`0x8741852dFf698DDc8F6f497c7AEF22193C95AC5A`, owner
+  Treasury Safe `0x0d42323A9552A2eF4B3BFDA798136D14B4d34343`,
+  `wallet.liberether.com/dashboard/game-items`).
 - Failure: 80% stays inside the NFT (`storedSleth`), 20% transfers directly to
   `SlethStakingV3` (`0xf6D7Af30878C20761132348C72ec978f3F02Bf3D`) and streams to
   stakers on `sync()`.
