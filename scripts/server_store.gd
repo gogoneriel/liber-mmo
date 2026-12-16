@@ -16,6 +16,7 @@ const DEFAULT_GM_NOTICES_PATH := "user://server_gm_notices.cfg"
 const DEFAULT_PRESENCE_PATH := "user://server_heartbeat.cfg"
 const DEFAULT_BUG_REPORTS_PATH := "user://server_bug_reports.cfg"
 const DEFAULT_ACTIVITY_PATH := "user://server_activity.cfg"
+const DEFAULT_MINT_GRANTS_PATH := "user://server_mint_grants.cfg"
 const FLUSH_INTERVAL_SECONDS := 15.0
 const PRESENCE_STALE_SECONDS := 15
 const KNOWN_SERVER_PORTS := [7777, 7778, 7779]
@@ -30,6 +31,7 @@ var gm_notices_path := DEFAULT_GM_NOTICES_PATH
 var presence_path := DEFAULT_PRESENCE_PATH
 var bug_reports_path := DEFAULT_BUG_REPORTS_PATH
 var activity_path := DEFAULT_ACTIVITY_PATH
+var mint_grants_path := DEFAULT_MINT_GRANTS_PATH
 
 var _rosters := {}         # account_key -> Array[slot_dict]
 var _name_index := {}      # lower(name) -> {"account": String, "char_id": String, "name": String}
@@ -670,3 +672,25 @@ func list_bug_reports() -> Array:
 		return int(a.get("created_at", 0)) > int(b.get("created_at", 0))
 	)
 	return out
+
+
+## --- Onchain +5 Ethereum NFT Mint Grants (consumed by VPS sidecar) ----------
+func append_mint_grant(wallet: String, item_key: String, char_id: String, relic_label: String = "Ethereum +5") -> void:
+	if not _enabled:
+		return
+	var w := wallet.strip_edges().to_lower()
+	var k := item_key.strip_edges()
+	if not AuthTicket.is_valid_wallet(w) or k.is_empty():
+		return
+	var cfg := _load_cfg_with_backup(mint_grants_path)
+	if cfg.has_section_key("grants", k):
+		return
+	cfg.set_value("grants", k, {
+		"wallet": w,
+		"item_key": k,
+		"character_id": char_id.strip_edges(),
+		"relic_label": relic_label.strip_edges(),
+		"created_at": int(Time.get_unix_time_from_system()),
+		"sent": false,
+	})
+	_save_cfg_with_backup(mint_grants_path, cfg)

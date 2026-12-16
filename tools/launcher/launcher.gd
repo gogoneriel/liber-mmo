@@ -104,6 +104,7 @@ var _waiting_callback := false
 var _auth_timeout := 0.0
 var _auth_ticket := ""
 var _auth_friends_claim := ""
+var _auth_nfts_claim := ""
 var _auth_server_host := ""
 var _game_pid := 0
 var _watching_game := false
@@ -1174,6 +1175,8 @@ func _on_ticket_response(result: int, response_code: int, body: PackedByteArray)
 	if typeof(raw_fc) != TYPE_STRING or str(raw_fc).strip_edges().is_empty():
 		raw_fc = data.get("friendsClaim", "")
 	_auth_friends_claim = str(raw_fc).strip_edges() if typeof(raw_fc) == TYPE_STRING else ""
+	var raw_nc: Variant = data.get("walletNfts", "")
+	_auth_nfts_claim = str(raw_nc).strip_edges() if typeof(raw_nc) == TYPE_STRING else ""
 	_set_step(2)
 	_headline_lbl.text = "LiberPass verificado!"
 	_status.text = "Iniciando LiberEther MMO…"
@@ -1248,6 +1251,8 @@ func _pass_child_env() -> void:
 	OS.set_environment("LIBER_UPDATE_STATE", _build_update_state_json())
 	if not _auth_friends_claim.is_empty():
 		OS.set_environment("LIBER_WALLET_FRIENDS", _auth_friends_claim)
+	if not _auth_nfts_claim.is_empty():
+		OS.set_environment("LIBER_WALLET_NFTS", _auth_nfts_claim)
 	if not _auth_server_host.is_empty():
 		OS.set_environment("LIBER_MMO_SERVER_HOST", _auth_server_host)
 
@@ -1257,6 +1262,7 @@ func _clear_child_env() -> void:
 	OS.set_environment("LIBER_LAUNCHER_ACTIVE", "")
 	OS.set_environment("LIBER_UPDATE_STATE", "")
 	OS.set_environment("LIBER_WALLET_FRIENDS", "")
+	OS.set_environment("LIBER_WALLET_NFTS", "")
 
 
 func _launch_and_watch(path: String, args: PackedStringArray) -> void:

@@ -195,12 +195,17 @@ var my_appearance: Dictionary = CharacterAppearance.defaults()
 var server_address := DEFAULT_SERVER_HOST
 var server_port := PORT
 ## LiberWallet + LiberPass HMAC ticket injected by the Launcher via env var.
+const WALLET_FORGE_URL := "https://wallet.liberether.com/dashboard/game-items"
 var auth_ticket := ""
 var auth_friends_claim := ""
+var auth_nfts_claim := ""
 var auth_wallet := ""
 var auth_display_name := ""
 var auth_pass_exp := 0
 var auth_ticket_exp := 0
+## Verified onchain Arbitrum sLETH balance (hundredths) and LiberEtherItems NFTs.
+var wallet_sleth_cents := 0
+var wallet_nfts: Array = []
 ## Launcher-provided update metadata (LIBER_LAUNCHER_ACTIVE / LIBER_UPDATE_STATE).
 var launched_via_launcher := false
 var remote_build_id := ""
@@ -213,6 +218,7 @@ var _auth_secret := ""
 var _peer_wallets := {}
 var _wallet_peers := {}
 var _account_wallets := {}
+var _peer_wallet_nfts := {}
 ## peer id -> { "name": String, "faction": String, "class": String }
 var players := {}
 ## Server-known NPC identities (training dummies), same shape as a roster
@@ -488,6 +494,10 @@ func _load_client_auth_from_env() -> void:
 	if not raw_friends.is_empty():
 		auth_friends_claim = raw_friends
 		OS.set_environment("LIBER_WALLET_FRIENDS", "")
+	var raw_nfts := OS.get_environment("LIBER_WALLET_NFTS").strip_edges()
+	if not raw_nfts.is_empty():
+		auth_nfts_claim = raw_nfts
+		OS.set_environment("LIBER_WALLET_NFTS", "")
 	var raw_ticket := OS.get_environment("LIBER_AUTH_TICKET").strip_edges()
 	if raw_ticket.is_empty():
 		return
@@ -836,6 +846,7 @@ func start_tower_client(address: String, port: int = PORT) -> Error:
 
 
 func _release_peer_auth(peer_id: int) -> void:
+	_peer_wallet_nfts.erase(peer_id)
 	if not _peer_wallets.has(peer_id):
 		return
 	var w := str(_peer_wallets[peer_id])
@@ -959,7 +970,7 @@ func _on_connected_to_server() -> void:
 	var world_in_tree := _world_node() != null
 	if world_in_tree:
 		_world_ready_sent = true
-	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, world_in_tree, auth_ticket, CharacterAppearance.sanitize(my_appearance), my_char_id, auth_friends_claim)
+	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, world_in_tree, auth_ticket, CharacterAppearance.sanitize(my_appearance), my_char_id, auth_friends_claim, auth_nfts_claim)
 
 
 ## Called from World._ready() on a connected client once the scene is mounted.
@@ -971,7 +982,7 @@ func notify_world_ready() -> void:
 	if not _registered_self:
 		_registered_self = true
 		_world_ready_sent = true
-		register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, true, auth_ticket, CharacterAppearance.sanitize(my_appearance), my_char_id, auth_friends_claim)
+		register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, true, auth_ticket, CharacterAppearance.sanitize(my_appearance), my_char_id, auth_friends_claim, auth_nfts_claim)
 		return
 	_world_ready_sent = true
 	client_world_ready.rpc_id(1)
@@ -1048,7 +1059,7 @@ func reject_join(reason: String) -> void:
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}, expect_tower: bool = false, p_build: String = "", world_ready: bool = false, p_auth_ticket: String = "", p_appearance: Dictionary = {}, p_char_id: String = "", p_friends_claim: String = "") -> void:
+func register(p_name: String, p_faction: String, p_class: String, p_evolutions: String, p_wallet: Dictionary = {}, expect_tower: bool = false, p_build: String = "", world_ready: bool = false, p_auth_ticket: String = "", p_appearance: Dictionary = {}, p_char_id: String = "", p_friends_claim: String = "", p_nfts_claim: String = "") -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -1187,6 +1198,7 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 		_adopt_wallet(sender, p_wallet)
 	if require_auth and AuthTicket.is_valid_wallet(auth_wallet_addr):
 		_srv_sync_wallet_friends(auth_wallet_addr, p_friends_claim)
+		_srv_sync_wallet_nfts(sender, auth_wallet_addr, p_nfts_claim)
 	if is_peer_connected(sender):
 		join_accepted_rpc.rpc_id(sender)
 	if world_ready:
@@ -2576,6 +2588,8 @@ func _push_wallet(peer_id: int) -> void:
 		"mmorpg": mmorpg,
 		"daily_day": int(w.get("daily_day", 0)),
 		"xp_buff_until": int(w.get("xp_buff_until", 0)),
+		"wallet_sleth_cents": int((_peer_wallet_nfts.get(peer_id, {}) as Dictionary).get("sleth", 0)),
+		"wallet_nfts": ((_peer_wallet_nfts.get(peer_id, {}) as Dictionary).get("nfts", []) as Array).duplicate(true),
 	}
 	sync_wallet.rpc_id(peer_id, int(w["gold"]), (w["potions"] as Dictionary).duplicate(true), (w["slots"] as Array).duplicate(), left, eth_bag)
 
@@ -2626,6 +2640,10 @@ func sync_wallet(p_gold: int, p_potions: Dictionary, p_slots: Array, cooldown_le
 		quests_changed.emit()
 		daily_day = maxi(0, int(eth_bag.get("daily_day", daily_day)))
 		xp_buff_until = maxi(0, int(eth_bag.get("xp_buff_until", xp_buff_until)))
+		if eth_bag.has("wallet_sleth_cents"):
+			wallet_sleth_cents = maxi(0, int(eth_bag["wallet_sleth_cents"]))
+		if eth_bag.has("wallet_nfts") and eth_bag["wallet_nfts"] is Array:
+			wallet_nfts = (eth_bag["wallet_nfts"] as Array).duplicate(true)
 	wallet_changed.emit()
 
 
@@ -2868,21 +2886,9 @@ func server_equip_eth(spare_index: int) -> void:
 	_push_wallet(sender)
 
 
-## Acquire one SLETH Safeguard Seal (in-session Ouro stand-in for future SLETH hook).
+## Simulated gold SLETH purchase is retired: real sLETH lives in LiberWallet on Arbitrum One.
 func buy_safeguard() -> String:
-	if gold < EthRelicRules.SAFEGUARD_GOLD:
-		return "gold"
-	if safeguards >= EthRelicRules.SAFEGUARD_CAP:
-		return "cap"
-	if preview:
-		gold -= EthRelicRules.SAFEGUARD_GOLD
-		safeguards = mini(EthRelicRules.SAFEGUARD_CAP, safeguards + 1)
-		wallet_changed.emit()
-		return ""
-	if (tower or is_peacetime_castle()) and is_client_connected():
-		server_buy_safeguard.rpc_id(1)
-		return ""
-	return "closed"
+	return "wallet_only"
 
 
 @rpc("any_peer", "call_remote", "reliable")
@@ -2890,54 +2896,45 @@ func server_buy_safeguard() -> void:
 	if not (is_server and multiplayer.is_server() and (tower or is_peacetime_castle())):
 		return
 	var sender := multiplayer.get_remote_sender_id()
-	if not players.has(sender):
-		return
-	var w := _server_wallet(sender)
-	if int(w["gold"]) < EthRelicRules.SAFEGUARD_GOLD or int(w["safeguards"]) >= EthRelicRules.SAFEGUARD_CAP:
+	if players.has(sender):
 		_push_wallet(sender)
-		return
-	_sink_gold(w, EthRelicRules.SAFEGUARD_GOLD)
-	w["safeguards"] = mini(EthRelicRules.SAFEGUARD_CAP, int(w["safeguards"]) + 1)
-	_push_wallet(sender)
 
 
-## Attempt to refine the currently equipped ETH Relic by +1 (up to +20).
+## Attempt to refine the currently equipped ETH Relic by +1.
+## Levels +0..+4 -> +5 happen in-game; at +5 the relic becomes an Arbitrum NFT
+## refined onchain with real 1 sLETH in LiberWallet.
 func refine_eth_relic(use_safeguard: bool = false) -> String:
 	if not EthRelicRules.has_relic(eth_equipped):
 		return "none"
 	var cur := EthRelicRules.refine_level(eth_equipped)
 	if cur >= EthRelicRules.MAX_REFINE:
 		return "max"
+	if cur >= EthRelicRules.NFT_MIN_REFINE or EthRelicRules.is_onchain_nft(eth_equipped):
+		return "wallet_only"
 	var g_cost := EthRelicRules.refine_gold_cost(cur)
 	var s_cost := EthRelicRules.refine_shard_cost(cur)
 	if gold < g_cost:
 		return "gold"
 	if eth_shards < s_cost:
 		return "shards"
-	var protect := use_safeguard and EthRelicRules.refine_band(cur) == "break" and safeguards >= EthRelicRules.SLETH_PER_PROTECTION
 	if preview:
 		gold -= g_cost
 		eth_shards -= s_cost
-		var res := EthRelicRules.resolve_refine(eth_equipped, _eth_rng.randf(), protect)
-		if bool(res["safeguard_used"]):
-			safeguards = maxi(0, safeguards - EthRelicRules.SLETH_PER_PROTECTION)
-		sleth_staker_pool += int(res["to_pool"])
+		var res := EthRelicRules.resolve_refine(eth_equipped, _eth_rng.randf(), false)
 		eth_equipped = res["relic"]
 		_refresh_local_pawn_eth()
 		wallet_changed.emit()
 		var outcome := str(res["outcome"])
-		if bool(res["awakened"]):
-			outcome = "awakened"
 		eth_refine_feedback.emit(outcome, cur, EthRelicRules.refine_level(eth_equipped))
 		return ""
 	if (tower or is_peacetime_castle()) and is_client_connected():
-		server_refine_eth.rpc_id(1, use_safeguard)
+		server_refine_eth.rpc_id(1, false)
 		return ""
 	return "closed"
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func server_refine_eth(use_safeguard: bool = false) -> void:
+func server_refine_eth(_use_safeguard: bool = false) -> void:
 	if not (is_server and multiplayer.is_server() and (tower or is_peacetime_castle())):
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -2949,7 +2946,7 @@ func server_refine_eth(use_safeguard: bool = false) -> void:
 		_push_wallet(sender)
 		return
 	var cur := EthRelicRules.refine_level(eq)
-	if cur >= EthRelicRules.MAX_REFINE:
+	if cur >= EthRelicRules.NFT_MIN_REFINE or EthRelicRules.is_onchain_nft(eq):
 		_push_wallet(sender)
 		return
 	var g_cost := EthRelicRules.refine_gold_cost(cur)
@@ -2957,18 +2954,23 @@ func server_refine_eth(use_safeguard: bool = false) -> void:
 	if int(w["gold"]) < g_cost or int(w["eth_shards"]) < s_cost:
 		_push_wallet(sender)
 		return
-	var protect := use_safeguard and EthRelicRules.refine_band(cur) == "break" and int(w["safeguards"]) >= EthRelicRules.SLETH_PER_PROTECTION
 	_sink_gold(w, g_cost)
 	w["eth_shards"] = int(w["eth_shards"]) - s_cost
-	var res := EthRelicRules.resolve_refine(eq, _eth_rng.randf(), protect)
-	if bool(res["safeguard_used"]):
-		w["safeguards"] = maxi(0, int(w["safeguards"]) - EthRelicRules.SLETH_PER_PROTECTION)
-	sleth_staker_pool += int(res["to_pool"])
-	_srv_sync_economy()
-	w["eth_equipped"] = res["relic"]
+	var res := EthRelicRules.resolve_refine(eq, _eth_rng.randf(), false)
+	var next_relic: Dictionary = res["relic"]
+	var new_refine := EthRelicRules.refine_level(next_relic)
+	# At +5 the relic qualifies to mint as an Arbitrum NFT in LiberWallet.
+	if str(res["outcome"]) == "success" and cur < EthRelicRules.NFT_MIN_REFINE and new_refine >= EthRelicRules.NFT_MIN_REFINE:
+		var owner_wallet := str(_peer_wallets.get(sender, "")).strip_edges().to_lower()
+		var char_id := str(_peer_char_ids.get(sender, ""))
+		if AuthTicket.is_valid_wallet(owner_wallet):
+			var grant_key := "%s:%s:%d:%d" % [owner_wallet, char_id, int(Time.get_unix_time_from_system()), _eth_rng.randi()]
+			next_relic["mint_item_id"] = grant_key
+			if _store != null:
+				_store.append_mint_grant(owner_wallet, grant_key, char_id, "Ethereum +5")
+	w["eth_equipped"] = next_relic
 	_refresh_server_pawn_eth(sender, w["eth_equipped"])
 	_push_wallet(sender)
-	var new_refine := EthRelicRules.refine_level(w["eth_equipped"])
 	if new_refine > 0:
 		record_quest_event(sender, "eth_refine", new_refine)
 	_srv_persist_peer_character(sender)
@@ -2979,18 +2981,14 @@ func server_refine_eth(use_safeguard: bool = false) -> void:
 		sync_eth_refine_result.rpc_id(sender, outcome, cur, new_refine)
 
 
-## Melt an ETH Relic (spare index, or -1 for the equipped one). It is destroyed
-## and the SLETH stored inside comes back to the wallet.
+## Melt an off-chain ETH Relic (onchain NFTs melt directly in LiberWallet for real sLETH).
 func melt_eth_relic(spare_index: int = -1) -> String:
 	if spare_index >= eth_spares.size() or (spare_index < 0 and not EthRelicRules.has_relic(eth_equipped)):
 		return "none"
 	var src: Dictionary = eth_equipped if spare_index < 0 else eth_spares[spare_index]
-	var back := EthRelicRules.melt(src)
-	if safeguards + int(back["sleth"]) > EthRelicRules.SAFEGUARD_CAP:
-		return "cap"
+	if EthRelicRules.is_onchain_nft(src) or EthRelicRules.is_nft(src):
+		return "wallet_only"
 	if preview:
-		safeguards += int(back["sleth"])
-		sleth_staker_pool += int(back["to_pool"])
 		if spare_index < 0:
 			eth_equipped = EthRelicRules.empty_relic()
 			_refresh_local_pawn_eth()
@@ -3019,13 +3017,9 @@ func server_melt_eth(spare_index: int) -> void:
 		_push_wallet(sender)
 		return
 	var src: Dictionary = eq if spare_index < 0 else sp[spare_index]
-	var back := EthRelicRules.melt(src)
-	if int(w["safeguards"]) + int(back["sleth"]) > EthRelicRules.SAFEGUARD_CAP:
+	if EthRelicRules.is_onchain_nft(src) or EthRelicRules.is_nft(src):
 		_push_wallet(sender)
 		return
-	w["safeguards"] = int(w["safeguards"]) + int(back["sleth"])
-	sleth_staker_pool += int(back["to_pool"])
-	_srv_sync_economy()
 	if spare_index < 0:
 		w["eth_equipped"] = EthRelicRules.empty_relic()
 		_refresh_server_pawn_eth(sender, w["eth_equipped"])
@@ -6497,6 +6491,73 @@ func _srv_save_wallet_links() -> void:
 ## Verify a signed LiberWallet friends claim (if present), persist wallet links
 ## across server processes, and auto-seed mutual `origin: wallet` friendships
 ## whenever a LiberWallet friend has or creates a character on this server.
+## Verify the signed `LIBER_WALLET_NFTS` claim from LiberWallet and reconcile
+## locked Arbitrum `LiberEtherItems` NFTs into the peer's live relic bag.
+func _srv_sync_wallet_nfts(peer_id: int, wallet: String, p_nfts_claim: String = "") -> void:
+	if autotest or not is_server or _auth_secret.is_empty():
+		return
+	var owner := wallet.strip_edges().to_lower()
+	if not AuthTicket.is_valid_wallet(owner):
+		return
+	var claim_str := p_nfts_claim.strip_edges()
+	var verified := WalletNftClaim.verify(claim_str, _auth_secret, owner)
+	if not bool(verified.get("ok", false)):
+		return
+	var sleth_cents := int(verified.get("sleth", 0))
+	var all_nfts: Array = verified.get("nfts", [])
+	_peer_wallet_nfts[peer_id] = {
+		"sleth": sleth_cents,
+		"nfts": all_nfts.duplicate(true),
+	}
+	if not _wallets.has(peer_id):
+		return
+	var w: Dictionary = _wallets[peer_id]
+	# Build map of locked (in-game escrow) onchain NFTs by token_id.
+	var locked_by_id := {}
+	for n in WalletNftClaim.locked_nfts(verified):
+		var nd: Dictionary = n
+		locked_by_id[str(nd.get("id", ""))] = EthRelicRules.new_relic(
+			int(nd.get("lv", 5)),
+			str(nd.get("el", "")),
+			int(nd.get("ss", 0)),
+			str(nd.get("id", ""))
+		)
+	var seen_ids := {}
+	var eq: Dictionary = w.get("eth_equipped", {})
+	if EthRelicRules.is_onchain_nft(eq):
+		var tid := str(eq.get("token_id", ""))
+		if locked_by_id.has(tid):
+			w["eth_equipped"] = (locked_by_id[tid] as Dictionary).duplicate(true)
+			seen_ids[tid] = true
+		else:
+			w["eth_equipped"] = EthRelicRules.empty_relic()
+	var new_spares: Array = []
+	for s in (w.get("eth_spares", []) as Array):
+		var sd := EthRelicRules.sanitize_relic(s)
+		if not EthRelicRules.has_relic(sd):
+			continue
+		if EthRelicRules.is_onchain_nft(sd):
+			var stid := str(sd.get("token_id", ""))
+			if locked_by_id.has(stid) and not seen_ids.has(stid):
+				new_spares.append((locked_by_id[stid] as Dictionary).duplicate(true))
+				seen_ids[stid] = true
+		else:
+			new_spares.append(sd)
+	for tid in locked_by_id.keys():
+		if seen_ids.has(tid):
+			continue
+		if not EthRelicRules.has_relic(w.get("eth_equipped", {})):
+			w["eth_equipped"] = (locked_by_id[tid] as Dictionary).duplicate(true)
+			seen_ids[tid] = true
+		elif new_spares.size() < EthRelicRules.MAX_SPARES:
+			new_spares.append((locked_by_id[tid] as Dictionary).duplicate(true))
+			seen_ids[tid] = true
+	w["eth_spares"] = new_spares
+	_refresh_server_pawn_eth(peer_id, w["eth_equipped"])
+	if is_peer_live(peer_id):
+		_push_wallet(peer_id)
+
+
 func _srv_sync_wallet_friends(wallet: String, p_friends_claim: String = "") -> void:
 	if autotest or not is_server:
 		return
