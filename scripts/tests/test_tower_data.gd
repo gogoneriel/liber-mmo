@@ -206,4 +206,54 @@ static func run() -> Dictionary:
 	if TowerData.alquimista_id(1) != 1900000001:
 		failures.append("Floor 1 Alquimista lost its original id")
 
+	# Endless scaling past floor 20: bosses grow bigger, stronger, faster;
+	# higher floors always pay more XP yet leveling always takes more clears.
+	var check_floors := [1, 10, 20, 25, 40, 60]
+	for i in range(check_floors.size() - 1):
+		var fa: int = check_floors[i]
+		var fb: int = check_floors[i + 1]
+		if TowerData.enemy_hp("warrior", fb) <= TowerData.enemy_hp("warrior", fa):
+			failures.append("enemy_hp did not increase from floor %d to %d" % [fa, fb])
+		if TowerData.boss_hp("warrior", fb) <= TowerData.boss_hp("warrior", fa):
+			failures.append("boss_hp did not increase from floor %d to %d" % [fa, fb])
+		if TowerData.boss_strike(fb) <= TowerData.boss_strike(fa):
+			failures.append("boss_strike did not increase from floor %d to %d" % [fa, fb])
+		if TowerData.scale_mob_damage(40, fb, true) <= TowerData.scale_mob_damage(40, fa, true):
+			failures.append("boss skill damage did not increase from floor %d to %d" % [fa, fb])
+		if TowerData.floor_total_xp(fb) <= TowerData.floor_total_xp(fa):
+			failures.append("floor_total_xp did not increase from floor %d to %d" % [fa, fb])
+		if GoldRules.clear_gold(fb) <= GoldRules.clear_gold(fa):
+			failures.append("clear_gold did not increase from floor %d to %d" % [fa, fb])
+	if TowerData.scale_mob_damage(40, 10, true) <= TowerData.scale_mob_damage(40, 10, false):
+		failures.append("boss skill damage must exceed trash mob skill damage")
+	if TowerData.ascension_combat_mult(20) != 1.0 or TowerData.ascension_combat_mult(25) <= 1.0:
+		failures.append("ascension_combat_mult must stay 1.0 through floor 20 and rise past 20")
+	if TowerData.boss_strike_cooldown(40) >= TowerData.boss_strike_cooldown(10) \
+			or TowerData.boss_strike_cooldown(10) >= TowerData.boss_strike_cooldown(1) \
+			or TowerData.boss_strike_cooldown(999) < TowerData.BOSS_STRIKE_COOLDOWN_MIN - 0.001:
+		failures.append("boss_strike_cooldown progression or minimum floor broke")
+	if TowerData.boss_skill_interval(40) >= TowerData.boss_skill_interval(10) \
+			or TowerData.boss_skill_interval(10) >= TowerData.boss_skill_interval(1) \
+			or TowerData.boss_skill_interval(999) < TowerData.BOSS_SKILL_INTERVAL_MIN - 0.001:
+		failures.append("boss_skill_interval progression or minimum floor broke")
+	if not is_equal_approx(TowerData.boss_visual_scale(1), TowerData.BOSS_VISUAL):
+		failures.append("floor 1 boss_visual_scale must stay at BOSS_VISUAL (1.5)")
+	if TowerData.boss_visual_scale(25) <= TowerData.boss_visual_scale(10) \
+			or TowerData.boss_visual_scale(10) <= TowerData.boss_visual_scale(1) \
+			or TowerData.boss_visual_scale(200) > TowerData.BOSS_VISUAL_MAX + 0.001:
+		failures.append("boss_visual_scale did not climb smoothly to BOSS_VISUAL_MAX (3.0)")
+	if TowerData.mob_visual_scale("crypt_brute", 25, false) <= TowerData.mob_visual_scale("crypt_brute", 1, false):
+		failures.append("Cycle 2 trash mob visual scale did not grow")
+	for fl in range(10, 85):
+		var xp_a := float(TowerData.floor_total_xp(fl))
+		var xp_b := float(TowerData.floor_total_xp(fl + 1))
+		if xp_b <= xp_a:
+			failures.append("floor %d did not pay more XP than floor %d" % [fl + 1, fl])
+			break
+		var clears_a := float(LevelRules.xp_to_next(fl)) / xp_a
+		var clears_b := float(LevelRules.xp_to_next(fl + 1)) / xp_b
+		if clears_b <= clears_a:
+			failures.append("leveling got easier from floor/level %d (%.2f clears) to %d (%.2f clears)" % [fl, clears_a, fl + 1, clears_b])
+			break
+
 	return {"pass": failures.is_empty(), "failures": failures}

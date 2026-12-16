@@ -42,6 +42,45 @@ static func update_clock_offset(current_offset: float, has_offset: bool, local_n
 	return lerpf(current_offset, sample_offset, 0.12)
 
 
+## Monotonic client-side server-clock tracker. Ignores delayed reliable/stale
+## timestamps older than the newest server time seen so ENet backlog never
+## rewinds client skill cooldowns or portal timers backwards.
+static func new_clock_state() -> Dictionary:
+	return {
+		"has": false,
+		"offset": 0.0,
+		"max_server_t": -1.0,
+		"clock": 0.0,
+	}
+
+
+static func sync_clock_monotonic(state: Dictionary, local_now: float, server_t: float) -> Dictionary:
+	var has := bool(state.get("has", false))
+	var max_seen := float(state.get("max_server_t", -1.0))
+	var prev_clock := float(state.get("clock", 0.0))
+	if has and server_t < max_seen - 0.05:
+		var kept := maxf(prev_clock, local_now - float(state.get("offset", 0.0)))
+		state["clock"] = kept
+		return {"accepted": false, "clock": kept}
+	var new_offset := update_clock_offset(float(state.get("offset", 0.0)), has, local_now, server_t)
+	var est := local_now - new_offset
+	var mono := maxf(prev_clock, est) if has else est
+	state["has"] = true
+	state["offset"] = new_offset
+	state["max_server_t"] = maxf(max_seen, server_t) if has else server_t
+	state["clock"] = mono
+	return {"accepted": true, "clock": mono}
+
+
+static func sample_monotonic_clock(state: Dictionary, local_now: float, fallback_clock: float) -> float:
+	if not bool(state.get("has", false)):
+		return fallback_clock
+	var est := local_now - float(state.get("offset", 0.0))
+	var mono := maxf(float(state.get("clock", est)), est)
+	state["clock"] = mono
+	return mono
+
+
 ## Push one authoritative server snapshot into the buffer. Returns true when
 ## the update triggered an immediate snap (first spawn, teleport, or flag).
 static func push(buf: Dictionary, server_t: float, pos: Vector3, yaw: float, vel: Vector3, sprint: bool, force_snap: bool = false) -> bool:

@@ -118,9 +118,18 @@ static func run() -> Dictionary:
 	if seen_weaknesses.size() < 4:
 		failures.append("floors 6..20 do not cover all 4 elemental weaknesses")
 
-	# Looping past floor 20 works cleanly
-	var loop_spec := TowerFloors.spec(21)
-	if int(loop_spec.get("floor", 0)) != 21 or (loop_spec.get("enemies", []) as Array).is_empty():
-		failures.append("floor 21 loop did not build a valid spec")
+	# Looping past floor 20 works cleanly and keeps elemental weaknesses active
+	for deep_f in [21, 22, 23, 24, 25, 45]:
+		var loop_spec := TowerFloors.spec(deep_f)
+		if int(loop_spec.get("floor", 0)) != deep_f or (loop_spec.get("enemies", []) as Array).is_empty():
+			failures.append("floor %d loop did not build a valid spec" % deep_f)
+		if int(loop_spec.get("loop", 0)) < 1:
+			failures.append("floor %d loop count < 1" % deep_f)
+		var deep_weak := str(loop_spec.get("weakness", ""))
+		if not (deep_weak in EthRelicRules.ELEMENTS):
+			failures.append("endless cycle floor %d missing valid elemental weakness '%s'" % [deep_f, deep_weak])
+	for lang in Locale.CODES:
+		if Locale.line(lang, "tower_cycle").is_empty():
+			failures.append("missing tower_cycle locale key in %s" % lang)
 
 	return {"pass": failures.is_empty(), "failures": failures}

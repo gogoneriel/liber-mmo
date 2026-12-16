@@ -99,6 +99,8 @@ var _floor_start_levels := {}
 var _war_arena_root: Node3D
 var _castle_root: Node3D
 var _castle_piece_bounds := {}
+var _tower_piece_scenes := {}
+var _tower_piece_bounds := {}
 var _active_realm := ""
 var _hud: Control
 var _local_pawn_spawned := false
@@ -302,8 +304,37 @@ func _on_tower_state_changed() -> void:
 		return
 	if _tower_floor_root != null and _tower_rendered_floor != Game.tower_floor:
 		_rebuild_tower_floor_arena(Game.tower_floor)
+	else:
+		_ensure_floor_ground(Game.tower_floor)
+	if not Game.preview and not Game.is_server:
+		_prune_client_off_floor_entities(Game.tower_floor)
 	_sync_stairs_portal_visual()
 	_refresh_tower_pawn_visibility()
+
+
+func _prune_client_off_floor_entities(active_floor: int) -> void:
+	var target := maxi(1, active_floor)
+	for i in range(_pending_spawn_specs.size() - 1, -1, -1):
+		var s: Dictionary = _pending_spawn_specs[i]
+		if not Game._is_tower_floor_scoped_spec(s):
+			continue
+		if Game._tower_spec_floor(s) != target:
+			_pending_spawn_specs.remove_at(i)
+	if players_root == null:
+		return
+	var doomed: Array = []
+	for child in players_root.get_children():
+		if not is_instance_valid(child) or child.is_queued_for_deletion():
+			continue
+		if not Game._is_tower_floor_scoped_pawn(child):
+			continue
+		if _pawn_floor(child) != target:
+			doomed.append(child)
+	for child in doomed:
+		child.remove_from_group("players")
+		if child.get_parent() == players_root:
+			players_root.remove_child(child)
+		child.queue_free()
 
 
 func _refresh_tower_pawn_visibility() -> void:
@@ -683,7 +714,91 @@ func _party_size_for_floor(floor_n: int) -> int:
 func _clear_tower_mobs() -> void:
 	_spawned_floors.clear()
 	_floor_portal_until.clear()
+	_floor_start_levels.clear()
 	_clear_tower_mobs_on_floor(-1)
+
+
+func _occupied_tower_floors() -> Dictionary:
+	var occupied := {}
+	if Game.preview:
+		occupied[maxi(1, Game.tower_floor)] = true
+		return occupied
+	for id in Game.players:
+		occupied[Game.player_tower_floor(int(id))] = true
+	return occupied
+
+
+func _clear_floor_physics(floor_n: int) -> void:
+	var n := maxi(1, floor_n)
+	if not _floor_physics.has(n):
+		return
+	var node: Node = _floor_physics[n]
+	_floor_physics.erase(n)
+	if node != null and is_instance_valid(node):
+		if node.get_parent() != null:
+			node.get_parent().remove_child(node)
+		node.queue_free()
+
+
+func _clear_all_floor_physics() -> void:
+	for fn in _floor_physics.keys():
+		_clear_floor_physics(int(fn))
+
+
+func _clear_tower_floor_entities(floor_n: int) -> void:
+	if players_root == null:
+		return
+	var n := maxi(1, floor_n)
+	var alq_id := TowerData.alquimista_id(n)
+	var doomed: Array = []
+	for child in players_root.get_children():
+		if not is_instance_valid(child) or child.is_queued_for_deletion():
+			continue
+		var mid := int(child.owner_id)
+		var is_floor_alq: bool = mid == alq_id
+		var is_floor_mob: bool = (bool(child.get("is_mob")) or bool(child.get("is_clone"))) and _pawn_floor(child) == n
+		if is_floor_alq or is_floor_mob:
+			doomed.append(child)
+	for child in doomed:
+		var mid := int(child.owner_id)
+		if Game.is_server and multiplayer.is_server():
+			Game.unregister_npc(mid)
+			_remove_pawn_now(child, mid, n)
+		else:
+			child.remove_from_group("players")
+			if child.get_parent() == players_root:
+				players_root.remove_child(child)
+			child.free()
+
+
+func _prune_empty_tower_floors() -> void:
+	if not Game.tower:
+		return
+	if not Game.preview and not (Game.is_server and multiplayer.is_server()):
+		return
+	var occupied := _occupied_tower_floors()
+	var known := {}
+	for fn in _spawned_floors.keys():
+		known[int(fn)] = true
+	for fn in _floor_physics.keys():
+		known[int(fn)] = true
+	for fn in _floor_portal_until.keys():
+		known[int(fn)] = true
+	if players_root != null:
+		for child in players_root.get_children():
+			if not is_instance_valid(child) or child.is_queued_for_deletion():
+				continue
+			if child.is_mob or child.is_clone or TowerData.is_alquimista_id(int(child.owner_id)):
+				known[_pawn_floor(child)] = true
+	for fn_key in known.keys():
+		var fn := int(fn_key)
+		if occupied.has(fn):
+			continue
+		_clear_tower_floor_entities(fn)
+		_clear_floor_physics(fn)
+		_spawned_floors.erase(fn)
+		_floor_portal_until.erase(fn)
+		_floor_start_levels.erase(fn)
 
 
 func _clear_tower_mobs_on_floor(floor_n: int) -> void:
@@ -698,9 +813,10 @@ func _clear_tower_mobs_on_floor(floor_n: int) -> void:
 		doomed.append(child)
 	for child in doomed:
 		var mid := int(child.owner_id)
+		var fn := int(child.info.get("floor", _pawn_floor(child)))
 		if Game.is_server and multiplayer.is_server():
 			Game.unregister_npc(mid)
-			_remove_pawn_now(child, mid)
+			_remove_pawn_now(child, mid, fn)
 		else:
 			child.remove_from_group("players")
 			if child.get_parent() == players_root:
@@ -945,6 +1061,8 @@ func on_tower_player_left(peer_id: int) -> void:
 	Game.clear_player_tower_floor(peer_id)
 	if Game.players.is_empty():
 		_reset_multiplayer_tower(false)
+	else:
+		_prune_empty_tower_floors()
 
 
 ## Open shared Tower: individual death does not wipe the floor for everyone.
@@ -957,8 +1075,11 @@ func _reset_multiplayer_tower(respawn_if_present: bool = true) -> void:
 	_server_card_mode = ""
 	_server_card_left = 0.0
 	_clear_tower_mobs()
+	_prune_empty_tower_floors()
+	_clear_all_floor_physics()
 	_floor_portal_until.clear()
 	_spawned_floors.clear()
+	_floor_start_levels.clear()
 	Game.tower_floor = 1
 	Game.tower_hold = false
 	Game.tower_stairs_open = false
@@ -1103,6 +1224,11 @@ func _ascend_local_preview() -> void:
 	_pending_clear_gold = 0
 	_pending_clear_leveled = false
 	AudioDirector.play_ui("floor_reward")
+	_clear_tower_floor_entities(from_floor)
+	_clear_floor_physics(from_floor)
+	_spawned_floors.erase(from_floor)
+	_floor_portal_until.erase(from_floor)
+	_floor_start_levels.erase(from_floor)
 	_rebuild_tower_floor_arena(Game.tower_floor)
 	_spawn_tower_floor(Game.tower_floor, true)
 	_floor_start_level = Game.tower_level
@@ -1113,21 +1239,34 @@ func _ascend_local_preview() -> void:
 		_card_mode = "clear"
 		_tower_card.open_clear(Game.tower_floor, leveled, Game.tower_level, bonus, Game.tower_perfect_party)
 		_tower_card.arm()
-	var _unused := from_floor
 
 
-## Server: one climber walks up; other floors keep their mobs.
+## Server: one climber walks up; other floors keep their mobs while occupied,
+## and empty floors are pruned immediately so entity counts stay bounded.
 func _ascend_player(peer_id: int, from_floor: int) -> void:
 	if Game.player_tower_floor(peer_id) != from_floor:
 		return
 	var next_floor := from_floor + 1
+	if Game.is_peer_live(peer_id) and players_root != null:
+		for child in players_root.get_children():
+			if not is_instance_valid(child) or child.is_queued_for_deletion():
+				continue
+			if Game._is_tower_floor_scoped_pawn(child) and _pawn_floor(child) == from_floor:
+				Game.sync_despawn_pawn.rpc_id(peer_id, int(child.owner_id))
+	var was_spawned := bool(_spawned_floors.get(next_floor, false)) and _floor_has_mobs(next_floor)
 	Game.set_player_tower_floor(peer_id, next_floor)
 	Game.record_peer_tower_floor(peer_id, next_floor)
-	_spawn_tower_floor(next_floor, false)
 	var pawn := players_root.get_node_or_null(str(peer_id))
+	if pawn != null and "info" in pawn and typeof(pawn.info) == TYPE_DICTIONARY:
+		pawn.info["tower_floor"] = next_floor
+	_spawn_tower_floor(next_floor, false)
+	if was_spawned and Game.is_peer_live(peer_id) and players_root != null:
+		for child in players_root.get_children():
+			if not is_instance_valid(child) or child.is_queued_for_deletion():
+				continue
+			if Game._is_tower_floor_scoped_pawn(child) and _pawn_floor(child) == next_floor:
+				Game.broadcast_spawn_pawn(child.build_spawn_spec(), peer_id)
 	if pawn != null:
-		if "info" in pawn and typeof(pawn.info) == TYPE_DICTIONARY:
-			pawn.info["tower_floor"] = next_floor
 		var slot := maxi(0, Game.players.keys().find(peer_id))
 		if pawn.has_method("stand_at_tower_entrance"):
 			pawn.stand_at_tower_entrance(slot, next_floor)
@@ -1143,6 +1282,7 @@ func _ascend_player(peer_id: int, from_floor: int) -> void:
 	var bonus := GoldRules.clear_gold(from_floor)
 	Game.broadcast_tower_card("clear", next_floor, false, Game.pawn_level(peer_id), bonus, Game.tower_perfect_party, TowerCard.HOLD * 0.55, peer_id)
 	Game.push_tower_state(peer_id)
+	_prune_empty_tower_floors()
 
 
 ## Build the three dummies as plain pawns with a fixed identity and post.
@@ -1199,13 +1339,18 @@ func on_peer_world_ready(peer_id: int) -> void:
 	if not Game.is_peer_live(peer_id):
 		return
 	spawn_player(peer_id)
+	var peer_floor := Game.player_tower_floor(peer_id) if Game.tower else 0
 	for child in players_root.get_children():
 		if is_instance_valid(child) and not child.is_queued_for_deletion():
 			if int(child.owner_id) == peer_id:
 				continue
+			if Game.tower and Game._is_tower_floor_scoped_pawn(child) and _pawn_floor(child) != peer_floor:
+				continue
 			Game.broadcast_spawn_pawn(child.build_spawn_spec(), peer_id)
 	for proj in projectiles_root.get_children():
 		if is_instance_valid(proj) and not proj.is_queued_for_deletion():
+			if Game.tower and TowerData.floor_from_y(proj.position.y) != peer_floor:
+				continue
 			var pid := int(proj.get("proj_id"))
 			if pid > 0:
 				Game.sync_spawn_projectile.rpc_id(peer_id, pid, int(proj.caster_id), proj.position, proj.dir, float(proj.speed), proj.skill)
@@ -1352,12 +1497,13 @@ func despawn_shadow_clone(clone_pawn: CharacterBody3D) -> void:
 	if clone_pawn == null or not is_instance_valid(clone_pawn) or clone_pawn.is_queued_for_deletion():
 		return
 	var cid := int(clone_pawn.owner_id)
+	var fn := _pawn_floor(clone_pawn) if Game.tower else 0
 	clone_pawn.remove_from_group("players")
 	if clone_pawn.get_parent() != null:
 		clone_pawn.get_parent().remove_child(clone_pawn)
 	clone_pawn.queue_free()
 	if Game.is_server and multiplayer.is_server():
-		Game.broadcast_despawn_pawn(cid)
+		Game.broadcast_despawn_pawn(cid, fn)
 
 
 ## Client: remove a pawn cleanly once.
@@ -1425,13 +1571,15 @@ func despawn_remote_projectile(proj_id: int) -> void:
 	projectile.queue_free()
 
 
-func _remove_pawn_now(pawn: Node, pawn_id: int) -> void:
+func _remove_pawn_now(pawn: Node, pawn_id: int, tower_floor_hint: int = 0) -> void:
+	var floor_scoped: bool = Game.tower and (bool(pawn.get("is_mob")) or bool(pawn.get("is_clone")) or TowerData.is_alquimista_id(pawn_id))
+	var fn := tower_floor_hint if tower_floor_hint > 0 else _pawn_floor(pawn)
 	pawn.remove_from_group("players")
 	if pawn.get_parent() == players_root:
 		players_root.remove_child(pawn)
 	pawn.queue_free()
 	if Game.is_server and multiplayer.is_server():
-		Game.broadcast_despawn_pawn(pawn_id)
+		Game.broadcast_despawn_pawn(pawn_id, fn if floor_scoped else 0)
 
 
 ## Server: remove the pawn of a player that left, immediately and cleanly.
@@ -2205,6 +2353,10 @@ func _rebuild_tower_floor_arena(floor_n: int) -> void:
 		return
 	var n := maxi(1, floor_n)
 	_ensure_floor_physics(n)
+	var is_headless := DisplayServer.get_name() == "headless"
+	if _tower_rendered_floor == n and (is_headless or _tower_floor_root.get_child_count() > 0):
+		_sync_stairs_portal_visual()
+		return
 	# The whole cloister, not just the interior props, rides this floor.
 	_tower_shell.position = TowerData.floor_offset(n)
 	_tower_floor_root.position = Vector3.ZERO
@@ -2391,12 +2543,22 @@ func _add_tower_collider(shape: Shape3D, at: Vector3, size: Vector3, parent: Nod
 func _place_tower_piece(code: String, at: Vector3, yaw_deg: float, size: float, fit: String, parent: Node = null) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
-	var path := TOWER_PIECES + code + ".glb"
-	if not ResourceLoader.exists(path):
-		return
-	var scene: PackedScene = load(path)
+	var scene: PackedScene = _tower_piece_scenes.get(code)
+	if scene == null:
+		var path := TOWER_PIECES + code + ".glb"
+		if not ResourceLoader.exists(path):
+			return
+		scene = load(path)
+		if scene == null:
+			return
+		_tower_piece_scenes[code] = scene
 	var piece := scene.instantiate() as Node3D
-	var box := _piece_bounds(piece, Transform3D.IDENTITY)
+	var box: AABB
+	if _tower_piece_bounds.has(code):
+		box = _tower_piece_bounds[code]
+	else:
+		box = _piece_bounds(piece, Transform3D.IDENTITY)
+		_tower_piece_bounds[code] = box
 	if box.size.y <= 0.0:
 		piece.free()
 		return

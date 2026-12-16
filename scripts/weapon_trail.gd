@@ -35,6 +35,11 @@ func setup(pawn: CharacterBody3D) -> void:
 func _process(_delta: float) -> void:
 	if _pawn == null or not is_instance_valid(_pawn):
 		return
+	if not _pawn.visible:
+		if not _tracks.is_empty():
+			_tracks.clear()
+			_immediate.clear_surfaces()
+		return
 	var action_kind := str(_pawn.get("_action_kind"))
 	var travel: Variant = _pawn.get("_travel")
 	var traveling := travel is Dictionary and bool((travel as Dictionary).get("active", false))

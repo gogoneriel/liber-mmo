@@ -530,11 +530,18 @@ static func spec(floor_n: int) -> Dictionary:
 			]
 
 	enemies = _pad_trash(enemies, TowerData.TRASH_PER_FLOOR)
+	var loop := loop_count(clamped)
+	if loop >= 1:
+		if weakness.is_empty():
+			weakness = str(EthRelicRules.ELEMENTS[(clamped - 1) % EthRelicRules.ELEMENTS.size()])
+		var tint_t := minf(0.32, float(loop) * 0.11)
+		base_theme["ambient"] = (base_theme["ambient"] as Color).lerp(Color(0.36, 0.14, 0.42), tint_t)
+		base_theme["fog"] = (base_theme["fog"] as Color).lerp(Color(0.08, 0.02, 0.10), tint_t)
 	return {
 		"floor": clamped,
 		"number": number,
 		"blueprint_index": idx,
-		"loop": loop_count(clamped),
+		"loop": loop,
 		"tier": tier,
 		"tier_key": str(base_theme["tier_key"]),
 		"name_key": "tower_f%d" % number,

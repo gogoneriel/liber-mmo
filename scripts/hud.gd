@@ -79,6 +79,12 @@ var party_header: Label
 var party_buff_label: Label
 var party_rows: VBoxContainer
 var _party_sig := ""
+var _status_row_sig := ""
+var _cached_tower_floor := -1
+var _cached_tower_spec: Dictionary = {}
+var _portal_open_box: StyleBoxFlat
+var _portal_locked_box: StyleBoxFlat
+var _portal_pill_state := -1
 var target_stripe: ColorRect
 var target_clear: Button
 var auto_button: Button
@@ -529,9 +535,38 @@ func _build_status_row() -> void:
 func _refresh_status_row() -> void:
 	if status_row == null:
 		return
+	var show_pp: bool = Game.tower and Game.tower_perfect_party
+	var pawn_ok: bool = local_pawn != null and is_instance_valid(local_pawn) and bool(local_pawn.get("alive"))
+	var entries: Array = []
+	var echo_count := 0
+	var echo_max_rem := 0.0
+	var sig_parts: PackedStringArray = ["1" if show_pp else "0", Game.lang if show_pp else ""]
+	if pawn_ok:
+		var now := Game.clock()
+		var active: Dictionary = local_pawn.active_statuses(now)
+		for key in active:
+			var k := str(key)
+			var remaining := maxf(0.0, float(active[key]) - now)
+			if remaining <= 0.0:
+				continue
+			if k.begins_with("echo"):
+				echo_count += 1
+				echo_max_rem = maxf(echo_max_rem, remaining)
+				continue
+			var meta := StatusEffects.badge(k)
+			var text := "%s %.0fs" % [str(meta["code"]), ceil(remaining)] if remaining >= 10.0 else "%s %.1fs" % [str(meta["code"]), remaining]
+			entries.append({"text": text, "color": meta["color"]})
+			sig_parts.append(k + ":" + text)
+		if echo_count > 0:
+			var time_str := "%.0fs" % ceil(echo_max_rem) if echo_max_rem >= 10.0 else "%.1fs" % echo_max_rem
+			sig_parts.append("echo:%d:%s" % [echo_count, time_str])
+	var sig := "|".join(sig_parts)
+	if sig == _status_row_sig:
+		return
+	_status_row_sig = sig
 	for child in status_row.get_children():
 		child.queue_free()
-	if Game.tower and Game.tower_perfect_party:
+	if show_pp:
 		var pp_pill := PanelContainer.new()
 		pp_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var pp_style := StyleBoxFlat.new()
@@ -546,26 +581,13 @@ func _refresh_status_row() -> void:
 		pp_pill.add_theme_stylebox_override("panel", pp_style)
 		pp_pill.add_child(_label("★ " + Locale.line(Game.lang, "perfect_party") + " +20%", 10, GOLD))
 		status_row.add_child(pp_pill)
-	if local_pawn == null or not is_instance_valid(local_pawn) or not local_pawn.alive:
+	if not pawn_ok:
 		return
-	var now := Game.clock()
-	var active: Dictionary = local_pawn.active_statuses(now)
-	var echo_count := 0
-	var echo_max_rem := 0.0
-	for key in active:
-		var k := str(key)
-		var remaining := maxf(0.0, float(active[key]) - now)
-		if remaining <= 0.0:
-			continue
-		if k.begins_with("echo"):
-			echo_count += 1
-			echo_max_rem = maxf(echo_max_rem, remaining)
-			continue
-		var meta := StatusEffects.badge(k)
+	for item in entries:
 		var pill := PanelContainer.new()
 		pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var style := StyleBoxFlat.new()
-		var col: Color = meta["color"]
+		var col: Color = item["color"]
 		style.bg_color = Color(col.r * 0.22, col.g * 0.22, col.b * 0.22, 0.9)
 		style.border_color = col
 		style.set_border_width_all(1)
@@ -575,8 +597,7 @@ func _refresh_status_row() -> void:
 		style.content_margin_top = 1
 		style.content_margin_bottom = 1
 		pill.add_theme_stylebox_override("panel", style)
-		var text := "%s %.0fs" % [str(meta["code"]), ceil(remaining)] if remaining >= 10.0 else "%s %.1fs" % [str(meta["code"]), remaining]
-		pill.add_child(_label(text, 10, col))
+		pill.add_child(_label(str(item["text"]), 10, col))
 		status_row.add_child(pill)
 	if echo_count > 0:
 		var meta := StatusEffects.badge("echo0")
@@ -967,13 +988,17 @@ func _refresh_tower_header() -> void:
 	tower_banner_center.visible = Game.tower and not Game.tower_hold
 	if not Game.tower:
 		return
-	var spec := TowerFloors.spec(Game.tower_floor)
+	if _cached_tower_floor != Game.tower_floor:
+		_cached_tower_floor = Game.tower_floor
+		_cached_tower_spec = TowerFloors.spec(Game.tower_floor)
+	var spec := _cached_tower_spec
 	var fname := Locale.line(Game.lang, str(spec.get("name_key", "")))
 	var tname := Locale.line(Game.lang, str(spec.get("tier_key", "")))
 	var mod_key := str(spec.get("modifier", ""))
+	var loop_n := int(spec.get("loop", 0))
 	var floor_word := Locale.line(Game.lang, "floor")
-	tower_floor_title.text = "%s %d / %d  ·  %s" % [
-		floor_word, Game.tower_floor, TowerFloors.FLOOR_COUNT, fname
+	tower_floor_title.text = "%s %d / ∞  ·  %s" % [
+		floor_word, Game.tower_floor, fname
 	]
 	if tower_mode_label != null:
 		tower_mode_label.text = Locale.line(Game.lang, "tower_mode_pvp" if Game.tower_pvp else "tower_mode_pve")
@@ -986,6 +1011,8 @@ func _refresh_tower_header() -> void:
 			tower_safe_label.text = "✦  %s" % Locale.line(Game.lang, "tower_safe_zone")
 	var weakness := str(spec.get("weakness", ""))
 	var parts: PackedStringArray = [tname]
+	if loop_n >= 1:
+		parts.append(Locale.line(Game.lang, "tower_cycle") % (loop_n + 1))
 	if not mod_key.is_empty():
 		parts.append(Locale.line(Game.lang, "mod_" + mod_key))
 	if not weakness.is_empty():
@@ -998,6 +1025,27 @@ func _refresh_tower_header() -> void:
 	else:
 		tower_floor_sub.add_theme_color_override("font_color", Color(0.8, 0.86, 0.96))
 
+	# Single scan for live bosses on the local player's current floor
+	var alive_bosses := 0
+	var live_boss: Node = null
+	for node in get_tree().get_nodes_in_group("players"):
+		if not is_instance_valid(node) or not bool(node.get("is_mob")) or not bool(node.get("alive")):
+			continue
+		var info_d: Variant = node.get("info")
+		if typeof(info_d) != TYPE_DICTIONARY:
+			continue
+		var d: Dictionary = info_d
+		if not bool(d.get("boss", false)):
+			continue
+		var bf := int(d.get("floor", d.get("tower_floor", 0)))
+		if bf <= 0 and node is Node3D:
+			bf = TowerData.floor_from_y((node as Node3D).position.y)
+		if bf != Game.tower_floor:
+			continue
+		alive_bosses += 1
+		if live_boss == null:
+			live_boss = node
+
 	var portal_now := Game.clock()
 	var portal_open := Game.tower_stairs_open and (Game.tower_portal_until <= 0.0 or portal_now < Game.tower_portal_until)
 	if portal_open:
@@ -1005,57 +1053,37 @@ func _refresh_tower_header() -> void:
 		if left <= 0.0 and Game.tower_portal_until <= 0.0:
 			left = TowerData.PORTAL_SECONDS
 		tower_portal_label.text = "✦  %s · %ds" % [Locale.line(Game.lang, "stairs_open"), int(ceil(left))]
-		tower_portal_label.add_theme_color_override("font_color", Color(0.55, 1.0, 0.85))
-		tower_portal_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
-			Color(0.05, 0.16, 0.16, 0.92), Color(0.45, 0.98, 0.82, 0.85), 8, 1, 10, 3
-		))
+		if _portal_pill_state != 1:
+			_portal_pill_state = 1
+			if _portal_open_box == null:
+				_portal_open_box = MenuTheme.flat_box(
+					Color(0.05, 0.16, 0.16, 0.92), Color(0.45, 0.98, 0.82, 0.85), 8, 1, 10, 3
+				)
+			tower_portal_label.add_theme_color_override("font_color", Color(0.55, 1.0, 0.85))
+			tower_portal_pill.add_theme_stylebox_override("panel", _portal_open_box)
 	else:
-		var alive_bosses := 0
-		for node in get_tree().get_nodes_in_group("players"):
-			if not is_instance_valid(node) or not bool(node.get("is_mob")) or not bool(node.get("alive")):
-				continue
-			var inf = node.get("info")
-			if typeof(inf) != TYPE_DICTIONARY:
-				continue
-			var mf := int((inf as Dictionary).get("floor", (inf as Dictionary).get("tower_floor", 0)))
-			if mf <= 0 and node is Node3D:
-				mf = TowerData.floor_from_y((node as Node3D).position.y)
-			if mf != Game.tower_floor:
-				continue
-			if bool((inf as Dictionary).get("boss", false)):
-				alive_bosses += 1
 		tower_portal_label.text = "%s (%d)" % [Locale.line(Game.lang, "stairs_locked"), alive_bosses]
-		tower_portal_label.add_theme_color_override("font_color", Color(0.95, 0.85, 0.62))
-		tower_portal_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
-			Color(0.08, 0.08, 0.13, 0.88), Color(GOLD.r, GOLD.g, GOLD.b, 0.32), 8, 1, 10, 3
-		))
+		if _portal_pill_state != 0:
+			_portal_pill_state = 0
+			if _portal_locked_box == null:
+				_portal_locked_box = MenuTheme.flat_box(
+					Color(0.08, 0.08, 0.13, 0.88), Color(GOLD.r, GOLD.g, GOLD.b, 0.32), 8, 1, 10, 3
+				)
+			tower_portal_label.add_theme_color_override("font_color", Color(0.95, 0.85, 0.62))
+			tower_portal_pill.add_theme_stylebox_override("panel", _portal_locked_box)
 
 	if coords_label != null:
 		coords_label.text = "%s %d · %s" % [floor_word, Game.tower_floor, tname]
 
-	# Live Floor Boss HP bar (strictly for the local player's current floor)
-	var live_boss: Node = null
-	for node in get_tree().get_nodes_in_group("players"):
-		if is_instance_valid(node) and bool(node.get("is_mob")) and bool(node.get("alive")):
-			var info_d: Variant = node.get("info")
-			if typeof(info_d) != TYPE_DICTIONARY:
-				continue
-			var d: Dictionary = info_d
-			if not bool(d.get("boss", false)):
-				continue
-			var bf := int(d.get("floor", d.get("tower_floor", 0)))
-			if bf <= 0 and node is Node3D:
-				bf = TowerData.floor_from_y((node as Node3D).position.y)
-			if bf != Game.tower_floor:
-				continue
-			live_boss = node
-			break
 	if live_boss != null:
 		var st: Dictionary = live_boss.get("state")
 		var b_hp := float(st.get("hp", 0))
 		var b_max := maxf(1.0, float(st.get("max_hp", 1)))
 		boss_panel.visible = true
-		boss_name_label.text = str((live_boss.get("info") as Dictionary).get("name", "Boss"))
+		var bname := str((live_boss.get("info") as Dictionary).get("name", "Boss"))
+		if loop_n >= 1:
+			bname = "%s  ·  %s" % [bname, Locale.line(Game.lang, "tower_cycle") % (loop_n + 1)]
+		boss_name_label.text = bname
 		boss_hp_bar.max_value = b_max
 		boss_hp_bar.value = b_hp
 		boss_hp_text.text = "%d / %d" % [int(b_hp), int(b_max)]

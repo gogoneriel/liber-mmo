@@ -200,10 +200,13 @@ func _floor_header_lines(floor_n: int) -> PackedStringArray:
 	var spec := TowerFloors.spec(floor_n)
 	var fname := Locale.line(Game.lang, str(spec["name_key"]))
 	var tier_name := Locale.line(Game.lang, str(spec["tier_key"]))
+	var loop_n := int(spec.get("loop", 0))
 	var lines: PackedStringArray = [
-		"%s %d/%d  ·  %s" % [Locale.line(Game.lang, "floor"), floor_n, TowerFloors.FLOOR_COUNT, fname],
+		"%s %d / ∞  ·  %s" % [Locale.line(Game.lang, "floor"), floor_n, fname],
 	]
 	var sub_parts: PackedStringArray = [tier_name]
+	if loop_n >= 1:
+		sub_parts.append(Locale.line(Game.lang, "tower_cycle") % (loop_n + 1))
 	var mod := str(spec.get("modifier", ""))
 	if not mod.is_empty():
 		var mod_txt := Locale.line(Game.lang, "mod_" + mod)

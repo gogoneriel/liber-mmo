@@ -39,12 +39,20 @@ const PARTY_HP_STEP := 0.55
 const SOLO_STRIKE_MULT := 1.5
 const BOSS_HP_MULT := 2
 const BOSS_STRIKE_MULT := 2
+const BOSS_SKILL_MULT := 1.5
 const BOSS_VISUAL := 1.5
+const BOSS_VISUAL_MAX := 3.0
+## Past floor 20, combat difficulty compounds per floor while XP stays linear
+## so higher floors always pay more XP yet leveling keeps getting harder.
+const ASCENSION_START_FLOOR := 20
+const ASCENSION_COMBAT_STEP := 1.06
 ## Tower combat cadence & tactical AI tuning (leaves war MobData untouched).
 const STRIKE_COOLDOWN := 2.6
 const BOSS_STRIKE_COOLDOWN := 2.1
+const BOSS_STRIKE_COOLDOWN_MIN := 1.25
 const SKILL_INTERVAL := 5.2
 const BOSS_SKILL_INTERVAL := 3.8
+const BOSS_SKILL_INTERVAL_MIN := 2.1
 const TOWER_CHASE_SPEED := 0.88
 const KITE_MIN_DIST := 6.0
 const RANGED_HOLD_DIST := 13.5
@@ -253,36 +261,99 @@ static func entrance_on_floor(slot: int, floor_n: int) -> Vector3:
 
 
 ## 1.0 on floor 1, then +0.25 per floor, linear and without a ceiling.
+## XP keeps this linear pace so higher floors always pay more XP while
+## LevelRules.xp_to_next (1.15^(L-1)) keeps every level harder to earn.
 static func floor_factor(floor: int) -> float:
 	return 1.0 + FLOOR_STEP * float(maxi(floor, 1) - 1)
 
 
+## Extra combat difficulty compounding past floor 20 (1.0 on floors 1..20).
+static func ascension_combat_mult(floor: int) -> float:
+	var over := maxi(floor, 1) - ASCENSION_START_FLOOR
+	if over <= 0:
+		return 1.0
+	return pow(ASCENSION_COMBAT_STEP, float(over))
+
+
+## Combined enemy combat multiplier (HP, MP, strikes, skills).
+static func combat_factor(floor: int) -> float:
+	return floor_factor(floor) * ascension_combat_mult(floor)
+
+
+## Bosses escalate further per floor and spike on every 5th-floor milestone.
+## Floors 1..2 stay at 1.0 to preserve the entry baseline.
+static func boss_power_mult(floor: int) -> float:
+	var f := maxi(floor, 1)
+	if f <= 2:
+		return 1.0
+	var milestone_bonus := 0.15 if (f % 5 == 0) else 0.0
+	return 1.0 + 0.03 * float(f - 2) + milestone_bonus
+
+
+## Progressive visual scale for Tower bosses (1.5x at floor 1 up to 3.0x),
+## reusing existing Tripo creature meshes. Gameplay capsules never change.
+static func boss_visual_scale(floor: int) -> float:
+	var f := maxi(floor, 1)
+	var milestone_bonus := 0.15 if (f % 5 == 0) else 0.0
+	return minf(BOSS_VISUAL + 0.04 * float(f - 1) + milestone_bonus, BOSS_VISUAL_MAX)
+
+
+## Full visual mesh multiplier for a Tower creature on `floor`.
+static func mob_visual_scale(creature_code: String, floor: int, boss: bool) -> float:
+	var base := float(CREATURE_SCALE.get(creature_code, 1.0))
+	if boss:
+		return base * boss_visual_scale(floor)
+	var loop := int((maxi(floor, 1) - 1) / ASCENSION_START_FLOOR)
+	return base * minf(1.0 + 0.08 * float(loop), 1.35)
+
+
+## Boss strike and skill intervals tighten gradually on deeper floors.
+static func boss_strike_cooldown(floor: int) -> float:
+	var f := maxi(floor, 1)
+	return maxf(BOSS_STRIKE_COOLDOWN_MIN, BOSS_STRIKE_COOLDOWN - 0.025 * float(f - 1))
+
+
+static func boss_skill_interval(floor: int) -> float:
+	var f := maxi(floor, 1)
+	return maxf(BOSS_SKILL_INTERVAL_MIN, BOSS_SKILL_INTERVAL - 0.045 * float(f - 1))
+
+
+## Total XP from clearing one full floor (8 trash + clear bonus).
+static func floor_total_xp(floor: int, pvp: bool = false) -> int:
+	return kill_exp(false, floor, pvp) * TRASH_PER_FLOOR + clear_exp(floor, pvp)
+
+
 static func enemy_hp(class_code: String, floor: int, party_size: int = 1) -> int:
-	var base := float(ClassData.max_hp(class_code)) * floor_factor(floor)
+	var base := float(ClassData.max_hp(class_code)) * combat_factor(floor)
 	return maxi(1, int(round(base * party_hp_multiplier(party_size))))
 
 
 static func enemy_mp(class_code: String, floor: int) -> int:
-	return maxi(1, int(round(float(ClassData.max_mp(class_code)) * floor_factor(floor))))
+	return maxi(1, int(round(float(ClassData.max_mp(class_code)) * combat_factor(floor))))
 
 
-## Mob skill damage follows the floor's ATK factor.
-static func scale_mob_damage(amount: int, floor: int) -> int:
+## Mob skill damage follows the floor's combat factor; bosses hit harder.
+static func scale_mob_damage(amount: int, floor: int, boss: bool = false) -> int:
 	if amount <= 0:
 		return amount
-	return maxi(1, int(round(float(amount) * floor_factor(floor))))
+	var mult := combat_factor(floor)
+	if boss:
+		mult *= BOSS_SKILL_MULT * boss_power_mult(floor)
+	return maxi(1, int(round(float(amount) * mult)))
 
 
 static func boss_hp(class_code: String, floor: int, party_size: int = 1) -> int:
-	return enemy_hp(class_code, floor, party_size) * BOSS_HP_MULT
+	var base := float(enemy_hp(class_code, floor, party_size) * BOSS_HP_MULT)
+	return maxi(1, int(round(base * boss_power_mult(floor))))
 
 
 static func enemy_strike(floor: int) -> int:
-	return maxi(1, int(ceil(float(MobData.STRIKE_DAMAGE) * floor_factor(floor) * SOLO_STRIKE_MULT)))
+	return maxi(1, int(ceil(float(MobData.STRIKE_DAMAGE) * combat_factor(floor) * SOLO_STRIKE_MULT)))
 
 
 static func boss_strike(floor: int) -> int:
-	return enemy_strike(floor) * BOSS_STRIKE_MULT
+	var base := float(enemy_strike(floor) * BOSS_STRIKE_MULT)
+	return maxi(1, int(round(base * boss_power_mult(floor))))
 
 
 ## Bank EXP and climb while the bank covers the current level's cost.
