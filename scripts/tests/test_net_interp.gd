@@ -67,4 +67,26 @@ static func run() -> Dictionary:
 	if off1 <= 9.5 or off1 >= 9.54:
 		failures.append("clock offset should slew gently, got %.4f" % off1)
 
+	# 8. Monotonic server-clock tracker: advances with wall time and ignores stale reliable packets.
+	var cs := NetInterp.new_clock_state()
+	var s0 := NetInterp.sync_clock_monotonic(cs, 10.0, 100.0)
+	if not bool(s0["accepted"]) or absf(float(s0["clock"]) - 100.0) > 0.001:
+		failures.append("initial monotonic sync expected 100.0 got %s" % str(s0))
+	var t_later := NetInterp.sample_monotonic_clock(cs, 11.25, 0.0)
+	if absf(t_later - 101.25) > 0.001:
+		failures.append("monotonic clock should advance 1:1 with wall time, got %.3f" % t_later)
+	# Delayed reliable sync_tower_state arrives 4s behind newest server timestamp.
+	var stale := NetInterp.sync_clock_monotonic(cs, 11.30, 96.0)
+	if bool(stale["accepted"]):
+		failures.append("stale reliable timestamp should be rejected")
+	if float(stale["clock"]) < t_later - 0.0001:
+		failures.append("stale packet rewound client clock from %.3f to %.3f" % [t_later, float(stale["clock"])])
+	var t_after_stale := NetInterp.sample_monotonic_clock(cs, 11.50, 0.0)
+	if absf(t_after_stale - 101.50) > 0.001:
+		failures.append("clock offset was corrupted by stale packet, got %.3f" % t_after_stale)
+	# Slightly jittered newer packet must still never rewind sampled clock.
+	var jitter := NetInterp.sync_clock_monotonic(cs, 11.51, 101.48)
+	if float(jitter["clock"]) < t_after_stale - 0.0001:
+		failures.append("jittered packet rewound monotonic clock from %.3f to %.3f" % [t_after_stale, float(jitter["clock"])])
+
 	return {"pass": failures.is_empty(), "failures": failures}

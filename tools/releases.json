@@ -1,5 +1,31 @@
 [
   {
+    "build": "24",
+    "date": "2026-12-16",
+    "title": {
+      "pt-BR": "Torre Infinita Sem Lag, Recargas em Tempo Real e Andares Infinitos (∞)",
+      "en": "Lag-Free Infinity Tower, Real-Time Cooldowns & Endless Floors (∞)"
+    },
+    "summary": {
+      "pt-BR": "Eliminamos o lag progressivo e o travamento de recargas ao subir na Torre Infinita, removemos o limite visual /20 e adicionamos ciclos infinitos com chefes cada vez maiores e mais fortes.",
+      "en": "Eliminated progressive climb lag and stretched skill cooldowns in the Infinity Tower, replaced the misleading /20 cap with endless Ascension Cycles, and made bosses grow bigger and stronger every floor."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Torre Infinita muito mais leve: andares vazios agora liberam monstros, Alquimistas e colisores automaticamente, e o tráfego de rede é filtrado por andar",
+        "Recargas de habilidades e poções agora seguem relógio real monotônico sem travar ou voltar para trás sob instabilidade de rede",
+        "Cabeçalho e cartas da Torre agora mostram Andar N / ∞ com selo de Ciclo (Ciclo 2+) e fraquezas elementais ativas acima do andar 20",
+        "Chefes ficam progressivamente maiores (até 3x), mais fortes (HP, golpes, habilidades e ritmo de ataque) e a progressão de XP mantém o desafio de longo prazo"
+      ],
+      "en": [
+        "Major Infinity Tower performance overhaul: empty floors now prune mobs, Alchemists, and colliders automatically, and ENet traffic is strictly scoped per floor",
+        "Skill and potion cooldowns now track monotonic real wall-clock time so lag spikes or delayed packets never stretch or rewind timers",
+        "Tower header and transition cards now show Floor N / ∞ with Ascension Cycle badges (Cycle 2+) and active elemental weaknesses past Floor 20",
+        "Bosses grow progressively larger (up to 3x scale) and deadlier (HP, strikes, skill damage, and faster cadence) while XP pacing preserves long-term progression"
+      ]
+    }
+  },
+  {
     "build": "23",
     "date": "2026-12-15",
     "title": {

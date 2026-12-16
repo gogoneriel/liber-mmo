@@ -280,6 +280,7 @@ var _anim_strikes: Array[String] = []
 ## melee Golpe may lunge.
 var queued_from_auto := false
 var _aura_nodes: Dictionary = {}
+var _aura_sig := ""
 ## Playback rate locked while a strike, hit, or death clip is on screen.
 var _action_anim_speed := 1.0
 ## Base scale and resting Y offset of the body mesh, from MESH_BODIES.
@@ -609,9 +610,8 @@ func _mount_body_mesh() -> void:
 	knight.rotation.y = float(body.get("yaw", 0.0))
 	knight.scale = _body_scale
 	if Game.tower and is_mob:
-		var grow := float(TowerData.CREATURE_SCALE.get(str(info.get("creature", "")), 1.0))
-		if bool(info.get("boss", false)):
-			grow *= TowerData.BOSS_VISUAL
+		var floor_n := int(info.get("floor", info.get("tower_floor", Game.tower_floor)))
+		var grow := TowerData.mob_visual_scale(str(info.get("creature", "")), floor_n, bool(info.get("boss", false)))
 		# Mesh only. The capsule above stays radius 0.4 and height 1.8.
 		_body_scale *= grow
 		_body_height *= grow
@@ -1061,6 +1061,8 @@ func _start_travel(from_pos: Vector3, to_pos: Vector3, kind: String) -> void:
 func _process(delta: float) -> void:
 	if Game.preview or (Game.is_server and multiplayer.is_server()):
 		return
+	if not visible and arm == null:
+		return
 	var dt := minf(delta, 0.1)
 	if bool(_net_buf.get("has", false)):
 		var delay := NetInterp.LOCAL_DELAY if arm != null else NetInterp.REMOTE_DELAY
@@ -1092,8 +1094,14 @@ func _physics_process(delta: float) -> void:
 		_local_step(capped)
 		_frame_delta = capped
 		_update_anim()
+	elif Game.is_server and multiplayer.is_server():
+		return
 	if arm != null:
 		_tick_approach()
+	if DisplayServer.get_name() == "headless":
+		return
+	if not visible and arm == null:
+		return
 	_apply_camera_rig()
 	_face_overhead_bar()
 	_update_overhead_scale()
@@ -1684,7 +1692,7 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 			var floor_n := int(info.get("floor", Game.tower_floor))
 			var is_boss := bool(info.get("boss", false))
 			swing_damage = TowerData.boss_strike(floor_n) if is_boss else TowerData.enemy_strike(floor_n)
-			swing_cooldown = TowerData.BOSS_STRIKE_COOLDOWN if is_boss else TowerData.STRIKE_COOLDOWN
+			swing_cooldown = TowerData.boss_strike_cooldown(floor_n) if is_boss else TowerData.STRIKE_COOLDOWN
 	elif is_clone:
 		swing_damage = CloneRules.scale_damage(tower_outgoing(swing_damage), clone_ratio)
 	else:
@@ -3176,7 +3184,7 @@ func _respawn_position() -> Vector3:
 
 
 ## Training-mob AI (war field), Hunting Zone mob AI, and Torre Infinita tactical enemy AI.
-func _mob_ai_step(now: float, phase_running: bool) -> void:
+func _mob_ai_step(now: float, phase_running: bool, floor_peers: Array = []) -> void:
 	if not is_mob:
 		return
 	if not alive or not phase_running:
@@ -3192,13 +3200,14 @@ func _mob_ai_step(now: float, phase_running: bool) -> void:
 	var my_faction := str(info.get("faction", MobData.FACTION))
 	var my_floor := int(info.get("floor", info.get("tower_floor", Game.tower_floor))) if Game.tower else 0
 	var my_zone := str(info.get("zone_id", ""))
-	for node in get_tree().get_nodes_in_group("players"):
+	var candidates: Array = floor_peers if not floor_peers.is_empty() else get_tree().get_nodes_in_group("players")
+	for node in candidates:
 		var other := node as CharacterBody3D
 		if other == null or other == self:
 			continue
 		if Game.is_mmorpg_active() and absf(other.position.y - position.y) > 50.0:
 			continue
-		if Game.tower:
+		if Game.tower and floor_peers.is_empty():
 			var ofloor := int(other.info.get("tower_floor", other.info.get("floor", Game.tower_floor)))
 			if ofloor != my_floor:
 				continue
@@ -3232,13 +3241,15 @@ func _mob_ai_step(now: float, phase_running: bool) -> void:
 	var opts := {}
 	if Game.tower:
 		var ready_slots := {}
-		var kit := SkillData.get_kit(class_code)
-		for slot_i in range(1, kit.size()):
-			var skill: Dictionary = kit[slot_i]
-			if not bool(skill.get("active", false)):
-				continue
-			if SkillEngine.can_cast(state, skill, slot_i, now, phase_running).is_empty():
-				ready_slots[str(skill.get("key", ""))] = {"slot": slot_i, "skill": skill}
+		var ai_mode := str(_mob_ai.get("mode", "wander"))
+		if can_act and ai_mode == "chase" and now >= _mob_next_skill and not players.is_empty():
+			var kit := SkillData.get_kit(class_code)
+			for slot_i in range(1, kit.size()):
+				var skill: Dictionary = kit[slot_i]
+				if not bool(skill.get("active", false)):
+					continue
+				if SkillEngine.can_cast(state, skill, slot_i, now, phase_running).is_empty():
+					ready_slots[str(skill.get("key", ""))] = {"slot": slot_i, "skill": skill}
 		var my_max := maxf(1.0, float(state.get("max_hp", 100.0)))
 		opts = {
 			"tower_mode": true,
@@ -3262,7 +3273,7 @@ func _mob_ai_step(now: float, phase_running: bool) -> void:
 		queued_cast_yaw = face_yaw if not is_nan(face_yaw) else rotation.y
 		queued_cast_has_point = bool(cmd.get("cast_has_point", false))
 		queued_cast_point = cmd.get("cast_point", Vector2.ZERO)
-		var skill_cd := TowerData.BOSS_SKILL_INTERVAL if bool(info.get("boss", false)) else TowerData.SKILL_INTERVAL
+		var skill_cd := TowerData.boss_skill_interval(my_floor) if bool(info.get("boss", false)) else TowerData.SKILL_INTERVAL
 		_mob_next_skill = now + skill_cd
 	elif bool(cmd["swing"]):
 		queued_swing = true
@@ -3899,7 +3910,7 @@ func apply_sync_tower_entrance() -> void:
 func tower_outgoing(amount: int) -> int:
 	if is_mob:
 		if Game.tower and amount > 0:
-			return TowerData.scale_mob_damage(amount, int(info.get("floor", Game.tower_floor)))
+			return TowerData.scale_mob_damage(amount, int(info.get("floor", Game.tower_floor)), bool(info.get("boss", false)))
 		return amount
 	if amount <= 0:
 		return amount
@@ -4948,7 +4959,9 @@ func _pawn_on_ray(screen: Vector2) -> CharacterBody3D:
 	var best_t := TARGET_RANGE + CAM_DIST_MAX
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == null or other == self or not other.alive or other._is_bystander():
+		if other == null or other == self or not other.alive or not other.visible or other._is_bystander():
+			continue
+		if absf(other.position.y - position.y) > 50.0:
 			continue
 		var enemy := _is_enemy(other)
 		if enemy and other.stealthed():
@@ -4966,7 +4979,9 @@ func _pawn_on_ray(screen: Vector2) -> CharacterBody3D:
 	var best_angle := AIM_CONE
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
-		if other == null or other == self or not other.alive or other._is_bystander():
+		if other == null or other == self or not other.alive or not other.visible or other._is_bystander():
+			continue
+		if absf(other.position.y - position.y) > 50.0:
 			continue
 		var enemy := _is_enemy(other)
 		if enemy and other.stealthed():
@@ -5060,7 +5075,8 @@ func _update_target_marker() -> void:
 		_target_marker.modulate = tint
 		_target_marker.visible = true
 		_target_marker.global_position = locked.position + Vector3(0, locked._body_height + MARKER_DY, 0)
-		_show_ring(_lock_ring, tint, 0.95, locked.position, true)
+		var lock_scale := clampf(locked._body_height / 2.2, 1.0, 2.6)
+		_show_ring(_lock_ring, tint, 0.95, locked.position, true, lock_scale)
 	_update_hover_ring(locked)
 
 
@@ -5076,7 +5092,8 @@ func _update_hover_ring(locked: CharacterBody3D) -> void:
 		return
 	var tint := Color(0.45, 0.75, 1.0) if not _is_enemy(hovered) else Color(1.0, 0.85, 0.3)
 	tint = Color(tint.r * 0.55, tint.g * 0.55, tint.b * 0.55)
-	_show_ring(_hover_ring, tint, 0.72, hovered.position, false)
+	var hover_scale := clampf(hovered._body_height / 2.2, 1.0, 2.6)
+	_show_ring(_hover_ring, tint, 0.72, hovered.position, false, hover_scale)
 
 
 func _make_ring() -> MeshInstance3D:
@@ -5088,7 +5105,7 @@ func _make_ring() -> MeshInstance3D:
 	return node
 
 
-func _show_ring(node: MeshInstance3D, tint: Color, radius: float, at: Vector3, lock: bool) -> void:
+func _show_ring(node: MeshInstance3D, tint: Color, radius: float, at: Vector3, lock: bool, ring_scale: float = 1.0) -> void:
 	if node == null:
 		return
 	var cached := _lock_tint if lock else _hover_tint
@@ -5099,6 +5116,7 @@ func _show_ring(node: MeshInstance3D, tint: Color, radius: float, at: Vector3, l
 		else:
 			_hover_tint = tint
 	node.visible = true
+	node.scale = Vector3(ring_scale, 1.0, ring_scale)
 	node.global_position = Vector3(at.x, AimIndicator.floor_ground_y(at.y), at.z)
 
 
@@ -5165,6 +5183,7 @@ func apply_sync_vitals(hp: float, mp: float, is_alive: bool, invuln_until: float
 	if was_alive and not is_alive:
 		_play_death_anim()
 	elif not was_alive and is_alive:
+		(state["next_cast"] as Dictionary).clear()
 		AudioDirector.play_pawn("respawn", self)
 		if arm != null:
 			AudioDirector.restore()
@@ -5299,6 +5318,8 @@ func _refresh_echoes() -> void:
 
 
 func _has_active_clones() -> bool:
+	if is_mob or _is_bystander() or class_code != "assassin":
+		return false
 	var now := Game.clock()
 	var active := active_statuses(now)
 	for key in active:
@@ -5318,7 +5339,19 @@ func _clone_deception_active() -> bool:
 
 
 func _refresh_status_tag() -> void:
-	FxLibrary.sync_auras(self, _status_mirror)
+	if _status_mirror.is_empty():
+		if not _aura_sig.is_empty():
+			_aura_sig = ""
+			FxLibrary.sync_auras(self, _status_mirror)
+	else:
+		var akeys: PackedStringArray = []
+		for k in _status_mirror:
+			akeys.append(str(k))
+		akeys.sort()
+		var sig := ",".join(akeys)
+		if sig != _aura_sig:
+			_aura_sig = sig
+			FxLibrary.sync_auras(self, _status_mirror)
 	if status_tag == null:
 		return
 	var is_local := (Game.preview and not is_mob and not is_clone) \
@@ -5440,10 +5473,14 @@ func _apply_visual_state() -> void:
 		var my_floor := _resolved_tower_floor()
 		if my_floor != Game.tower_floor:
 			visible = false
+			if anim != null:
+				anim.active = false
 			return
 		visible = true
 	elif not visible:
 		visible = true
+	if anim != null and not anim.active:
+		anim.active = true
 	var same_faction := Game.are_allies(str(info.get("faction", "aethor")), str(Game.my_faction))
 	# You and your allies see a ghost. Enemies lose the body, the name and the bar.
 	var ghost := stealthed() and (is_local or same_faction)
