@@ -1,5 +1,31 @@
 [
   {
+    "build": "25",
+    "date": "2026-12-16",
+    "title": {
+      "pt-BR": "Ethereum NFTs (+5..+20) na Arbitrum, sLETH Real e Valor em USD no Jogo",
+      "en": "Arbitrum Ethereum NFTs (+5..+20), Real sLETH & Live USD Values In-Game"
+    },
+    "summary": {
+      "pt-BR": "O refino protegido agora usa sLETH real na Arbitrum One: ao chegar em +5 seu Ethereum vira um NFT onchain com sLETH guardado dentro, valor estimado em USD na interface e Forja RPG com efeitos sonoros na LiberWallet.",
+      "en": "Protected refining now runs on real Arbitrum One sLETH: reaching +5 grants an onchain Ethereum NFT with stored sLETH, live USD value display across in-game UIs, and the new RPG Forge with sound effects in LiberWallet."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Aposentamos o SLETH simulado de 60 ouro: refinos +5..+20 agora são onchain na Arbitrum One com 1 sLETH protegido (80% stakers / 20% NFT no sucesso; 80% NFT / 20% stakers na falha)",
+        "HUD, Alquimista, Bolsa e ficha do Herói agora exibem o saldo real de sLETH, o valor acumulado dentro do NFT em sLETH (~$USD) e o selo NFT #ID",
+        "Nova Forja RPG em wallet.liberether.com/dashboard/game-items com ritual dramático de refino, efeitos sonoros procedurais e sincronização automática de recompensas de stakers",
+        "Launcher atualizado para encaminhar automaticamente seus NFTs verificados e o preço spot do sLETH da LiberWallet para o jogo"
+      ],
+      "en": [
+        "Retired the 60g simulated SLETH stand-in: +5..+20 refining is now live on Arbitrum One using 1 real sLETH for protection (80% stakers / 20% NFT on win; 80% NFT / 20% stakers on fail)",
+        "HUD, Alchemist, Bag, and Hero Sheet now show your real Arbitrum sLETH balance, stored sLETH (~$USD) inside each relic, and onchain NFT #ID badges",
+        "New RPG Forge at wallet.liberether.com/dashboard/game-items with a dramatic refining ritual, procedural Web Audio SFX, and instant staker reward syncing",
+        "Updated Launcher automatically forwards verified wallet NFTs and live sLETH spot price into LiberEther MMO"
+      ]
+    }
+  },
+  {
     "build": "24",
     "date": "2026-12-16",
     "title": {
