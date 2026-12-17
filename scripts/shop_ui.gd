@@ -629,7 +629,7 @@ func _rebuild() -> void:
 		return
 	_gold.text = "%s %d" % [Locale.line(Game.lang, "gold_name"), Game.gold]
 	_shards_lbl.text = "ETH %d" % Game.eth_shards
-	_safeguard_lbl.text = "sLETH %s" % _sleth_text(Game.wallet_sleth_cents)
+	_safeguard_lbl.text = EthRelicRules.format_sleth_usd(Game.wallet_sleth_cents, Game.wallet_sleth_price_cents)
 
 	for tid in _tab_buttons:
 		var btn := _tab_buttons[tid] as Button
@@ -841,7 +841,7 @@ func _build_quest_tab() -> void:
 	sginfo.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	sginfo.add_theme_constant_override("separation", 3)
 	var sgtitle := Label.new()
-	sgtitle.text = "sLETH Arbitrum  (%s sLETH)" % _sleth_text(Game.wallet_sleth_cents)
+	sgtitle.text = "sLETH Arbitrum  (%s)" % EthRelicRules.format_sleth_usd(Game.wallet_sleth_cents, Game.wallet_sleth_price_cents)
 	sgtitle.add_theme_font_size_override("font_size", 15)
 	sgtitle.add_theme_color_override("font_color", Color(0.90, 0.78, 1.0))
 	sginfo.add_child(sgtitle)
@@ -1172,20 +1172,19 @@ func _relic_stats_line(relic: Dictionary) -> String:
 	var dmg_pct := int(round((EthRelicRules.damage_multiplier(relic, "") - 1.0) * 100.0))
 	var hp_pct := int(round((EthRelicRules.hp_multiplier(relic) - 1.0) * 100.0))
 	var line := Locale.line(Game.lang, "eth_stat_summary") % [dmg_pct, hp_pct]
-	if EthRelicRules.is_nft(relic):
+	if EthRelicRules.is_onchain_nft(relic):
+		line += "  ·  NFT #%s" % str(relic.get("token_id", ""))
+	elif EthRelicRules.is_nft(relic):
 		line += "  ·  " + Locale.line(Game.lang, "eth_nft_tag")
-	if EthRelicRules.stored_sleth(relic) > 0:
-		line += "  ·  " + Locale.line(Game.lang, "eth_sleth_inside") % _sleth_text(EthRelicRules.stored_sleth(relic))
+	var stored := EthRelicRules.stored_sleth(relic)
+	if stored > 0:
+		line += "  ·  " + EthRelicRules.format_sleth_usd(stored, Game.wallet_sleth_price_cents)
 	return line
 
 
 ## Hundredths of SLETH as text: 80 reads 0.8, 300 reads 3.
 func _sleth_text(cents: int) -> String:
-	var whole := cents / EthRelicRules.SLETH_UNIT
-	var frac := cents % EthRelicRules.SLETH_UNIT
-	if frac == 0:
-		return str(whole)
-	return ("%d.%02d" % [whole, frac]).rstrip("0")
+	return EthRelicRules.format_sleth(cents)
 
 
 func _sku_card(id: String) -> PanelContainer:

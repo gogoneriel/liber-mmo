@@ -278,9 +278,11 @@ func refresh() -> void:
 	_stats_box.add_child(MenuTheme.make_label("%s: 6.5 m/s" % Locale.line(lang, "hero_speed"), 12, MenuTheme.TEXT_MUTED))
 	if EthRelicRules.has_relic(Game.eth_equipped):
 		var elem := str(Game.eth_equipped.get("element", ""))
-		var nft_tag := "  ·  NFT" if EthRelicRules.is_nft(Game.eth_equipped) else ""
+		var nft_tag := ("  ·  NFT #%s" % str(Game.eth_equipped.get("token_id", ""))) if EthRelicRules.is_onchain_nft(Game.eth_equipped) else ("  ·  NFT" if EthRelicRules.is_nft(Game.eth_equipped) else "")
+		var stored := EthRelicRules.stored_sleth(Game.eth_equipped)
+		var sleth_tag := ("  ·  " + EthRelicRules.format_sleth_usd(stored, Game.wallet_sleth_price_cents)) if stored > 0 else ""
 		_stats_box.add_child(MenuTheme.make_label(
-			"%s: ETH +%d%s%s" % [Locale.line(lang, "hero_relic"), refine, (" (" + elem.to_upper() + ")") if not elem.is_empty() else "", nft_tag],
+			"%s: ETH +%d%s%s%s" % [Locale.line(lang, "hero_relic"), refine, (" (" + elem.to_upper() + ")") if not elem.is_empty() else "", nft_tag, sleth_tag],
 			12,
 			MenuTheme.GOLD_BRIGHT
 		))

@@ -509,8 +509,10 @@ func _refresh_gold(delta: float) -> void:
 			var el := EthRelicRules.relic_element(relic)
 			var pal := EthRelicRules.element_palette(el)
 			var el_name := (" · " + Locale.line(Game.lang, "eth_elem_" + el)) if not el.is_empty() else ""
-			eth_badge_label.text = "◆ %s +%d%s  |  ETH %d" % [
-				Locale.line(Game.lang, "eth_relic_name"), r, el_name, Game.eth_shards]
+			var stored := EthRelicRules.stored_sleth(relic)
+			var sleth_tag := ("  |  " + EthRelicRules.format_sleth_usd(stored, Game.wallet_sleth_price_cents)) if stored > 0 else ""
+			eth_badge_label.text = "◆ %s +%d%s%s  |  ETH %d" % [
+				Locale.line(Game.lang, "eth_relic_name"), r, el_name, sleth_tag, Game.eth_shards]
 			eth_badge_label.add_theme_color_override("font_color", (pal["core"] as Color).lerp(Color.WHITE, 0.3))
 			eth_badge_label.visible = true
 		elif Game.tower or Game.eth_shards > 0:

@@ -175,4 +175,16 @@ static func run() -> Dictionary:
 	if EthRelicRules.new_relic(3).has("sleth"):
 		failures.append("an empty relic carries a sleth key")
 
+	# sLETH + USD formatting helpers
+	if EthRelicRules.format_sleth(0) != "0" \
+			or EthRelicRules.format_sleth(80) != "0.8" \
+			or EthRelicRules.format_sleth(100) != "1" \
+			or EthRelicRules.format_sleth(125) != "1.25":
+		failures.append("format_sleth produced unexpected output")
+	if EthRelicRules.format_sleth_usd(80, 0) != "0.8 sLETH" \
+			or EthRelicRules.format_sleth_usd(80, 122) != "0.8 sLETH (~$0.98)" \
+			or EthRelicRules.format_sleth_usd(100, 150) != "1 sLETH (~$1.50)" \
+			or EthRelicRules.format_sleth_usd(0, 122) != "0 sLETH":
+		failures.append("format_sleth_usd produced unexpected output")
+
 	return {"pass": failures.is_empty(), "failures": failures}

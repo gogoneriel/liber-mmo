@@ -128,12 +128,12 @@ func refresh() -> void:
 		return
 	var lang := Game.lang
 	_title_lbl.text = "%s  [B]" % Locale.line(lang, "bag_title")
-	_stats_lbl.text = "%s: %d/%d   ·   ETH Shards: %d   ·   SLETH: %d   ·   %s" % [
+	_stats_lbl.text = "%s: %d/%d   ·   ETH Shards: %d   ·   %s   ·   %s" % [
 		Locale.line(lang, "gold_name"),
 		Game.gold,
 		Game.GOLD_CAP,
 		Game.eth_shards,
-		Game.safeguards,
+		EthRelicRules.format_sleth_usd(Game.wallet_sleth_cents, Game.wallet_sleth_price_cents),
 		Locale.line(lang, "bag_capacity") % [Game.eth_spares.size(), EthRelicRules.MAX_SPARES],
 	]
 	var tab_keys := {
@@ -227,7 +227,10 @@ func _populate_relics() -> int:
 		var elem := str(eq.get("element", ""))
 		var title := "ETH Relic +%d%s  [%s]" % [lvl, (" · " + elem.to_upper()) if not elem.is_empty() else "", Locale.line(lang, "bag_equipped")]
 		info.add_child(MenuTheme.make_label(title, 13, MenuTheme.GOLD_BRIGHT))
-		info.add_child(MenuTheme.make_label("+%d%% HP/MP/ATK%s" % [int(round(lvl * EthRelicRules.DMG_PER_REFINE * 100.0)), "  ·  NFT" if EthRelicRules.is_nft(eq) else ""], 11, MenuTheme.TEXT_MUTED))
+		var eq_nft := ("  ·  NFT #%s" % str(eq.get("token_id", ""))) if EthRelicRules.is_onchain_nft(eq) else ("  ·  NFT" if EthRelicRules.is_nft(eq) else "")
+		var eq_stored := EthRelicRules.stored_sleth(eq)
+		var eq_sleth := ("  ·  " + EthRelicRules.format_sleth_usd(eq_stored, Game.wallet_sleth_price_cents)) if eq_stored > 0 else ""
+		info.add_child(MenuTheme.make_label("+%d%% HP/MP/ATK%s%s" % [int(round(lvl * EthRelicRules.DMG_PER_REFINE * 100.0)), eq_nft, eq_sleth], 11, MenuTheme.TEXT_MUTED))
 		hbox.add_child(info)
 		var uneq := Button.new()
 		uneq.text = "↓"
@@ -255,7 +258,10 @@ func _populate_relics() -> int:
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var title := "ETH Relic +%d%s" % [lvl, (" · " + elem.to_upper()) if not elem.is_empty() else ""]
 		info.add_child(MenuTheme.make_label(title, 13, MenuTheme.TEXT_PRIMARY))
-		info.add_child(MenuTheme.make_label("+%d%% HP/MP/ATK%s" % [int(round(lvl * EthRelicRules.DMG_PER_REFINE * 100.0)), "  ·  NFT" if EthRelicRules.is_nft(sp) else ""], 11, MenuTheme.TEXT_MUTED))
+		var sp_nft := ("  ·  NFT #%s" % str(sp.get("token_id", ""))) if EthRelicRules.is_onchain_nft(sp) else ("  ·  NFT" if EthRelicRules.is_nft(sp) else "")
+		var sp_stored := EthRelicRules.stored_sleth(sp)
+		var sp_sleth := ("  ·  " + EthRelicRules.format_sleth_usd(sp_stored, Game.wallet_sleth_price_cents)) if sp_stored > 0 else ""
+		info.add_child(MenuTheme.make_label("+%d%% HP/MP/ATK%s%s" % [int(round(lvl * EthRelicRules.DMG_PER_REFINE * 100.0)), sp_nft, sp_sleth], 11, MenuTheme.TEXT_MUTED))
 		hbox.add_child(info)
 
 		var eq_btn := Button.new()
@@ -269,13 +275,14 @@ func _populate_relics() -> int:
 		)
 		hbox.add_child(eq_btn)
 
-		var disc_btn := Button.new()
-		disc_btn.text = Locale.line(lang, "esc_confirm_yes") if _discard_armed == i else Locale.line(lang, "bag_discard")
-		disc_btn.custom_minimum_size = Vector2(88, 30)
-		disc_btn.focus_mode = Control.FOCUS_NONE
-		MenuTheme.apply_button(disc_btn, MenuTheme.DANGER if _discard_armed == i else MenuTheme.TEXT_MUTED, 7, 8, 4)
-		disc_btn.pressed.connect(_on_discard_pressed.bind(i))
-		hbox.add_child(disc_btn)
+		if not EthRelicRules.is_onchain_nft(sp):
+			var disc_btn := Button.new()
+			disc_btn.text = Locale.line(lang, "esc_confirm_yes") if _discard_armed == i else Locale.line(lang, "bag_discard")
+			disc_btn.custom_minimum_size = Vector2(88, 30)
+			disc_btn.focus_mode = Control.FOCUS_NONE
+			MenuTheme.apply_button(disc_btn, MenuTheme.DANGER if _discard_armed == i else MenuTheme.TEXT_MUTED, 7, 8, 4)
+			disc_btn.pressed.connect(_on_discard_pressed.bind(i))
+			hbox.add_child(disc_btn)
 		_list_box.add_child(card)
 	return added
 
@@ -291,9 +298,9 @@ func _populate_materials() -> int:
 	_list_box.add_child(shard_card)
 	added += 1
 
-	var safe_card := _item_card(Color(0.95, 0.78, 0.30, 0.55))
+	var safe_card := _item_card(Color(0.78, 0.56, 1.0, 0.55))
 	var fbox := VBoxContainer.new()
-	fbox.add_child(MenuTheme.make_label("SLETH  x%d / %d" % [Game.safeguards, EthRelicRules.SAFEGUARD_CAP], 13, MenuTheme.GOLD_BRIGHT))
+	fbox.add_child(MenuTheme.make_label("sLETH Arbitrum  ·  %s" % EthRelicRules.format_sleth_usd(Game.wallet_sleth_cents, Game.wallet_sleth_price_cents), 13, Color(0.90, 0.78, 1.0)))
 	fbox.add_child(MenuTheme.make_label(Locale.line(lang, "bag_safeguards_hint"), 11, MenuTheme.TEXT_MUTED))
 	safe_card.add_child(fbox)
 	_list_box.add_child(safe_card)

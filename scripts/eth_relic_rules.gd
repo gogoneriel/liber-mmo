@@ -332,6 +332,31 @@ static func melt(relic: Dictionary) -> Dictionary:
 	return {"sleth": stored / SLETH_UNIT, "to_pool": stored % SLETH_UNIT}
 
 
+## Format sLETH stored in hundredths without trailing zeros (e.g. 80 -> "0.8", 100 -> "1", 125 -> "1.25").
+static func format_sleth(hundredths: int) -> String:
+	var h := maxi(0, hundredths)
+	var whole := h / SLETH_UNIT
+	var frac := h % SLETH_UNIT
+	if frac == 0:
+		return str(whole)
+	if frac % 10 == 0:
+		return "%d.%d" % [whole, frac / 10]
+	return "%d.%02d" % [whole, frac]
+
+
+## Format sLETH with an approximate USD value when `price_cents` (USD cents per 1 sLETH) > 0.
+## Example: format_sleth_usd(80, 122) -> "0.8 sLETH (~$0.98)", format_sleth_usd(80, 0) -> "0.8 sLETH".
+static func format_sleth_usd(hundredths: int, price_cents: int = 0) -> String:
+	var h := maxi(0, hundredths)
+	var base := "%s sLETH" % format_sleth(h)
+	if h <= 0 or price_cents <= 0:
+		return base
+	var usd := (float(h) / float(SLETH_UNIT)) * (float(price_cents) / 100.0)
+	if usd < 0.01:
+		return "%s (~<$0.01)" % base
+	return "%s (~$%.2f)" % [base, usd]
+
+
 ## Elemental on-hit combat proc specification when an awakened ETH Relic hits.
 static func element_proc_spec(relic: Dictionary) -> Dictionary:
 	if not is_elemental(relic):

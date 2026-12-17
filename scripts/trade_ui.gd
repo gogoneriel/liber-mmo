@@ -295,11 +295,6 @@ func _rebuild_columns(tr: Dictionary) -> void:
 		next["eth_shards"] = val
 		Game.send_trade_offer(next)
 	)
-	_add_qty_row(_my_col, "SLETH (saldo %d)" % Game.safeguards, int(my_offer.get("safeguards", 0)), Game.safeguards, func(val: int) -> void:
-		var next := _copy_offer(my_offer)
-		next["safeguards"] = val
-		Game.send_trade_offer(next)
-	)
 
 	var my_pots: Dictionary = my_offer.get("potions", {})
 	for sku in PotionRules.ORDER:
@@ -327,6 +322,8 @@ func _rebuild_columns(tr: Dictionary) -> void:
 		_my_col.add_child(rh)
 		for idx in Game.eth_spares.size():
 			var r: Dictionary = Game.eth_spares[idx]
+			if EthRelicRules.is_onchain_nft(r):
+				continue
 			var picked := chosen_idxs.has(idx)
 			var btn := Button.new()
 			btn.text = "%sRelíquia ETH +%d%s" % [

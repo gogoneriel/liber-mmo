@@ -1420,7 +1420,6 @@ func _apply_eth_preview_arg(spec_text: String) -> void:
 	Game.eth_equipped = EthRelicRules.sanitize_relic({"refine": refine, "element": elem})
 	Game.eth_shards = maxi(Game.eth_shards, 25)
 	Game.gold = maxi(Game.gold, 300)
-	Game.safeguards = maxi(Game.safeguards, 2)
 
 
 func _exit_tree() -> void:
