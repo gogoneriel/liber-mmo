@@ -21,8 +21,10 @@ fail() { echo "GATE FAIL: $*" >&2; exit 1; }
 # Carve-out: scripts/voice_peer.gd may use WebRTC* for live party/friend voice
 # (SDP/ICE still travel over ENet). HTTPClient / WebSocket stay forbidden.
 # Carve-out: scripts/capture.gd may start ffmpeg for a local screenshot clip.
+# Carve-out: scripts/wallet_link.gd may call OS.shell_open strictly for the
+# pinned LiberWallet Forge URL (`https://wallet.liberether.com/dashboard/game-items`).
 # FileAccess, DirAccess, and every other shell call stay forbidden there too.
-FORBIDDEN_RE='OS\.(shell_execute|shell_open|shell_show_in_file_manager|create_process|create_instance|move_file_to_trash)|\.(gdextension|GDEXTENSION)|ClassDB|FileAccess\.|DirAccess\.|HTTPRequest|HTTPClient|WebSocketPeer|StreamPeerTCP|StreamPeerTLS'
+FORBIDDEN_RE='OS\.(shell_execute|shell_show_in_file_manager|create_process|create_instance|move_file_to_trash)|\.(gdextension|GDEXTENSION)|ClassDB|FileAccess\.|DirAccess\.|HTTPRequest|HTTPClient|WebSocketPeer|StreamPeerTCP|StreamPeerTLS'
 
 hits=$(grep -R -n -E "$FORBIDDEN_RE" scripts scenes \
   --include='*.gd' --include='*.tscn' --include='*.tres' 2>/dev/null || true)
@@ -47,6 +49,18 @@ capture_hits=$(grep -R -n -E 'OS\.(execute|execute_with_pipe)\b' scripts scenes 
 if [ -n "$capture_hits" ]; then
   echo "$capture_hits"
   fail "OS.execute is only allowed in scripts/capture.gd (local capture carve-out)"
+fi
+
+# Opening LiberWallet Forge in the player's default browser. Nowhere else may call OS.shell_open.
+shell_open_hits=$(grep -R -n -E 'OS\.shell_open\b' scripts scenes \
+  --include='*.gd' --include='*.tscn' --include='*.tres' 2>/dev/null \
+  | grep -v 'scripts/wallet_link\.gd:' || true)
+if [ -n "$shell_open_hits" ]; then
+  echo "$shell_open_hits"
+  fail "OS.shell_open is only allowed in scripts/wallet_link.gd (LiberWallet Forge carve-out)"
+fi
+if [ -f scripts/wallet_link.gd ] && ! grep -qF 'const FORGE_BASE_URL := "https://wallet.liberether.com/dashboard/game-items"' scripts/wallet_link.gd; then
+  fail "scripts/wallet_link.gd must pin FORGE_BASE_URL to https://wallet.liberether.com/dashboard/game-items"
 fi
 
 # The recorder must run the same on Windows and Linux: no POSIX-only helpers.
