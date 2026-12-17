@@ -1,5 +1,29 @@
 [
   {
+    "build": "26",
+    "date": "2026-12-16",
+    "title": {
+      "pt-BR": "Forja da LiberWallet em 1 Clique Direto no Navegador",
+      "en": "1-Click LiberWallet Forge Launch Directly in Your Browser"
+    },
+    "summary": {
+      "pt-BR": "Clicar em Refinar com sLETH ou Forja NFT no Alquimista agora abre automaticamente o seu navegador padrão autenticado na LiberWallet, já focado na sua Relíquia Ethereum #ID pronta para refinar.",
+      "en": "Clicking Refine with sLETH or NFT Forge at the Alchemist now automatically opens your authenticated default browser directly to the LiberWallet Forge, focused on your exact Ethereum #ID relic."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Os botões de refino onchain (+5..+20) e Forja NFT do Alquimista agora abrem diretamente wallet.liberether.com/dashboard/game-items no seu navegador padrão (com link copiado como backup)",
+        "Deep-link automático (?token=#ID) rola e destaca a Relíquia Ethereum exata que você escolheu no Alquimista",
+        "Preservação automática da rota de retorno (/login?next=/dashboard/game-items) caso sua sessão do navegador tenha expirado, mais aviso claro se outro perfil da LiberWallet estiver aberto"
+      ],
+      "en": [
+        "Alchemist onchain refine (+5..+20) and NFT Forge buttons now launch wallet.liberether.com/dashboard/game-items directly in your default browser (while keeping a silent clipboard backup)",
+        "Automatic deep-link (?token=#ID) scrolls to and highlights the exact Ethereum Relic you clicked in the Alchemist",
+        "Preserves the Forge return path across login if your browser session expired, and warns cleanly if your default browser is signed into a different LiberWallet profile"
+      ]
+    }
+  },
+  {
     "build": "25",
     "date": "2026-12-16",
     "title": {

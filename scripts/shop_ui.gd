@@ -558,14 +558,23 @@ func _equip_spare(index: int) -> void:
 	_rebuild()
 
 
-func _open_wallet_forge() -> void:
+func _open_wallet_forge(token_id: String = "") -> void:
 	AudioDirector.play_ui("ui_confirm")
-	DisplayServer.clipboard_set(Game.WALLET_FORGE_URL)
-	_hint_color = Color(0.86, 0.72, 1.0)
-	_hint.text = (
-		"Link copiado! Abra no navegador: %s" if Game.lang == "pt-BR"
-		else "Link copied! Open in browser: %s"
-	) % Game.WALLET_FORGE_URL
+	var opened := WalletLink.open_forge(token_id, Game.auth_wallet)
+	var url := str(opened.get("url", Game.WALLET_FORGE_URL))
+	DisplayServer.clipboard_set(url)
+	if bool(opened.get("ok", false)):
+		_hint_color = Color(0.76, 0.94, 0.80)
+		_hint.text = (
+			"Abrindo LiberWallet no navegador… (link também copiado)" if Game.lang == "pt-BR"
+			else "Opening LiberWallet in your browser… (link also copied)"
+		)
+	else:
+		_hint_color = Color(0.86, 0.72, 1.0)
+		_hint.text = (
+			"Link copiado! Abra no navegador: %s" if Game.lang == "pt-BR"
+			else "Link copied! Open in browser: %s"
+		) % url
 	_rebuild()
 
 
@@ -573,7 +582,7 @@ func _do_refine() -> void:
 	var err := Game.refine_eth_relic(false)
 	if err != "":
 		if err == "wallet_only":
-			_open_wallet_forge()
+			_open_wallet_forge(str(Game.eth_equipped.get("token_id", "")))
 			return
 		AudioDirector.play_ui("ui_fail")
 		_hint_color = MenuTheme.DANGER
@@ -858,7 +867,7 @@ func _build_quest_tab() -> void:
 	sg_btn.custom_minimum_size = Vector2(195, 48)
 	sg_btn.focus_mode = Control.FOCUS_NONE
 	MenuTheme.apply_button(sg_btn, Color(0.84, 0.64, 1.0), 9, 10, 6)
-	sg_btn.pressed.connect(_open_wallet_forge)
+	sg_btn.pressed.connect(_open_wallet_forge.bind(str(Game.eth_equipped.get("token_id", ""))))
 	sgrow.add_child(sg_btn)
 	sg_card.add_child(sgrow)
 	_tab_body.add_child(sg_card)
@@ -899,7 +908,7 @@ func _melt_relic(spare_index: int) -> void:
 	var back := EthRelicRules.melt(src)
 	var err := Game.melt_eth_relic(spare_index)
 	if err == "wallet_only":
-		_open_wallet_forge()
+		_open_wallet_forge(str(src.get("token_id", "")))
 		return
 	if err == "":
 		AudioDirector.play_ui("ui_confirm")
@@ -1088,7 +1097,7 @@ func _build_refine_tab() -> void:
 		if is_nft_tier:
 			refine_btn.text = "Refinar +%d na LiberWallet (sLETH)" % (r + 1) if Game.lang == "pt-BR" else "Refine +%d in LiberWallet (sLETH)" % (r + 1)
 			MenuTheme.apply_button(refine_btn, Color(0.84, 0.64, 1.0), 10, 12, 8)
-			refine_btn.pressed.connect(_open_wallet_forge)
+			refine_btn.pressed.connect(_open_wallet_forge.bind(str(relic.get("token_id", ""))))
 		else:
 			var gold_cost := EthRelicRules.refine_gold_cost(r)
 			var shard_cost := EthRelicRules.refine_shard_cost(r)
