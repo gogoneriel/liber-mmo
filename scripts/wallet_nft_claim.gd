@@ -7,6 +7,7 @@ extends RefCounted
 ##   w     : owner wallet (must match the auth ticket wallet)
 ##   te    : claim expiration Unix seconds
 ##   sl    : SLETH balance of the owner in hundredths (integer)
+##   sp    : optional sLETH spot price in USD cents (integer, e.g. 122 for $1.22)
 ##   nfts  : array of { "id": tokenId (decimal string), "lv": refine level (5..),
 ##                      "el": element, "ss": SLETH stored inside the NFT in hundredths,
 ##                      "lk": 1 when the NFT is locked in the game escrow }
@@ -28,14 +29,14 @@ static func sign_claim(payload: Dictionary, secret: String) -> String:
 
 
 static func _fail(code: String) -> Dictionary:
-	return {"ok": false, "error": code, "sleth": 0, "nfts": []}
+	return {"ok": false, "error": code, "sleth": 0, "sleth_price_cents": 0, "nfts": []}
 
 
 ## An empty claim is valid and means: no NFTs, no SLETH.
 static func verify(claim: String, secret: String, expected_wallet: String, now_unix: int = -1) -> Dictionary:
 	var trimmed := claim.strip_edges()
 	if trimmed.is_empty():
-		return {"ok": true, "error": "", "wallet": "", "sleth": 0, "nfts": []}
+		return {"ok": true, "error": "", "wallet": "", "sleth": 0, "sleth_price_cents": 0, "nfts": []}
 	if trimmed.length() > MAX_CLAIM_LEN or secret.is_empty():
 		return _fail("nft_claim_invalid")
 	var parts := trimmed.split(".")
@@ -70,6 +71,7 @@ static func verify(claim: String, secret: String, expected_wallet: String, now_u
 		"error": "",
 		"wallet": owner,
 		"sleth": _hundredths(data.get("sl", 0)),
+		"sleth_price_cents": _hundredths(data.get("sp", 0)),
 		"nfts": _sanitize_nfts(data.get("nfts", [])),
 	}
 

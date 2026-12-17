@@ -35,6 +35,16 @@ static func run() -> Dictionary:
 		failures.append("valid claim failed: %s" % str(ok.get("error", "")))
 	if int(ok.get("sleth", 0)) != 12345:
 		failures.append("SLETH balance in hundredths is kept")
+	if int(ok.get("sleth_price_cents", -1)) != 0:
+		failures.append("missing sp defaults sleth_price_cents to 0")
+	var priced_tok := WalletNftClaim.sign_claim({"w": owner, "te": now + 3600, "sl": 500, "sp": 122, "nfts": []}, secret)
+	var priced := WalletNftClaim.verify(priced_tok, secret, owner, now)
+	if not bool(priced.get("ok", false)) or int(priced.get("sleth_price_cents", 0)) != 122:
+		failures.append("optional sp is parsed into sleth_price_cents")
+	var neg_price_tok := WalletNftClaim.sign_claim({"w": owner, "te": now + 3600, "sl": 500, "sp": -15, "nfts": []}, secret)
+	var neg_price := WalletNftClaim.verify(neg_price_tok, secret, owner, now)
+	if not bool(neg_price.get("ok", false)) or int(neg_price.get("sleth_price_cents", -1)) != 0:
+		failures.append("negative sp clamps to 0")
 	var nfts: Array = ok.get("nfts", [])
 	if nfts.size() != 4:
 		failures.append("duplicate, non-decimal, below +5, and above +20 rows are dropped, got %d" % nfts.size())

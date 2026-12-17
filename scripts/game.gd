@@ -205,6 +205,7 @@ var auth_pass_exp := 0
 var auth_ticket_exp := 0
 ## Verified onchain Arbitrum sLETH balance (hundredths) and LiberEtherItems NFTs.
 var wallet_sleth_cents := 0
+var wallet_sleth_price_cents := 0
 var wallet_nfts: Array = []
 ## Launcher-provided update metadata (LIBER_LAUNCHER_ACTIVE / LIBER_UPDATE_STATE).
 var launched_via_launcher := false
@@ -2589,6 +2590,7 @@ func _push_wallet(peer_id: int) -> void:
 		"daily_day": int(w.get("daily_day", 0)),
 		"xp_buff_until": int(w.get("xp_buff_until", 0)),
 		"wallet_sleth_cents": int((_peer_wallet_nfts.get(peer_id, {}) as Dictionary).get("sleth", 0)),
+		"wallet_sleth_price_cents": int((_peer_wallet_nfts.get(peer_id, {}) as Dictionary).get("sleth_price_cents", 0)),
 		"wallet_nfts": ((_peer_wallet_nfts.get(peer_id, {}) as Dictionary).get("nfts", []) as Array).duplicate(true),
 	}
 	sync_wallet.rpc_id(peer_id, int(w["gold"]), (w["potions"] as Dictionary).duplicate(true), (w["slots"] as Array).duplicate(), left, eth_bag)
@@ -2642,6 +2644,8 @@ func sync_wallet(p_gold: int, p_potions: Dictionary, p_slots: Array, cooldown_le
 		xp_buff_until = maxi(0, int(eth_bag.get("xp_buff_until", xp_buff_until)))
 		if eth_bag.has("wallet_sleth_cents"):
 			wallet_sleth_cents = maxi(0, int(eth_bag["wallet_sleth_cents"]))
+		if eth_bag.has("wallet_sleth_price_cents"):
+			wallet_sleth_price_cents = maxi(0, int(eth_bag["wallet_sleth_price_cents"]))
 		if eth_bag.has("wallet_nfts") and eth_bag["wallet_nfts"] is Array:
 			wallet_nfts = (eth_bag["wallet_nfts"] as Array).duplicate(true)
 	wallet_changed.emit()
@@ -6504,9 +6508,11 @@ func _srv_sync_wallet_nfts(peer_id: int, wallet: String, p_nfts_claim: String = 
 	if not bool(verified.get("ok", false)):
 		return
 	var sleth_cents := int(verified.get("sleth", 0))
+	var sleth_price_cents := int(verified.get("sleth_price_cents", 0))
 	var all_nfts: Array = verified.get("nfts", [])
 	_peer_wallet_nfts[peer_id] = {
 		"sleth": sleth_cents,
+		"sleth_price_cents": sleth_price_cents,
 		"nfts": all_nfts.duplicate(true),
 	}
 	if not _wallets.has(peer_id):
