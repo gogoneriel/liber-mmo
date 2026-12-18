@@ -3792,6 +3792,11 @@ func sync_eth_companion() -> void:
 		_eth_companion.update_relic(eth_relic)
 
 
+func pulse_eth_companion() -> void:
+	if _eth_companion != null and is_instance_valid(_eth_companion):
+		_eth_companion.pulse_attack(true)
+
+
 ## Crit chance this hero adds to every hit: the level's own steps. Refining
 ## no longer adds crit. Level 1 is 0, so a fresh hero never crits.
 func _eth_crit_bonus() -> float:

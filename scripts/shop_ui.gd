@@ -18,6 +18,7 @@ var _prompt: Label
 var _gold: Label
 var _shards_lbl: Label
 var _safeguard_lbl: Label
+var _sync_btn: Button
 var _hint: Label
 var _clear_btn: Button
 var _tab_buttons := {}
@@ -130,6 +131,8 @@ func _ready() -> void:
 		Game.wallet_changed.connect(_rebuild)
 	if not Game.eth_refine_feedback.is_connected(_on_refine_feedback):
 		Game.eth_refine_feedback.connect(_on_refine_feedback)
+	if not Game.wallet_nft_synced.is_connected(_on_wallet_nft_synced):
+		Game.wallet_nft_synced.connect(_on_wallet_nft_synced)
 	_rebuild()
 	# Preview only: `-- --preview --shop-tab=quest` opens that tab for a screenshot.
 	if Game.preview and not OS.has_feature("template"):
@@ -145,6 +148,8 @@ func _exit_tree() -> void:
 		Game.wallet_changed.disconnect(_rebuild)
 	if Game.eth_refine_feedback.is_connected(_on_refine_feedback):
 		Game.eth_refine_feedback.disconnect(_on_refine_feedback)
+	if Game.wallet_nft_synced.is_connected(_on_wallet_nft_synced):
+		Game.wallet_nft_synced.disconnect(_on_wallet_nft_synced)
 
 
 func _build_prompt() -> void:
@@ -225,6 +230,15 @@ func _build_panel() -> void:
 	header.add_child(_currency_pill(_CoinIcon.new(), GOLD, "_gold"))
 	header.add_child(_currency_pill(_EthIcon.new(18.0, Color(0.42, 0.94, 1.0), GOLD_BRIGHT), Color(0.45, 0.94, 1.0), "_shards_lbl"))
 	header.add_child(_currency_pill(_EthIcon.new(18.0, Color(0.95, 0.72, 1.0), Color(0.7, 0.95, 1.0)), Color(0.86, 0.72, 1.0), "_safeguard_lbl"))
+
+	_sync_btn = Button.new()
+	_sync_btn.text = "Sincronizar" if Game.lang == "pt-BR" else "Sync"
+	_sync_btn.custom_minimum_size = Vector2(96, 34)
+	_sync_btn.focus_mode = Control.FOCUS_NONE
+	_sync_btn.add_theme_font_size_override("font_size", 12)
+	MenuTheme.apply_button(_sync_btn, Color(0.55, 0.95, 0.78), 8, 8, 4)
+	_sync_btn.pressed.connect(_request_wallet_sync)
+	header.add_child(_sync_btn)
 
 	var x_btn := Button.new()
 	x_btn.text = "✕"
@@ -450,6 +464,7 @@ func open_shop(tab_name: String = "") -> void:
 	_hint_color = MenuTheme.TEXT_MUTED
 	_hint.text = Locale.line(Game.lang, "shop_pick")
 	AudioDirector.play_ui("shop_open")
+	Game.request_wallet_sync(false)
 	_rebuild()
 
 
@@ -629,8 +644,107 @@ func _choose_element(elem: String) -> void:
 	else:
 		AudioDirector.play_ui("ui_fail")
 		_hint_color = MenuTheme.DANGER
-		_hint.text = Locale.line(Game.lang, "eth_forge_need_shards" if err == "shards" else "shop_poor")
+		if err == "onchain_fixed":
+			_hint.text = (
+				"O elemento de uma NFT onchain é fixado permanentemente na Arbitrum ao atingir +7." if Game.lang == "pt-BR"
+				else "An onchain NFT's element is permanently sealed on Arbitrum upon reaching +7."
+			)
+		else:
+			_hint.text = Locale.line(Game.lang, "eth_forge_need_shards" if err == "shards" else "shop_poor")
 	_rebuild()
+
+
+func _request_wallet_sync() -> void:
+	AudioDirector.play_ui("ui_click")
+	var is_pt := Game.lang == "pt-BR"
+	if Game.request_wallet_sync(true):
+		_hint_color = Color(0.58, 0.96, 0.80)
+		_hint.text = "Sincronizando saldo sLETH e NFTs com a LiberWallet…" if is_pt else "Syncing sLETH balance & NFTs with LiberWallet…"
+	else:
+		_hint_color = MenuTheme.TEXT_MUTED
+		_hint.text = _sync_status_line()
+	_rebuild()
+
+
+func _on_wallet_nft_synced(ev: Dictionary) -> void:
+	var kind := str(ev.get("kind", ""))
+	if kind.is_empty():
+		return
+	var is_pt := Game.lang == "pt-BR"
+	var new_r := int(ev.get("new_refine", 0))
+	var tid := str(ev.get("token_id", ""))
+	var el := str(ev.get("element", ""))
+	var el_suffix := (" · " + Locale.line(Game.lang, "eth_elem_" + el)) if not el.is_empty() else ""
+	_hint_color = MenuTheme.SUCCESS if kind != "removed" else Color(0.95, 0.80, 0.55)
+	if kind == "removed":
+		_hint.text = "NFT desbloqueada para sua LiberWallet." if is_pt else "NFT unlocked to your LiberWallet."
+	else:
+		_hint.text = (
+			"LiberWallet sincronizada! Relíquia ETH +%d%s · NFT #%s ativa." if is_pt
+			else "LiberWallet synced! ETH Relic +%d%s · NFT #%s active."
+		) % [new_r, el_suffix, tid]
+	_rebuild()
+
+
+func _sync_status_line() -> String:
+	var is_pt := Game.lang == "pt-BR"
+	if Game.preview or Game.auth_wallet.is_empty():
+		return "Modo offline — conecte via LiberPass para sincronizar NFTs da Arbitrum." if is_pt else "Offline mode — sign in with LiberPass to sync Arbitrum NFTs."
+	if Game.wallet_sync_pending:
+		return "Sincronizando com a LiberWallet (Arbitrum One)…" if is_pt else "Syncing with LiberWallet (Arbitrum One)…"
+	if Game.wallet_nfts_synced_at <= 0:
+		return "Auto-sync ativo · clique em Sincronizar ou volte da LiberWallet (Alt+Tab)." if is_pt else "Auto-sync active · click Sync or return from LiberWallet (Alt+Tab)."
+	var age := maxi(0, Game.unix_now() - Game.wallet_nfts_synced_at)
+	if age <= 5:
+		return "Sincronizado agora · Arbitrum One ao vivo" if is_pt else "Synced just now · Arbitrum One live"
+	if age < 60:
+		return ("Sincronizado há %ds · auto-sync ao vivo" if is_pt else "Synced %ds ago · live auto-sync") % age
+	return ("Sincronizado há %dm · auto-sync ao vivo" if is_pt else "Synced %dm ago · live auto-sync") % (age / 60)
+
+
+func _build_unlocked_nfts_callout() -> PanelContainer:
+	var unlocked := Game.wallet_unlocked_nfts()
+	if unlocked.is_empty():
+		return null
+	var is_pt := Game.lang == "pt-BR"
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.068, 0.118, 0.104, 0.96), Color(0.38, 0.94, 0.72, 0.65), 12, 1, 16, 10
+	))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 12)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.add_theme_constant_override("separation", 2)
+	var t := Label.new()
+	t.text = (
+		"%d Relíquia(s) NFT na sua LiberWallet aguardando 'Equip in Game'" if is_pt
+		else "%d NFT Relic(s) in your LiberWallet waiting for 'Equip in Game'"
+	) % unlocked.size()
+	t.add_theme_font_size_override("font_size", 14)
+	t.add_theme_color_override("font_color", Color(0.58, 0.98, 0.78))
+	info.add_child(t)
+	var d := Label.new()
+	d.text = (
+		"Ative 'Equip in Game' na LiberWallet e volte ao jogo (Alt+Tab) para equipar automaticamente." if is_pt
+		else "Click 'Equip in Game' in LiberWallet and return to the game (Alt+Tab) to equip live."
+	)
+	d.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	d.add_theme_font_size_override("font_size", 12)
+	d.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
+	info.add_child(d)
+	row.add_child(info)
+	var first_tid := str((unlocked[0] as Dictionary).get("id", ""))
+	var btn := Button.new()
+	btn.text = "Equipar na LiberWallet" if is_pt else "Equip in LiberWallet"
+	btn.custom_minimum_size = Vector2(180, 40)
+	btn.focus_mode = Control.FOCUS_NONE
+	MenuTheme.apply_button(btn, Color(0.45, 0.96, 0.74), 9, 10, 6)
+	btn.pressed.connect(_open_wallet_forge.bind(first_tid))
+	row.add_child(btn)
+	card.add_child(row)
+	return card
 
 
 func _rebuild() -> void:
@@ -639,6 +753,11 @@ func _rebuild() -> void:
 	_gold.text = "%s %d" % [Locale.line(Game.lang, "gold_name"), Game.gold]
 	_shards_lbl.text = "ETH %d" % Game.eth_shards
 	_safeguard_lbl.text = EthRelicRules.format_sleth_usd(Game.wallet_sleth_cents, Game.wallet_sleth_price_cents)
+	if _sync_btn != null:
+		var can_sync := not Game.preview and not Game.auth_wallet.is_empty()
+		_sync_btn.visible = can_sync
+		_sync_btn.disabled = Game.wallet_sync_pending
+		_sync_btn.text = ("Sincronizando…" if Game.lang == "pt-BR" else "Syncing…") if Game.wallet_sync_pending else ("Sincronizar" if Game.lang == "pt-BR" else "Sync")
 
 	for tid in _tab_buttons:
 		var btn := _tab_buttons[tid] as Button
@@ -860,6 +979,11 @@ func _build_quest_tab() -> void:
 	sgdesc.add_theme_font_size_override("font_size", 12)
 	sgdesc.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
 	sginfo.add_child(sgdesc)
+	var sgsync := Label.new()
+	sgsync.text = _sync_status_line()
+	sgsync.add_theme_font_size_override("font_size", 11)
+	sgsync.add_theme_color_override("font_color", MenuTheme.SUCCESS if Game.wallet_nfts_synced_at > 0 and not Game.wallet_sync_pending else Color(0.75, 0.84, 0.98))
+	sginfo.add_child(sgsync)
 	sgrow.add_child(sginfo)
 
 	var sg_btn := Button.new()
@@ -871,6 +995,10 @@ func _build_quest_tab() -> void:
 	sgrow.add_child(sg_btn)
 	sg_card.add_child(sgrow)
 	_tab_body.add_child(sg_card)
+
+	var unlocked_callout := _build_unlocked_nfts_callout()
+	if unlocked_callout != null:
+		_tab_body.add_child(unlocked_callout)
 
 	# --- Equipped & Spare Relics Bag ---
 	var inv_hdr := Label.new()
@@ -1077,9 +1205,10 @@ func _build_refine_tab() -> void:
 		var band_lbl := Label.new()
 		band_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		if is_nft_tier:
-			band_lbl.text = "%s\n%s" % [
+			band_lbl.text = "%s\n%s · %s" % [
 				("Refino Onchain NFT (+%d → +%d) · 1 sLETH protegido na LiberWallet" if Game.lang == "pt-BR" else "Onchain NFT Refine (+%d → +%d) · 1 sLETH protected in LiberWallet") % [r, r + 1],
 				Locale.line(Game.lang, "eth_odds_line") % rate,
+				_sync_status_line(),
 			]
 		else:
 			band_lbl.text = "%s\n%s" % [
@@ -1132,6 +1261,52 @@ func _build_refine_tab() -> void:
 		lock_lbl.add_theme_font_size_override("font_size", 13)
 		lock_lbl.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
 		ecol.add_child(lock_lbl)
+	elif EthRelicRules.is_onchain_nft(relic):
+		var is_pt := Game.lang == "pt-BR"
+		var epal := EthRelicRules.element_palette(el)
+		var ecore: Color = epal["core"]
+		var tier := EthRelicRules.element_tier(r)
+		var proc := EthRelicRules.element_proc_spec(relic)
+		var chance_pct := int(round(float(proc.get("chance", 0.0)) * 100.0))
+		var elem_name := Locale.line(Game.lang, "eth_elem_" + el) if not el.is_empty() else ("Despertado" if is_pt else "Awakened")
+		var elem_desc := Locale.line(Game.lang, "eth_elem_" + el + "_desc") if not el.is_empty() else ""
+
+		var badge_panel := PanelContainer.new()
+		badge_panel.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+			Color(ecore.r * 0.16, ecore.g * 0.16, ecore.b * 0.16, 0.94), ecore, 10, 2, 14, 10
+		))
+		var bcol := VBoxContainer.new()
+		bcol.add_theme_constant_override("separation", 4)
+		var hdr_lbl := Label.new()
+		hdr_lbl.text = (
+			"✦ Elemento Despertado Onchain: %s  ·  NFT #%s  ·  Tier %d" if is_pt
+			else "✦ Onchain Awakened Element: %s  ·  NFT #%s  ·  Tier %d"
+		) % [elem_name, str(relic.get("token_id", "")), tier]
+		hdr_lbl.add_theme_font_size_override("font_size", 15)
+		hdr_lbl.add_theme_color_override("font_color", ecore.lerp(Color.WHITE, 0.35))
+		bcol.add_child(hdr_lbl)
+
+		var desc_lbl := Label.new()
+		var elem_dmg_pct := int(round((0.06 + 0.03 * float(maxi(0, tier - 1))) * 100.0))
+		desc_lbl.text = (
+			"%s  ·  +%d%% bônus elemental (+25%% contra fraqueza)  ·  %d%% de chance ao acertar" if is_pt
+			else "%s  ·  +%d%% elemental bonus (+25%% vs weakness)  ·  %d%% proc chance on hit"
+		) % [elem_desc, elem_dmg_pct, chance_pct]
+		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		desc_lbl.add_theme_font_size_override("font_size", 12)
+		desc_lbl.add_theme_color_override("font_color", MenuTheme.TEXT_PRIMARY)
+		bcol.add_child(desc_lbl)
+
+		var sealed_lbl := Label.new()
+		sealed_lbl.text = (
+			"Selado permanentemente na Arbitrum One ao alcançar +7." if is_pt
+			else "Permanently sealed on Arbitrum One upon reaching +7."
+		)
+		sealed_lbl.add_theme_font_size_override("font_size", 11)
+		sealed_lbl.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
+		bcol.add_child(sealed_lbl)
+		badge_panel.add_child(bcol)
+		ecol.add_child(badge_panel)
 	else:
 		var cost_lbl := Label.new()
 		if el.is_empty():
@@ -1175,6 +1350,10 @@ func _build_refine_tab() -> void:
 		ecol.add_child(erow)
 	elem_card.add_child(ecol)
 	_tab_body.add_child(elem_card)
+
+	var refine_unlocked := _build_unlocked_nfts_callout()
+	if refine_unlocked != null:
+		_tab_body.add_child(refine_unlocked)
 
 
 func _relic_stats_line(relic: Dictionary) -> String:

@@ -199,6 +199,8 @@ func _ready() -> void:
 		Game.social_feedback.connect(_on_social_feedback)
 	if not Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
 		Game.eth_shard_looted.connect(_on_eth_shard_looted)
+	if not Game.wallet_nft_synced.is_connected(_on_wallet_nft_synced):
+		Game.wallet_nft_synced.connect(_on_wallet_nft_synced)
 	if not Game.mmorpg_feedback.is_connected(_on_mmorpg_feedback):
 		Game.mmorpg_feedback.connect(_on_mmorpg_feedback)
 	if not Game.zone_changed.is_connected(_on_zone_changed_hud):
@@ -298,6 +300,8 @@ func _exit_tree() -> void:
 		Game.social_feedback.disconnect(_on_social_feedback)
 	if Game.eth_shard_looted.is_connected(_on_eth_shard_looted):
 		Game.eth_shard_looted.disconnect(_on_eth_shard_looted)
+	if Game.wallet_nft_synced.is_connected(_on_wallet_nft_synced):
+		Game.wallet_nft_synced.disconnect(_on_wallet_nft_synced)
 	if Game.mmorpg_feedback.is_connected(_on_mmorpg_feedback):
 		Game.mmorpg_feedback.disconnect(_on_mmorpg_feedback)
 	if Game.zone_changed.is_connected(_on_zone_changed_hud):
@@ -509,10 +513,11 @@ func _refresh_gold(delta: float) -> void:
 			var el := EthRelicRules.relic_element(relic)
 			var pal := EthRelicRules.element_palette(el)
 			var el_name := (" · " + Locale.line(Game.lang, "eth_elem_" + el)) if not el.is_empty() else ""
+			var nft_tag := (" · NFT #%s" % str(relic.get("token_id", ""))) if EthRelicRules.is_onchain_nft(relic) else ""
 			var stored := EthRelicRules.stored_sleth(relic)
 			var sleth_tag := ("  |  " + EthRelicRules.format_sleth_usd(stored, Game.wallet_sleth_price_cents)) if stored > 0 else ""
-			eth_badge_label.text = "◆ %s +%d%s%s  |  ETH %d" % [
-				Locale.line(Game.lang, "eth_relic_name"), r, el_name, sleth_tag, Game.eth_shards]
+			eth_badge_label.text = "◆ %s +%d%s%s%s  |  ETH %d" % [
+				Locale.line(Game.lang, "eth_relic_name"), r, el_name, nft_tag, sleth_tag, Game.eth_shards]
 			eth_badge_label.add_theme_color_override("font_color", (pal["core"] as Color).lerp(Color.WHITE, 0.3))
 			eth_badge_label.visible = true
 		elif Game.tower or Game.eth_shards > 0:
@@ -1153,6 +1158,62 @@ func _on_mmorpg_feedback(msg: String) -> void:
 	_eth_toast_timer = 3.2
 	eth_toast_pill.visible = true
 	eth_toast_pill.modulate.a = 1.0
+
+
+func _on_wallet_nft_synced(ev: Dictionary) -> void:
+	var kind := str(ev.get("kind", ""))
+	if kind.is_empty():
+		return
+	var new_r := int(ev.get("new_refine", 0))
+	var old_r := int(ev.get("old_refine", 0))
+	var el := str(ev.get("element", ""))
+	var tid := str(ev.get("token_id", ""))
+	var stored := int(ev.get("stored_sleth", 0))
+	var el_label := (" · " + Locale.line(Game.lang, "eth_elem_" + el)) if not el.is_empty() else ""
+	var nft_tag := (" · NFT #%s" % tid) if not tid.is_empty() else ""
+	var sleth_tag := (" · " + EthRelicRules.format_sleth_usd(stored, Game.wallet_sleth_price_cents)) if stored > 0 else ""
+	var is_pt := Game.lang == "pt-BR"
+	var msg := ""
+	var accent := Color(0.72, 0.98, 1.0)
+	match kind:
+		"awakened":
+			AudioDirector.play_ui("floor_reward")
+			var pal := EthRelicRules.element_palette(el)
+			accent = (pal["core"] as Color).lerp(Color.WHITE, 0.25)
+			msg = (
+				"ASCENSÃO ONCHAIN! Relíquia ETH +%d%s%s%s (+%d%% HP/MP/Dano)" if is_pt
+				else "ONCHAIN ASCENSION! ETH Relic +%d%s%s%s (+%d%% HP/MP/DMG)"
+			) % [new_r, el_label, nft_tag, sleth_tag, new_r * 10]
+		"upgraded":
+			AudioDirector.play_ui("floor_reward")
+			accent = Color(0.60, 1.0, 0.78)
+			msg = (
+				"Relíquia ETH sincronizada: +%d → +%d%s%s%s" if is_pt
+				else "ETH Relic synced: +%d → +%d%s%s%s"
+			) % [old_r, new_r, el_label, nft_tag, sleth_tag]
+		"equipped":
+			AudioDirector.play_ui("floor_reward")
+			accent = Color(0.84, 0.72, 1.0)
+			msg = (
+				"NFT sincronizada da LiberWallet: Relíquia ETH +%d%s%s%s" if is_pt
+				else "NFT synced from LiberWallet: ETH Relic +%d%s%s%s"
+			) % [new_r, el_label, nft_tag, sleth_tag]
+		"removed":
+			AudioDirector.play_ui("ui_confirm")
+			accent = Color(0.95, 0.80, 0.55)
+			msg = (
+				"NFT desbloqueada para sua LiberWallet (removida do slot em jogo)." if is_pt
+				else "NFT unlocked to your LiberWallet (removed from in-game slot)."
+			)
+	if msg.is_empty():
+		return
+	if eth_toast_pill != null and eth_toast_label != null:
+		eth_toast_label.text = "◆  " + msg
+		eth_toast_label.add_theme_color_override("font_color", accent)
+		_eth_toast_timer = 5.0
+		eth_toast_pill.visible = true
+		eth_toast_pill.modulate.a = 1.0
+	Game.chat_received.emit("", "", "[LiberWallet] " + msg, false)
 
 
 func _on_zone_changed_hud(_zone_id: String) -> void:

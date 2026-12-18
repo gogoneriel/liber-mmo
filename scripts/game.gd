@@ -15,7 +15,7 @@ const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 1
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "26"
+const BUILD_ID := "27"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
@@ -139,6 +139,7 @@ var _tower_proj_floors := {}
 ## Session Ouro & ETH Relic bag. Kept across menu, tower death, and war joins.
 ## The server copy for a match lives in _wallets; this is the local mirror.
 signal wallet_changed
+signal wallet_nft_synced(event: Dictionary)
 const GOLD_CAP := 99999
 const POTION_CAP := 999
 var gold := 0
@@ -207,6 +208,10 @@ var auth_ticket_exp := 0
 var wallet_sleth_cents := 0
 var wallet_sleth_price_cents := 0
 var wallet_nfts: Array = []
+var wallet_nfts_synced_at := 0
+var wallet_sync_pending := false
+var _wallet_sync_requested_at_ms := 0
+var _wallet_sync_timeout_ms := 0
 ## Launcher-provided update metadata (LIBER_LAUNCHER_ACTIVE / LIBER_UPDATE_STATE).
 var launched_via_launcher := false
 var remote_build_id := ""
@@ -220,6 +225,9 @@ var _peer_wallets := {}
 var _wallet_peers := {}
 var _account_wallets := {}
 var _peer_wallet_nfts := {}
+var _peer_wallet_nfts_synced_at := {}
+var _peer_wallet_sync_req_at := {}
+var _wallet_nfts_poll_accum := 0.0
 ## peer id -> { "name": String, "faction": String, "class": String }
 var players := {}
 ## Server-known NPC identities (training dummies), same shape as a roster
@@ -566,6 +574,32 @@ func get_ping_ms() -> int:
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
 		close_peer()
+	elif what == NOTIFICATION_APPLICATION_FOCUS_IN:
+		if not is_server and not preview and not autotest and is_client_connected() and not auth_wallet.is_empty():
+			request_wallet_sync(false)
+
+
+func wallet_unlocked_nfts() -> Array:
+	var out: Array = []
+	for n in wallet_nfts:
+		if typeof(n) == TYPE_DICTIONARY and not bool((n as Dictionary).get("locked", false)):
+			out.append(n)
+	return out
+
+
+func request_wallet_sync(force: bool = false) -> bool:
+	if preview or is_server or autotest or not is_client_connected() or auth_wallet.is_empty():
+		return false
+	var now_ms := Time.get_ticks_msec()
+	var cooldown_ms := 1500 if force else 3000
+	if _wallet_sync_requested_at_ms > 0 and (now_ms - _wallet_sync_requested_at_ms) < cooldown_ms:
+		return false
+	_wallet_sync_requested_at_ms = now_ms
+	_wallet_sync_timeout_ms = now_ms + 7000
+	wallet_sync_pending = true
+	wallet_changed.emit()
+	server_request_wallet_sync.rpc_id(1)
+	return true
 
 
 func _exit_tree() -> void:
@@ -626,6 +660,9 @@ func close_peer() -> void:
 	_pending_kicks.clear()
 	_peer_connect_clock.clear()
 	_peer_timeout_due.clear()
+	_peer_wallet_nfts_synced_at.clear()
+	_peer_wallet_sync_req_at.clear()
+	wallet_sync_pending = false
 	_registered_self = false
 	_world_ready_sent = false
 	_net_clock_has = false
@@ -848,6 +885,8 @@ func start_tower_client(address: String, port: int = PORT) -> Error:
 
 func _release_peer_auth(peer_id: int) -> void:
 	_peer_wallet_nfts.erase(peer_id)
+	_peer_wallet_nfts_synced_at.erase(peer_id)
+	_peer_wallet_sync_req_at.erase(peer_id)
 	if not _peer_wallets.has(peer_id):
 		return
 	var w := str(_peer_wallets[peer_id])
@@ -2592,6 +2631,7 @@ func _push_wallet(peer_id: int) -> void:
 		"wallet_sleth_cents": int((_peer_wallet_nfts.get(peer_id, {}) as Dictionary).get("sleth", 0)),
 		"wallet_sleth_price_cents": int((_peer_wallet_nfts.get(peer_id, {}) as Dictionary).get("sleth_price_cents", 0)),
 		"wallet_nfts": ((_peer_wallet_nfts.get(peer_id, {}) as Dictionary).get("nfts", []) as Array).duplicate(true),
+		"wallet_synced_at": int((_peer_wallet_nfts.get(peer_id, {}) as Dictionary).get("synced_at", 0)),
 	}
 	sync_wallet.rpc_id(peer_id, int(w["gold"]), (w["potions"] as Dictionary).duplicate(true), (w["slots"] as Array).duplicate(), left, eth_bag)
 
@@ -2648,6 +2688,11 @@ func sync_wallet(p_gold: int, p_potions: Dictionary, p_slots: Array, cooldown_le
 			wallet_sleth_price_cents = maxi(0, int(eth_bag["wallet_sleth_price_cents"]))
 		if eth_bag.has("wallet_nfts") and eth_bag["wallet_nfts"] is Array:
 			wallet_nfts = (eth_bag["wallet_nfts"] as Array).duplicate(true)
+		if eth_bag.has("wallet_synced_at"):
+			var next_synced := maxi(0, int(eth_bag["wallet_synced_at"]))
+			if next_synced > wallet_nfts_synced_at:
+				wallet_nfts_synced_at = next_synced
+				wallet_sync_pending = false
 	wallet_changed.emit()
 
 
@@ -3039,11 +3084,14 @@ func sync_eth_refine_result(outcome: String, from_refine: int, to_refine: int) -
 
 
 ## Choose or reroll the Element on an awakened (+7+) ETH Relic.
+## Onchain Arbitrum NFTs have their element fixed permanently onchain at +7.
 func set_eth_element(element: String) -> String:
 	if not EthRelicRules.is_valid_element(element):
 		return "element"
 	if not EthRelicRules.can_awaken_element(eth_equipped):
 		return "locked"
+	if EthRelicRules.is_onchain_nft(eth_equipped):
+		return "onchain_fixed"
 	var current_el := EthRelicRules.relic_element(eth_equipped)
 	if current_el == element:
 		return "same"
@@ -3076,7 +3124,7 @@ func server_set_eth_element(element: String) -> void:
 		return
 	var w := _server_wallet(sender)
 	var eq: Dictionary = w.get("eth_equipped", {})
-	if not EthRelicRules.can_awaken_element(eq):
+	if not EthRelicRules.can_awaken_element(eq) or EthRelicRules.is_onchain_nft(eq):
 		_push_wallet(sender)
 		return
 	var current_el := EthRelicRules.relic_element(eq)
@@ -4147,6 +4195,10 @@ func _client_frame(capped: float) -> void:
 		c_seconds_left = maxf(0.0, c_seconds_left - capped)
 	elif c_phase == "encerrada":
 		c_banner_left = maxf(0.0, c_banner_left - capped)
+	if wallet_sync_pending and _wallet_sync_timeout_ms > 0 and Time.get_ticks_msec() >= _wallet_sync_timeout_ms:
+		wallet_sync_pending = false
+		_wallet_sync_timeout_ms = 0
+		wallet_changed.emit()
 
 
 ## The clock every cooldown bar and the HUD use on a client.
@@ -6495,18 +6547,49 @@ func _srv_save_wallet_links() -> void:
 ## Verify a signed LiberWallet friends claim (if present), persist wallet links
 ## across server processes, and auto-seed mutual `origin: wallet` friendships
 ## whenever a LiberWallet friend has or creates a character on this server.
-## Verify the signed `LIBER_WALLET_NFTS` claim from LiberWallet and reconcile
-## locked Arbitrum `LiberEtherItems` NFTs into the peer's live relic bag.
-func _srv_sync_wallet_nfts(peer_id: int, wallet: String, p_nfts_claim: String = "") -> void:
+## Verify the signed `LIBER_WALLET_NFTS` claim (from login OR live VPS sidecar
+## snapshot in `server_wallet_nfts.cfg`) and reconcile locked Arbitrum
+## `LiberEtherItems` NFTs into the peer's live relic bag.
+func _srv_sync_wallet_nfts(peer_id: int, wallet: String, p_nfts_claim: String = "", from_live_poll: bool = false) -> void:
 	if autotest or not is_server or _auth_secret.is_empty():
 		return
 	var owner := wallet.strip_edges().to_lower()
 	if not AuthTicket.is_valid_wallet(owner):
 		return
-	var claim_str := p_nfts_claim.strip_edges()
-	var verified := WalletNftClaim.verify(claim_str, _auth_secret, owner)
-	if not bool(verified.get("ok", false)):
-		return
+	var store := _srv_ensure_store()
+	var snap := store.read_wallet_nft_snapshot(owner)
+	var snap_claim := str(snap.get("claim", "")).strip_edges()
+	var snap_synced_at := int(snap.get("synced_at", 0))
+	var minted_keys: Array = snap.get("minted_keys", []) if typeof(snap.get("minted_keys", [])) == TYPE_ARRAY else []
+
+	var verified := {}
+	var effective_synced_at := 0
+
+	if from_live_poll:
+		var last_applied := int(_peer_wallet_nfts_synced_at.get(peer_id, 0))
+		if snap_claim.is_empty() or snap_synced_at <= last_applied:
+			return
+		var snap_ver := WalletNftClaim.verify(snap_claim, _auth_secret, owner)
+		if not bool(snap_ver.get("ok", false)):
+			return
+		verified = snap_ver
+		effective_synced_at = snap_synced_at
+	else:
+		# On login, request a fresh sidecar sync right away so stale/missing
+		# login claims catch up within ~1-2 seconds.
+		store.request_wallet_nft_sync(owner, unix_now())
+		var snap_ver := WalletNftClaim.verify(snap_claim, _auth_secret, owner) if not snap_claim.is_empty() else {"ok": false}
+		var login_str := p_nfts_claim.strip_edges()
+		var login_ver := WalletNftClaim.verify(login_str, _auth_secret, owner) if not login_str.is_empty() else {"ok": false}
+		if bool(snap_ver.get("ok", false)):
+			verified = snap_ver
+			effective_synced_at = snap_synced_at if snap_synced_at > 0 else unix_now()
+		elif bool(login_ver.get("ok", false)):
+			verified = login_ver
+			effective_synced_at = maxi(1, unix_now() - 1)
+		else:
+			return
+
 	var sleth_cents := int(verified.get("sleth", 0))
 	var sleth_price_cents := int(verified.get("sleth_price_cents", 0))
 	var all_nfts: Array = verified.get("nfts", [])
@@ -6514,54 +6597,92 @@ func _srv_sync_wallet_nfts(peer_id: int, wallet: String, p_nfts_claim: String = 
 		"sleth": sleth_cents,
 		"sleth_price_cents": sleth_price_cents,
 		"nfts": all_nfts.duplicate(true),
+		"synced_at": effective_synced_at,
 	}
+	_peer_wallet_nfts_synced_at[peer_id] = effective_synced_at
+
 	if not _wallets.has(peer_id):
 		return
 	var w: Dictionary = _wallets[peer_id]
-	# Build map of locked (in-game escrow) onchain NFTs by token_id.
-	var locked_by_id := {}
-	for n in WalletNftClaim.locked_nfts(verified):
-		var nd: Dictionary = n
-		locked_by_id[str(nd.get("id", ""))] = EthRelicRules.new_relic(
-			int(nd.get("lv", 5)),
-			str(nd.get("el", "")),
-			int(nd.get("ss", 0)),
-			str(nd.get("id", ""))
-		)
-	var seen_ids := {}
-	var eq: Dictionary = w.get("eth_equipped", {})
-	if EthRelicRules.is_onchain_nft(eq):
-		var tid := str(eq.get("token_id", ""))
-		if locked_by_id.has(tid):
-			w["eth_equipped"] = (locked_by_id[tid] as Dictionary).duplicate(true)
-			seen_ids[tid] = true
-		else:
-			w["eth_equipped"] = EthRelicRules.empty_relic()
-	var new_spares: Array = []
-	for s in (w.get("eth_spares", []) as Array):
-		var sd := EthRelicRules.sanitize_relic(s)
-		if not EthRelicRules.has_relic(sd):
-			continue
-		if EthRelicRules.is_onchain_nft(sd):
-			var stid := str(sd.get("token_id", ""))
-			if locked_by_id.has(stid) and not seen_ids.has(stid):
-				new_spares.append((locked_by_id[stid] as Dictionary).duplicate(true))
-				seen_ids[stid] = true
-		else:
-			new_spares.append(sd)
-	for tid in locked_by_id.keys():
-		if seen_ids.has(tid):
-			continue
-		if not EthRelicRules.has_relic(w.get("eth_equipped", {})):
-			w["eth_equipped"] = (locked_by_id[tid] as Dictionary).duplicate(true)
-			seen_ids[tid] = true
-		elif new_spares.size() < EthRelicRules.MAX_SPARES:
-			new_spares.append((locked_by_id[tid] as Dictionary).duplicate(true))
-			seen_ids[tid] = true
-	w["eth_spares"] = new_spares
-	_refresh_server_pawn_eth(peer_id, w["eth_equipped"])
+	var rec := WalletNftSyncRules.reconcile_relic_bag(
+		w.get("eth_equipped", {}) as Dictionary,
+		w.get("eth_spares", []) as Array,
+		verified,
+		minted_keys
+	)
+	var bag_changed := bool(rec.get("changed", false))
+	if bag_changed:
+		w["eth_equipped"] = (rec.get("equipped", {}) as Dictionary).duplicate(true)
+		w["eth_spares"] = (rec.get("spares", []) as Array).duplicate(true)
+		_refresh_server_pawn_eth(peer_id, w["eth_equipped"])
+		_srv_persist_peer_character(peer_id)
+	elif not from_live_poll:
+		_refresh_server_pawn_eth(peer_id, w.get("eth_equipped", {}))
+
 	if is_peer_live(peer_id):
 		_push_wallet(peer_id)
+		var ev_kind := str(rec.get("event_kind", ""))
+		if not ev_kind.is_empty() and (from_live_poll or bag_changed):
+			sync_wallet_nft_event.rpc_id(peer_id, {
+				"kind": ev_kind,
+				"old_refine": int(rec.get("old_refine", 0)),
+				"new_refine": int(rec.get("new_refine", 0)),
+				"element": str(rec.get("new_element", "")),
+				"token_id": str(rec.get("token_id", "")),
+				"stored_sleth": int(rec.get("stored_sleth", 0)),
+				"sleth_cents": sleth_cents,
+				"synced_at": effective_synced_at,
+			})
+
+
+func _srv_poll_wallet_nfts() -> void:
+	if autotest or not is_server or _auth_secret.is_empty() or _peer_wallets.is_empty():
+		return
+	for pid in _peer_wallets.keys():
+		var p := int(pid)
+		if not players.has(p):
+			continue
+		var owner := str(_peer_wallets[p])
+		if not owner.is_empty():
+			_srv_sync_wallet_nfts(p, owner, "", true)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_request_wallet_sync() -> void:
+	if not (is_server and multiplayer.is_server()) or autotest:
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender) or not _peer_wallets.has(sender):
+		return
+	var owner := str(_peer_wallets[sender]).strip_edges().to_lower()
+	if not AuthTicket.is_valid_wallet(owner):
+		return
+	var now := unix_now()
+	var prev_req := int(_peer_wallet_sync_req_at.get(sender, 0))
+	if prev_req > 0 and (now - prev_req) < 3:
+		if is_peer_live(sender):
+			_push_wallet(sender)
+		return
+	_peer_wallet_sync_req_at[sender] = now
+	_srv_ensure_store().request_wallet_nft_sync(owner, now)
+	_srv_sync_wallet_nfts(sender, owner, "", true)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_wallet_nft_event(ev: Dictionary) -> void:
+	wallet_sync_pending = false
+	_wallet_sync_timeout_ms = 0
+	var synced_ts := maxi(0, int(ev.get("synced_at", 0)))
+	if synced_ts > wallet_nfts_synced_at:
+		wallet_nfts_synced_at = synced_ts
+	var pawn := _pawn_with_camera()
+	if pawn != null and pawn.has_method("apply_eth_relic"):
+		pawn.apply_eth_relic(eth_equipped, false)
+	var kind := str(ev.get("kind", ""))
+	if pawn != null and pawn.has_method("pulse_eth_companion") and (kind == "awakened" or kind == "upgraded" or kind == "equipped"):
+		pawn.pulse_eth_companion()
+	wallet_nft_synced.emit(ev)
+	wallet_changed.emit()
 
 
 func _srv_sync_wallet_friends(wallet: String, p_friends_claim: String = "") -> void:
@@ -8791,6 +8912,7 @@ func _srv_write_presence_heartbeat() -> void:
 		var key := "%s:%s" % [acc_key, cid]
 		online[key] = {
 			"account_key": acc_key,
+			"wallet": str(_peer_wallets.get(p, "")),
 			"char_id": cid,
 			"name": str((players[p] as Dictionary).get("name", "")),
 			"zone_id": player_zone(p),
@@ -8810,6 +8932,10 @@ func _srv_tick_gm_and_presence(capped: float) -> void:
 	if _gm_poll_accum >= 2.0:
 		_gm_poll_accum = 0.0
 		_srv_poll_gm_queue()
+	_wallet_nfts_poll_accum += capped
+	if _wallet_nfts_poll_accum >= 1.5:
+		_wallet_nfts_poll_accum = 0.0
+		_srv_poll_wallet_nfts()
 
 
 func _srv_find_online_peer(acc_key: String, char_id: String) -> int:
