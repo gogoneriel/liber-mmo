@@ -89,11 +89,13 @@ install -m 0644 "${APP_DIR}/tools/vps/liber-mmorpg.service" /etc/systemd/system/
 install -m 0644 "${APP_DIR}/tools/vps/liber-tower@.service" /etc/systemd/system/liber-tower@.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-tower-pvp.service" /etc/systemd/system/liber-tower-pvp.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-gm-panel.service" /etc/systemd/system/liber-gm-panel.service
+install -m 0644 "${APP_DIR}/tools/vps/liber-mint-bridge.service" /etc/systemd/system/liber-mint-bridge.service
 systemctl daemon-reload
 systemctl enable --now liber-mmorpg.service
 systemctl enable --now "liber-tower@7778.service"
 systemctl enable --now liber-tower-pvp.service
 systemctl enable --now liber-gm-panel.service
+systemctl enable --now liber-mint-bridge.service
 
 echo "Done. Active LiberEther MMO units:"
 systemctl list-units 'liber-*' --no-pager

@@ -42,6 +42,7 @@ func open_panel() -> void:
 	_discard_armed = -1
 	visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+	Game.request_wallet_sync(false)
 	refresh()
 
 
@@ -299,12 +300,61 @@ func _populate_materials() -> int:
 	added += 1
 
 	var safe_card := _item_card(Color(0.78, 0.56, 1.0, 0.55))
+	var frow := HBoxContainer.new()
+	frow.add_theme_constant_override("separation", 8)
+	frow.alignment = BoxContainer.ALIGNMENT_CENTER
 	var fbox := VBoxContainer.new()
+	fbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	fbox.add_child(MenuTheme.make_label("sLETH Arbitrum  ·  %s" % EthRelicRules.format_sleth_usd(Game.wallet_sleth_cents, Game.wallet_sleth_price_cents), 13, Color(0.90, 0.78, 1.0)))
-	fbox.add_child(MenuTheme.make_label(Locale.line(lang, "bag_safeguards_hint"), 11, MenuTheme.TEXT_MUTED))
-	safe_card.add_child(fbox)
+	fbox.add_child(MenuTheme.make_label(_wallet_sync_status_text(lang), 11, MenuTheme.SUCCESS if Game.wallet_nfts_synced_at > 0 and not Game.wallet_sync_pending else MenuTheme.TEXT_MUTED))
+	frow.add_child(fbox)
+	if not Game.preview and not Game.auth_wallet.is_empty():
+		var sync_btn := Button.new()
+		sync_btn.text = ("Sincronizando…" if lang == "pt-BR" else "Syncing…") if Game.wallet_sync_pending else ("Sincronizar" if lang == "pt-BR" else "Sync")
+		sync_btn.custom_minimum_size = Vector2(108, 30)
+		sync_btn.focus_mode = Control.FOCUS_NONE
+		sync_btn.disabled = Game.wallet_sync_pending
+		MenuTheme.apply_button(sync_btn, Color(0.84, 0.64, 1.0), 7, 8, 4)
+		sync_btn.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_click")
+			Game.request_wallet_sync(true)
+		)
+		frow.add_child(sync_btn)
+	safe_card.add_child(frow)
 	_list_box.add_child(safe_card)
 	added += 1
+
+	var unlocked := Game.wallet_unlocked_nfts()
+	if not unlocked.is_empty():
+		var ucard := _item_card(Color(0.38, 0.92, 0.72, 0.65))
+		var urow := HBoxContainer.new()
+		urow.add_theme_constant_override("separation", 8)
+		urow.alignment = BoxContainer.ALIGNMENT_CENTER
+		var ubox := VBoxContainer.new()
+		ubox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		ubox.add_child(MenuTheme.make_label(
+			("%d NFT(s) na LiberWallet aguardando 'Equip in Game'" if lang == "pt-BR" else "%d NFT(s) in LiberWallet waiting for 'Equip in Game'") % unlocked.size(),
+			12, Color(0.55, 0.98, 0.78)
+		))
+		ubox.add_child(MenuTheme.make_label(
+			"Abra a LiberWallet, clique em 'Equip in Game' e volte ao jogo para sincronizar ao vivo." if lang == "pt-BR" else "Open LiberWallet, click 'Equip in Game', and switch back to sync live.",
+			11, MenuTheme.TEXT_MUTED
+		))
+		urow.add_child(ubox)
+		var open_btn := Button.new()
+		open_btn.text = "LiberWallet"
+		open_btn.custom_minimum_size = Vector2(102, 30)
+		open_btn.focus_mode = Control.FOCUS_NONE
+		MenuTheme.apply_button(open_btn, Color(0.45, 0.95, 0.74), 7, 8, 4)
+		var first_tid := str((unlocked[0] as Dictionary).get("id", ""))
+		open_btn.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_confirm")
+			WalletLink.open_forge(first_tid, Game.auth_wallet)
+		)
+		urow.add_child(open_btn)
+		ucard.add_child(urow)
+		_list_box.add_child(ucard)
+		added += 1
 
 	for mid in ItemRules.MATERIAL_CATALOG.keys():
 		var qty := int(Game.my_materials.get(mid, 0))
@@ -340,6 +390,20 @@ func _item_card(border: Color) -> PanelContainer:
 	var card := PanelContainer.new()
 	card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, border, 10, 1, 12, 8))
 	return card
+
+
+func _wallet_sync_status_text(lang: String) -> String:
+	var is_pt := lang == "pt-BR"
+	if Game.wallet_sync_pending:
+		return "Sincronizando com a LiberWallet…" if is_pt else "Syncing with LiberWallet…"
+	if Game.wallet_nfts_synced_at <= 0:
+		return Locale.line(lang, "bag_safeguards_hint")
+	var age := maxi(0, Game.unix_now() - Game.wallet_nfts_synced_at)
+	if age <= 5:
+		return "Sincronizado agora com a Arbitrum" if is_pt else "Synced just now with Arbitrum"
+	if age < 60:
+		return ("Sincronizado há %ds com a Arbitrum" if is_pt else "Synced %ds ago with Arbitrum") % age
+	return ("Sincronizado há %dm com a Arbitrum" if is_pt else "Synced %dm ago with Arbitrum") % (age / 60)
 
 
 func _assign_potion(slot_idx: int, sku: String) -> void:

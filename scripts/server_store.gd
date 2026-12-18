@@ -17,6 +17,8 @@ const DEFAULT_PRESENCE_PATH := "user://server_heartbeat.cfg"
 const DEFAULT_BUG_REPORTS_PATH := "user://server_bug_reports.cfg"
 const DEFAULT_ACTIVITY_PATH := "user://server_activity.cfg"
 const DEFAULT_MINT_GRANTS_PATH := "user://server_mint_grants.cfg"
+const DEFAULT_WALLET_NFTS_PATH := "user://server_wallet_nfts.cfg"
+const DEFAULT_WALLET_SYNC_REQ_PATH := "user://server_wallet_sync_req.cfg"
 const FLUSH_INTERVAL_SECONDS := 15.0
 const PRESENCE_STALE_SECONDS := 15
 const KNOWN_SERVER_PORTS := [7777, 7778, 7779]
@@ -32,6 +34,8 @@ var presence_path := DEFAULT_PRESENCE_PATH
 var bug_reports_path := DEFAULT_BUG_REPORTS_PATH
 var activity_path := DEFAULT_ACTIVITY_PATH
 var mint_grants_path := DEFAULT_MINT_GRANTS_PATH
+var wallet_nfts_path := DEFAULT_WALLET_NFTS_PATH
+var wallet_sync_req_path := DEFAULT_WALLET_SYNC_REQ_PATH
 
 var _rosters := {}         # account_key -> Array[slot_dict]
 var _name_index := {}      # lower(name) -> {"account": String, "char_id": String, "name": String}
@@ -694,3 +698,47 @@ func append_mint_grant(wallet: String, item_key: String, char_id: String, relic_
 		"sent": false,
 	})
 	_save_cfg_with_backup(mint_grants_path, cfg)
+
+
+## --- Live Onchain Wallet NFT Snapshots (written atomically by VPS sidecar) --
+func read_wallet_nft_snapshot(wallet: String) -> Dictionary:
+	if not _enabled:
+		return {}
+	var w := wallet.strip_edges().to_lower()
+	if not AuthTicket.is_valid_wallet(w):
+		return {}
+	var cfg := ConfigFile.new()
+	if cfg.load(wallet_nfts_path) != OK or not cfg.has_section_key("wallets", w):
+		return {}
+	var raw: Variant = cfg.get_value("wallets", w, {})
+	if typeof(raw) != TYPE_DICTIONARY:
+		return {}
+	var d: Dictionary = raw
+	var claim := str(d.get("claim", "")).strip_edges()
+	var synced_at := maxi(0, int(d.get("synced_at", 0)))
+	var minted_keys: Array = []
+	var raw_keys: Variant = d.get("minted_keys", [])
+	if typeof(raw_keys) == TYPE_ARRAY:
+		for item in (raw_keys as Array):
+			var s := str(item).strip_edges()
+			if not s.is_empty():
+				minted_keys.append(s)
+	return {
+		"wallet": w,
+		"claim": claim,
+		"synced_at": synced_at,
+		"minted_keys": minted_keys,
+	}
+
+
+func request_wallet_nft_sync(wallet: String, now_unix: int) -> void:
+	if not _enabled:
+		return
+	var w := wallet.strip_edges().to_lower()
+	if not AuthTicket.is_valid_wallet(w):
+		return
+	var cfg := ConfigFile.new()
+	cfg.load(wallet_sync_req_path)
+	var ts := maxi(1, now_unix)
+	cfg.set_value("requests", w, {"requested_at": ts})
+	cfg.save(wallet_sync_req_path)

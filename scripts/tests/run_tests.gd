@@ -73,6 +73,7 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_chat_rules.gd",
 	"res://scripts/tests/test_capture_rules.gd",
 	"res://scripts/tests/test_wallet_nft_claim.gd",
+	"res://scripts/tests/test_wallet_nft_sync.gd",
 	"res://scripts/tests/test_wallet_link.gd",
 	"res://scripts/tests/test_audit_rules.gd",
 	"res://scripts/tests/test_bug_report_rules.gd",

@@ -31,7 +31,7 @@ BACKUP_DIR="/var/backups/liber-mmo/$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$BACKUP_DIR"
 if [ -n "$LIBER_HOME" ] && [ -d "$LIBER_HOME/.local/share/godot/app_userdata" ]; then
   find "$LIBER_HOME/.local/share/godot/app_userdata" -maxdepth 2 \
-    \( -name 'server_roster*.cfg' -o -name 'server_auction*.cfg' -o -name 'server_names*.cfg' -o -name 'server_economy*.cfg' -o -name 'server_bug_reports*.cfg' -o -name 'server_activity*.cfg' -o -name 'server_gm_*.cfg' -o -name 'server_mint_grants*.cfg' -o -name 'wallets*.cfg' \) \
+    \( -name 'server_roster*.cfg' -o -name 'server_auction*.cfg' -o -name 'server_names*.cfg' -o -name 'server_economy*.cfg' -o -name 'server_bug_reports*.cfg' -o -name 'server_activity*.cfg' -o -name 'server_gm_*.cfg' -o -name 'server_mint_grants*.cfg' -o -name 'server_wallet_nfts*.cfg' -o -name 'wallets*.cfg' \) \
     -exec cp -a {} "$BACKUP_DIR"/ \; 2>/dev/null || true
 fi
 if [ -f /var/lib/liber-mmo/gm_panel.db ]; then

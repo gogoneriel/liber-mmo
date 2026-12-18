@@ -1,5 +1,31 @@
 [
   {
+    "build": "27",
+    "date": "2026-12-18",
+    "title": {
+      "pt-BR": "Sincronização ao Vivo de NFTs Onchain & sLETH (LiberWallet ↔ Jogo)",
+      "en": "Live Onchain NFT & sLETH Sync (LiberWallet ↔ Game)"
+    },
+    "summary": {
+      "pt-BR": "Seus NFTs Ethereum (+5..+20), elementos despertados e saldo de sLETH na Arbitrum One agora sincronizam ao vivo enquanto você joga — basta dar Alt+Tab após forjar, refinar ou equipar na LiberWallet, sem precisar reiniciar o jogo.",
+      "en": "Your Arbitrum One Ethereum NFTs (+5..+20), awakened elements, and sLETH balance now sync live while you play — just Alt+Tab back after minting, refining, or equipping in LiberWallet, with no restart needed."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Sincronização automática ao voltar para a janela do jogo (Alt+Tab) e novo botão Sincronizar com indicador ao vivo no Alquimista e na Mochila",
+        "Substituição automática da cópia off-chain +5 pelo NFT onchain bloqueado (#ID) sem duplicatas, com atributos de HP/MP/ATK e orbe 3D atualizados na hora",
+        "Vitrine 'Elemento Despertado Onchain' para NFTs +7+ (bloqueando rerolls locais acidentais) e alerta de 1 clique quando houver NFTs destravados na carteira",
+        "Feedback celebratório com som, banner no HUD, aviso no chat e pulso no orbe 3D ao receber upgrades ou despertares da LiberWallet"
+      ],
+      "en": [
+        "Automatic sync when returning to the game window (Alt+Tab) plus a live Sync button & status pill in the Alchemist and Bag",
+        "Automatic replacement of the off-chain +5 relic by your locked onchain NFT (#ID) with zero duplicates and instant HP/MP/ATK & 3D orb updates",
+        "Dedicated 'Onchain Awakened Element' showcase for +7+ NFTs (preventing accidental local rerolls) plus a 1-click alert when unlocked NFTs are waiting in your wallet",
+        "Celebratory audio, HUD toast banner, chat notice, and 3D orb pulse whenever an upgrade or elemental awakening syncs from LiberWallet"
+      ]
+    }
+  },
+  {
     "build": "26",
     "date": "2026-12-16",
     "title": {

@@ -288,6 +288,12 @@ func refresh() -> void:
 		))
 	else:
 		_stats_box.add_child(MenuTheme.make_label(Locale.line(lang, "hero_no_relic"), 12, MenuTheme.TEXT_MUTED))
+	if Game.wallet_sleth_hundredths > 0 or Game.wallet_nfts_synced_at > 0:
+		_stats_box.add_child(MenuTheme.make_label(
+			"LiberWallet: %s" % EthRelicRules.format_sleth_usd(Game.wallet_sleth_hundredths, Game.wallet_sleth_price_cents),
+			12,
+			Color(0.68, 0.90, 1.0)
+		))
 
 	for c in _skills_box.get_children():
 		c.queue_free()
