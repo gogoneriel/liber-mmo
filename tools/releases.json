@@ -1,5 +1,31 @@
 [
   {
+    "build": "30",
+    "date": "2026-12-19",
+    "title": {
+      "pt-BR": "Mapa de Batalha do Castelo, Relíquia Carregável e Sala de Guerra (Demo)",
+      "en": "Castle Battle Map, Relic Carry & Steal & Demo War Room"
+    },
+    "summary": {
+      "pt-BR": "A Guerra do Castelo ganhou um mapa dedicado de 2 anéis com 3 portões abertos e bases externas das 3 nações, mecânica de carregar e roubar a Relíquia (primeiro a 3 entregas) com brilho dourado gigante no carregador, além da Sala de Guerra (Demo) multiplayer com sala de espera no menu principal.",
+      "en": "Castle War now features a dedicated 2-ring Castle Battle map with 3 open gates and equidistant outer nation bases, 10s/5s Relic Carry & Steal gameplay (first to 3 deliveries) with a huge golden carrier shine, and a live multiplayer Demo War Room with a Waiting Room accessible from the main menu."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Novo Mapa de Batalha do Castelo: Praça Central (±45m) sem NPCs pacíficos, 3 portões abertos (Oeste, Sul e Leste) e pátio externo (±95m) com bases equidistantes de Rocket, Arbone e Uni",
+        "Relíquia Carregável e Roubo: 10s de canalização no centro (5s no chão), interrupção por dano ou contestação inimiga, carregador a 85% de velocidade sem corrida/furtividade e vitória ao completar 3 entregas na própria base",
+        "Brilho Dourado Gigante no Carregador: esfera etérea pulsante (~3m), halo no chão, cristal orbital e feixe até o céu + marcador pulsante no minimapa",
+        "Escolha no botão Castelo Solo: jogue offline em Entrar Solo (com botão de Bots Inimigos e Reiniciar) ou entre na Sala de Guerra (Demo) multiplayer (UDP 7780) com balanceamento automático entre nações, Pronto e início imediato pelo líder"
+      ],
+      "en": [
+        "New 2-Ring Castle Battle Map: NPC-free Main Square (±45m), 3 open inner gates (West, South, East), and ±95m outer bailey ring with equidistant Rocket, Arbone, and Uni nation bases",
+        "Relic Carry & Steal: 10s center / 5s floor channel interrupted by damage or enemy contest, 85% carrier speed with no sprint or stealth, 20s drop auto-return, and first nation to 3 deliveries wins",
+        "Huge Round Carrier Shine: pulsing ~3m golden-ether sphere, ground halo, orbiting crystal, 28m sky-beam, and pulsing carrier beacon on the ±95m minimap",
+        "Solo vs. Demo War Room modal on Solo Castle: play offline with Enemy Bots toggle & Restart, or join the live multiplayer Demo War Room (UDP 7780) with auto nation balancing, Ready states, and leader Start Now"
+      ]
+    }
+  },
+  {
     "build": "29",
     "date": "2026-12-19",
     "title": {

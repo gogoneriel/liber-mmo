@@ -75,25 +75,28 @@ elif [ ! -f /etc/liber-mmo/gm.env ]; then
   echo "Generated new /etc/liber-mmo/gm.env — read LIBER_GM_TOKEN as root to sign in to the GM Panel."
 fi
 
-echo "[6/7] Applying UDP kernel tuning & UFW firewall (22/tcp, 7777/udp, 7778/udp, 7779/udp)..."
+echo "[6/7] Applying UDP kernel tuning & UFW firewall (22/tcp, 7777/udp, 7778/udp, 7779/udp, 7780/udp)..."
 install -m 0644 "${APP_DIR}/tools/vps/99-liber-mmo.conf" /etc/sysctl.d/99-liber-mmo.conf
 sysctl --system >/dev/null
 ufw allow 22/tcp
 ufw allow 7777/udp
 ufw allow 7778/udp
 ufw allow 7779/udp
+ufw allow 7780/udp
 ufw --force enable
 
-echo "[7/7] Installing & starting systemd services (MMORPG 7777 + Tower PvE 7778 + Tower PvP 7779 + GM Panel 8787)..."
+echo "[7/7] Installing & starting systemd services (MMORPG 7777 + Tower PvE 7778 + Tower PvP 7779 + Demo War 7780 + GM Panel 8787)..."
 install -m 0644 "${APP_DIR}/tools/vps/liber-mmorpg.service" /etc/systemd/system/liber-mmorpg.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-tower@.service" /etc/systemd/system/liber-tower@.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-tower-pvp.service" /etc/systemd/system/liber-tower-pvp.service
+install -m 0644 "${APP_DIR}/tools/vps/liber-war-demo.service" /etc/systemd/system/liber-war-demo.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-gm-panel.service" /etc/systemd/system/liber-gm-panel.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-mint-bridge.service" /etc/systemd/system/liber-mint-bridge.service
 systemctl daemon-reload
 systemctl enable --now liber-mmorpg.service
 systemctl enable --now "liber-tower@7778.service"
 systemctl enable --now liber-tower-pvp.service
+systemctl enable --now liber-war-demo.service
 systemctl enable --now liber-gm-panel.service
 systemctl enable --now liber-mint-bridge.service
 

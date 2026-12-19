@@ -102,6 +102,19 @@ var _spawned_floors := {}
 var _floor_start_levels := {}
 var _war_arena_root: Node3D
 var _castle_root: Node3D
+var _war_castle_root: Node3D
+var _wc_relic_root: Node3D
+var _wc_relic_crystal: MeshInstance3D
+var _wc_relic_crystal_mat: StandardMaterial3D
+var _wc_relic_ring: MeshInstance3D
+var _wc_relic_ring_mat: StandardMaterial3D
+var _wc_relic_fill: MeshInstance3D
+var _wc_relic_fill_mat: StandardMaterial3D
+var _wc_relic_beam: MeshInstance3D
+var _wc_relic_beam_mat: StandardMaterial3D
+var _wc_relic_light: OmniLight3D
+var _wc_spin := 0.0
+var _solo_bot_ids: Array[int] = []
 var _castle_piece_bounds := {}
 var _tower_piece_scenes := {}
 var _tower_piece_bounds := {}
@@ -200,6 +213,7 @@ func _after_environment_ready() -> void:
 
 func _process(_delta: float) -> void:
 	_spin_ground_drops(_delta)
+	_update_war_castle_relic_visuals(_delta)
 	if not _pending_spawn_specs.is_empty():
 		var built := 0
 		var budget := 3 if Game.tower else 1
@@ -238,7 +252,7 @@ func _next_pending_spawn_index() -> int:
 func _check_client_entry_ready() -> void:
 	if Game.preview or Game.is_server:
 		return
-	var realm_ready := Game.tower or Game.c_castle_known
+	var realm_ready := Game.tower or Game.war_demo or Game.c_castle_known
 	if not (realm_ready and _local_pawn_spawned):
 		return
 	_reconnecting = false
@@ -270,7 +284,9 @@ func _on_match_state_changed() -> void:
 
 
 func _apply_realm_for_phase() -> void:
-	if Game.tower or _war_arena_root == null or _castle_root == null:
+	if Game.tower or Game.uses_war_castle_at_origin():
+		return
+	if _war_arena_root == null or _castle_root == null:
 		return
 	# Never flash the War arena before the server tells us whether we are in the Castle Square.
 	if not Game.preview and not Game.is_server and not Game.c_castle_known:
@@ -525,21 +541,86 @@ func _open_tower_visit() -> void:
 
 
 ## Solo view. Ver o campo keeps the Arbone spawn and the three training dummies;
-## --castle --preview opens the 90m x 90m Castle Main Square with all 5 NPCs.
+## Castle Battle preview opens the 2-ring War Castle (zero NPCs, 3 gates, outer
+## nation bases, full 10s/5s Relic Carry & Steal loop, optional 2 enemy bots).
 func _spawn_preview() -> void:
 	var pawn := PLAYER_SCENE.instantiate()
 	pawn.name = "preview"
 	if Game.castle_preview:
-		pawn.position = CastleLayout.spawn_point(0)
-		pawn.rotation.y = PI
+		pawn.position = WarCastleLayout.spawn_point(1, Game.my_faction, 0.0)
+		pawn.rotation.y = WarCastleLayout.spawn_yaw(Game.my_faction)
 		players_root.add_child(pawn)
-		_sync_castle_npcs(true)
+		Game.init_solo_war_castle()
 	else:
 		pawn.position = SPAWNS["aethor"]
 		players_root.add_child(pawn)
 		_spawn_mob_instances()
 	var hud := preload("res://scenes/hud.tscn").instantiate()
 	add_child(hud)
+
+
+func has_solo_war_bots() -> bool:
+	var alive_nodes := 0
+	if players_root != null:
+		for bid in _solo_bot_ids:
+			if players_root.has_node(str(bid)):
+				alive_nodes += 1
+	return alive_nodes > 0
+
+
+func toggle_solo_war_bots() -> bool:
+	if not (Game.preview and Game.castle_preview) or players_root == null:
+		return false
+	if has_solo_war_bots():
+		for bid in _solo_bot_ids:
+			var node := players_root.get_node_or_null(str(bid))
+			if node != null:
+				node.remove_from_group("players")
+				players_root.remove_child(node)
+				node.queue_free()
+		_solo_bot_ids.clear()
+		return false
+	var enemy_nations: Array[String] = []
+	for nat in ["drakhar", "aethor", "uni"]:
+		if nat != Game.my_faction:
+			enemy_nations.append(nat)
+	var bot_classes := ["warrior", "archer"]
+	var bot_names := ["Bot Vanguard", "Bot Ranger"]
+	_solo_bot_ids.clear()
+	for i in mini(2, enemy_nations.size()):
+		var bid := 1950000001 + i
+		var nat := enemy_nations[i]
+		var bot := PLAYER_SCENE.instantiate()
+		bot.name = str(bid)
+		bot.custom_info = {
+			"name": bot_names[i],
+			"faction": nat,
+			"class": bot_classes[i],
+			"mob": true,
+			"war_bot": true,
+			"max_hp": 110,
+			"strike_damage": 12,
+			"respawn": RelicCarryRules.WAR_RESPAWN_SEC,
+		}
+		var bpos := WarCastleLayout.base_altar_pos(nat, 0.0)
+		var toward_center := Vector3(-signf(bpos.x) * 28.0, 1.5, -signf(bpos.z) * 28.0)
+		bot.position = toward_center
+		bot.rotation.y = atan2(-toward_center.x, -toward_center.z)
+		players_root.add_child(bot)
+		_solo_bot_ids.append(bid)
+	return true
+
+
+func reset_solo_war_round() -> void:
+	if not (Game.preview and Game.castle_preview):
+		return
+	Game.init_solo_war_castle()
+	var local := players_root.get_node_or_null("preview") if players_root != null else null
+	if local != null and is_instance_valid(local):
+		local.position = WarCastleLayout.spawn_point(1, Game.my_faction, 0.0)
+		local.rotation.y = WarCastleLayout.spawn_yaw(Game.my_faction)
+		if local.has_method("_server_revive"):
+			local._server_revive(Game.sim_clock + RelicCarryRules.SPAWN_SHIELD_SEC)
 
 
 ## Spawn or despawn the 5 Castle Main Square NPCs (peacetime has zero mobs).
@@ -1384,6 +1465,14 @@ func spawn_player(id: int) -> void:
 		Game.set_player_tower_floor(id, 1)
 		pawn.position = TowerData.entrance_on_floor(slot, 1)
 		pawn.rotation.y = -PI / 2.0
+	elif Game.war_demo:
+		var nat := str(info.get("faction", "drakhar"))
+		if Game.is_war_demo_running():
+			pawn.position = WarCastleLayout.spawn_point(id, nat, 0.0)
+			pawn.rotation.y = WarCastleLayout.spawn_yaw(nat)
+		else:
+			pawn.position = WarCastleLayout.lobby_spawn_point(id, 0.0)
+			pawn.rotation.y = atan2(-pawn.position.x, -pawn.position.z)
 	elif Game.mmorpg:
 		_ensure_mmorpg_scenery()
 		var zid := Game.player_zone(id)
@@ -1712,8 +1801,22 @@ func _build_environment(sliced: bool = false) -> void:
 	if not Game.settings_changed.is_connected(_on_world_settings_changed):
 		Game.settings_changed.connect(_on_world_settings_changed)
 
-	# Permanent flat ground collider shared by both War and Castle realms.
-	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, -0.5, 0.0), Vector3(100.0, 1.0, 100.0))
+	# Permanent flat ground collider shared by War, Castle, and ±95m War Castle realms.
+	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, -0.5, 0.0), Vector3(210.0, 1.0, 210.0))
+
+	if Game.uses_war_castle_at_origin():
+		_war_castle_root = Node3D.new()
+		_war_castle_root.name = "WarCastleBattlefield"
+		add_child(_war_castle_root)
+		if sliced:
+			await get_tree().process_frame
+			if not is_inside_tree():
+				return
+		await _build_war_castle(_war_castle_root, sliced)
+		if not is_inside_tree():
+			return
+		_active_realm = "war_castle"
+		return
 
 	_war_arena_root = Node3D.new()
 	_war_arena_root.name = "WarArena"
@@ -2105,6 +2208,373 @@ func _build_castle_courtyard(root: Node3D, sliced: bool = false) -> void:
 		_place_castle_piece("castle_bench_planter", bp_spec["pos"], float(bp_spec["yaw"]), 2.3, "height", root, false, 0.35)
 	for mc_spec in CastleLayout.MARKET_CRATES:
 		_place_castle_piece("castle_market_crates", mc_spec["pos"], float(mc_spec["yaw"]), 2.6, "width", root, false, 0.35)
+
+
+## 2-Ring Castle Battle Map (Solo Preview, Demo War Room UDP 7780, and ZONE_WAR):
+##   - Center: clean 90m x 90m Main Square (zero NPCs, no stalls/duel ring),
+##     Central Relic Altar, North Keep facade, and 3 passable inner gates
+##     (West -X, South +Z, East +X).
+##   - Outer: full walkable ±95m (190m x 190m) outer bailey ring enclosed by
+##     outer fortress walls, holding the 3 equidistant Nation Bases & Altars
+##     (Rocket West / orange, Arbone South / blue, Uni East / pink).
+func _build_war_castle(root: Node3D, sliced: bool = false) -> void:
+	var ih := WarCastleLayout.INNER_HALF_EXTENT
+	var oh := WarCastleLayout.OUTER_HALF_EXTENT
+
+	# 1. Authoritative colliders (server + client): split inner walls (3 open gates),
+	# gatehouse side pillars, North Keep backing, central Relic plinth, lamps, and ±95m outer walls.
+	for spec in WarCastleLayout.inner_wall_collider_boxes():
+		_add_tower_collider(BoxShape3D.new(), spec[0], spec[1], root)
+	for spec in WarCastleLayout.gate_pillar_collider_boxes():
+		_add_tower_collider(BoxShape3D.new(), spec[0], spec[1], root)
+	for spec in WarCastleLayout.outer_wall_collider_boxes():
+		_add_tower_collider(BoxShape3D.new(), spec[0], spec[1], root)
+	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, 4.0, -41.5), Vector3(20.0, 8.0, 5.0), root)
+
+	var pedestal_col := CylinderShape3D.new()
+	pedestal_col.radius = WarCastleLayout.RELIC_PEDESTAL_RADIUS
+	pedestal_col.height = 3.6
+	_add_tower_collider(pedestal_col, Vector3(0.0, 1.8, 0.0), Vector3.ZERO, root)
+
+	for lp in WarCastleLayout.INNER_LAMPS:
+		var lcol := CylinderShape3D.new()
+		lcol.radius = 0.52
+		lcol.height = 3.4
+		_add_tower_collider(lcol, (lp as Vector3) + Vector3(0.0, 1.7, 0.0), Vector3.ZERO, root)
+
+	if DisplayServer.get_name() == "headless":
+		return
+
+	# 2. PBR Ground & Stone Avenues (outer bailey ring + bright inner Main Square).
+	var outer_ground_mat := _castle_pbr_material(
+		"castle_arena_sand", 0.16, Color(0.66, 0.64, 0.58), 1.15, 0.94, Color(0.42, 0.40, 0.35)
+	)
+	_static_box(root, Vector3(oh * 2.0 + 6.0, 1.0, oh * 2.0 + 6.0), Vector3(0.0, -0.52, 0.0), outer_ground_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
+	var plaza_mat := _castle_pbr_material(
+		"castle_plaza_cobble", 0.24, Color(0.80, 0.77, 0.72), 1.25, 0.92, Color(0.56, 0.52, 0.45)
+	)
+	_static_box(root, Vector3(ih * 2.0 + 2.0, 1.0, ih * 2.0 + 2.0), Vector3(0.0, -0.49, 0.0), plaza_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
+	var road_mat := _castle_pbr_material(
+		"castle_avenue_flagstone", 0.22, Color(0.95, 0.96, 1.0), 1.1, 0.88, Color(0.39, 0.36, 0.32)
+	)
+	var castle_stone := _castle_pbr_material(
+		"castle_wall_masonry", 0.20, Color(1.02, 1.0, 0.96), 1.35, 0.90, Color(0.54, 0.50, 0.46)
+	)
+	var trim_stone := _castle_pbr_material(
+		"castle_avenue_flagstone", 0.24, Color(0.84, 0.82, 0.80), 1.1, 0.88, Color(0.38, 0.35, 0.32)
+	)
+
+	# Inner cross-avenues & central dais.
+	_static_box(root, Vector3(9.2, 0.06, 166.0), Vector3(0.0, 0.03, 0.0), road_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_static_box(root, Vector3(166.0, 0.06, 9.2), Vector3(0.0, 0.03, 0.0), road_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_static_cyl(root, 9.5, 0.12, 8, Vector3(0.0, 0.06, 0.0), road_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
+	# Outer flanking patrol loop connecting all 3 bases around the inner walls (±70m).
+	_static_box(root, Vector3(148.0, 0.05, 7.0), Vector3(0.0, 0.025, -70.0), road_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_static_box(root, Vector3(148.0, 0.05, 7.0), Vector3(0.0, 0.025, 70.0), road_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_static_box(root, Vector3(7.0, 0.05, 148.0), Vector3(-70.0, 0.025, 0.0), road_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_static_box(root, Vector3(7.0, 0.05, 148.0), Vector3(70.0, 0.025, 0.0), road_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
+	# 3. Inner Curtain Walls (solid North; West, South, East open for the 3 passable gates).
+	var wall_seg_path := CASTLE_PIECES + "castle_wall_segment.glb"
+	if ResourceLoader.exists(wall_seg_path):
+		var inner_offs: Array[float] = [-36.4, -26.0, -15.6, -5.2, 5.2, 15.6, 26.0, 36.4]
+		for off in inner_offs:
+			# Solid North curtain wall (-Z)
+			_place_castle_piece("castle_wall_segment", Vector3(off, 0.0, -ih - 1.0), 90.0, 11.2, "width", root, false, 0.30)
+			# South (+Z), West (-X), East (+X) walls leave center gatehouse opening
+			if absf(off) > 10.0:
+				_place_castle_piece("castle_wall_segment", Vector3(off, 0.0, ih + 1.0), -90.0, 11.2, "width", root, false, 0.30)
+				_place_castle_piece("castle_wall_segment", Vector3(-ih - 1.0, 0.0, off), 0.0, 11.2, "width", root, false, 0.30)
+				_place_castle_piece("castle_wall_segment", Vector3(ih + 1.0, 0.0, off), 180.0, 11.2, "width", root, false, 0.30)
+			if sliced:
+				await get_tree().process_frame
+				if not is_inside_tree():
+					return
+	else:
+		for spec in WarCastleLayout.inner_wall_collider_boxes():
+			_static_box(root, spec[1], spec[0], castle_stone)
+
+	# 4. Outer Fortress Perimeter Walls (±96m) & 8 Watchtowers (4 inner corners + 4 outer corners).
+	if ResourceLoader.exists(wall_seg_path):
+		var outer_step := 11.0
+		var pos_v := -oh + 5.5
+		while pos_v <= oh - 5.0:
+			_place_castle_piece("castle_wall_segment", Vector3(pos_v, 0.0, -oh - 1.2), 90.0, 11.6, "width", root, false, 0.25)
+			_place_castle_piece("castle_wall_segment", Vector3(pos_v, 0.0, oh + 1.2), -90.0, 11.6, "width", root, false, 0.25)
+			_place_castle_piece("castle_wall_segment", Vector3(-oh - 1.2, 0.0, pos_v), 0.0, 11.6, "width", root, false, 0.25)
+			_place_castle_piece("castle_wall_segment", Vector3(oh + 1.2, 0.0, pos_v), 180.0, 11.6, "width", root, false, 0.25)
+			pos_v += outer_step
+		if sliced:
+			await get_tree().process_frame
+			if not is_inside_tree():
+				return
+	else:
+		for spec in WarCastleLayout.outer_wall_collider_boxes():
+			_static_box(root, spec[1], spec[0], castle_stone)
+
+	var tower_path := CASTLE_PIECES + "castle_watchtower.glb"
+	var tower_specs := [
+		{"pos": Vector3(-45.2, 0.0, -45.2), "yaw": 45.0, "h": 16.5},
+		{"pos": Vector3(45.2, 0.0, -45.2), "yaw": -45.0, "h": 16.5},
+		{"pos": Vector3(-45.2, 0.0, 45.2), "yaw": 135.0, "h": 16.5},
+		{"pos": Vector3(45.2, 0.0, 45.2), "yaw": -135.0, "h": 16.5},
+		{"pos": Vector3(-94.8, 0.0, -94.8), "yaw": 45.0, "h": 19.0},
+		{"pos": Vector3(94.8, 0.0, -94.8), "yaw": -45.0, "h": 19.0},
+		{"pos": Vector3(-94.8, 0.0, 94.8), "yaw": 135.0, "h": 19.0},
+		{"pos": Vector3(94.8, 0.0, 94.8), "yaw": -135.0, "h": 19.0},
+	]
+	for ts in tower_specs:
+		if ResourceLoader.exists(tower_path):
+			_place_castle_piece("castle_watchtower", ts["pos"], float(ts["yaw"]), float(ts["h"]), "height", root, false, 0.25)
+		else:
+			var cp: Vector3 = (ts["pos"] as Vector3) + Vector3(0.0, float(ts["h"]) * 0.45, 0.0)
+			_static_cyl(root, 4.4, float(ts["h"]) * 0.9, 10, cp, castle_stone)
+
+	# 5. Monumental North Keep Terrace (no NPCs) + 3 Passable Gatehouses (West, South, East).
+	if sliced:
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
+	_static_box(root, Vector3(24.0, 0.24, 9.0), Vector3(0.0, 0.12, -35.5), trim_stone, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_place_castle_piece("castle_keep_gate", Vector3(0.0, 0.0, -40.5), 0.0, 18.0, "width", root, true, 0.45)
+
+	var has_gate_glb := ResourceLoader.exists(CASTLE_PIECES + "castle_south_gate.glb")
+	for g in WarCastleLayout.GATES:
+		var gd: Dictionary = g
+		var gpos: Vector3 = gd["pos"]
+		var gyaw := float(gd["yaw"])
+		var gnat := str(gd["faction"])
+		var bpiece := str(WarCastleLayout.base_spec(gnat).get("banner_piece", ""))
+		if has_gate_glb:
+			_place_castle_piece("castle_south_gate", gpos, gyaw, 21.0, "width", root, true, 0.45)
+		else:
+			var is_x := str(gd["axis"]) == "x"
+			for side in [-7.0, 7.0]:
+				var poff := Vector3(0.0, 4.75, side) if is_x else Vector3(side, 4.75, 0.0)
+				_static_box(root, Vector3(3.4, 9.5, 3.0), gpos + poff, castle_stone)
+			_static_box(root, Vector3(3.6, 2.4, 18.0) if is_x else Vector3(18.0, 2.4, 3.6), gpos + Vector3(0.0, 8.8, 0.0), trim_stone)
+		# Nation heraldic banners framing each passable gate (inside & outside).
+		var is_x_gate := str(gd["axis"]) == "x"
+		var inward_dir := Vector3(-signf(gpos.x), 0.0, -signf(gpos.z))
+		var side_dir := Vector3(0.0, 0.0, 1.0) if is_x_gate else Vector3(1.0, 0.0, 0.0)
+		for sgn_v in [-1.0, 1.0]:
+			var sgn := float(sgn_v)
+			var inner_bpos: Vector3 = gpos + inward_dir * 7.5 + side_dir * (sgn * 8.2)
+			_place_castle_banner({"faction": gnat, "piece": bpiece, "pos": inner_bpos, "yaw": gyaw}, 5.6, trim_stone, root)
+			var outer_bpos: Vector3 = gpos - inward_dir * 7.5 + side_dir * (sgn * 8.2)
+			_place_castle_banner({"faction": gnat, "piece": bpiece, "pos": outer_bpos, "yaw": gyaw + 180.0}, 5.6, trim_stone, root)
+
+	# 6. Central Relic Pedestal (Fountain plinth) + Dynamic War Relic & Channel Ring.
+	if sliced:
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
+	_place_castle_piece("castle_fountain", Vector3(0.0, 0.12, 0.0), 0.0, 5.4, "height", root)
+	var ped_light := OmniLight3D.new()
+	ped_light.position = Vector3(0.0, 5.5, 0.0)
+	ped_light.light_color = Color(1.0, 0.88, 0.60)
+	ped_light.omni_range = 28.0
+	ped_light.light_energy = 1.6
+	root.add_child(ped_light)
+
+	_build_war_castle_relic_visual(root)
+
+	# 7. Three Outer Nation Bases (Rocket West, Arbone South, Uni East) with glowing Delivery Altars.
+	for nat in ["drakhar", "aethor", "uni"]:
+		var spec := WarCastleLayout.base_spec(nat)
+		var altar: Vector3 = spec["altar_pos"]
+		var sp_center: Vector3 = spec["spawn_center"]
+		var ncol := Game.nation_color(nat)
+		var bpiece := str(spec.get("banner_piece", ""))
+
+		# Raised octagonal stone delivery altar dais + spawn pad apron.
+		_static_cyl(root, WarCastleLayout.BASE_ALTAR_RADIUS + 0.8, 0.22, 8, altar + Vector3(0.0, 0.11, 0.0), trim_stone, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+		_static_box(root, Vector3(14.0, 0.12, 14.0), Vector3(sp_center.x, 0.06, sp_center.z), road_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
+		# Glowing nation-colored delivery torus & floor disc.
+		var torus_m := TorusMesh.new()
+		torus_m.inner_radius = WarCastleLayout.BASE_ALTAR_RADIUS - 0.22
+		torus_m.outer_radius = WarCastleLayout.BASE_ALTAR_RADIUS + 0.22
+		torus_m.rings = 40
+		torus_m.ring_segments = 10
+		var tmat := StandardMaterial3D.new()
+		tmat.albedo_color = ncol
+		tmat.emission_enabled = true
+		tmat.emission = ncol
+		tmat.emission_energy_multiplier = 2.6
+		var tinst := MeshInstance3D.new()
+		tinst.mesh = torus_m
+		tinst.material_override = tmat
+		tinst.position = altar + Vector3(0.0, 0.26, 0.0)
+		root.add_child(tinst)
+
+		var disc_mat := StandardMaterial3D.new()
+		disc_mat.albedo_color = Color(ncol.r, ncol.g, ncol.b, 0.22)
+		disc_mat.emission_enabled = true
+		disc_mat.emission = ncol
+		disc_mat.emission_energy_multiplier = 1.4
+		disc_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		disc_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		_static_cyl(root, WarCastleLayout.BASE_ALTAR_RADIUS - 0.2, 0.06, 28, altar + Vector3(0.0, 0.24, 0.0), disc_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
+		var b_light := OmniLight3D.new()
+		b_light.position = altar + Vector3(0.0, 5.5, 0.0)
+		b_light.light_color = ncol.lerp(Color.WHITE, 0.25)
+		b_light.omni_range = 24.0
+		b_light.light_energy = 2.2
+		root.add_child(b_light)
+
+		# 4 decorative corner pylons + 2 flanking nation banners + lamp braziers around the base altar.
+		var base_yaw := rad_to_deg(float(spec["face_yaw"]))
+		var side_v: Vector3 = spec["spread_axis"]
+		var outward_v := Vector3(signf(altar.x), 0.0, signf(altar.z))
+		for sgn_v in [-1.0, 1.0]:
+			var sgn := float(sgn_v)
+			var bpos: Vector3 = altar + outward_v * 5.2 + side_v * (sgn * 6.5)
+			_place_castle_banner({"faction": nat, "piece": bpiece, "pos": bpos, "yaw": base_yaw}, 6.2, trim_stone, root)
+			var lpos: Vector3 = altar - outward_v * 5.8 + side_v * (sgn * 5.8)
+			_place_castle_piece("castle_lamp_brazier", lpos, 0.0, 3.2, "height", root, false, 0.30)
+
+	# 8. Inner Avenue Lamp Braziers (clean sightlines, no benches/market crates/NPCs).
+	for lp in WarCastleLayout.INNER_LAMPS:
+		_place_castle_piece("castle_lamp_brazier", lp as Vector3, 0.0, 3.2, "height", root, false, 0.30)
+
+
+func _build_war_castle_relic_visual(root: Node3D) -> void:
+	_wc_relic_root = Node3D.new()
+	_wc_relic_root.name = "WarCastleRelic"
+	root.add_child(_wc_relic_root)
+
+	_wc_relic_crystal_mat = StandardMaterial3D.new()
+	_wc_relic_crystal_mat.albedo_color = Color(1.0, 0.88, 0.32)
+	_wc_relic_crystal_mat.emission_enabled = true
+	_wc_relic_crystal_mat.emission = Color(1.0, 0.78, 0.22)
+	_wc_relic_crystal_mat.emission_energy_multiplier = 5.5
+	_wc_relic_crystal_mat.roughness = 0.15
+	_wc_relic_crystal_mat.metallic = 0.35
+
+	var cry_mesh := CylinderMesh.new()
+	cry_mesh.top_radius = 0.05
+	cry_mesh.bottom_radius = 0.85
+	cry_mesh.height = 2.4
+	cry_mesh.radial_segments = 6
+	_wc_relic_crystal = MeshInstance3D.new()
+	_wc_relic_crystal.mesh = cry_mesh
+	_wc_relic_crystal.material_override = _wc_relic_crystal_mat
+	_wc_relic_crystal.position = Vector3(0.0, 4.6, 0.0)
+	_wc_relic_root.add_child(_wc_relic_crystal)
+
+	_wc_relic_ring_mat = StandardMaterial3D.new()
+	_wc_relic_ring_mat.albedo_color = Color(1.0, 0.85, 0.28, 0.85)
+	_wc_relic_ring_mat.emission_enabled = true
+	_wc_relic_ring_mat.emission = Color(1.0, 0.78, 0.22)
+	_wc_relic_ring_mat.emission_energy_multiplier = 2.6
+	_wc_relic_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_wc_relic_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var ring_m := TorusMesh.new()
+	ring_m.inner_radius = 0.94
+	ring_m.outer_radius = 1.0
+	ring_m.rings = 48
+	ring_m.ring_segments = 8
+	_wc_relic_ring = MeshInstance3D.new()
+	_wc_relic_ring.mesh = ring_m
+	_wc_relic_ring.material_override = _wc_relic_ring_mat
+	_wc_relic_ring.position = Vector3(0.0, 0.18, 0.0)
+	_wc_relic_ring.scale = Vector3(RelicCarryRules.CENTER_PICKUP_RADIUS, 1.0, RelicCarryRules.CENTER_PICKUP_RADIUS)
+	_wc_relic_root.add_child(_wc_relic_ring)
+
+	_wc_relic_fill_mat = StandardMaterial3D.new()
+	_wc_relic_fill_mat.albedo_color = Color(1.0, 0.85, 0.28, 0.22)
+	_wc_relic_fill_mat.emission_enabled = true
+	_wc_relic_fill_mat.emission = Color(1.0, 0.80, 0.25)
+	_wc_relic_fill_mat.emission_energy_multiplier = 1.8
+	_wc_relic_fill_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_wc_relic_fill_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var fill_m := CylinderMesh.new()
+	fill_m.top_radius = 1.0
+	fill_m.bottom_radius = 1.0
+	fill_m.height = 0.05
+	fill_m.radial_segments = 36
+	_wc_relic_fill = MeshInstance3D.new()
+	_wc_relic_fill.mesh = fill_m
+	_wc_relic_fill.material_override = _wc_relic_fill_mat
+	_wc_relic_fill.position = Vector3(0.0, 0.14, 0.0)
+	_wc_relic_fill.visible = false
+	_wc_relic_root.add_child(_wc_relic_fill)
+
+	_wc_relic_beam_mat = StandardMaterial3D.new()
+	_wc_relic_beam_mat.albedo_color = Color(1.0, 0.85, 0.28, 0.22)
+	_wc_relic_beam_mat.emission_enabled = true
+	_wc_relic_beam_mat.emission = Color(1.0, 0.82, 0.28)
+	_wc_relic_beam_mat.emission_energy_multiplier = 2.8
+	_wc_relic_beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_wc_relic_beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var beam_m := CylinderMesh.new()
+	beam_m.top_radius = 0.35
+	beam_m.bottom_radius = 0.55
+	beam_m.height = 24.0
+	beam_m.radial_segments = 12
+	_wc_relic_beam = MeshInstance3D.new()
+	_wc_relic_beam.mesh = beam_m
+	_wc_relic_beam.material_override = _wc_relic_beam_mat
+	_wc_relic_beam.position = Vector3(0.0, 14.0, 0.0)
+	_wc_relic_root.add_child(_wc_relic_beam)
+
+	_wc_relic_light = OmniLight3D.new()
+	_wc_relic_light.position = Vector3(0.0, 4.8, 0.0)
+	_wc_relic_light.light_color = Color(1.0, 0.84, 0.32)
+	_wc_relic_light.omni_range = 18.0
+	_wc_relic_light.light_energy = 2.8
+	_wc_relic_root.add_child(_wc_relic_light)
+
+
+func _update_war_castle_relic_visuals(delta: float) -> void:
+	if _wc_relic_root == null or not is_instance_valid(_wc_relic_root):
+		return
+	var st: Dictionary = Game.current_relic_carry_state()
+	var mode := str(st.get("state", RelicCarryRules.STATE_CENTER))
+	var show_world_relic := mode == RelicCarryRules.STATE_CENTER or mode == RelicCarryRules.STATE_DROPPED
+	_wc_relic_root.visible = show_world_relic
+	if not show_world_relic:
+		return
+	_wc_spin += delta
+	var rpos: Vector3 = st.get("pos", Vector3.ZERO)
+	_wc_relic_root.position = Vector3(rpos.x, 0.0, rpos.z)
+	var is_dropped := mode == RelicCarryRules.STATE_DROPPED
+	var radius := RelicCarryRules.FLOOR_PICKUP_RADIUS if is_dropped else RelicCarryRules.CENTER_PICKUP_RADIUS
+	var cry_y := (1.8 if is_dropped else 4.8) + sin(_wc_spin * 2.8) * 0.25
+	if _wc_relic_crystal != null:
+		_wc_relic_crystal.position.y = cry_y
+		_wc_relic_crystal.rotation.y = _wc_spin * 1.4
+	if _wc_relic_ring != null:
+		_wc_relic_ring.scale = Vector3(radius, 1.0, radius)
+	var contested := bool(st.get("contested", false))
+	var ch_nat := str(st.get("channel_nation", ""))
+	var ratio := RelicCarryRules.channel_ratio(st)
+	var col := Color(1.0, 0.85, 0.28)
+	if contested:
+		col = Color(1.0, 1.0, 1.0)
+	elif not ch_nat.is_empty():
+		col = Game.nation_color(ch_nat)
+	if _wc_relic_ring_mat != null:
+		_wc_relic_ring_mat.albedo_color = Color(col.r, col.g, col.b, 0.90)
+		_wc_relic_ring_mat.emission = col
+	if _wc_relic_crystal_mat != null:
+		_wc_relic_crystal_mat.albedo_color = _gold.lerp(col, ratio * 0.6)
+		_wc_relic_crystal_mat.emission = _gold.lerp(col, ratio * 0.6)
+	if _wc_relic_beam_mat != null:
+		_wc_relic_beam_mat.albedo_color = Color(col.r, col.g, col.b, 0.30 if is_dropped else 0.20)
+		_wc_relic_beam_mat.emission = col
+	if _wc_relic_fill != null:
+		_wc_relic_fill.visible = ratio > 0.01 or contested
+		if _wc_relic_fill.visible:
+			var r_fill := radius * maxf(0.18, ratio if not contested else (0.5 + 0.2 * absf(sin(_wc_spin * 6.0))))
+			_wc_relic_fill.scale = Vector3(r_fill, 1.0, r_fill)
+			_wc_relic_fill_mat.albedo_color = Color(col.r, col.g, col.b, 0.26)
+			_wc_relic_fill_mat.emission = col
 
 
 func _place_castle_banner(spec: Dictionary, height: float, fallback_mat: Material, root: Node3D) -> void:
@@ -2728,8 +3198,14 @@ func _ensure_mmorpg_scenery() -> void:
 	_mmorpg_root.name = "MmorpgZones"
 	add_child(_mmorpg_root)
 	if _war_arena_root != null:
-		_war_arena_root.position.y = ZoneRules.zone_y(ZoneRules.ZONE_WAR)
-	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, ZoneRules.zone_y(ZoneRules.ZONE_WAR) - 0.5, 0.0), Vector3(100.0, 1.0, 100.0), _mmorpg_root)
+		_set_realm_active(_war_arena_root, false)
+	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, ZoneRules.zone_y(ZoneRules.ZONE_WAR) - 0.5, 0.0), Vector3(210.0, 1.0, 210.0), _mmorpg_root)
+	if _war_castle_root == null:
+		_war_castle_root = Node3D.new()
+		_war_castle_root.name = "WarCastleBattlefield"
+		_war_castle_root.position.y = ZoneRules.zone_y(ZoneRules.ZONE_WAR)
+		_mmorpg_root.add_child(_war_castle_root)
+		_build_war_castle(_war_castle_root, false)
 	if ZoneRules.hunt_enabled:
 		for zone_id in ZoneRules.HUNT_ZONES:
 			_build_hunt_zone(str(zone_id))
@@ -2752,7 +3228,10 @@ func _apply_mmorpg_realm() -> void:
 	_active_realm = "mmorpg"
 	_ensure_mmorpg_scenery()
 	_set_realm_active(_castle_root, true)
-	_set_realm_active(_war_arena_root, true)
+	if _war_arena_root != null:
+		_set_realm_active(_war_arena_root, false)
+	if _war_castle_root != null:
+		_set_realm_active(_war_castle_root, true)
 	_apply_zone_atmosphere(Game.my_zone_id)
 	if Game.is_server and multiplayer.is_server():
 		_clear_war_mobs()

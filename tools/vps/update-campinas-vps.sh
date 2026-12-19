@@ -51,8 +51,12 @@ fi
 install -m 0644 "${APP_DIR}/tools/vps/liber-mmorpg.service" /etc/systemd/system/liber-mmorpg.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-tower@.service" /etc/systemd/system/liber-tower@.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-tower-pvp.service" /etc/systemd/system/liber-tower-pvp.service
+install -m 0644 "${APP_DIR}/tools/vps/liber-war-demo.service" /etc/systemd/system/liber-war-demo.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-gm-panel.service" /etc/systemd/system/liber-gm-panel.service
 install -m 0644 "${APP_DIR}/tools/vps/liber-mint-bridge.service" /etc/systemd/system/liber-mint-bridge.service
+if command -v ufw >/dev/null 2>&1; then
+  ufw allow 7780/udp >/dev/null 2>&1 || true
+fi
 # The old War-only server shared UDP 7777; the unified MMORPG server replaces it.
 systemctl disable --now liber-war.service 2>/dev/null || true
 rm -f /etc/systemd/system/liber-war.service
@@ -60,7 +64,7 @@ systemctl daemon-reload
 systemctl enable --now liber-mmorpg.service
 systemctl restart liber-mmorpg.service
 # Retire legacy private tower rooms 7780..7789 if still enabled. UDP 7779 is
-# the PvP Tower now, so its old templated room must stop first.
+# the PvP Tower and UDP 7780 is the Demo War Room now.
 for p in $(seq 7780 7789); do
   systemctl disable --now "liber-tower@${p}.service" 2>/dev/null || true
 done
@@ -69,6 +73,8 @@ systemctl enable --now "liber-tower@7778.service"
 systemctl restart "liber-tower@7778.service"
 systemctl enable --now liber-tower-pvp.service
 systemctl restart liber-tower-pvp.service
+systemctl enable --now liber-war-demo.service
+systemctl restart liber-war-demo.service
 systemctl enable --now liber-gm-panel.service
 systemctl restart liber-gm-panel.service
 systemctl enable --now liber-mint-bridge.service
@@ -79,8 +85,9 @@ sleep 2
 systemctl is-active --quiet liber-mmorpg.service
 systemctl is-active --quiet liber-tower@7778.service
 systemctl is-active --quiet liber-tower-pvp.service
+systemctl is-active --quiet liber-war-demo.service
 systemctl is-active --quiet liber-gm-panel.service
 systemctl is-active --quiet liber-mint-bridge.service
-ss -ulnp | grep -E ':(7777|7778|7779)\b' || true
+ss -ulnp | grep -E ':(7777|7778|7779|7780)\b' || true
 systemctl list-units 'liber-*' --no-pager
 echo "VPS update complete: ${HEAD_SHA} (${BUILD_ID})"

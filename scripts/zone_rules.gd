@@ -281,15 +281,7 @@ static func spawn_point(zone_id: String, peer_id: int = 1, faction: String = "ae
 		return TowerData.entrance_on_floor(slot, maxi(1, tower_floor))
 	var base: Vector3 = (ZONES[z] as Dictionary).get("spawn", Vector3(0.0, 1.5, 0.0))
 	if z == ZONE_WAR:
-		# Symmetric 120-degree 3-nation spawns, equidistant (38 m) from Central Relic.
-		var spread := float((absi(peer_id) % 5) - 2) * 1.4
-		match faction:
-			"drakhar":
-				return Vector3(spread, base.y, -38.0)
-			"uni":
-				return Vector3(32.9 - spread * 0.5, base.y, 19.0 + spread * 0.86)
-			_:
-				return Vector3(-32.9 + spread * 0.5, base.y, 19.0 + spread * 0.86)
+		return WarCastleLayout.spawn_point(peer_id, faction, base.y - 1.5)
 	var offset_x := float((absi(peer_id) % 5) - 2) * 1.4
 	return base + Vector3(offset_x, 0.0, 0.0)
 
