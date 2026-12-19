@@ -56,6 +56,7 @@ var _enabled := true
 ## Background WorkerThreadPool I/O state (keeps server _physics_process stall-free).
 var _bg_mutex := Mutex.new()
 var _bg_flush_task := -1
+var _bg_flush_snap := {}   # the snapshot the running flush task writes; it reports failures in it
 var _bg_presence_task := -1
 var _bg_gm_task := -1
 var _bg_gm_ready := false
@@ -353,8 +354,7 @@ func tick(delta: float) -> void:
 	if not _enabled:
 		return
 	if _bg_flush_task != -1 and WorkerThreadPool.is_task_completed(_bg_flush_task):
-		WorkerThreadPool.wait_for_task_completion(_bg_flush_task)
-		_bg_flush_task = -1
+		_collect_bg_flush()
 	if _bg_presence_task != -1 and WorkerThreadPool.is_task_completed(_bg_presence_task):
 		WorkerThreadPool.wait_for_task_completion(_bg_presence_task)
 		_bg_presence_task = -1
@@ -366,10 +366,30 @@ func tick(delta: float) -> void:
 		flush_async()
 
 
+## Wait for the background flush, if one runs, and take its result. What it
+## could not save is marked dirty again so the next flush retries it.
+func _collect_bg_flush() -> void:
+	if _bg_flush_task == -1:
+		return
+	WorkerThreadPool.wait_for_task_completion(_bg_flush_task)
+	_bg_flush_task = -1
+	var snap := _bg_flush_snap
+	_bg_flush_snap = {}
+	if bool(snap.get("failed_roster", false)):
+		_dirty_roster = true
+		var lost: Dictionary = snap.get("dirty_accounts", {})
+		for acc_key in lost.keys():
+			_dirty_accounts[acc_key] = true
+	if bool(snap.get("failed_names", false)):
+		_dirty_names = true
+	if bool(snap.get("failed_auction", false)):
+		_dirty_auction = true
+	if bool(snap.get("failed_economy", false)):
+		_dirty_economy = true
+
+
 func wait_pending_io() -> void:
-	if _bg_flush_task != -1:
-		WorkerThreadPool.wait_for_task_completion(_bg_flush_task)
-		_bg_flush_task = -1
+	_collect_bg_flush()
 	if _bg_presence_task != -1:
 		WorkerThreadPool.wait_for_task_completion(_bg_presence_task)
 		_bg_presence_task = -1
@@ -390,8 +410,7 @@ func flush_async() -> void:
 	if _bg_flush_task != -1:
 		if not WorkerThreadPool.is_task_completed(_bg_flush_task):
 			return
-		WorkerThreadPool.wait_for_task_completion(_bg_flush_task)
-		_bg_flush_task = -1
+		_collect_bg_flush()
 	if not (_dirty_roster or _dirty_names or _dirty_auction or _dirty_economy):
 		_flush_accum = 0.0
 		return
@@ -430,6 +449,7 @@ func flush_async() -> void:
 	if _dirty_economy:
 		snap["economy"] = _economy.duplicate(true)
 		_dirty_economy = false
+	_bg_flush_snap = snap
 	_bg_flush_task = WorkerThreadPool.add_task(_flush_snapshot_worker.bind(snap), false, "ServerStoreFlush")
 
 
@@ -444,32 +464,34 @@ static func _flush_snapshot_worker(snap: Dictionary) -> void:
 			var k := str(acc_key)
 			if write_all or dirty_acc.has(k) or not rcfg.has_section(k):
 				rcfg.set_value(k, "slots", rosters[acc_key])
-		_save_cfg_with_backup(rpath, rcfg)
+		if _save_cfg_with_backup(rpath, rcfg) != OK:
+			snap["failed_roster"] = true
 	if bool(snap.get("do_names", false)):
 		var ncfg := ConfigFile.new()
 		var nidx: Dictionary = snap["name_index"]
 		for low in nidx.keys():
 			ncfg.set_value("names", str(low), nidx[low])
-		_save_cfg_with_backup(str(snap["names_path"]), ncfg)
+		if _save_cfg_with_backup(str(snap["names_path"]), ncfg) != OK:
+			snap["failed_names"] = true
 	if bool(snap.get("do_auction", false)):
 		var acfg := ConfigFile.new()
 		acfg.set_value("auction", "state", snap["auction_state"])
-		_save_cfg_with_backup(str(snap["auction_path"]), acfg)
+		if _save_cfg_with_backup(str(snap["auction_path"]), acfg) != OK:
+			snap["failed_auction"] = true
 	if bool(snap.get("do_economy", false)):
 		var ecfg := ConfigFile.new()
 		var econ: Dictionary = snap["economy"]
 		ecfg.set_value("economy", "castle_box", int(econ.get("castle_box", 0)))
 		ecfg.set_value("economy", "sleth_staker_pool", int(econ.get("sleth_staker_pool", 0)))
-		_save_cfg_with_backup(str(snap["economy_path"]), ecfg)
+		if _save_cfg_with_backup(str(snap["economy_path"]), ecfg) != OK:
+			snap["failed_economy"] = true
 
 
 ## Pull accounts other processes wrote, keeping this process's unflushed ones.
 func refresh_from_disk() -> void:
 	if not _enabled:
 		return
-	if _bg_flush_task != -1:
-		WorkerThreadPool.wait_for_task_completion(_bg_flush_task)
-		_bg_flush_task = -1
+	_collect_bg_flush()
 	_ensure_loaded()
 	var rcfg := _load_cfg_with_backup(roster_path)
 	for section in rcfg.get_sections():
@@ -482,9 +504,7 @@ func refresh_from_disk() -> void:
 func flush(force: bool = false) -> void:
 	if not _enabled:
 		return
-	if _bg_flush_task != -1:
-		WorkerThreadPool.wait_for_task_completion(_bg_flush_task)
-		_bg_flush_task = -1
+	_collect_bg_flush()
 	_ensure_loaded()
 	_flush_accum = 0.0
 	if _dirty_roster or force:
@@ -662,6 +682,13 @@ func request_gm_poll_async() -> void:
 			return
 		WorkerThreadPool.wait_for_task_completion(_bg_gm_task)
 		_bg_gm_task = -1
+	# A result nobody read yet holds actions that have no receipt. A new read
+	# now would return them a second time.
+	_bg_mutex.lock()
+	var unread := _bg_gm_ready
+	_bg_mutex.unlock()
+	if unread:
+		return
 	var qpath := gm_queue_path
 	var rpath := gm_receipts_path
 	_bg_gm_task = WorkerThreadPool.add_task(func() -> void:
@@ -922,6 +949,11 @@ func request_wallet_nfts_poll_async(wallets: Array) -> void:
 			return
 		WorkerThreadPool.wait_for_task_completion(_bg_nft_task)
 		_bg_nft_task = -1
+	_bg_mutex.lock()
+	var unread := _bg_nft_ready
+	_bg_mutex.unlock()
+	if unread:
+		return
 	var wpath := wallet_nfts_path
 	var want: Array[String] = []
 	for item in wallets:

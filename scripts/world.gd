@@ -462,7 +462,7 @@ func _physics_process(delta: float) -> void:
 		_last_intent_face = face_id
 		_input_seq += 1
 		if me.has_method("record_predicted_input"):
-			me.record_predicted_input(_input_seq, dir.length_squared() > 0.0001)
+			me.record_predicted_input(_input_seq)
 		Game.send_move(dir, sprint, face_id, _input_seq)
 	if Game.autotest:
 		# The locked line is players_seen: dummies (faction mob), clones and shopkeeper never count.

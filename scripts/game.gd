@@ -136,8 +136,8 @@ var _tower_sync_accum := 0.0
 var _tower_sync_dirty := false
 var _peer_tower_floors := {}
 var _tower_proj_floors := {}
-var _mmo_proj_y := {}
 var _pawn_last_sync := {}
+const PAWN_REST_RESEND_SECONDS := 0.35
 ## Session Ouro & ETH Relic bag. Kept across menu, tower death, and war joins.
 ## The server copy for a match lives in _wallets; this is the local mirror.
 signal wallet_changed
@@ -650,7 +650,6 @@ func close_peer() -> void:
 		_store.flush(true)
 		_store.wait_pending_io()
 	_pawn_last_sync.clear()
-	_mmo_proj_y.clear()
 	var peer := multiplayer.multiplayer_peer
 	if peer != null:
 		peer.close()
@@ -1519,6 +1518,16 @@ func _tower_recipients_for_pawn(pawn_id: int, include_all_for_human: bool = fals
 	return live_peers()
 
 
+## Peers that must hear a change of a pawn's lasting state (health, death,
+## statuses, teleports). Outside the Tower that is everyone: a peer in
+## another zone keeps the pawn and walks back to it later, and these changes
+## are sent once.
+func _state_recipients_for_pawn(pawn_id: int, include_all_for_human: bool = false) -> Array:
+	if tower:
+		return _tower_recipients_for_pawn(pawn_id, include_all_for_human)
+	return live_peers()
+
+
 func broadcast_spawn_pawn(spec: Dictionary, target_peer: int = 0) -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
@@ -1543,6 +1552,7 @@ func sync_spawn_pawn(spec: Dictionary) -> void:
 func broadcast_despawn_pawn(pawn_id: int, tower_floor_hint: int = 0) -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
+	_pawn_last_sync.erase(pawn_id)
 	var recipients: Array = _tower_peers_for_floor(tower_floor_hint) if (tower and tower_floor_hint > 0) else live_peers()
 	for peer_id in recipients:
 		sync_despawn_pawn.rpc_id(peer_id, pawn_id)
@@ -1558,7 +1568,9 @@ func sync_despawn_pawn(pawn_id: int) -> void:
 func broadcast_pawn_snap(pawn_id: int, pos: Vector3, yaw: float, travel_kind: String = "") -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
-	var recipients: Array = _zone_recipients_for_pos(pos, pawn_id if players.has(pawn_id) else 0)
+	# Outside the Tower every peer hears a teleport, or a player who travels to
+	# another zone would stay standing where the others last saw them.
+	var recipients: Array = _tower_peers_for_floor(TowerData.floor_from_y(pos.y), pawn_id if players.has(pawn_id) else 0) if tower else live_peers()
 	for peer_id in recipients:
 		sync_pawn_snap.rpc_id(peer_id, pawn_id, sim_clock, pos, yaw, travel_kind)
 
@@ -1571,6 +1583,8 @@ func sync_pawn_snap(pawn_id: int, server_t: float, pos: Vector3, yaw: float, tra
 		pawn.apply_net_state(server_t, pos, yaw, Vector3.ZERO, false, true, travel_kind)
 
 
+## A pawn that stands still is sent once a second. Each entry of
+## `_pawn_last_sync` is [position, yaw, time last sent, time last moved].
 func _pawn_should_sync_now(pawn: CharacterBody3D) -> bool:
 	var pid := int(pawn.owner_id)
 	# Human players always sync at 30 Hz so CSP acks stay low-latency.
@@ -1578,18 +1592,20 @@ func _pawn_should_sync_now(pawn: CharacterBody3D) -> bool:
 		return true
 	var pos := pawn.position
 	var yaw := float(pawn.rotation.y)
-	var vel := pawn.velocity
-	if vel.length_squared() > 0.0004:
-		_pawn_last_sync[pid] = [pos, yaw, sim_clock]
-		return true
 	var prev: Variant = _pawn_last_sync.get(pid)
-	if prev is Array:
+	var moved := pawn.velocity.length_squared() > 0.0004 or not (prev is Array)
+	var moved_at := sim_clock
+	if not moved:
 		var pa: Array = prev
-		if (sim_clock - float(pa[2])) < 1.0 \
-				and pos.distance_squared_to(pa[0] as Vector3) < 0.0001 \
-				and absf(wrapf(yaw - float(pa[1]), -PI, PI)) < 0.005:
-			return false
-	_pawn_last_sync[pid] = [pos, yaw, sim_clock]
+		moved = pos.distance_squared_to(pa[0] as Vector3) >= 0.0001 \
+				or absf(wrapf(yaw - float(pa[1]), -PI, PI)) >= 0.005
+		if not moved:
+			moved_at = float(pa[3])
+			# The rest state repeats for a moment after the stop: the channel
+			# is unreliable and one lost packet must not leave the pawn adrift.
+			if (sim_clock - moved_at) >= PAWN_REST_RESEND_SECONDS and (sim_clock - float(pa[2])) < 1.0:
+				return false
+	_pawn_last_sync[pid] = [pos, yaw, sim_clock, moved_at]
 	return true
 
 
@@ -1612,7 +1628,7 @@ func _broadcast_pawn_states() -> void:
 		for pawn in pawns:
 			if not _pawn_should_sync_now(pawn):
 				continue
-			var row := [int(pawn.owner_id), pawn.position, float(pawn.rotation.y), pawn.velocity, bool(pawn.sprint_intent), int(pawn.last_input_seq)]
+			var row := [int(pawn.owner_id), pawn.position, float(pawn.rotation.y), pawn.velocity, bool(pawn.sprint_intent), int(pawn.last_input_seq), int(pawn.input_age_ticks)]
 			var fn := _tower_pawn_floor(pawn)
 			if not by_floor.has(fn):
 				by_floor[fn] = []
@@ -1634,7 +1650,7 @@ func _broadcast_pawn_states() -> void:
 		for pawn in pawns:
 			if not _pawn_should_sync_now(pawn):
 				continue
-			var row := [int(pawn.owner_id), pawn.position, float(pawn.rotation.y), pawn.velocity, bool(pawn.sprint_intent), int(pawn.last_input_seq)]
+			var row := [int(pawn.owner_id), pawn.position, float(pawn.rotation.y), pawn.velocity, bool(pawn.sprint_intent), int(pawn.last_input_seq), int(pawn.input_age_ticks)]
 			var band := int(round(pawn.position.y / 100.0))
 			if not by_band.has(band):
 				by_band[band] = []
@@ -1654,7 +1670,7 @@ func _broadcast_pawn_states() -> void:
 	for pawn in pawns:
 		if not _pawn_should_sync_now(pawn):
 			continue
-		batch.append([int(pawn.owner_id), pawn.position, float(pawn.rotation.y), pawn.velocity, bool(pawn.sprint_intent), int(pawn.last_input_seq)])
+		batch.append([int(pawn.owner_id), pawn.position, float(pawn.rotation.y), pawn.velocity, bool(pawn.sprint_intent), int(pawn.last_input_seq), int(pawn.input_age_ticks)])
 	if batch.is_empty():
 		return
 	for peer_id in peers:
@@ -1675,19 +1691,20 @@ func sync_pawn_states(server_t: float, batch: Array) -> void:
 			continue
 		var entry: Array = row
 		var ack_seq := int(entry[5]) if entry.size() >= 6 else 0
+		var ack_age := int(entry[6]) if entry.size() >= 7 else 0
 		var pawn := root.get_node_or_null(str(int(entry[0]))) as CharacterBody3D
 		if pawn != null and is_instance_valid(pawn) and not pawn.is_queued_for_deletion():
-			pawn.apply_net_state(server_t, entry[1], float(entry[2]), entry[3], bool(entry[4]), false, "", ack_seq)
+			pawn.apply_net_state(server_t, entry[1], float(entry[2]), entry[3], bool(entry[4]), false, "", ack_seq, ack_age)
 
 
 func broadcast_pawn_vitals(pawn_id: int, hp: float, mp: float, is_alive: bool, invuln_until: float, max_hp: int, max_mp: int) -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
-	for peer_id in _tower_recipients_for_pawn(pawn_id, true):
+	for peer_id in _state_recipients_for_pawn(pawn_id, true):
 		sync_pawn_vitals.rpc_id(peer_id, pawn_id, hp, mp, is_alive, invuln_until, max_hp, max_mp)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_pawn_vitals(pawn_id: int, hp: float, mp: float, is_alive: bool, invuln_until: float, max_hp: int, max_mp: int) -> void:
 	var pawn := _pawn_node(pawn_id)
 	if pawn != null:
@@ -1697,11 +1714,11 @@ func sync_pawn_vitals(pawn_id: int, hp: float, mp: float, is_alive: bool, invuln
 func broadcast_pawn_status(pawn_id: int, flags: Dictionary) -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
-	for peer_id in _tower_recipients_for_pawn(pawn_id, false):
+	for peer_id in _state_recipients_for_pawn(pawn_id):
 		sync_pawn_status.rpc_id(peer_id, pawn_id, flags)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_pawn_status(pawn_id: int, flags: Dictionary) -> void:
 	var pawn := _pawn_node(pawn_id)
 	if pawn != null:
@@ -1711,11 +1728,11 @@ func sync_pawn_status(pawn_id: int, flags: Dictionary) -> void:
 func broadcast_pawn_statuses(pawn_id: int, active: Dictionary) -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
-	for peer_id in _tower_recipients_for_pawn(pawn_id, false):
+	for peer_id in _state_recipients_for_pawn(pawn_id):
 		sync_pawn_statuses.rpc_id(peer_id, pawn_id, active)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_pawn_statuses(pawn_id: int, active: Dictionary) -> void:
 	var pawn := _pawn_node(pawn_id)
 	if pawn != null:
@@ -1725,12 +1742,14 @@ func sync_pawn_statuses(pawn_id: int, active: Dictionary) -> void:
 func broadcast_pawn_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_pos: Vector3, swing_yaw: float, variant: int, bleeds: Array, crits: Array, killeds: Array) -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
-	var recipients: Array = _zone_recipients_for_pos(swing_pos, attacker_id if players.has(attacker_id) else 0)
+	# A swing carries the health and deaths of what it hit, so it follows the
+	# same rule as vitals.
+	var recipients: Array = _tower_peers_for_floor(TowerData.floor_from_y(swing_pos.y), attacker_id if players.has(attacker_id) else 0) if tower else live_peers()
 	for peer_id in recipients:
 		sync_pawn_swing.rpc_id(peer_id, attacker_id, hit_ids, hps, swing_pos, swing_yaw, variant, bleeds, crits, killeds)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_pawn_swing(attacker_id: int, hit_ids: Array, hps: Dictionary, swing_pos: Vector3, swing_yaw: float, variant: int, bleeds: Array, crits: Array, killeds: Array) -> void:
 	var atk := _pawn_node(attacker_id)
 	if atk != null:
@@ -1744,7 +1763,7 @@ func broadcast_pawn_cast_anim(caster_id: int, slot: int, fx_ctx: Dictionary = {}
 		sync_pawn_cast_anim.rpc_id(peer_id, caster_id, slot, fx_ctx)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_pawn_cast_anim(caster_id: int, slot: int, fx_ctx: Dictionary = {}) -> void:
 	var caster := _pawn_node(caster_id)
 	if caster != null:
@@ -1758,7 +1777,7 @@ func broadcast_pawn_jump(pawn_id: int, grounded: bool) -> void:
 		sync_pawn_jump.rpc_id(peer_id, pawn_id, grounded)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_pawn_jump(pawn_id: int, grounded: bool) -> void:
 	var pawn := _pawn_node(pawn_id)
 	if pawn != null:
@@ -1772,7 +1791,7 @@ func broadcast_pawn_land(pawn_id: int) -> void:
 		sync_pawn_land.rpc_id(peer_id, pawn_id)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_pawn_land(pawn_id: int) -> void:
 	var pawn := _pawn_node(pawn_id)
 	if pawn != null:
@@ -1787,7 +1806,7 @@ func broadcast_pawn_blood(at: Vector3, direction: Vector3, crit: bool, killed: b
 		sync_pawn_blood.rpc_id(peer_id, at, direction, crit, killed)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_pawn_blood(at: Vector3, direction: Vector3, crit: bool, killed: bool) -> void:
 	BloodFx.spurt(get_tree(), at, direction, crit, killed)
 
@@ -1800,7 +1819,7 @@ func send_pawn_hit_event(peer_id: int, pawn_id: int, ev: Dictionary) -> void:
 		sync_pawn_hit_event.rpc_id(peer_id, pawn_id, ev)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_pawn_hit_event(pawn_id: int, ev: Dictionary) -> void:
 	var pawn := _pawn_node(pawn_id)
 	if pawn != null:
@@ -1815,7 +1834,7 @@ func broadcast_pawn_telegraph(pawn_id: int, active: bool, yaw: float, kind: Stri
 		sync_pawn_telegraph.rpc_id(peer_id, pawn_id, active, yaw, kind, radius, length, duration, at)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_pawn_telegraph(pawn_id: int, active: bool, yaw: float, kind: String = "sector", radius: float = SkillData.ATTACK_RANGE, length: float = 0.0, duration: float = MobData.WINDUP_TIME, at: Vector3 = Vector3.INF) -> void:
 	var pawn := _pawn_node(pawn_id)
 	if pawn != null:
@@ -1827,7 +1846,7 @@ func send_pawn_cast(peer_id: int, pawn_id: int, slot: int, ready_at: float) -> v
 		sync_pawn_cast.rpc_id(peer_id, pawn_id, slot, ready_at)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_pawn_cast(pawn_id: int, slot: int, ready_at: float) -> void:
 	var pawn := _pawn_node(pawn_id)
 	if pawn != null:
@@ -1893,14 +1912,12 @@ func broadcast_spawn_projectile(proj_id: int, caster_id: int, pos: Vector3, dir:
 		_tower_proj_floors[proj_id] = fn
 		recipients = _tower_peers_for_floor(fn, caster_id if players.has(caster_id) else 0)
 	else:
-		if mmorpg:
-			_mmo_proj_y[proj_id] = pos.y
 		recipients = _zone_recipients_for_pos(pos, caster_id if players.has(caster_id) else 0)
 	for peer_id in recipients:
 		sync_spawn_projectile.rpc_id(peer_id, proj_id, caster_id, pos, dir, speed, skill)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_spawn_projectile(proj_id: int, caster_id: int, pos: Vector3, dir: Vector3, speed: float, skill: Dictionary) -> void:
 	var world := _world_node()
 	if world != null and world.has_method("spawn_remote_projectile"):
@@ -1937,16 +1954,11 @@ func broadcast_despawn_projectile(proj_id: int) -> void:
 		_tower_proj_floors.erase(proj_id)
 		if fn > 0:
 			recipients = _tower_peers_for_floor(fn)
-	elif mmorpg:
-		var py: Variant = _mmo_proj_y.get(proj_id)
-		_mmo_proj_y.erase(proj_id)
-		if py != null:
-			recipients = _zone_recipients_for_pos(Vector3(0.0, float(py), 0.0))
 	for peer_id in recipients:
 		sync_despawn_projectile.rpc_id(peer_id, proj_id)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_despawn_projectile(proj_id: int) -> void:
 	var world := _world_node()
 	if world != null and world.has_method("despawn_remote_projectile"):
@@ -1977,7 +1989,7 @@ func send_attack(aim_target: int, from_auto: bool) -> void:
 		client_attack.rpc_id(1, aim_target, from_auto)
 
 
-@rpc("any_peer", "call_remote", "reliable", 1)
+@rpc("any_peer", "call_remote", "reliable")
 func client_attack(aim_target: int = 0, from_auto: bool = false) -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
@@ -1994,7 +2006,7 @@ func send_cast(slot: int, aim_target: int, aim_yaw: float, aim_x: float, aim_z: 
 		client_cast.rpc_id(1, slot, aim_target, aim_yaw, aim_x, aim_z, has_point)
 
 
-@rpc("any_peer", "call_remote", "reliable", 1)
+@rpc("any_peer", "call_remote", "reliable")
 func client_cast(slot: int, aim_target: int, aim_yaw: float, aim_x: float = 0.0, aim_z: float = 0.0, has_point: bool = false) -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
@@ -2011,7 +2023,7 @@ func send_jump() -> void:
 		client_jump.rpc_id(1)
 
 
-@rpc("any_peer", "call_remote", "reliable", 1)
+@rpc("any_peer", "call_remote", "reliable")
 func client_jump() -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
@@ -2028,7 +2040,7 @@ func send_potion(index: int) -> void:
 		client_potion.rpc_id(1, index)
 
 
-@rpc("any_peer", "call_remote", "reliable", 1)
+@rpc("any_peer", "call_remote", "reliable")
 func client_potion(index: int) -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
@@ -4147,7 +4159,7 @@ func announce_blast(pos: Vector3, radius: float, delay: float) -> void:
 			sync_blast_pending.rpc_id(peer_id, pos, radius, delay)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_blast_pending(pos: Vector3, radius: float, delay: float) -> void:
 	AimIndicator.spawn_blast_pending(get_tree(), pos, radius, delay)
 
@@ -4164,7 +4176,7 @@ func announce_area(pos: Vector3, radius: float, seconds: float, tag := "", skill
 			sync_area_mark.rpc_id(peer_id, pos, radius, seconds, tag, skill_key, fx_ctx)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_area_mark(pos: Vector3, radius: float, seconds: float, tag: String, skill_key: String = "", fx_ctx: Dictionary = {}) -> void:
 	_apply_area_fx(pos, radius, seconds, tag, skill_key, fx_ctx)
 
@@ -4189,7 +4201,7 @@ func announce_impact(pos: Vector3, skill_key: String, fx_ctx: Dictionary = {}) -
 			sync_impact_fx.rpc_id(peer_id, pos, skill_key, fx_ctx)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_impact_fx(pos: Vector3, skill_key: String, fx_ctx: Dictionary = {}) -> void:
 	FxLibrary.spawn_impact(get_tree(), skill_key, pos, fx_ctx)
 
@@ -4204,7 +4216,7 @@ func clear_area(tag: String) -> void:
 			sync_clear_area.rpc_id(peer_id, tag)
 
 
-@rpc("authority", "call_remote", "reliable", 1)
+@rpc("authority", "call_remote", "reliable")
 func sync_clear_area(tag: String) -> void:
 	AimIndicator.clear_area_mark(get_tree(), tag)
 
@@ -8866,6 +8878,9 @@ func _srv_travel_peer(sender: int, z: String, fn: int) -> void:
 	if pawn.has_method("_note_position"):
 		pawn._note_position()
 	_sync_players()
+	# Pawns at rest are sent once a second. Forget what was sent so the
+	# arriving peer gets every position of the new zone on the next sync.
+	_pawn_last_sync.clear()
 	if is_peer_live(sender):
 		sync_peer_zone.rpc_id(sender, z, fn, dest)
 		# Push active ground drops in destination zone.

@@ -22,6 +22,7 @@ const CSP_HARD_SNAP_DIST := 4.5
 const CSP_RECONCILE_ALPHA := 0.28
 const CSP_ERROR_DECAY := 18.0
 const CSP_MAX_PENDING := 64
+const CSP_HISTORY_TICKS := 128
 
 
 static func new_state() -> Dictionary:
@@ -49,27 +50,55 @@ static func new_csp_state() -> Dictionary:
 		"last_ack_seq": 0,
 		"visual_error": Vector3.ZERO,
 		"has_auth": false,
+		"tick": 0,
+		"hist": [],
+		"hist_base": 0,
 	}
 
 
-## Record the client's predicted position for an outgoing input sequence number.
-static func record_csp_sample(csp: Dictionary, seq: int, pos: Vector3, moving: bool) -> void:
+## Call once at the start of every prediction tick with the position the pawn
+## has before that tick moves it. The history is what a server snapshot is
+## compared against.
+static func begin_csp_tick(csp: Dictionary, pos: Vector3) -> void:
+	var hist: Array = csp["hist"]
+	hist.append(pos)
+	csp["tick"] = int(csp["tick"]) + 1
+	if hist.size() > CSP_HISTORY_TICKS:
+		hist.pop_front()
+		csp["hist_base"] = int(csp["hist_base"]) + 1
+
+
+## Remember which prediction tick an outgoing input sequence number starts at.
+## Call it before that tick runs.
+static func record_csp_sample(csp: Dictionary, seq: int) -> void:
 	if seq <= 0:
 		return
 	var pending: Array = csp["pending"]
-	pending.append({"seq": seq, "pos": pos, "moving": moving})
+	pending.append({"seq": seq, "tick": int(csp["tick"])})
 	while pending.size() > CSP_MAX_PENDING:
 		pending.pop_front()
 
 
+## Forget the prediction history. Use it when the pawn was moved by something
+## other than prediction (spawn, teleport, zone travel).
+static func reset_csp_history(csp: Dictionary) -> void:
+	(csp["pending"] as Array).clear()
+	(csp["hist"] as Array).clear()
+	csp["hist_base"] = int(csp["tick"])
+	csp["visual_error"] = Vector3.ZERO
+
+
 ## Reconcile the owning client's predicted position against an authoritative
-## server snapshot. Uses the recorded predicted position at `ack_seq` so
-## steady network latency never pulls the player backwards (no rubberbanding).
+## server snapshot. The server echoes the last input it applied (`ack_seq`)
+## and how many ticks it has simulated since (`ack_age`). The snapshot is
+## compared with what the client predicted for that same moment, so network
+## latency alone never moves the player (no rubberbanding).
 static func reconcile_csp(
 	csp: Dictionary,
 	predicted_pos: Vector3,
 	auth_pos: Vector3,
 	ack_seq: int,
+	ack_age: int = 0,
 	force_snap: bool = false,
 	is_moving: bool = false
 ) -> Dictionary:
@@ -77,60 +106,75 @@ static func reconcile_csp(
 	var had_auth := bool(csp.get("has_auth", false))
 	csp["has_auth"] = true
 
-	var matched_pos := predicted_pos
+	var ref_pos := predicted_pos
 	var found_match := false
 	if ack_seq > 0:
 		if ack_seq > int(csp.get("last_ack_seq", 0)):
 			csp["last_ack_seq"] = ack_seq
 		var kept: Array = []
+		var ref_tick := -1
 		for entry in pending:
 			var e: Dictionary = entry
 			var eseq := int(e["seq"])
 			if eseq == ack_seq:
-				matched_pos = e["pos"]
-				found_match = true
-			elif eseq > ack_seq:
+				ref_tick = int(e["tick"]) + maxi(0, ack_age)
+			# The acked input stays: the next snapshot can ack it again, older.
+			if eseq >= ack_seq:
 				kept.append(e)
 		csp["pending"] = kept
 		pending = kept
+		if ref_tick >= 0:
+			var hist: Array = csp["hist"]
+			var idx := ref_tick - int(csp["hist_base"])
+			if idx >= 0:
+				found_match = true
+				if idx < hist.size():
+					ref_pos = hist[idx]
 
+	var delta_err := auth_pos - ref_pos
 	var should_snap := force_snap or not had_auth
-	var delta_err := auth_pos - (matched_pos if found_match else predicted_pos)
 	if not should_snap:
-		if delta_err.length() > CSP_HARD_SNAP_DIST or absf(delta_err.y) > 2.5:
+		# Without a matched input the error still holds the latency, so only
+		# a much larger gap counts as a real divergence.
+		var snap_dist := CSP_HARD_SNAP_DIST if found_match else CSP_HARD_SNAP_DIST * 2.0
+		if delta_err.length() > snap_dist or absf(delta_err.y) > 2.5:
 			should_snap = true
 
 	if should_snap:
-		pending.clear()
-		csp["visual_error"] = Vector3.ZERO
+		reset_csp_history(csp)
 		return {
 			"pos": auth_pos,
 			"snapped": true,
 			"corrected": true,
 			"delta": auth_pos - predicted_pos,
+			"err": delta_err.length(),
+			"matched": found_match,
 		}
 
-	var deadband := CSP_DEADBAND_MOVING if (is_moving or not pending.is_empty()) else CSP_DEADBAND_IDLE
-	if delta_err.length() <= deadband:
+	var deadband := CSP_DEADBAND_MOVING if is_moving else CSP_DEADBAND_IDLE
+	if not found_match or delta_err.length() <= deadband:
 		return {
 			"pos": predicted_pos,
 			"snapped": false,
 			"corrected": false,
 			"delta": Vector3.ZERO,
+			"err": delta_err.length(),
+			"matched": found_match,
 		}
 
 	var nudge := delta_err * CSP_RECONCILE_ALPHA
-	var next_pos := predicted_pos + nudge
-	for entry in pending:
-		var e: Dictionary = entry
-		e["pos"] = (e["pos"] as Vector3) + nudge
+	var hist_fix: Array = csp["hist"]
+	for i in hist_fix.size():
+		hist_fix[i] = (hist_fix[i] as Vector3) + nudge
 	var prev_vis: Vector3 = csp.get("visual_error", Vector3.ZERO)
 	csp["visual_error"] = (prev_vis - nudge).limit_length(2.0)
 	return {
-		"pos": next_pos,
+		"pos": predicted_pos + nudge,
 		"snapped": false,
 		"corrected": true,
 		"delta": nudge,
+		"err": delta_err.length(),
+		"matched": found_match,
 	}
 
 
