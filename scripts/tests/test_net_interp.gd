@@ -106,25 +106,56 @@ static func run() -> Dictionary:
 	if absf((tower_ext["pos"] as Vector3).y - tower_floor) > 0.01:
 		failures.append("tower floor extrapolation expected %.2f got %.2f" % [tower_floor, (tower_ext["pos"] as Vector3).y])
 
-	# 10. CSP reconciliation: ignores small phase jitter while moving, converges on real drift, snaps on teleports.
+	# 10. CSP reconciliation. A snapshot is compared with what the client
+	# predicted for the tick the server reports (acked input + ticks since),
+	# so latency alone never moves the player.
 	var csp := NetInterp.new_csp_state()
-	var r0 := NetInterp.reconcile_csp(csp, Vector3.ZERO, Vector3(5.0, 0.9, 5.0), 0, false, false)
+	var r0 := NetInterp.reconcile_csp(csp, Vector3.ZERO, Vector3(5.0, 0.9, 5.0), 0, 0, true, false)
 	if not bool(r0["snapped"]) or (r0["pos"] as Vector3).distance_to(Vector3(5.0, 0.9, 5.0)) > 0.001:
-		failures.append("first CSP reconcile must snap to auth pos")
-	NetInterp.record_csp_sample(csp, 10, Vector3(6.0, 0.9, 5.0), true)
-	NetInterp.record_csp_sample(csp, 11, Vector3(6.4, 0.9, 5.0), true)
-	# Small 0.15m phase jitter at seq=10 while moving stays inside deadband (zero rubberband).
-	var r1 := NetInterp.reconcile_csp(csp, Vector3(6.4, 0.9, 5.0), Vector3(5.85, 0.9, 5.0), 10, false, true)
-	if bool(r1["corrected"]):
-		failures.append("CSP moving phase jitter 0.15m should stay inside deadband")
-	# Real 1.2m drift at seq=11 nudges smoothly without hard snap.
-	var r2 := NetInterp.reconcile_csp(csp, Vector3(6.8, 0.9, 5.0), Vector3(5.2, 0.9, 5.0), 11, false, true)
+		failures.append("forced CSP reconcile must snap to auth pos")
+	# Walk +X at 0.1 m per tick for 40 ticks, one input every 2 ticks.
+	var walk := Vector3(5.0, 0.9, 5.0)
+	var seq := 0
+	for tick in 40:
+		if tick % 2 == 0:
+			seq += 1
+			NetInterp.record_csp_sample(csp, seq)
+		NetInterp.begin_csp_tick(csp, walk)
+		walk.x += 0.1
+	# The server is 12 ticks behind (about 200 ms): it acks input 14, sent at
+	# tick 26, and has run 2 ticks with it. Its position is the client's at 28.
+	var behind := Vector3(5.0 + 0.1 * 28.0, 0.9, 5.0)
+	var r1 := NetInterp.reconcile_csp(csp, walk, behind, 14, 2, false, true)
+	if bool(r1["corrected"]) or float(r1["err"]) > 0.001:
+		failures.append("CSP must not correct a snapshot that only lags, err=%.3f" % float(r1["err"]))
+	# The same input acked again, one tick older, still lines up.
+	var r1b := NetInterp.reconcile_csp(csp, walk, behind + Vector3(0.1, 0.0, 0.0), 14, 3, false, true)
+	if bool(r1b["corrected"]) or not bool(r1b["matched"]):
+		failures.append("CSP must match a repeated ack of the same input")
+	# Small 0.15 m disagreement while moving stays inside the deadband.
+	var r1c := NetInterp.reconcile_csp(csp, walk, behind + Vector3(0.25, 0.0, 0.0), 14, 3, false, true)
+	if bool(r1c["corrected"]):
+		failures.append("CSP 0.15 m disagreement while moving should stay inside deadband")
+	# A real 1.2 m drift nudges partway without a hard snap.
+	var drift := Vector3(5.0 + 0.1 * 30.0 - 1.2, 0.9, 5.0)
+	var r2 := NetInterp.reconcile_csp(csp, walk, drift, 15, 2, false, true)
 	if bool(r2["snapped"]) or not bool(r2["corrected"]):
 		failures.append("CSP moderate drift 1.2m should soft-correct without snap")
-	if (r2["pos"] as Vector3).x >= 6.8 or (r2["pos"] as Vector3).x <= 5.2:
-		failures.append("CSP soft-correct should step partway toward auth pos, got %.3f" % (r2["pos"] as Vector3).x)
+	var stepped := (r2["pos"] as Vector3).x
+	if stepped >= walk.x or stepped <= walk.x - 1.2:
+		failures.append("CSP soft-correct should step partway toward auth pos, got %.3f" % stepped)
+	# The nudge is hidden from the eye at first and fades out.
+	if (csp["visual_error"] as Vector3).length() < 0.05:
+		failures.append("CSP soft-correct must leave a visual error to fade")
+	NetInterp.decay_csp_error(csp, 1.0)
+	if (csp["visual_error"] as Vector3).length() > 0.001:
+		failures.append("CSP visual error must fade out")
+	# An ack with no recorded input only snaps on a very large gap.
+	var r2b := NetInterp.reconcile_csp(csp, walk, walk - Vector3(2.0, 0.0, 0.0), 999, 0, false, true)
+	if bool(r2b["corrected"]):
+		failures.append("CSP must not soft-correct an unmatched ack")
 	# Hard teleport (> CSP_HARD_SNAP_DIST) snaps immediately and clears visual error.
-	var r3 := NetInterp.reconcile_csp(csp, Vector3(6.5, 0.9, 5.0), Vector3(30.0, 0.9, 5.0), 12, false, false)
+	var r3 := NetInterp.reconcile_csp(csp, walk, Vector3(30.0, 0.9, 5.0), 16, 0, false, false)
 	if not bool(r3["snapped"]) or (r3["pos"] as Vector3).distance_to(Vector3(30.0, 0.9, 5.0)) > 0.001:
 		failures.append("CSP teleport > 4.5m must hard-snap")
 

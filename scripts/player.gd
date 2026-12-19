@@ -127,6 +127,15 @@ var remote_has_target := false
 var _net_buf: Dictionary = NetInterp.new_state()
 var _csp: Dictionary = NetInterp.new_csp_state()
 var _csp_visual_offset := Vector3.ZERO
+## Predicted position after the last prediction tick and before it. The node
+## itself is drawn between the two, so the owner's view stays smooth at any
+## frame rate. `_render_pos` is what this script last wrote into `position`.
+var _sim_pos := Vector3.ZERO
+var _sim_prev := Vector3.ZERO
+var _sim_ready := false
+var _render_pos := Vector3.ZERO
+## Server: physics ticks simulated since the newest accepted move intent.
+var input_age_ticks := 0
 var _synced_speed_factor := 1.0
 var _pred_jump_at := -10.0
 var _net_yaw_override := 0.0
@@ -1005,8 +1014,12 @@ func apply_spawn_spec(spec: Dictionary) -> void:
 	_remote_sprint = sprint
 	NetInterp.push(_net_buf, server_t, pos, yaw, Vector3.ZERO, sprint, true, Time.get_ticks_msec() * 0.001)
 	_csp = NetInterp.new_csp_state()
-	NetInterp.reconcile_csp(_csp, pos, pos, 0, true, false)
+	NetInterp.reconcile_csp(_csp, pos, pos, 0, 0, true, false)
 	_csp_visual_offset = Vector3.ZERO
+	_sim_pos = pos
+	_sim_prev = pos
+	_render_pos = pos
+	_sim_ready = true
 	var spec_info_v: Variant = spec.get("info", {})
 	if spec_info_v is Dictionary and not (spec_info_v as Dictionary).is_empty():
 		var sd: Dictionary = spec_info_v
@@ -1042,23 +1055,42 @@ func _uses_csp() -> bool:
 	return arm != null and not Game.preview and not Game.is_server and not is_mob and not is_clone and not _is_bystander()
 
 
-func record_predicted_input(seq: int, moving: bool) -> void:
+## World calls this as it sends a move intent, before this tick's prediction.
+func record_predicted_input(seq: int) -> void:
 	if _uses_csp():
-		NetInterp.record_csp_sample(_csp, seq, position, moving)
+		NetInterp.record_csp_sample(_csp, seq)
+
+
+## Anything that moved the node outside prediction (spawn, zone travel, a
+## teleport) becomes the new predicted position.
+func _csp_adopt_external_move() -> void:
+	if _sim_ready and position.distance_squared_to(_render_pos) <= 0.000001:
+		return
+	_sim_pos = position
+	_sim_prev = position
+	_render_pos = position
+	_sim_ready = true
+	_csp_visual_offset = Vector3.ZERO
+	last_anim_pos = global_position
+	NetInterp.reset_csp_history(_csp)
 
 
 ## Client: accept a batched snapshot or explicit teleport snap from Game.
-func apply_net_state(server_t: float, pos: Vector3, yaw: float, vel: Vector3, sprint: bool, snap: bool, travel_kind: String = "", ack_seq: int = 0) -> void:
+func apply_net_state(server_t: float, pos: Vector3, yaw: float, vel: Vector3, sprint: bool, snap: bool, travel_kind: String = "", ack_seq: int = 0, ack_age: int = 0) -> void:
 	var prev_pos := position
 	remote_target = pos
 	remote_has_target = true
 	_remote_sprint = sprint
 	var snapped := NetInterp.push(_net_buf, server_t, pos, yaw, vel, sprint, snap, Time.get_ticks_msec() * 0.001)
 	if _uses_csp():
+		_csp_adopt_external_move()
 		var is_moving := steer_intent().length() > 0.01 or Vector2(velocity.x, velocity.z).length() > 0.2
-		var rec := NetInterp.reconcile_csp(_csp, position, pos, ack_seq, snap, is_moving)
+		var rec := NetInterp.reconcile_csp(_csp, _sim_pos, pos, ack_seq, ack_age, snap, is_moving)
 		if bool(rec["snapped"]):
-			position = rec["pos"]
+			_sim_pos = rec["pos"]
+			_sim_prev = _sim_pos
+			position = _sim_pos
+			_render_pos = _sim_pos
 			velocity = Vector3.ZERO if snap else vel
 			if snap:
 				rotation.y = yaw
@@ -1072,8 +1104,12 @@ func apply_net_state(server_t: float, pos: Vector3, yaw: float, vel: Vector3, sp
 			_csp_visual_offset = Vector3.ZERO
 			_apply_camera_rig()
 		elif bool(rec["corrected"]):
-			position = rec["pos"]
-			last_anim_pos += rec["delta"] as Vector3
+			# The drawn position stays where it is: the visual error took the
+			# opposite of the nudge and fades out over the next frames.
+			var nudge: Vector3 = rec["delta"]
+			_sim_pos += nudge
+			_sim_prev += nudge
+			last_anim_pos += nudge
 		return
 	if snapped:
 		position = pos
@@ -1133,6 +1169,10 @@ func _process(delta: float) -> void:
 		return
 	if _uses_csp():
 		_csp_visual_offset = NetInterp.decay_csp_error(_csp, dt)
+		_csp_adopt_external_move()
+		var frac := clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
+		position = _sim_prev.lerp(_sim_pos, frac) + _csp_visual_offset
+		_render_pos = position
 	elif bool(_net_buf.get("has", false)):
 		var delay := NetInterp.recommended_delay(_net_buf, NetInterp.REMOTE_DELAY)
 		var sample := NetInterp.sample(_net_buf, Game.net_server_clock() - delay, dt, _stand_floor_y() + 0.9, ARENA_HALF)
@@ -1169,7 +1209,14 @@ func _physics_process(delta: float) -> void:
 	elif Game.is_server and multiplayer.is_server():
 		return
 	elif _uses_csp():
+		# Prediction runs from the predicted position, not from the drawn one.
+		_csp_adopt_external_move()
+		position = _sim_pos
+		NetInterp.begin_csp_tick(_csp, _sim_pos)
+		_sim_prev = _sim_pos
 		_client_predict_step(capped)
+		_sim_pos = position
+		_render_pos = position
 		_frame_delta = capped
 		_update_anim()
 	if arm != null:
@@ -1350,11 +1397,10 @@ func _tick_visuals(delta: float) -> void:
 		var atk_imp := Vector3.ZERO
 		if _action_kind == "attack" and _action_anim_left > 0.0 and _attack_span > 0.05:
 			atk_imp = BattleMotion.attack_body_impulse(_swing_variant, _attack_elapsed / _attack_span)
-		var csp_off := _csp_visual_offset.rotated(Vector3.UP, -rotation.y) if _csp_visual_offset.length_squared() > 0.00001 else Vector3.ZERO
 		_body_pivot.position = Vector3(
-			_recoil_offset.x + travel_off.x + csp_off.x,
-			travel_arc_y + csp_off.y,
-			_recoil_offset.z + travel_off.z + atk_imp.z + csp_off.z,
+			_recoil_offset.x + travel_off.x,
+			travel_arc_y,
+			_recoil_offset.z + travel_off.z + atk_imp.z,
 		)
 		var local_v := _visual_vel.rotated(Vector3.UP, -rotation.y)
 		var dyaw := wrapf(rotation.y - _prev_yaw, -PI, PI)
@@ -1762,6 +1808,9 @@ func _trigger_shake(amplitude: float) -> void:
 
 func _server_move_step(capped: float, now: float, phase: String) -> void:
 	var statuses: Dictionary = state["statuses"]
+	# One more tick simulated with the current intent. The owning client uses
+	# this with `last_input_seq` to line a snapshot up with its prediction.
+	input_age_ticks = mini(input_age_ticks + 1, 250)
 	if not alive:
 		velocity = Vector3.ZERO
 		queued_jump = false
@@ -5317,6 +5366,7 @@ func apply_client_move(dir: Vector2, sprint: bool = false, face_id: int = 0, seq
 	face_lock = face_id
 	if seq > last_input_seq:
 		last_input_seq = seq
+		input_age_ticks = 0
 
 
 func apply_client_attack(aim_target: int = 0, from_auto: bool = false) -> void:

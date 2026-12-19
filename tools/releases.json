@@ -1,7 +1,7 @@
 [
   {
     "build": "28",
-    "date": "2026-12-18",
+    "date": "2026-12-19",
     "title": {
       "pt-BR": "Movimento Mais Suave e Menos Travadas",
       "en": "Smoother Movement, Fewer Hitches"
@@ -12,14 +12,14 @@
     },
     "highlights": {
       "pt-BR": [
-        "Previsão de movimento no cliente com correção suave: sem atraso ao andar e sem 'puxões' para trás",
-        "Servidor envia combate, movimento e chat em canais separados e só para quem está na mesma zona",
+        "Previsão de movimento no cliente com correção suave: sem atraso ao andar e sem 'puxões' para trás, mesmo com ping alto",
+        "Movimento e chat trafegam em canais próprios, e os efeitos visuais só vão para quem está na mesma zona",
         "Efeitos de sangue e partículas reaproveitados e shaders pré-carregados ao entrar no mundo: menos quedas de FPS",
         "Câmera mais estável perto de paredes e animações de andar/parar sem 'piscar'"
       ],
       "en": [
-        "Client-side movement prediction with soft correction: no input delay and no rubber-banding",
-        "The server sends combat, movement, and chat on separate channels, only to players in the same zone",
+        "Client-side movement prediction with soft correction: no input delay and no rubber-banding, even on a high ping",
+        "Movement and chat travel on their own channels, and visual effects only go to players in the same zone",
         "Pooled blood and particle effects plus shaders prewarmed on world entry: fewer FPS drops",
         "Steadier camera near walls and walk/stop animations that no longer pop"
       ]
