@@ -58,6 +58,7 @@ var _castle_launch_btn: Button
 var _update_btn: Button
 var _updates_top_btn: Button
 var _bug_top_btn: Button
+var _exit_top_btn: Button
 var _updates_modal: UpdatesModalUI
 var _bug_report_modal: BugReportUI
 var _update_pending := false
@@ -126,7 +127,7 @@ func _ready() -> void:
 		_start_server("--tower" in args, "--tower-pvp" in args, "--mmorpg" in args)
 		return
 	if "--preview" in args and not Game.is_strict_online_build():
-		Game.castle_preview = "--castle" in args
+		Game.castle_preview = not ("--field" in args)
 		_start_preview()
 		return
 	# A finished visit or rejected join returns here; CLI auto-start must not loop.
@@ -391,6 +392,13 @@ func _build_top_bar(parent: VBoxContainer) -> void:
 		langs.add_child(lbtn)
 		_lang_buttons[code] = lbtn
 	row.add_child(langs)
+
+	# Exit Game button (always available from Main Menu)
+	_exit_top_btn = Button.new()
+	_exit_top_btn.custom_minimum_size = Vector2(72, 32)
+	_exit_top_btn.add_theme_font_size_override("font_size", 11)
+	_exit_top_btn.pressed.connect(_on_exit_game_pressed)
+	row.add_child(_exit_top_btn)
 
 
 func _build_hero_view(parent: Control) -> void:
@@ -1102,6 +1110,10 @@ func _apply_language() -> void:
 	if _bug_top_btn != null:
 		_bug_top_btn.text = Locale.line(lang, "bug_top_btn")
 		MenuTheme.apply_button(_bug_top_btn, MenuTheme.GOLD, 8, 10, 4)
+	if _exit_top_btn != null:
+		_exit_top_btn.text = Locale.line(lang, "btn_exit_short")
+		_exit_top_btn.tooltip_text = Locale.line(lang, "esc_exit")
+		MenuTheme.apply_button(_exit_top_btn, MenuTheme.DANGER, 8, 10, 4)
 	if _bug_report_modal != null:
 		_bug_report_modal.refresh()
 	if _field_desc_lbl != null:
@@ -1222,8 +1234,13 @@ func _remember_player() -> void:
 func _on_preview_pressed() -> void:
 	AudioDirector.play_ui("ui_confirm")
 	_remember_player()
-	Game.castle_preview = false
+	Game.castle_preview = true
 	_start_preview()
+
+
+func _on_exit_game_pressed() -> void:
+	AudioDirector.play_ui("ui_click")
+	get_tree().quit()
 
 
 func _on_castle_pressed() -> void:
@@ -1367,16 +1384,21 @@ func _start_preview() -> void:
 	Game.preview = true
 	Game.is_server = false
 	if Game.castle_preview:
+		Game.mmorpg = true
+		Game.my_zone_id = ZoneRules.ZONE_CASTLE
 		Game.match_phase = "aguardando"
 		Game.peacetime_left = CastleLayout.PEACETIME_DEFAULT_SECONDS
-		if Game.gold <= 0:
-			Game.gold = 500
+		if Game.gold < 1000:
+			Game.gold = 1000
 		if int(Game.potions.get("hp5", 0)) == 0:
 			Game.potions["hp5"] = 3
 			Game.potions["mp5"] = 3
 		if Game.eth_spares.is_empty():
 			Game.eth_spares.append(EthRelicRules.new_relic(4, "holy"))
+		Game.init_solo_castle_war_sandbox()
 		Game.wallet_changed.emit()
+	else:
+		Game.mmorpg = false
 	if Game.my_name.is_empty():
 		Game.my_name = "Ralph"
 	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")

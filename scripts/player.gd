@@ -3949,8 +3949,9 @@ func apply_hero_growth(sync_now: bool = true) -> void:
 		base_hp = TowerData.scaled_stat(base_hp, Game.tower_perfect_party)
 		base_mp = TowerData.scaled_stat(base_mp, Game.tower_perfect_party)
 	state["rpg_def"] = 0
-	var new_hp := EthRelicRules.scale_stat(base_hp, eth_relic, false)
-	var new_mp := EthRelicRules.scale_stat(base_mp, eth_relic, true)
+	var champ_mult := Game.champion_stat_multiplier(str(info.get("faction", "")))
+	var new_hp := CastleWarRules.scale_stat(EthRelicRules.scale_stat(base_hp, eth_relic, false), champ_mult)
+	var new_mp := CastleWarRules.scale_stat(EthRelicRules.scale_stat(base_mp, eth_relic, true), champ_mult)
 	var old_hp := maxi(1, int(state["max_hp"]))
 	var old_mp := maxi(1, int(state["max_mp"]))
 	if alive:
@@ -4124,6 +4125,9 @@ func tower_outgoing(amount: int) -> int:
 	if EthRelicRules.has_relic(eth_relic):
 		var weakness := str(TowerFloors.spec(Game.tower_floor).get("weakness", "")) if Game.tower else ""
 		out = EthRelicRules.scale_damage(out, eth_relic, weakness)
+	var champ_mult := Game.champion_stat_multiplier(str(info.get("faction", "")))
+	if champ_mult > 1.0:
+		out = CastleWarRules.scale_stat(out, champ_mult)
 	return out
 
 

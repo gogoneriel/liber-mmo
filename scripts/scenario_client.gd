@@ -42,6 +42,7 @@ var observations: Array = []
 var _pending_duel_from := 0
 var _pending_trade_from := 0
 var _saw_duel_active := false
+var _saw_war_superchat := false
 
 
 func _ready() -> void:
@@ -49,6 +50,8 @@ func _ready() -> void:
 		Game.duel_invite_received.connect(_on_duel_invite)
 	if not Game.trade_invite_received.is_connected(_on_trade_invite):
 		Game.trade_invite_received.connect(_on_trade_invite)
+	if Game.has_signal("war_superchat_received") and not Game.war_superchat_received.is_connected(_on_war_superchat_scn):
+		Game.war_superchat_received.connect(_on_war_superchat_scn)
 	_build_plan()
 
 
@@ -57,6 +60,12 @@ func _exit_tree() -> void:
 		Game.duel_invite_received.disconnect(_on_duel_invite)
 	if Game.trade_invite_received.is_connected(_on_trade_invite):
 		Game.trade_invite_received.disconnect(_on_trade_invite)
+	if Game.has_signal("war_superchat_received") and Game.war_superchat_received.is_connected(_on_war_superchat_scn):
+		Game.war_superchat_received.disconnect(_on_war_superchat_scn)
+
+
+func _on_war_superchat_scn(_s: String, _n: String, _t: String, _txt: String) -> void:
+	_saw_war_superchat = true
 
 
 func _on_duel_invite(challenger_id: int, _n: String, _c: String, _w: int) -> void:
@@ -451,6 +460,20 @@ func _cond_met(cond: String) -> bool:
 			return Game.c_ground_drops.is_empty() and (Game.gold > 0 or not Game.my_materials.is_empty() or not Game.my_inventory.is_empty())
 		"auction_mail_claimed":
 			return Game.c_auction_mail.is_empty() and Game.gold == 690
+		"cw_has_gold":
+			return Game.gold >= 900
+		"cw_has_guild":
+			return not Game.my_guild.is_empty()
+		"cw_enlisted":
+			return bool(Game.c_castle_war.get("my_guild_enlisted", false)) and Game.c_castle_box >= 500
+		"cw_war_open":
+			return Game.is_castle_war_active_now()
+		"cw_in_war_party":
+			return pawn != null and Game.my_zone_id == "war" and Game.c_war_am_leader and Game.c_war_party.size() >= 1
+		"cw_saw_superchat":
+			return _saw_war_superchat
+		"cw_finished_champion":
+			return Game.my_zone_id == "castle" and Game.c_champion_nation == "aethor" and Game.champion_stat_multiplier("aethor") > 1.15
 	return false
 
 
@@ -645,6 +668,25 @@ func _check(name: String) -> Dictionary:
 			if kills < 1:
 				return {"pass": false, "line": "", "done": true}
 			return {"pass": true, "line": "selftest: mmorpg ok zone=%s level=%d exp=%d kills=%d gold=%d" % [Game.my_zone_id, Game.my_level, Game.my_exp, kills, Game.gold], "done": true}
+		"cw_record_base_hp":
+			var p := me()
+			notes["cw_base_hp"] = int(p.state.get("max_hp", 0)) if p != null else 0
+			return {"pass": true, "line": "", "done": false}
+		"cw_record_pre_end_gold":
+			notes["cw_pre_end_gold"] = Game.gold
+			notes["cw_box_before_end"] = Game.c_castle_box
+			return {"pass": true, "line": "", "done": false}
+		"castle_war_final":
+			var p := me()
+			var new_hp := int(p.state.get("max_hp", 0)) if p != null else 0
+			var base_hp := int(notes.get("cw_base_hp", 0))
+			var pre_g := int(notes.get("cw_pre_end_gold", 0))
+			var box_g := int(notes.get("cw_box_before_end", 0))
+			var paid_ok := Game.gold >= pre_g + box_g and box_g >= 500
+			var buff_ok := base_hp > 0 and new_hp > base_hp and Game.c_champion_nation == "aethor"
+			if not (paid_ok and buff_ok and _saw_war_superchat):
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "selftest: castle-war ok enlisted=1 box=%d superchat=1 champ=%s hp=%d->%d" % [box_g, Game.c_champion_nation, base_hp, new_hp], "done": true}
 		"sprint_mark_walk":
 			notes["walk_start"] = _server_pos(me())
 			return {"pass": true, "line": "", "done": false}
@@ -942,6 +984,8 @@ func _build_plan() -> void:
 			_plan_chat_voice_ui()
 		"mmorpg":
 			_plan_mmorpg()
+		"castle-war":
+			_plan_castle_war()
 		"tower-pvp":
 			if is_aethor:
 				_plan_tower_pvp_verifier()
@@ -1390,6 +1434,32 @@ func _plan_mmorpg() -> void:
 	]
 
 
+func _plan_castle_war() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait_until", "cond": "mmorpg_castle", "timeout": 30.0},
+		{"type": "check", "check": "cw_record_base_hp"},
+		{"type": "act", "act": "cw_cmd", "cmd": "grant_gold", "arg": {"amount": 1000}},
+		{"type": "wait_until", "cond": "cw_has_gold", "timeout": 10.0},
+		{"type": "act", "act": "cw_create_guild"},
+		{"type": "wait_until", "cond": "cw_has_guild", "timeout": 10.0},
+		{"type": "act", "act": "cw_enlist"},
+		{"type": "wait_until", "cond": "cw_enlisted", "timeout": 10.0},
+		{"type": "act", "act": "cw_cmd", "cmd": "lock_rosters", "arg": {}},
+		{"type": "act", "act": "cw_cmd", "cmd": "begin_war", "arg": {"dry_run": false, "duration_sec": 120}},
+		{"type": "wait_until", "cond": "cw_war_open", "timeout": 10.0},
+		{"type": "act", "act": "travel", "zone": "war"},
+		{"type": "wait_until", "cond": "cw_in_war_party", "timeout": 15.0},
+		{"type": "act", "act": "cw_superchat"},
+		{"type": "wait_until", "cond": "cw_saw_superchat", "timeout": 10.0},
+		{"type": "check", "check": "cw_record_pre_end_gold"},
+		{"type": "act", "act": "cw_cmd", "cmd": "end_war", "arg": {}},
+		{"type": "wait_until", "cond": "cw_finished_champion", "timeout": 15.0},
+		{"type": "wait", "time": 0.4},
+		{"type": "check", "check": "castle_war_final", "timeout": 10.0},
+	]
+
+
 func _do_act(act: String, step: Dictionary) -> void:
 	match act:
 		"accept_quest":
@@ -1400,6 +1470,14 @@ func _do_act(act: String, step: Dictionary) -> void:
 			for did in Game.c_ground_drops.keys():
 				Game.pickup_ground_drop(int(did))
 			notes["picked_up"] = true
+		"cw_cmd":
+			Game.server_autotest_castle_war_cmd.rpc_id(1, str(step["cmd"]), step.get("arg", {}))
+		"cw_create_guild":
+			Game.request_guild_create("ArboneGuard", "ARB")
+		"cw_enlist":
+			Game.request_castle_war_enlist(false)
+		"cw_superchat":
+			Game.request_war_superchat("Avancar na Reliquia Central!")
 
 
 ## Walk at the mob and keep swinging the basic attack; done once it dies.

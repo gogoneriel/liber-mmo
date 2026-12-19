@@ -144,6 +144,21 @@ var stairs_prompt_label: Label
 var eth_toast_pill: PanelContainer
 var eth_toast_label: Label
 var _eth_toast_timer := 0.0
+var _champion_buff_pill: PanelContainer
+var _champion_buff_label: Label
+var _war_kd_center: CenterContainer
+var _war_kd_label: Label
+var _war_party_panel: PanelContainer
+var _war_party_title: Label
+var _war_party_voice_lbl: Label
+var _war_party_list: VBoxContainer
+var _war_superchat_row: HBoxContainer
+var _war_superchat_input: LineEdit
+var _superchat_center: CenterContainer
+var _superchat_panel: PanelContainer
+var _superchat_title: Label
+var _superchat_body: Label
+var _superchat_timer := 0.0
 var capture_row: HBoxContainer
 var _shot_btn: Button
 var _cam_btn: Button
@@ -205,6 +220,12 @@ func _ready() -> void:
 		Game.mmorpg_feedback.connect(_on_mmorpg_feedback)
 	if not Game.zone_changed.is_connected(_on_zone_changed_hud):
 		Game.zone_changed.connect(_on_zone_changed_hud)
+	if Game.has_signal("castle_war_state_changed") and not Game.castle_war_state_changed.is_connected(_refresh_castle_war_hud):
+		Game.castle_war_state_changed.connect(_refresh_castle_war_hud)
+	if Game.has_signal("war_party_changed") and not Game.war_party_changed.is_connected(_refresh_war_party_panel):
+		Game.war_party_changed.connect(_refresh_war_party_panel)
+	if Game.has_signal("war_superchat_received") and not Game.war_superchat_received.is_connected(_on_war_superchat):
+		Game.war_superchat_received.connect(_on_war_superchat)
 	if not Game.progression_changed.is_connected(_refresh_tower_exp):
 		Game.progression_changed.connect(_refresh_tower_exp)
 	if not Game.wallet_changed.is_connected(_refresh_quest_tracker):
@@ -257,6 +278,7 @@ func _ready() -> void:
 		auction_ui.name = "AuctionUI"
 		add_child(auction_ui)
 	_build_hud_modals()
+	_build_castle_war_hud()
 	_voice_hud = VoiceHudUI.new()
 	_voice_hud.name = "VoiceHudUI"
 	add_child(_voice_hud)
@@ -306,6 +328,12 @@ func _exit_tree() -> void:
 		Game.mmorpg_feedback.disconnect(_on_mmorpg_feedback)
 	if Game.zone_changed.is_connected(_on_zone_changed_hud):
 		Game.zone_changed.disconnect(_on_zone_changed_hud)
+	if Game.has_signal("castle_war_state_changed") and Game.castle_war_state_changed.is_connected(_refresh_castle_war_hud):
+		Game.castle_war_state_changed.disconnect(_refresh_castle_war_hud)
+	if Game.has_signal("war_party_changed") and Game.war_party_changed.is_connected(_refresh_war_party_panel):
+		Game.war_party_changed.disconnect(_refresh_war_party_panel)
+	if Game.has_signal("war_superchat_received") and Game.war_superchat_received.is_connected(_on_war_superchat):
+		Game.war_superchat_received.disconnect(_on_war_superchat)
 	if Game.progression_changed.is_connected(_refresh_tower_exp):
 		Game.progression_changed.disconnect(_refresh_tower_exp)
 	if Game.wallet_changed.is_connected(_refresh_quest_tracker):
@@ -331,6 +359,7 @@ func _process(_delta: float) -> void:
 	_refresh_tower_header()
 	_refresh_stairs_prompt()
 	_refresh_eth_toast(_delta)
+	_step_war_superchat_banner(_delta)
 	_refresh_cap_toast(_delta)
 	_refresh_rec_pill(_delta)
 	_refresh_tower_exp()
@@ -1233,6 +1262,248 @@ func _refresh_eth_toast(delta: float) -> void:
 		eth_toast_pill.visible = false
 
 
+func _step_war_superchat_banner(delta: float) -> void:
+	if _superchat_center == null or _superchat_timer <= 0.0:
+		return
+	_superchat_timer = maxf(0.0, _superchat_timer - delta)
+	_superchat_panel.modulate.a = clampf(_superchat_timer / 0.8, 0.0, 1.0)
+	if _superchat_timer <= 0.0:
+		_superchat_center.visible = false
+
+
+func _build_castle_war_hud() -> void:
+	# 1. Weekly Champion Buff badge (+20% HP/MP/ATK)
+	_champion_buff_pill = PanelContainer.new()
+	_champion_buff_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_champion_buff_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.10, 0.08, 0.03, 0.90),
+		Color(GOLD.r, GOLD.g, GOLD.b, 0.88),
+		9, 1, 10, 5
+	))
+	_champion_buff_label = _label("", 11, MenuTheme.GOLD_BRIGHT)
+	_champion_buff_pill.add_child(_champion_buff_label)
+	_champion_buff_pill.visible = false
+	add_child(_champion_buff_pill)
+
+	# 2. Personal K/D & Castle Box share pill below 3-nation scoreboard
+	_war_kd_center = CenterContainer.new()
+	_war_kd_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_war_kd_center.visible = false
+	var kd_pill := PanelContainer.new()
+	kd_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	kd_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.06, 0.07, 0.11, 0.88),
+		Color(GOLD.r, GOLD.g, GOLD.b, 0.55),
+		8, 1, 12, 4
+	))
+	_war_kd_label = _label("", 11, MenuTheme.GOLD_BRIGHT)
+	kd_pill.add_child(_war_kd_label)
+	_war_kd_center.add_child(kd_pill)
+	add_child(_war_kd_center)
+
+	# 3. Nation-Wide War Party panel (right sidebar in ZONE_WAR)
+	_war_party_panel = _panel()
+	_war_party_panel.mouse_filter = Control.MOUSE_FILTER_STOP
+	_war_party_panel.visible = false
+	var wp_margin := MarginContainer.new()
+	wp_margin.add_theme_constant_override("margin_left", 10)
+	wp_margin.add_theme_constant_override("margin_right", 10)
+	wp_margin.add_theme_constant_override("margin_top", 8)
+	wp_margin.add_theme_constant_override("margin_bottom", 8)
+	var wp_col := VBoxContainer.new()
+	wp_col.add_theme_constant_override("separation", 5)
+	_war_party_title = _label("Grupo da Nação", 12, MenuTheme.GOLD_BRIGHT)
+	wp_col.add_child(_war_party_title)
+	_war_party_voice_lbl = _label("Voz da Nação ativa (V/Z)", 10, Color(0.55, 0.94, 0.68))
+	wp_col.add_child(_war_party_voice_lbl)
+	var scroll := ScrollContainer.new()
+	scroll.custom_minimum_size = Vector2(248, 160)
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	_war_party_list = VBoxContainer.new()
+	_war_party_list.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_war_party_list.add_theme_constant_override("separation", 4)
+	scroll.add_child(_war_party_list)
+	wp_col.add_child(scroll)
+
+	# Guild Leader Tactical Superchat input bar
+	_war_superchat_row = HBoxContainer.new()
+	_war_superchat_row.add_theme_constant_override("separation", 4)
+	_war_superchat_row.visible = false
+	_war_superchat_input = LineEdit.new()
+	_war_superchat_input.placeholder_text = "Superchat tático (/war)..."
+	_war_superchat_input.max_length = CastleWarRules.SUPERCHAT_MAX_LEN
+	_war_superchat_input.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_war_superchat_input.add_theme_font_size_override("font_size", 11)
+	_war_superchat_input.text_submitted.connect(func(txt: String) -> void:
+		if not txt.strip_edges().is_empty():
+			Game.request_war_superchat(txt)
+			_war_superchat_input.text = ""
+		_war_superchat_input.release_focus()
+	)
+	_war_superchat_row.add_child(_war_superchat_input)
+	var sc_btn := Button.new()
+	sc_btn.text = "SC"
+	sc_btn.custom_minimum_size = Vector2(36, 26)
+	sc_btn.focus_mode = Control.FOCUS_NONE
+	MenuTheme.apply_cta(sc_btn, GOLD)
+	sc_btn.pressed.connect(func() -> void:
+		var txt := _war_superchat_input.text.strip_edges()
+		if not txt.is_empty():
+			Game.request_war_superchat(txt)
+			_war_superchat_input.text = ""
+		_war_superchat_input.release_focus()
+	)
+	_war_superchat_row.add_child(sc_btn)
+	wp_col.add_child(_war_superchat_row)
+	wp_margin.add_child(wp_col)
+	_war_party_panel.add_child(wp_margin)
+	add_child(_war_party_panel)
+
+	# 4. Tactical War Superchat top banner overlay
+	_superchat_center = CenterContainer.new()
+	_superchat_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_superchat_center.visible = false
+	_superchat_panel = PanelContainer.new()
+	_superchat_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_superchat_panel.custom_minimum_size = Vector2(460, 0)
+	_superchat_panel.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.08, 0.06, 0.12, 0.94),
+		GOLD,
+		10, 2, 16, 8
+	))
+	var sc_box := VBoxContainer.new()
+	sc_box.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	sc_box.add_theme_constant_override("separation", 2)
+	_superchat_title = _label("", 12, MenuTheme.GOLD_BRIGHT)
+	_superchat_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	sc_box.add_child(_superchat_title)
+	_superchat_body = _label("", 15, Color.WHITE)
+	_superchat_body.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_superchat_body.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	sc_box.add_child(_superchat_body)
+	_superchat_panel.add_child(sc_box)
+	_superchat_center.add_child(_superchat_panel)
+	add_child(_superchat_center)
+
+
+func _refresh_castle_war_hud() -> void:
+	if _champion_buff_pill != null:
+		var mult := Game.champion_stat_multiplier(Game.my_faction)
+		if mult > 1.0:
+			var secs := Game.champion_seconds_left()
+			_champion_buff_label.text = "Campeão do Castelo · +20%% HP/MP/ATK (%dd %02dh)" % [secs / 86400, (secs % 86400) / 3600]
+			_champion_buff_pill.visible = true
+		else:
+			_champion_buff_pill.visible = false
+	var in_war_battle := Game.is_mmorpg_active() and Game.my_zone_id == ZoneRules.ZONE_WAR and Game.is_castle_war_active_now()
+	if _war_kd_center != null:
+		_war_kd_center.visible = in_war_battle
+		if in_war_battle:
+			var k := int(Game.c_castle_war.get("my_kills", 0))
+			var d := int(Game.c_castle_war.get("my_deaths", 0))
+			var est := int(Game.c_castle_war.get("my_est_share", 0))
+			_war_kd_label.text = "Seu K/D: %d / %d  ·  Caixa: %d Ouro  ·  Parte est.: ~%d Ouro" % [k, d, Game.c_castle_box, est]
+	if _war_party_panel != null:
+		_war_party_panel.visible = in_war_battle
+		if _quest_tracker_panel != null and in_war_battle:
+			_quest_tracker_panel.visible = false
+
+
+func _refresh_war_party_panel() -> void:
+	if _war_party_panel == null or _war_party_list == null:
+		return
+	var in_war_battle := Game.is_mmorpg_active() and Game.my_zone_id == ZoneRules.ZONE_WAR and Game.is_castle_war_active_now()
+	_war_party_panel.visible = in_war_battle
+	if not in_war_battle:
+		return
+	var members: Array = Game.c_war_party
+	_war_party_title.text = "Grupo da Nação · %s (%d)" % [Game.nation_name(Game.my_faction), members.size()]
+	if Game.c_war_am_muted:
+		_war_party_voice_lbl.text = "SUA VOZ FOI SILENCIADA POR UM LÍDER"
+		_war_party_voice_lbl.add_theme_color_override("font_color", Color(1.0, 0.45, 0.45))
+	else:
+		_war_party_voice_lbl.text = "Voz da Nação ativa (V / Z)" + (" · Poder de Líder" if Game.c_war_am_leader else "")
+		_war_party_voice_lbl.add_theme_color_override("font_color", Color(0.55, 0.94, 0.68))
+	_war_superchat_row.visible = Game.c_war_am_leader
+	for c in _war_party_list.get_children():
+		c.queue_free()
+	var my_pid := Game.local_peer_id()
+	for entry in members:
+		if typeof(entry) != TYPE_DICTIONARY:
+			continue
+		var m: Dictionary = entry
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 4)
+		var tag := str(m.get("guild_tag", ""))
+		var ldr_prefix := "[L] " if bool(m.get("is_leader", false)) else ""
+		var tag_prefix := ("[%s] " % tag) if not tag.is_empty() else ""
+		var name_col := MenuTheme.GOLD_BRIGHT if bool(m.get("is_leader", false)) else (Color(0.65, 0.65, 0.72) if not bool(m.get("alive", true)) else Color.WHITE)
+		var nm := _label("%s%s%s" % [ldr_prefix, tag_prefix, str(m.get("name", "?"))], 11, name_col)
+		nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		nm.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+		row.add_child(nm)
+		var hp_pct := int(round(100.0 * float(m.get("hp", 0)) / maxf(1.0, float(m.get("max_hp", 1)))))
+		var hp_lbl := _label("%d%%" % hp_pct, 10, Color(0.52, 0.92, 0.56) if hp_pct > 35 else Color(1.0, 0.45, 0.45))
+		row.add_child(hp_lbl)
+		var muted_now := bool(m.get("voice_muted", false))
+		var pid_m := int(m.get("peer_id", 0))
+		if Game.c_war_am_leader and pid_m != my_pid:
+			var ck := str(m.get("char_key", ""))
+			var mbtn := Button.new()
+			mbtn.text = "Ativar" if muted_now else "Mutar"
+			mbtn.custom_minimum_size = Vector2(48, 22)
+			mbtn.focus_mode = Control.FOCUS_NONE
+			MenuTheme.apply_button(mbtn, Color(0.55, 0.92, 0.62) if muted_now else MenuTheme.DANGER, 6, 10, 3)
+			mbtn.pressed.connect(func() -> void:
+				Game.request_war_voice_mute(ck, not muted_now)
+			)
+			row.add_child(mbtn)
+		elif muted_now:
+			row.add_child(_label("MUDO", 10, Color(1.0, 0.45, 0.45)))
+		_war_party_list.add_child(row)
+	if Game.preview:
+		var solo_btns := HBoxContainer.new()
+		solo_btns.add_theme_constant_override("separation", 6)
+		var back_btn := Button.new()
+		back_btn.text = "Praça do Castelo"
+		back_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		back_btn.custom_minimum_size = Vector2(0, 26)
+		back_btn.focus_mode = Control.FOCUS_NONE
+		MenuTheme.apply_button(back_btn, GOLD, 6, 8, 4)
+		back_btn.pressed.connect(func() -> void:
+			Game.request_zone_travel(ZoneRules.ZONE_CASTLE)
+		)
+		solo_btns.add_child(back_btn)
+		var fin_btn := Button.new()
+		fin_btn.text = "Encerrar (Solo)"
+		fin_btn.custom_minimum_size = Vector2(102, 26)
+		fin_btn.focus_mode = Control.FOCUS_NONE
+		MenuTheme.apply_button(fin_btn, Color(0.50, 0.94, 0.62), 6, 8, 4)
+		fin_btn.pressed.connect(func() -> void:
+			Game.solo_end_castle_war()
+		)
+		solo_btns.add_child(fin_btn)
+		_war_party_list.add_child(solo_btns)
+
+
+func _on_war_superchat(sender_name: String, nation: String, guild_tag: String, text: String) -> void:
+	var tag := ("[%s] " % guild_tag) if not guild_tag.is_empty() else ""
+	var col := Game.nation_color(nation)
+	if _superchat_center != null and _superchat_panel != null:
+		_superchat_panel.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+			Color(0.06, 0.06, 0.11, 0.94),
+			col,
+			10, 2, 16, 8
+		))
+		_superchat_title.text = "SUPERCHAT DE GUERRA · %s%s (%s)" % [tag, sender_name, Game.nation_name(nation)]
+		_superchat_title.add_theme_color_override("font_color", col.lerp(Color.WHITE, 0.35))
+		_superchat_body.text = text
+		_superchat_panel.modulate.a = 1.0
+		_superchat_center.visible = true
+		_superchat_timer = 6.0
+	_chat_add("[color=#ffd166][b][SUPERCHAT %s%s]:[/b][/color] %s\n" % [tag.xml_escape(), sender_name.xml_escape(), text.xml_escape()])
+
+
 func _nation_column(columns: HBoxContainer, code: String) -> Label:
 	var panel := _panel()
 	var box := VBoxContainer.new()
@@ -1252,20 +1523,52 @@ func _refresh_clock_and_scores() -> void:
 			peacetime_war_center.visible = false
 		return
 	if Game.is_mmorpg_active():
-		# The unified MMORPG has no nation match clock; zones replace it.
-		score_center.visible = false
-		if peacetime_war_center != null:
-			var war_text := ""
-			if not Game.preview:
-				if Game.c_war_open:
-					war_text = "GUERRA DAS NAÇÕES ABERTA"
-				elif Game.c_war_next_in > 0 and Game.c_war_next_in <= WarScheduleRules.COUNTDOWN_SECONDS:
-					war_text = "Guerra começa em %02d:%02d" % [Game.c_war_next_in / 60, Game.c_war_next_in % 60]
-			peacetime_war_center.visible = not war_text.is_empty()
-			if peacetime_war_label != null and not war_text.is_empty():
-				peacetime_war_label.text = war_text
+		var in_war_battle := Game.my_zone_id == ZoneRules.ZONE_WAR and Game.is_castle_war_active_now()
+		if in_war_battle:
+			score_center.visible = true
+			if peacetime_war_center != null:
+				peacetime_war_center.visible = false
+			var aw: Dictionary = Game.c_castle_war.get("active_war", {})
+			var rem := int(aw.get("seconds_left", 0))
+			timer_label.text = "%02d:%02d" % [rem / 60, rem % 60]
+			var sc: Dictionary = aw.get("scores", {})
+			score_blue.text = str(int(sc.get("aethor", 0)))
+			score_red.text = str(int(sc.get("drakhar", 0)))
+			score_uni.text = str(int(sc.get("uni", 0)))
+			var rel: Dictionary = aw.get("relic", {})
+			var owner_n := str(rel.get("owner", ""))
+			var cap_n := str(rel.get("capturing", ""))
+			var prog := float(rel.get("progress", 0.0))
+			var cont := bool(rel.get("contested", false))
+			relic_bar.value = 100.0 if not owner_n.is_empty() else prog
+			if cont:
+				relic_bar.modulate = Color(0.92, 0.92, 0.98)
+				var who := Game.nation_name(owner_n) if not owner_n.is_empty() else (Game.nation_name(cap_n) if not cap_n.is_empty() else "neutra")
+				relic_label.text = "Contestada · %s %d%%" % [who, int(round(prog))]
+			elif not owner_n.is_empty():
+				relic_bar.modulate = Game.nation_color(owner_n)
+				relic_label.text = "%s detém a Relíquia" % Game.nation_name(owner_n)
+			elif not cap_n.is_empty() and prog > 0.0:
+				relic_bar.modulate = Game.nation_color(cap_n)
+				relic_label.text = "%s %d%%" % [Game.nation_name(cap_n), int(round(prog))]
+			else:
+				relic_bar.modulate = GOLD
+				relic_label.text = "Relíquia Neutra"
+		else:
+			score_center.visible = false
+			if peacetime_war_center != null:
+				var war_text := ""
+				if not Game.preview:
+					if Game.c_war_open:
+						war_text = "GUERRA DO CASTELO ABERTA — Entre no Arauto!"
+					elif Game.c_war_next_in > 0 and Game.c_war_next_in <= WarScheduleRules.COUNTDOWN_SECONDS:
+						war_text = "Guerra do Castelo começa em %02d:%02d" % [Game.c_war_next_in / 60, Game.c_war_next_in % 60]
+				peacetime_war_center.visible = not war_text.is_empty()
+				if peacetime_war_label != null and not war_text.is_empty():
+					peacetime_war_label.text = war_text
 		if coords_label != null:
 			coords_label.text = str(ZoneRules.zone_spec(Game.my_zone_id).get("name", "Castelo Central"))
+		_refresh_castle_war_hud()
 		_refresh_banner()
 		return
 	if Game.is_peacetime_castle():
@@ -2876,6 +3179,15 @@ func _layout_fixed() -> void:
 	if _quest_tracker_panel != null:
 		var qt_h := maxf(32.0, _quest_tracker_panel.get_combined_minimum_size().y)
 		_pin(_quest_tracker_panel, 1.0, 0.0, 1.0, 0.0, -240.0, 222.0, -16.0, 222.0 + qt_h)
+	if _champion_buff_pill != null:
+		var cb_sz := _champion_buff_pill.get_combined_minimum_size()
+		_pin(_champion_buff_pill, 0.0, 0.0, 0.0, 0.0, EDGE, 108.0, EDGE + maxf(240.0, cb_sz.x), 108.0 + maxf(26.0, cb_sz.y))
+	if _war_kd_center != null:
+		_pin(_war_kd_center, 0.0, 0.0, 1.0, 0.0, 0.0, 8.0 + content_h + 4.0, 0.0, 8.0 + content_h + 32.0)
+	if _war_party_panel != null:
+		_pin(_war_party_panel, 1.0, 0.0, 1.0, 0.0, -284.0, 222.0, -16.0, 488.0)
+	if _superchat_center != null:
+		_pin(_superchat_center, 0.0, 0.0, 1.0, 0.0, 0.0, 8.0 + content_h + 38.0, 0.0, 8.0 + content_h + 116.0)
 	var menu_sz := menu_row.get_combined_minimum_size()
 	_pin(menu_row, 1.0, 1.0, 1.0, 1.0, -EDGE - menu_sz.x, -28.0 - menu_sz.y, -EDGE, -28.0)
 	if capture_row != null:

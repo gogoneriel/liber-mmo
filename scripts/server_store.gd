@@ -19,6 +19,7 @@ const DEFAULT_ACTIVITY_PATH := "user://server_activity.cfg"
 const DEFAULT_MINT_GRANTS_PATH := "user://server_mint_grants.cfg"
 const DEFAULT_WALLET_NFTS_PATH := "user://server_wallet_nfts.cfg"
 const DEFAULT_WALLET_SYNC_REQ_PATH := "user://server_wallet_sync_req.cfg"
+const DEFAULT_CASTLE_WAR_PATH := "user://server_castle_war.cfg"
 const FLUSH_INTERVAL_SECONDS := 15.0
 const PRESENCE_STALE_SECONDS := 15
 const KNOWN_SERVER_PORTS := [7777, 7778, 7779]
@@ -36,16 +37,19 @@ var activity_path := DEFAULT_ACTIVITY_PATH
 var mint_grants_path := DEFAULT_MINT_GRANTS_PATH
 var wallet_nfts_path := DEFAULT_WALLET_NFTS_PATH
 var wallet_sync_req_path := DEFAULT_WALLET_SYNC_REQ_PATH
+var castle_war_path := DEFAULT_CASTLE_WAR_PATH
 
 var _rosters := {}         # account_key -> Array[slot_dict]
 var _name_index := {}      # lower(name) -> {"account": String, "char_id": String, "name": String}
 var _auction_state := {}   # AuctionRules state dict
+var _castle_war_state := {} # CastleWarRules state dict
 
 ## Server wide pools that must survive a restart: {"castle_box": int, "sleth_staker_pool": int}.
 var _economy := {"castle_box": 0, "sleth_staker_pool": 0}
 
 var _loaded := false
 var _dirty_economy := false
+var _dirty_castle_war := false
 var _dirty_roster := false
 var _dirty_accounts := {}  # accounts this process changed since its last flush
 var _dirty_auction := false
@@ -77,7 +81,8 @@ func _init(
 	p_presence_path: String = DEFAULT_PRESENCE_PATH,
 	p_bug_reports_path: String = DEFAULT_BUG_REPORTS_PATH,
 	p_activity_path: String = DEFAULT_ACTIVITY_PATH,
-	p_gm_receipts_path: String = DEFAULT_GM_RECEIPTS_PATH
+	p_gm_receipts_path: String = DEFAULT_GM_RECEIPTS_PATH,
+	p_castle_war_path: String = DEFAULT_CASTLE_WAR_PATH
 ) -> void:
 	roster_path = p_roster_path
 	auction_path = p_auction_path
@@ -89,8 +94,10 @@ func _init(
 	presence_path = p_presence_path
 	bug_reports_path = p_bug_reports_path
 	activity_path = p_activity_path
+	castle_war_path = p_castle_war_path
 	_enabled = p_enabled
 	_auction_state = AuctionRules.create_state()
+	_castle_war_state = CastleWarRules.create_state()
 
 
 static func _bak_path(path: String) -> String:
@@ -151,11 +158,19 @@ func load_all() -> void:
 			"sleth_staker_pool": ecfg.get_value("economy", "sleth_staker_pool", 0),
 		})
 
+	_castle_war_state = CastleWarRules.create_state()
+	var cwcfg := _load_cfg_with_backup(castle_war_path)
+	if cwcfg.has_section_key("castle_war", "state"):
+		var raw_cw: Variant = cwcfg.get_value("castle_war", "state", {})
+		if typeof(raw_cw) == TYPE_DICTIONARY:
+			_castle_war_state = CastleWarRules.sanitize_state(raw_cw)
+
 	_loaded = true
 	_dirty_roster = false
 	_dirty_auction = false
 	_dirty_names = false
 	_dirty_economy = false
+	_dirty_castle_war = false
 
 
 func _ensure_loaded() -> void:
@@ -345,6 +360,41 @@ func set_economy(castle_box: int, sleth_staker_pool: int, flush_now: bool = fals
 		flush(false)
 
 
+func get_castle_war_state() -> Dictionary:
+	_ensure_loaded()
+	return _castle_war_state.duplicate(true)
+
+
+## Persist the Sunday Castle War state (enlistments, locked rosters, mid-war
+## scores/relic/participants, weekly champion buff, and last war recap).
+func set_castle_war_state(state: Dictionary, flush_now: bool = false) -> void:
+	_ensure_loaded()
+	_castle_war_state = CastleWarRules.sanitize_state(state)
+	_dirty_castle_war = true
+	if flush_now:
+		flush(false)
+
+
+## Credit gold to an offline (or persisted) character slot safely across
+## server processes, clamped to `gold_cap`. Returns {"ok": bool, "before": int, "after": int}.
+func credit_character_gold(acc_key: String, char_id: String, amount: int, gold_cap: int = 99999, flush_now: bool = true) -> Dictionary:
+	if amount <= 0 or acc_key.strip_edges().is_empty() or char_id.strip_edges().is_empty():
+		return {"ok": false, "before": 0, "after": 0}
+	_ensure_loaded()
+	refresh_account(acc_key)
+	var roster := get_roster(acc_key)
+	var idx := CharacterRosterRules.find_index(roster, char_id)
+	if idx < 0:
+		return {"ok": false, "before": 0, "after": 0}
+	var slot: Dictionary = (roster[idx] as Dictionary).duplicate(true)
+	var before := int(slot.get("gold", 0))
+	var after := mini(gold_cap, before + amount)
+	slot["gold"] = after
+	roster[idx] = CharacterRosterRules.sanitize_slot(slot, char_id)
+	set_roster(acc_key, roster, flush_now)
+	return {"ok": true, "before": before, "after": after}
+
+
 func all_account_keys() -> Array:
 	_ensure_loaded()
 	return _rosters.keys()
@@ -358,7 +408,7 @@ func tick(delta: float) -> void:
 	if _bg_presence_task != -1 and WorkerThreadPool.is_task_completed(_bg_presence_task):
 		WorkerThreadPool.wait_for_task_completion(_bg_presence_task)
 		_bg_presence_task = -1
-	if not (_dirty_roster or _dirty_auction or _dirty_names or _dirty_economy):
+	if not (_dirty_roster or _dirty_auction or _dirty_names or _dirty_economy or _dirty_castle_war):
 		_flush_accum = 0.0
 		return
 	_flush_accum += delta
@@ -386,6 +436,8 @@ func _collect_bg_flush() -> void:
 		_dirty_auction = true
 	if bool(snap.get("failed_economy", false)):
 		_dirty_economy = true
+	if bool(snap.get("failed_castle_war", false)):
+		_dirty_castle_war = true
 
 
 func wait_pending_io() -> void:
@@ -411,7 +463,7 @@ func flush_async() -> void:
 		if not WorkerThreadPool.is_task_completed(_bg_flush_task):
 			return
 		_collect_bg_flush()
-	if not (_dirty_roster or _dirty_names or _dirty_auction or _dirty_economy):
+	if not (_dirty_roster or _dirty_names or _dirty_auction or _dirty_economy or _dirty_castle_war):
 		_flush_accum = 0.0
 		return
 	_flush_accum = 0.0
@@ -420,15 +472,18 @@ func flush_async() -> void:
 		"names_path": names_path,
 		"auction_path": auction_path,
 		"economy_path": economy_path,
+		"castle_war_path": castle_war_path,
 		"do_roster": _dirty_roster,
 		"do_names": _dirty_names or _dirty_roster,
 		"do_auction": _dirty_auction,
 		"do_economy": _dirty_economy,
+		"do_castle_war": _dirty_castle_war,
 		"rosters": {},
 		"dirty_accounts": {},
 		"name_index": {},
 		"auction_state": {},
 		"economy": {},
+		"castle_war": {},
 	}
 	if _dirty_roster:
 		var r_copy := {}
@@ -449,6 +504,9 @@ func flush_async() -> void:
 	if _dirty_economy:
 		snap["economy"] = _economy.duplicate(true)
 		_dirty_economy = false
+	if _dirty_castle_war:
+		snap["castle_war"] = _castle_war_state.duplicate(true)
+		_dirty_castle_war = false
 	_bg_flush_snap = snap
 	_bg_flush_task = WorkerThreadPool.add_task(_flush_snapshot_worker.bind(snap), false, "ServerStoreFlush")
 
@@ -485,6 +543,11 @@ static func _flush_snapshot_worker(snap: Dictionary) -> void:
 		ecfg.set_value("economy", "sleth_staker_pool", int(econ.get("sleth_staker_pool", 0)))
 		if _save_cfg_with_backup(str(snap["economy_path"]), ecfg) != OK:
 			snap["failed_economy"] = true
+	if bool(snap.get("do_castle_war", false)):
+		var cwcfg := ConfigFile.new()
+		cwcfg.set_value("castle_war", "state", snap["castle_war"])
+		if _save_cfg_with_backup(str(snap["castle_war_path"]), cwcfg) != OK:
+			snap["failed_castle_war"] = true
 
 
 ## Pull accounts other processes wrote, keeping this process's unflushed ones.
@@ -536,6 +599,11 @@ func flush(force: bool = false) -> void:
 		ecfg.set_value("economy", "sleth_staker_pool", int(_economy["sleth_staker_pool"]))
 		if _save_cfg_with_backup(economy_path, ecfg) == OK:
 			_dirty_economy = false
+	if _dirty_castle_war or force:
+		var cwcfg := ConfigFile.new()
+		cwcfg.set_value("castle_war", "state", _castle_war_state)
+		if _save_cfg_with_backup(castle_war_path, cwcfg) == OK:
+			_dirty_castle_war = false
 
 
 static func _sanitize_auction_state(raw: Dictionary) -> Dictionary:

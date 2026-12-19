@@ -15,7 +15,7 @@ const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 1
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "28"
+const BUILD_ID := "29"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
@@ -142,6 +142,9 @@ const PAWN_REST_RESEND_SECONDS := 0.35
 ## The server copy for a match lives in _wallets; this is the local mirror.
 signal wallet_changed
 signal wallet_nft_synced(event: Dictionary)
+signal castle_war_state_changed
+signal war_party_changed
+signal war_superchat_received(sender_name: String, nation: String, guild_tag: String, text: String)
 const GOLD_CAP := 99999
 const POTION_CAP := 999
 var gold := 0
@@ -168,13 +171,26 @@ var _chat_history := {}
 ## Client: the last 30 chat lines (BBCode), kept across zone changes and scene reloads.
 var chat_scrollback: Array = []
 var _mmo_war_active := false
-var _mmo_war_kills := {"aethor": 0, "drakhar": 0}
+var _mmo_war_kills := {"aethor": 0, "drakhar": 0, "uni": 0}
 var _mmo_war_notice_slot := 0
 var _mmo_war_accum := 0.0
-## Client copy of the schedule, pushed with the castle state.
+var _castle_war: Dictionary = CastleWarRules.create_state()
+var _castle_war_dirty := false
+var _castle_war_save_accum := 0.0
+var _war_party_sync_accum := 0.0
+var _war_superchat_last := {}
+var _castle_war_gm_override := false
+var _castle_war_cutoff_slot := 0
+## Client copy of the schedule and full Sunday Castle War state.
 var c_war_open := false
 var c_war_next_in := 0
 var c_castle_box := 0
+var c_castle_war: Dictionary = CastleWarRules.create_state()
+var c_war_party: Array = []
+var c_war_am_leader := false
+var c_war_am_muted := false
+var c_champion_nation := ""
+var c_champion_expires_at := 0
 ## peer id -> {"kills", "deaths"} for the round in play.
 var _war_stats := {}
 ## Daily Ethereum quest: the Brasilia day number of the last claim (0 = never)
@@ -725,6 +741,8 @@ func _pawn_node(pawn_id: int) -> CharacterBody3D:
 	if root == null:
 		return null
 	var node := root.get_node_or_null(str(pawn_id))
+	if node == null and preview and pawn_id == 1:
+		node = root.get_node_or_null("preview")
 	if node == null or not is_instance_valid(node) or node.is_queued_for_deletion():
 		return null
 	return node as CharacterBody3D
@@ -764,6 +782,13 @@ func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool =
 	var saved_economy := _store.get_economy()
 	castle_box = int(saved_economy["castle_box"])
 	sleth_staker_pool = int(saved_economy["sleth_staker_pool"])
+	_castle_war = _store.get_castle_war_state()
+	_mmo_war_active = false
+	_castle_war_gm_override = false
+	_war_superchat_last.clear()
+	_castle_war_dirty = false
+	if mmorpg:
+		_srv_init_castle_war_on_boot()
 	players.clear()
 	npcs.clear()
 	_wallets.clear()
@@ -2060,6 +2085,10 @@ func send_chat(text: String, to_nation: bool) -> void:
 	if trimmed.begins_with("/g ") or trimmed.begins_with("/G "):
 		send_guild_chat(trimmed.substr(3).strip_edges())
 		return
+	if trimmed.begins_with("/war ") or trimmed.begins_with("/WAR ") or trimmed.begins_with("/sc ") or trimmed.begins_with("/SC "):
+		var cut := 5 if (trimmed.begins_with("/war ") or trimmed.begins_with("/WAR ")) else 4
+		request_war_superchat(trimmed.substr(cut).strip_edges())
+		return
 	if trimmed.begins_with("/p ") or trimmed.begins_with("/P "):
 		send_party_chat(trimmed.substr(3).strip_edges())
 		return
@@ -2218,7 +2247,7 @@ func is_peacetime_castle() -> bool:
 	if autotest and not castle_lock:
 		return false
 	if preview:
-		return castle_preview
+		return castle_preview and my_zone_id == ZoneRules.ZONE_CASTLE
 	if is_server and multiplayer.is_server():
 		return mmorpg or match_phase == "aguardando"
 	if c_server_mmorpg:
@@ -2348,6 +2377,8 @@ func _physics_process(delta: float) -> void:
 		# real wall time so cooldowns never stretch when frame rate drops.
 		_advance_sim_clock(capped)
 		_resolve_blasts()
+		if castle_preview and mmorpg:
+			_step_solo_castle_war(capped)
 		return
 	if is_server and multiplayer.is_server():
 		_voice_server_tick()
@@ -2457,6 +2488,10 @@ func _server_frame(capped: float) -> void:
 	if phase_running:
 		for pawn in pawns:
 			pawn._server_respawn_step(sim_clock)
+
+	# 3b. Unified MMORPG Sunday Castle War 3-nation Central Relic & War Party.
+	if mmorpg and _mmo_war_active:
+		_step_mmo_war_relic(pawns, capped)
 
 	# 3.6 Milestone-3 mobs and Assassin Shadow Clones.
 	for pawn in pawns:
@@ -3355,6 +3390,21 @@ func _record_mmo_war_kill(killer_name: String, victim_name: String) -> void:
 	var kf := str((players[killer] as Dictionary).get("faction", ""))
 	if _mmo_war_kills.has(kf):
 		_mmo_war_kills[kf] = int(_mmo_war_kills[kf]) + 1
+	var aw: Dictionary = _castle_war["active_war"]
+	var k_part := _srv_ensure_war_participant(killer)
+	var v_part := _srv_ensure_war_participant(victim)
+	if not k_part.is_empty():
+		k_part["kills"] = int(k_part["kills"]) + 1
+	if not v_part.is_empty():
+		v_part["deaths"] = int(v_part["deaths"]) + 1
+	var kills_map: Dictionary = aw["kills"]
+	var scores_map: Dictionary = aw["scores"]
+	if kills_map.has(kf):
+		kills_map[kf] = int(kills_map[kf]) + 1
+	if scores_map.has(kf):
+		scores_map[kf] = int(scores_map[kf]) + CastleWarRules.KILL_POINTS
+	_castle_war_dirty = true
+	_castle_sync_dirty = true
 	_srv_ensure_guilds_loaded()
 	var kgid := GuildRules.find_member_guild_id(_guilds, _guild_member_key(killer))
 	if not kgid.is_empty():
@@ -4343,57 +4393,304 @@ func _war_ready_quorum_met() -> bool:
 	return aethor_r >= 1 and drakhar_r >= 1
 
 
-## True while players may enter the war zone. Autotest keeps it open so the
-## headless scenarios do not depend on the calendar.
+## --- Weekly Sunday Castle War (3-Nation Relic + Guild Enlistment + Buff) ---
+
+func is_castle_war_active_now() -> bool:
+	if is_server and multiplayer.is_server():
+		return _mmo_war_active
+	return c_war_open and bool((c_castle_war.get("active_war", {}) as Dictionary).get("active", false))
+
+
+## Multiplicative stat bonus (+20% HP, +20% MP, +20% ATK) for the reigning
+## Castle Champion nation. Cleanly returns 1.0 during an active Castle War so
+## every Sunday battle is a fair fight.
+func champion_stat_multiplier(nation: String) -> float:
+	if preview:
+		return 1.0
+	if is_server and multiplayer.is_server():
+		if not mmorpg:
+			return 1.0
+		var champ: Dictionary = _castle_war.get("champion", {})
+		return CastleWarRules.stat_multiplier(champ, nation, unix_now(), _mmo_war_active)
+	if c_champion_nation.is_empty() or c_champion_nation != nation:
+		return 1.0
+	if is_castle_war_active_now():
+		return 1.0
+	var champ_c := {"nation": c_champion_nation, "expires_at": c_champion_expires_at}
+	return CastleWarRules.stat_multiplier(champ_c, nation, unix_now(), false)
+
+
+func champion_seconds_left() -> int:
+	var champ: Dictionary = _castle_war.get("champion", {}) if (is_server and multiplayer.is_server()) else {"nation": c_champion_nation, "expires_at": c_champion_expires_at}
+	return CastleWarRules.seconds_left_champion(champ, unix_now())
+
+
+func _srv_init_castle_war_on_boot() -> void:
+	var now := unix_now()
+	var slot := WarScheduleRules.current_slot_id(now)
+	var aw: Dictionary = _castle_war.get("active_war", CastleWarRules.create_active_war(slot))
+	if bool(aw.get("active", false)):
+		var ends_at := int(aw.get("ends_at", 0))
+		if ends_at > 0 and now >= ends_at:
+			# VPS restarted after the scheduled battle end: finalize payout & buff now.
+			_mmo_war_active = true
+			_mmo_end_war()
+			return
+		# Mid-war restart: resume cleanly with persisted scores, relic, and K/D!
+		_mmo_war_active = true
+		_castle_war_gm_override = not WarScheduleRules.is_open(now)
+		_mmo_war_kills = (aw.get("kills", CastleWarRules.empty_nation_ints()) as Dictionary).duplicate(true)
+		_castle_sync_dirty = true
+		return
+	var saved_slot := int(_castle_war.get("slot_start", 0))
+	if saved_slot <= 0:
+		_castle_war["slot_start"] = slot
+		_srv_save_castle_war(true)
+	elif saved_slot < slot and not WarScheduleRules.is_open(now):
+		# A previous Sunday passed while the server was offline: reset enlistments for the new week.
+		_castle_war["slot_start"] = slot
+		_castle_war["enlisted_guilds"] = {}
+		_castle_war["roster_locked"] = false
+		_castle_war["locked_rosters"] = {}
+		_srv_save_castle_war(true)
+
+
+func _srv_save_castle_war(flush_now: bool = false) -> void:
+	if _store != null:
+		_store.set_castle_war_state(_castle_war, flush_now)
+
+
+## True while players may enter the war zone.
 func _mmo_war_open_now() -> bool:
-	return autotest or WarScheduleRules.is_open(unix_now())
+	return autotest or _mmo_war_active or WarScheduleRules.is_open(unix_now())
 
 
-## Open and close the war window, with a five minute call before it.
+func _srv_refresh_all_pawn_growth() -> void:
+	for pawn in _live_pawns():
+		if not pawn.is_mob and not pawn.is_clone and not pawn._is_bystander():
+			pawn.apply_hero_growth(true)
+
+
+func _srv_ensure_war_participant(peer_id: int) -> Dictionary:
+	if not players.has(peer_id):
+		return {}
+	var aw: Dictionary = _castle_war["active_war"]
+	var parts: Dictionary = aw["participants"]
+	var mkey := _guild_member_key(peer_id)
+	if not parts.has(mkey):
+		var info: Dictionary = players[peer_id]
+		var nat := str(info.get("faction", "aethor"))
+		_srv_ensure_guilds_loaded()
+		var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+		var gtag := str((_guilds.get(gid, {}) as Dictionary).get("tag", "")) if not gid.is_empty() else ""
+		parts[mkey] = {
+			"char_key": mkey,
+			"account_key": str(_peer_account_keys.get(peer_id, "")),
+			"char_id": str(_peer_char_ids.get(peer_id, "")),
+			"name": str(info.get("name", "Hero")),
+			"nation": nat,
+			"guild_id": gid,
+			"guild_tag": gtag,
+			"kills": 0,
+			"deaths": 0,
+			"entered": true,
+		}
+		aw["participants"] = parts
+	else:
+		(parts[mkey] as Dictionary)["entered"] = true
+		(parts[mkey] as Dictionary)["name"] = str((players[peer_id] as Dictionary).get("name", "Hero"))
+	return parts[mkey]
+
+
+## Open, lock rosters at 1h cutoff, persist mid-war, and close the Sunday war window.
 func _step_mmo_war(capped: float) -> void:
+	if _mmo_war_active:
+		_castle_war_save_accum += capped
+		if _castle_war_dirty and _castle_war_save_accum >= 10.0:
+			_castle_war_save_accum = 0.0
+			_castle_war_dirty = false
+			_srv_save_castle_war(false)
+		_war_party_sync_accum += capped
+		if _war_party_sync_accum >= 0.5:
+			_war_party_sync_accum = 0.0
+			_srv_sync_war_parties()
 	_mmo_war_accum += capped
 	if _mmo_war_accum < 1.0:
 		return
 	_mmo_war_accum = 0.0
+	var now := unix_now()
+	if _mmo_war_active:
+		var ends_at := int((_castle_war["active_war"] as Dictionary).get("ends_at", 0))
+		if ends_at > 0 and now >= ends_at:
+			_mmo_end_war()
+		return
 	if autotest:
 		return
-	var now := unix_now()
+	var slot := WarScheduleRules.current_slot_id(now)
+	if int(_castle_war.get("slot_start", 0)) != slot:
+		_castle_war["slot_start"] = slot
+		_castle_war["enlisted_guilds"] = {}
+		_castle_war["roster_locked"] = false
+		_castle_war["locked_rosters"] = {}
+		_srv_save_castle_war(true)
+		_castle_sync_dirty = true
+	# 1-hour before war: lock guild rosters so no post-cutoff guild hopping can occur.
+	var deadline := WarScheduleRules.enlist_deadline(slot)
+	if now >= deadline and not bool(_castle_war.get("roster_locked", false)):
+		_srv_ensure_guilds_loaded()
+		_castle_war = CastleWarRules.lock_rosters(_castle_war, _guilds)
+		_srv_save_castle_war(true)
+		_castle_sync_dirty = true
+		if _castle_war_cutoff_slot != slot:
+			_castle_war_cutoff_slot = slot
+			var count := (_castle_war["enlisted_guilds"] as Dictionary).size()
+			system_chat("Inscrições da Guerra do Castelo encerradas (%d guildas inscritas). Elencos travados! A batalha começa em 1 hora." % count)
 	var open := WarScheduleRules.is_open(now)
-	if open and not _mmo_war_active:
-		_mmo_begin_war()
-	elif not open and _mmo_war_active:
-		_mmo_end_war()
-	elif not open and WarScheduleRules.in_countdown(now):
-		var slot := WarScheduleRules.next_start(now)
-		if slot != _mmo_war_notice_slot:
-			_mmo_war_notice_slot = slot
-			system_chat("A Guerra das Nações começa em %d minutos! Preparem-se no Arauto do Castelo." % (WarScheduleRules.seconds_until_open(now) / 60 + 1))
+	if open:
+		_mmo_begin_war(false, WarScheduleRules.DURATION_SECONDS)
+	elif WarScheduleRules.in_countdown(now):
+		var next_slot := WarScheduleRules.next_start(now)
+		if next_slot != _mmo_war_notice_slot:
+			_mmo_war_notice_slot = next_slot
+			system_chat("A Guerra do Castelo começa em %d minutos! Guildas inscritas: preparem-se no Arauto do Castelo." % (WarScheduleRules.seconds_until_open(now) / 60 + 1))
 
 
-func _mmo_begin_war() -> void:
+func _mmo_begin_war(dry_run: bool = false, duration_sec: int = WarScheduleRules.DURATION_SECONDS, gm_triggered: bool = false) -> void:
+	var now := unix_now()
+	var slot := WarScheduleRules.current_slot_id(now)
+	_srv_ensure_guilds_loaded()
+	if not bool(_castle_war.get("roster_locked", false)):
+		_castle_war = CastleWarRules.lock_rosters(_castle_war, _guilds)
+	var ends_at := (now + maxi(30, duration_sec)) if gm_triggered else (slot + WarScheduleRules.DURATION_SECONDS)
+	var aw := CastleWarRules.create_active_war(slot, dry_run, ends_at)
+	aw["active"] = true
+	_castle_war["slot_start"] = slot
+	_castle_war["active_war"] = aw
 	_mmo_war_active = true
+	_castle_war_gm_override = gm_triggered
 	_war_stats.clear()
-	_mmo_war_kills = {"aethor": 0, "drakhar": 0}
-	system_chat("A Guerra das Nações começou! A Arena está aberta por %d minutos." % (WarScheduleRules.DURATION_SECONDS / 60))
+	_mmo_war_kills = CastleWarRules.empty_nation_ints()
+	_war_superchat_last.clear()
+	_castle_war_dirty = false
+	_castle_war_save_accum = 0.0
+	_srv_save_castle_war(true)
+	# Expiring / pausing the previous champion buff cleanly at battle start.
+	_srv_refresh_all_pawn_growth()
+	var mins := maxi(1, int(ceil(float(ends_at - now) / 60.0)))
+	var mode_tag := " [SIMULAÇÃO GM]" if dry_run else ""
+	system_chat("A Guerra do Castelo começou%s! Arena aberta por %d min. Guildas inscritas: entrem pelo Arauto!" % [mode_tag, mins])
 	_castle_sync_dirty = true
 
 
-## The window is over: the nation with more kills takes the castle box, and
-## everybody still in the arena goes back to the castle.
+func _step_mmo_war_relic(pawns: Array, capped: float) -> void:
+	var counts := CastleWarRules.empty_nation_ints()
+	for pawn in pawns:
+		if pawn.is_mob or pawn.is_clone or not pawn.alive:
+			continue
+		if player_zone(int(pawn.owner_id)) != ZoneRules.ZONE_WAR:
+			continue
+		if not RelicRules.in_radius(pawn.position):
+			continue
+		var f := str(pawn.info.get("faction", ""))
+		if counts.has(f):
+			counts[f] = int(counts[f]) + 1
+	var aw: Dictionary = _castle_war["active_war"]
+	var res := CastleWarRules.step_relic(aw["relic"], counts, capped)
+	aw["relic"] = res["relic"]
+	var scores_map: Dictionary = aw["scores"]
+	var cap_nat := str(res["captured_by"])
+	var cap_pts := int(res["capture_points"])
+	if cap_pts > 0 and scores_map.has(cap_nat):
+		scores_map[cap_nat] = int(scores_map[cap_nat]) + cap_pts
+		_castle_war_dirty = true
+		_castle_sync_dirty = true
+		_srv_save_castle_war(false)
+		system_chat("Relíquia Central capturada por %s (+%d pts)!" % [nation_name(cap_nat), cap_pts])
+		for pawn in pawns:
+			if pawn.alive and not pawn.is_mob and not pawn.is_clone and player_zone(int(pawn.owner_id)) == ZoneRules.ZONE_WAR:
+				if RelicRules.in_radius(pawn.position) and str(pawn.info.get("faction", "")) == cap_nat and players.has(int(pawn.owner_id)):
+					record_quest_event(int(pawn.owner_id), "war_relic", 1)
+	var hold_nat := str(res["hold_nation"])
+	var hold_pts := int(res["hold_points"])
+	if hold_pts > 0 and scores_map.has(hold_nat):
+		scores_map[hold_nat] = int(scores_map[hold_nat]) + hold_pts
+		_castle_war_dirty = true
+		_castle_sync_dirty = true
+	if bool(res["changed"]):
+		_castle_sync_dirty = true
+
+
+## Resolve the Sunday Castle War, distribute Castle Box gold by K/D (online +
+## offline), grant the weekly +20% HP/MP/ATK nation buff, and return fighters
+## to Castle Square.
 func _mmo_end_war() -> void:
-	_mmo_war_active = false
-	var a := int(_mmo_war_kills["aethor"])
-	var d := int(_mmo_war_kills["drakhar"])
-	var winner := "draw"
-	if a > d:
-		winner = "aethor"
-	elif d > a:
-		winner = "drakhar"
-	if winner == "draw":
-		system_chat("A Guerra das Nações terminou empatada (%d x %d). A caixa do castelo fica para a próxima." % [a, d])
+	if not _mmo_war_active:
+		return
+	var now := unix_now()
+	var aw: Dictionary = _castle_war["active_war"]
+	var dry_run := bool(aw.get("dry_run", false))
+	var slot_start := int(aw.get("slot_start", _castle_war.get("slot_start", WarScheduleRules.last_start(now))))
+	var scores_map: Dictionary = aw.get("scores", CastleWarRules.empty_nation_ints())
+	var kills_map: Dictionary = aw.get("kills", CastleWarRules.empty_nation_ints())
+	var relic_owner := str((aw.get("relic", {}) as Dictionary).get("owner", ""))
+	var participants: Dictionary = aw.get("participants", {})
+
+	var enlisted_by_nation := CastleWarRules.enlisted_counts_by_nation(_castle_war)
+	var entered_by_nation := CastleWarRules.empty_nation_ints()
+	for ck in participants.keys():
+		var p: Dictionary = participants[ck]
+		if bool(p.get("entered", false)):
+			var nat := str(p.get("nation", ""))
+			if entered_by_nation.has(nat):
+				entered_by_nation[nat] = int(entered_by_nation[nat]) + 1
+
+	var decision := CastleWarRules.resolve_winner(scores_map, kills_map, relic_owner, enlisted_by_nation, entered_by_nation)
+	var winner := str(decision["winner"])
+	var reason := str(decision["reason"])
+	var total_paid := 0
+	var payout_by_char := {}
+
+	if dry_run:
+		system_chat("Simulação da Guerra do Castelo encerrada (vencedor: %s | R:%d A:%d U:%d). Sem alteração de caixa ou buff."
+			% [nation_name(winner) if CastleWarRules.valid_nation(winner) else winner,
+			int(scores_map.get("drakhar", 0)), int(scores_map.get("aethor", 0)), int(scores_map.get("uni", 0))])
+	elif CastleWarRules.valid_nation(winner):
+		var paid_res := _srv_pay_castle_war_box(winner, participants, now)
+		total_paid = int(paid_res["total_paid"])
+		payout_by_char = paid_res["payout_by_char"]
+		var next_war := WarScheduleRules.next_war_start_after(slot_start)
+		_castle_war["champion"] = {
+			"nation": winner,
+			"won_at": now,
+			"expires_at": next_war,
+			"slot_start": slot_start,
+		}
+		_castle_war["last_recap"] = CastleWarRules.build_recap(
+			slot_start, now, winner, reason, scores_map, kills_map, total_paid, participants, payout_by_char
+		)
+		system_chat("GUERRA DO CASTELO: %s venceu! (Rocket %d · Arbone %d · Uni %d). Caixa paga: %d Ouro. Bônus semanal +20%% HP/MP/ATK ativo para %s!"
+			% [nation_name(winner), int(scores_map.get("drakhar", 0)), int(scores_map.get("aethor", 0)), int(scores_map.get("uni", 0)), total_paid, nation_name(winner)])
 	else:
-		system_chat("A Guerra das Nações terminou: vitória do %s (%d x %d)." % [nation_name(winner), maxi(a, d), mini(a, d)])
-		_pay_castle_box(winner, true)
+		_castle_war["last_recap"] = CastleWarRules.build_recap(
+			slot_start, now, winner, reason, scores_map, kills_map, 0, participants, {}
+		)
+		if reason == "no_enlistments" or reason == "no_show":
+			system_chat("Guerra do Castelo encerrada sem combate. A caixa de %d Ouro acumula para o próximo domingo." % castle_box)
+		else:
+			system_chat("Guerra do Castelo terminou empatada (Rocket %d · Arbone %d · Uni %d). A caixa de %d Ouro acumula para o próximo domingo!"
+				% [int(scores_map.get("drakhar", 0)), int(scores_map.get("aethor", 0)), int(scores_map.get("uni", 0)), castle_box])
+
+	_mmo_war_active = false
+	_castle_war_gm_override = false
+	var next_slot := WarScheduleRules.next_start(now)
+	_castle_war["active_war"] = CastleWarRules.create_active_war(next_slot)
+	if not dry_run:
+		_castle_war["slot_start"] = next_slot
+		_castle_war["enlisted_guilds"] = {}
+		_castle_war["roster_locked"] = false
+		_castle_war["locked_rosters"] = {}
+	_srv_save_castle_war(true)
+
 	for pid in players.keys():
 		if player_zone(int(pid)) == ZoneRules.ZONE_WAR:
 			_srv_travel_peer(int(pid), ZoneRules.ZONE_CASTLE, 1)
@@ -4402,7 +4699,668 @@ func _mmo_end_war() -> void:
 		_srv_save_guilds()
 		_broadcast_guild_updates_for_online()
 	_war_stats.clear()
+	_srv_refresh_all_pawn_growth()
 	_castle_sync_dirty = true
+	_push_castle_state()
+
+
+## Pay the Castle Box to all winning-nation fighters who entered the battle
+## (both currently online peers AND disconnected fighters via ServerStore).
+func _srv_pay_castle_war_box(winner: String, participants: Dictionary, now: int) -> Dictionary:
+	var out := {"total_paid": 0, "payout_by_char": {}}
+	if castle_box <= 0:
+		return out
+	var entries: Array = []
+	var idx_to_ck := {}
+	var seq := 1
+	for ck in participants.keys():
+		var p: Dictionary = participants[ck]
+		if not bool(p.get("entered", false)) or str(p.get("nation", "")) != winner:
+			continue
+		idx_to_ck[seq] = str(ck)
+		entries.append({
+			"id": seq,
+			"kills": int(p.get("kills", 0)),
+			"deaths": int(p.get("deaths", 0)),
+		})
+		seq += 1
+	if entries.is_empty():
+		return out
+	var total := castle_box
+	var shares := GoldSinkRules.payout(total, entries)
+	castle_box = 0
+	_srv_sync_economy(true)
+	var store := _srv_ensure_store()
+	var payout_by_char := {}
+	for sid_v in shares.keys():
+		var sid := int(sid_v)
+		var share := int(shares[sid_v])
+		if share <= 0:
+			continue
+		var ck := str(idx_to_ck.get(sid, ""))
+		if ck.is_empty() or not participants.has(ck):
+			continue
+		var p: Dictionary = participants[ck]
+		payout_by_char[ck] = share
+		var acc_key := str(p.get("account_key", ""))
+		var cid := str(p.get("char_id", ""))
+		var online_pid := _srv_find_online_peer(acc_key, cid) if (not acc_key.is_empty() and not cid.is_empty()) else 0
+		if online_pid <= 0:
+			# Fallback for autotest / non-account peers keyed by peer_id.
+			for pid in players.keys():
+				if _guild_member_key(int(pid)) == ck:
+					online_pid = int(pid)
+					break
+		var msg := "Guerra do Castelo: sua nação (%s) venceu! Você recebeu %d Ouro (K/D %d/%d) da Caixa do Castelo." % [nation_name(winner), share, int(p.get("kills", 0)), int(p.get("deaths", 0))]
+		var notice := {
+			"id": "cw_%d_%s" % [now, ck],
+			"ts": now,
+			"text": msg,
+			"gm_actor": "Guerra do Castelo",
+			"action_id": "castle_war_payout",
+		}
+		if online_pid > 0:
+			var w := _server_wallet(online_pid)
+			w["gold"] = mini(GOLD_CAP, int(w["gold"]) + share)
+			_push_wallet(online_pid)
+			_srv_persist_peer_character(online_pid, true)
+			if is_peer_live(online_pid):
+				gm_notice_received.rpc_id(online_pid, notice)
+		elif not acc_key.is_empty() and not cid.is_empty():
+			store.credit_character_gold(acc_key, cid, share, GOLD_CAP, true)
+			store.queue_gm_notice(acc_key, cid, notice)
+		if not acc_key.is_empty() and not cid.is_empty():
+			_srv_emit_audit(acc_key, cid, str(p.get("name", "")), "gold_change", "castle_war_payout", {
+				"delta": share,
+				"winner": winner,
+				"kills": int(p.get("kills", 0)),
+				"deaths": int(p.get("deaths", 0)),
+			}, {}, true, "Guerra do Castelo: +%d Ouro" % share)
+	out["total_paid"] = total
+	out["payout_by_char"] = payout_by_char
+	return out
+
+
+## Client -> Server: guild leader enlists their guild for 500g (100% into castle_box).
+func request_castle_war_enlist(prefer_treasury: bool = true) -> void:
+	if preview:
+		_solo_castle_war_enlist(prefer_treasury)
+		return
+	if is_client_connected():
+		server_castle_war_enlist.rpc_id(1, prefer_treasury)
+
+
+func _emit_war_feedback(msg: String) -> void:
+	system_chat(msg)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_castle_war_enlist(prefer_treasury: bool = true) -> void:
+	if not (is_server and multiplayer.is_server() and mmorpg):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_srv_ensure_guilds_loaded()
+	var mkey := _guild_member_key(sender)
+	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+	var guild: Dictionary = _guilds.get(gid, {}) if not gid.is_empty() else {}
+	var wallet := _server_wallet(sender)
+	var now := unix_now()
+	var check := CastleWarRules.enlist_guild(_castle_war, guild, mkey, int(wallet["gold"]), prefer_treasury, now, autotest)
+	if not bool(check["ok"]):
+		var err := str(check["error"])
+		var msg := "Não foi possível inscrever a guilda na Guerra do Castelo."
+		match err:
+			"no_guild":
+				msg = "Você precisa pertencer a uma guilda para participar da Guerra do Castelo."
+			"leader_only":
+				msg = "Apenas o líder da guilda pode inscrevê-la na Guerra do Castelo."
+			"war_in_progress":
+				msg = "A Guerra do Castelo já está em andamento."
+			"enlistment_closed":
+				msg = "As inscrições encerraram 1 hora antes da Guerra do Castelo (domingo 11:00 Brasília)."
+			"already_enlisted":
+				msg = "Sua guilda já está inscrita na Guerra do Castelo desta semana!"
+			"insufficient_gold":
+				msg = "Ouro insuficiente: são necessários %d Ouro (%s)." % [CastleWarRules.ENLIST_FEE, "Cofre ou carteira" if prefer_treasury else "Carteira pessoal"]
+		_send_mmorpg_feedback(sender, msg)
+		return
+	var paid_from := str(check["paid_from"])
+	if paid_from == "treasury":
+		var wd := GuildRules.withdraw(_guilds, gid, mkey, CastleWarRules.ENLIST_FEE, now)
+		if not bool(wd["ok"]):
+			_send_mmorpg_feedback(sender, "Cofre da guilda insuficiente para pagar 500 Ouro.")
+			return
+		_guilds = wd["guilds"]
+		_srv_save_guilds()
+		_broadcast_guild_updates_for_online()
+	else:
+		wallet["gold"] = maxi(0, int(wallet["gold"]) - CastleWarRules.ENLIST_FEE)
+		_push_wallet(sender)
+		_srv_persist_peer_character(sender, true)
+	# 100% of the 500g enlistment fee goes straight into the Castle Box.
+	castle_box += CastleWarRules.ENLIST_FEE
+	_srv_sync_economy(true)
+	_castle_war = check["state"]
+	_srv_save_castle_war(true)
+	var entry: Dictionary = check["entry"]
+	var src_label := "Cofre da Guilda" if paid_from == "treasury" else "Carteira do Líder"
+	system_chat("Guilda [%s] %s (%s) inscrita na Guerra do Castelo! +500 Ouro na Caixa do Castelo (%d Ouro total)."
+		% [str(entry["tag"]), str(entry["name"]), nation_name(str(entry["nation"])), castle_box])
+	_send_mmorpg_feedback(sender, "Guilda inscrita na Guerra do Castelo! 500 Ouro pagos via %s (100%% na Caixa do Castelo)." % src_label)
+	_castle_sync_dirty = true
+	_push_castle_state()
+
+
+## --- Nation-Wide War Party, Leader Voice Mute/Unmute & War Superchat -------
+
+func request_war_voice_mute(target_char_key: String, muted: bool) -> void:
+	if preview:
+		if castle_preview and mmorpg and bool((_castle_war.get("active_war", {}) as Dictionary).get("active", false)):
+			_castle_war["active_war"] = CastleWarRules.set_voice_muted(_castle_war["active_war"], target_char_key, muted)
+			_sync_solo_castle_war_ui()
+			var act := "silenciou a voz de" if muted else "reativou a voz de"
+			system_chat("[Guerra Solo] Líder %s %s %s." % [my_name, act, target_char_key])
+		return
+	if not is_client_connected():
+		return
+	server_war_set_voice_mute.rpc_id(1, target_char_key, muted)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_war_set_voice_mute(target_char_key: String, muted: bool) -> void:
+	if not (is_server and multiplayer.is_server() and mmorpg and _mmo_war_active):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender) or player_zone(sender) != ZoneRules.ZONE_WAR:
+		return
+	_srv_ensure_guilds_loaded()
+	var actor_key := _guild_member_key(sender)
+	var actor_nat := str((players[sender] as Dictionary).get("faction", ""))
+	var target_pid := 0
+	var target_nat := ""
+	var target_name := ""
+	for pid in players.keys():
+		if _guild_member_key(int(pid)) == target_char_key:
+			target_pid = int(pid)
+			target_nat = str((players[pid] as Dictionary).get("faction", ""))
+			target_name = str((players[pid] as Dictionary).get("name", ""))
+			break
+	if target_pid <= 0:
+		var parts: Dictionary = (_castle_war["active_war"] as Dictionary).get("participants", {})
+		if parts.has(target_char_key):
+			target_nat = str((parts[target_char_key] as Dictionary).get("nation", ""))
+			target_name = str((parts[target_char_key] as Dictionary).get("name", ""))
+	var check := CastleWarRules.can_moderate_voice(_castle_war, _guilds, actor_key, actor_nat, target_char_key, target_nat)
+	if not bool(check["ok"]):
+		_send_mmorpg_feedback(sender, "Apenas líderes de guildas inscritas podem silenciar/ativar voz da própria nação.")
+		return
+	_castle_war["active_war"] = CastleWarRules.set_voice_muted(_castle_war["active_war"], target_char_key, muted)
+	_castle_war_dirty = true
+	_voice_members_at = -1000
+	var actor_name := str((players[sender] as Dictionary).get("name", ""))
+	var action_pt := "silenciou a voz de" if muted else "reativou a voz de"
+	for pid in live_peers():
+		if player_zone(int(pid)) == ZoneRules.ZONE_WAR and str((players[pid] as Dictionary).get("faction", "")) == actor_nat:
+			receive_chat.rpc_id(int(pid), "", "", "[Guerra] Líder %s %s %s." % [actor_name, action_pt, target_name], true)
+	_srv_sync_war_parties()
+
+
+func request_war_superchat(text: String) -> void:
+	var clean := ChatRules.clean_line(text)
+	if clean.is_empty():
+		return
+	if preview:
+		var gid := GuildRules.find_member_guild_id(_solo_guilds, "local")
+		var gtag := str((_solo_guilds.get(gid, {}) as Dictionary).get("tag", "SOLO")) if not gid.is_empty() else "SOLO"
+		war_superchat_received.emit(my_name, my_faction, gtag, clean)
+		return
+	if is_client_connected():
+		server_war_superchat.rpc_id(1, clean)
+
+
+## ============================================================================
+## Solo Castle & Castle War Sandbox (offline testing anytime, outside Sunday)
+## ============================================================================
+var _solo_guilds := {}
+var _solo_war_sync_accum := 0.0
+
+
+func init_solo_castle_war_sandbox() -> void:
+	var now := unix_now()
+	var slot := WarScheduleRules.current_slot_id(now)
+	_castle_war = CastleWarRules.create_state(slot)
+	castle_box = maxi(castle_box, 1000)
+	c_castle_box = castle_box
+	c_war_open = true
+	c_war_next_in = WarScheduleRules.seconds_until_open(now)
+	# Ensure the local player leads a practice guild so 500g enlistment,
+	# leader voice mute/unmute, and Superchat work immediately offline.
+	_solo_guilds.clear()
+	var res := GuildRules.create_guild(
+		_solo_guilds, "Guarda Real", "SOLO", my_faction,
+		"local", my_name if not my_name.is_empty() else "Ralph", my_class,
+		maxi(gold, GuildRules.CREATE_FEE), now
+	)
+	if bool(res.get("ok", false)):
+		_solo_guilds = res["guilds"]
+		var gid := str((res.get("guild", {}) as Dictionary).get("id", ""))
+		if not gid.is_empty() and _solo_guilds.has(gid):
+			var g: Dictionary = _solo_guilds[gid]
+			g["treasury"] = 600
+			_solo_guilds[gid] = g
+			my_guild = g.duplicate(true)
+			guild_changed.emit()
+	_solo_war_sync_accum = 0.0
+	_sync_solo_castle_war_ui()
+
+
+func _solo_castle_war_enlist(prefer_treasury: bool) -> void:
+	var now := unix_now()
+	var gid := GuildRules.find_member_guild_id(_solo_guilds, "local")
+	var guild: Dictionary = _solo_guilds.get(gid, {}) if not gid.is_empty() else {}
+	var check := CastleWarRules.enlist_guild(_castle_war, guild, "local", gold, prefer_treasury, now, true)
+	if not bool(check["ok"]):
+		system_chat("[Guerra Solo] Não foi possível inscrever (%s)." % str(check.get("error", "")))
+		return
+	var paid_from := str(check["paid_from"])
+	if paid_from == "treasury":
+		var wd := GuildRules.withdraw(_solo_guilds, gid, "local", CastleWarRules.ENLIST_FEE, now)
+		if bool(wd.get("ok", false)):
+			_solo_guilds = wd["guilds"]
+			my_guild = (_solo_guilds.get(gid, {}) as Dictionary).duplicate(true)
+			guild_changed.emit()
+	else:
+		gold = maxi(0, gold - CastleWarRules.ENLIST_FEE)
+		wallet_changed.emit()
+	castle_box += CastleWarRules.ENLIST_FEE
+	c_castle_box = castle_box
+	_castle_war = check["state"]
+	var entry: Dictionary = check["entry"]
+	var src_lbl := "Cofre da Guilda" if paid_from == "treasury" else "Carteira do Líder"
+	system_chat("[Guerra Solo] Guilda [%s] %s inscrita! 500 Ouro via %s → Caixa do Castelo: %d Ouro." % [
+		str(entry["tag"]), str(entry["name"]), src_lbl, c_castle_box
+	])
+	_sync_solo_castle_war_ui()
+
+
+func solo_start_castle_war() -> void:
+	if not preview:
+		return
+	var now := unix_now()
+	var gid := GuildRules.find_member_guild_id(_solo_guilds, "local")
+	if not gid.is_empty() and not (_castle_war.get("enlisted_guilds", {}) as Dictionary).has(gid):
+		_solo_castle_war_enlist(true)
+	_castle_war = CastleWarRules.lock_rosters(_castle_war, _solo_guilds)
+	var slot := int(_castle_war.get("slot_start", WarScheduleRules.current_slot_id(now)))
+	var aw := CastleWarRules.create_active_war(slot, false, now + WarScheduleRules.DURATION_SECONDS)
+	aw["active"] = true
+	aw["started_at"] = now
+	aw["seconds_left"] = float(WarScheduleRules.DURATION_SECONDS)
+	var parts: Dictionary = aw["participants"]
+	parts["local"] = {
+		"acc_key": "local",
+		"char_id": "local",
+		"name": my_name if not my_name.is_empty() else "Ralph",
+		"nation": my_faction,
+		"guild_id": gid,
+		"guild_tag": str((_solo_guilds.get(gid, {}) as Dictionary).get("tag", "SOLO")),
+		"kills": 0,
+		"deaths": 0,
+		"entered": true,
+	}
+	aw["participants"] = parts
+	_castle_war["active_war"] = aw
+	c_champion_nation = ""
+	c_champion_expires_at = 0
+	_apply_solo_hero_buff_refresh()
+	_sync_solo_castle_war_ui()
+	system_chat("[Guerra Solo] Guerra do Castelo iniciada! Capture a Relíquia Central (+5 pts, +1/10s) e teste Superchat/Voz.")
+	request_zone_travel(ZoneRules.ZONE_WAR)
+
+
+func solo_end_castle_war() -> void:
+	if not preview:
+		return
+	var aw: Dictionary = _castle_war.get("active_war", {})
+	if not bool(aw.get("active", false)):
+		return
+	var now := unix_now()
+	var enlisted_by := CastleWarRules.enlisted_counts_by_nation(_castle_war)
+	var entered_by := CastleWarRules.empty_nation_ints()
+	var parts: Dictionary = aw.get("participants", {})
+	for ck in parts.keys():
+		var p: Dictionary = parts[ck]
+		var pn := str(p.get("nation", ""))
+		if bool(p.get("entered", false)) and entered_by.has(pn):
+			entered_by[pn] = int(entered_by[pn]) + 1
+	var scores: Dictionary = aw.get("scores", CastleWarRules.empty_nation_ints())
+	var kills: Dictionary = aw.get("kills", CastleWarRules.empty_nation_ints())
+	var relic_owner := str((aw.get("relic", {}) as Dictionary).get("owner", ""))
+	var res := CastleWarRules.resolve_winner(scores, kills, relic_owner, enlisted_by, entered_by)
+	var winner := str(res["winner"])
+	if not CastleWarRules.valid_nation(winner):
+		winner = my_faction
+	var paid := 0
+	var payout_by_char := {}
+	if c_castle_box > 0:
+		paid = c_castle_box
+		payout_by_char["local"] = paid
+		gold = mini(GOLD_CAP, gold + paid)
+		castle_box = 0
+		c_castle_box = 0
+		wallet_changed.emit()
+	var slot := int(_castle_war.get("slot_start", WarScheduleRules.current_slot_id(now)))
+	var next_slot := WarScheduleRules.next_war_start_after(slot)
+	var champ := {"nation": winner, "won_at": now, "expires_at": next_slot, "slot_start": slot}
+	_castle_war["champion"] = champ
+	c_champion_nation = winner
+	c_champion_expires_at = next_slot
+	_castle_war["last_recap"] = CastleWarRules.build_recap(
+		slot, now, winner, str(res["reason"]),
+		scores, kills, paid, parts, payout_by_char
+	)
+	_castle_war["active_war"] = CastleWarRules.create_active_war(next_slot, false, 0)
+	_castle_war["enlisted_guilds"] = {}
+	_castle_war["roster_locked"] = false
+	_castle_war["locked_rosters"] = {}
+	_apply_solo_hero_buff_refresh()
+	var world := _world_node()
+	if world != null and world.has_method("update_champion_banners"):
+		world.update_champion_banners(c_champion_nation)
+	_sync_solo_castle_war_ui()
+	system_chat("[Guerra Solo] %s venceu! +%d Ouro da Caixa do Castelo e Buff Campeão +20%% HP/MP/ATK ativado!" % [nation_name(winner), paid])
+	if my_zone_id == ZoneRules.ZONE_WAR:
+		request_zone_travel(ZoneRules.ZONE_CASTLE)
+
+
+func _apply_solo_hero_buff_refresh() -> void:
+	var pawn := _pawn_node(1)
+	if pawn != null and pawn.has_method("apply_hero_growth"):
+		pawn.apply_hero_growth(true)
+
+
+func _step_solo_castle_war(delta: float) -> void:
+	var aw: Dictionary = _castle_war.get("active_war", {})
+	if not bool(aw.get("active", false)):
+		return
+	aw["seconds_left"] = maxf(0.0, float(aw.get("seconds_left", 0.0)) - delta)
+	if my_zone_id == ZoneRules.ZONE_WAR:
+		var counts := {"aethor": 0, "drakhar": 0, "uni": 0}
+		var pawn := _pawn_node(1)
+		if pawn != null and pawn.alive:
+			var d := Vector2(pawn.position.x, pawn.position.z).length()
+			if d <= RelicRules.RELIC_RADIUS:
+				counts[my_faction] = 1
+		var step := CastleWarRules.step_relic(aw.get("relic", {}), counts, delta)
+		aw["relic"] = step["relic"]
+		var scores: Dictionary = aw.get("scores", CastleWarRules.empty_nation_ints())
+		var cap_nat := str(step["captured_by"])
+		if not cap_nat.is_empty():
+			scores[cap_nat] = int(scores.get(cap_nat, 0)) + int(step["capture_points"])
+			system_chat("[Guerra Solo] %s capturou a Relíquia Central! (+%d pts)" % [nation_name(cap_nat), int(step["capture_points"])])
+		var hold_nat := str(step["hold_by"])
+		if not hold_nat.is_empty():
+			scores[hold_nat] = int(scores.get(hold_nat, 0)) + int(step["hold_points"])
+		aw["scores"] = scores
+	_castle_war["active_war"] = aw
+	_solo_war_sync_accum += delta
+	if _solo_war_sync_accum >= 0.25:
+		_solo_war_sync_accum = 0.0
+		_sync_solo_castle_war_ui()
+	if float(aw.get("seconds_left", 0.0)) <= 0.0:
+		solo_end_castle_war()
+
+
+func _sync_solo_castle_war_ui() -> void:
+	var now := unix_now()
+	var aw: Dictionary = _castle_war.get("active_war", {})
+	var gid := GuildRules.find_member_guild_id(_solo_guilds, "local")
+	var enlisted: Dictionary = _castle_war.get("enlisted_guilds", {})
+	var g_dict: Dictionary = _solo_guilds.get(gid, {}) if not gid.is_empty() else {}
+	var gtag := str(g_dict.get("tag", "SOLO"))
+	var champ: Dictionary = _castle_war.get("champion", {})
+	var parts: Dictionary = aw.get("participants", {})
+	var me_p: Dictionary = parts.get("local", {})
+	c_castle_war = {
+		"slot_start": int(_castle_war.get("slot_start", WarScheduleRules.current_slot_id(now))),
+		"enlist_open": not bool(aw.get("active", false)),
+		"roster_locked": bool(_castle_war.get("roster_locked", false)),
+		"cutoff_in": WarScheduleRules.seconds_until_cutoff(now),
+		"enlisted_guilds": enlisted.duplicate(true),
+		"active_war": aw.duplicate(true),
+		"champion": champ.duplicate(true),
+		"last_recap": (_castle_war.get("last_recap", {}) as Dictionary).duplicate(true),
+		"my_guild_id": gid,
+		"my_guild_enlisted": not gid.is_empty() and enlisted.has(gid),
+		"my_guild_is_leader": not gid.is_empty(),
+		"my_guild_treasury": int(g_dict.get("treasury", 0)),
+		"can_enter_ok": true,
+		"can_enter_error": "",
+		"my_kills": int(me_p.get("kills", 0)),
+		"my_deaths": int(me_p.get("deaths", 0)),
+		"my_est_share": c_castle_box,
+	}
+	c_war_am_leader = true
+	c_war_am_muted = CastleWarRules.is_voice_muted(aw, "local")
+	var pawn := _pawn_node(1)
+	var hp := int(pawn.state.get("hp", 100)) if pawn != null else 100
+	var mhp := maxi(1, int(pawn.state.get("max_hp", 100))) if pawn != null else 100
+	var mp := int(pawn.state.get("mp", 50)) if pawn != null else 50
+	var mmp := maxi(1, int(pawn.state.get("max_mp", 50))) if pawn != null else 50
+	c_war_party = [
+		{
+			"peer_id": 1,
+			"char_key": "local",
+			"name": my_name if not my_name.is_empty() else "Ralph",
+			"guild_tag": gtag,
+			"is_leader": true,
+			"hp": hp,
+			"max_hp": mhp,
+			"mp": mp,
+			"max_mp": mmp,
+			"alive": true,
+			"voice_muted": c_war_am_muted,
+		},
+		{
+			"peer_id": 9001,
+			"char_key": "bot_vanguard",
+			"name": "Lyra (Simulado)",
+			"guild_tag": gtag,
+			"is_leader": false,
+			"hp": 110,
+			"max_hp": 130,
+			"mp": 45,
+			"max_mp": 50,
+			"alive": true,
+			"voice_muted": CastleWarRules.is_voice_muted(aw, "bot_vanguard"),
+		},
+		{
+			"peer_id": 9002,
+			"char_key": "bot_archer",
+			"name": "Kael (Simulado)",
+			"guild_tag": gtag,
+			"is_leader": false,
+			"hp": 90,
+			"max_hp": 90,
+			"mp": 60,
+			"max_mp": 70,
+			"alive": true,
+			"voice_muted": CastleWarRules.is_voice_muted(aw, "bot_archer"),
+		},
+	]
+	castle_war_state_changed.emit()
+	war_party_changed.emit()
+
+
+@rpc("any_peer", "call_remote", "reliable", 3)
+func server_war_superchat(text: String) -> void:
+	if not (is_server and multiplayer.is_server() and mmorpg and _mmo_war_active):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender) or player_zone(sender) != ZoneRules.ZONE_WAR:
+		return
+	_srv_ensure_guilds_loaded()
+	var actor_key := _guild_member_key(sender)
+	var actor_nat := str((players[sender] as Dictionary).get("faction", ""))
+	var now_sec := float(Time.get_ticks_msec()) / 1000.0
+	var last_at := float(_war_superchat_last.get(actor_key, 0.0))
+	var check := CastleWarRules.can_send_superchat(_castle_war, _guilds, actor_key, actor_nat, text, last_at, now_sec)
+	if not bool(check["ok"]):
+		var err := str(check["error"])
+		if err == "leader_only":
+			_send_mmorpg_feedback(sender, "Apenas líderes de guildas inscritas podem usar o Superchat de Guerra.")
+		elif err == "cooldown":
+			_send_mmorpg_feedback(sender, "Aguarde %ds para enviar outro Superchat de Guerra." % int(ceil(float(check["wait_sec"]))))
+		return
+	_war_superchat_last[actor_key] = now_sec
+	var clean := str(check["text"])
+	var gid := GuildRules.find_member_guild_id(_guilds, actor_key)
+	var gtag := str((_guilds.get(gid, {}) as Dictionary).get("tag", "")) if not gid.is_empty() else ""
+	var sname := str((players[sender] as Dictionary).get("name", "Líder"))
+	for pid in live_peers():
+		if player_zone(int(pid)) == ZoneRules.ZONE_WAR and str((players[pid] as Dictionary).get("faction", "")) == actor_nat:
+			receive_war_superchat.rpc_id(int(pid), sname, actor_nat, gtag, clean)
+
+
+@rpc("authority", "call_remote", "reliable", 3)
+func receive_war_superchat(sender_name: String, nation: String, guild_tag: String, text: String) -> void:
+	war_superchat_received.emit(sender_name, nation, guild_tag, text)
+
+
+func _srv_sync_war_parties() -> void:
+	if not (is_server and multiplayer.is_server() and mmorpg and _mmo_war_active):
+		return
+	_srv_ensure_guilds_loaded()
+	var aw: Dictionary = _castle_war["active_war"]
+	var by_nation := {"aethor": [], "drakhar": [], "uni": []}
+	var peers_by_nation := {"aethor": [], "drakhar": [], "uni": []}
+	for pid in live_peers():
+		var p := int(pid)
+		if player_zone(p) != ZoneRules.ZONE_WAR:
+			continue
+		var info: Dictionary = players.get(p, {})
+		var nat := str(info.get("faction", ""))
+		if not by_nation.has(nat):
+			continue
+		var mkey := _guild_member_key(p)
+		var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+		var gtag := str((_guilds.get(gid, {}) as Dictionary).get("tag", "")) if not gid.is_empty() else ""
+		var is_ldr := CastleWarRules.is_enlisted_leader(_castle_war, _guilds, mkey, nat)
+		var pawn := _pawn_node(p)
+		var hp := int(pawn.state.get("hp", 100)) if pawn != null else 100
+		var mhp := maxi(1, int(pawn.state.get("max_hp", 100))) if pawn != null else 100
+		var mp := int(pawn.state.get("mp", 50)) if pawn != null else 50
+		var mmp := maxi(1, int(pawn.state.get("max_mp", 50))) if pawn != null else 50
+		var alive_now := bool(pawn.alive) if pawn != null else true
+		(by_nation[nat] as Array).append({
+			"peer_id": p,
+			"char_key": mkey,
+			"name": str(info.get("name", "Hero")),
+			"guild_tag": gtag,
+			"is_leader": is_ldr,
+			"hp": hp,
+			"max_hp": mhp,
+			"mp": mp,
+			"max_mp": mmp,
+			"alive": alive_now,
+			"voice_muted": CastleWarRules.is_voice_muted(aw, mkey),
+		})
+		(peers_by_nation[nat] as Array).append(p)
+	for nat in CastleWarRules.NATIONS:
+		var roster: Array = by_nation[nat]
+		roster.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			if bool(a["is_leader"]) != bool(b["is_leader"]):
+				return bool(a["is_leader"])
+			return str(a["name"]).to_lower() < str(b["name"]).to_lower())
+		for p in peers_by_nation[nat]:
+			var mkey := _guild_member_key(int(p))
+			var am_ldr := CastleWarRules.is_enlisted_leader(_castle_war, _guilds, mkey, nat)
+			var am_muted := CastleWarRules.is_voice_muted(aw, mkey)
+			sync_war_party.rpc_id(int(p), roster, am_ldr, am_muted)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_war_party(members: Array, am_leader: bool, am_muted: bool) -> void:
+	c_war_party = members.duplicate(true)
+	c_war_am_leader = am_leader
+	c_war_am_muted = am_muted
+	war_party_changed.emit()
+
+
+func _srv_build_castle_war_payload_for_peer(pid: int) -> Dictionary:
+	var now := unix_now()
+	_srv_ensure_guilds_loaded()
+	var mkey := _guild_member_key(pid)
+	var nat := str((players.get(pid, {}) as Dictionary).get("faction", "aethor"))
+	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
+	var guild: Dictionary = _guilds.get(gid, {}) if not gid.is_empty() else {}
+	var aw: Dictionary = _castle_war.get("active_war", CastleWarRules.create_active_war())
+	var parts: Dictionary = aw.get("participants", {})
+	var my_part: Dictionary = parts.get(mkey, {})
+	var my_kills := int(my_part.get("kills", 0))
+	var my_deaths := int(my_part.get("deaths", 0))
+	var my_est_share := 0
+	if _mmo_war_active and castle_box > 0:
+		var nation_entries: Array = []
+		var my_seq := 0
+		var seq := 1
+		for ck in parts.keys():
+			var p: Dictionary = parts[ck]
+			if bool(p.get("entered", false)) and str(p.get("nation", "")) == nat:
+				if str(ck) == mkey:
+					my_seq = seq
+				nation_entries.append({"id": seq, "kills": int(p.get("kills", 0)), "deaths": int(p.get("deaths", 0))})
+				seq += 1
+		if my_seq > 0:
+			var est := GoldSinkRules.payout(castle_box, nation_entries)
+			my_est_share = int(est.get(my_seq, 0))
+	var enlisted: Dictionary = _castle_war.get("enlisted_guilds", {})
+	var champ: Dictionary = _castle_war.get("champion", CastleWarRules.create_champion_state())
+	var can_enter_res := CastleWarRules.can_enter_war(_castle_war, _guilds, mkey, nat)
+	return {
+		"slot_start": int(_castle_war.get("slot_start", WarScheduleRules.current_slot_id(now))),
+		"enlisted_guilds": enlisted.duplicate(true),
+		"roster_locked": bool(_castle_war.get("roster_locked", false)),
+		"enlist_open": WarScheduleRules.is_enlistment_open(now) and not bool(_castle_war.get("roster_locked", false)),
+		"cutoff_in": WarScheduleRules.seconds_until_cutoff(now),
+		"active_war": {
+			"active": _mmo_war_active,
+			"dry_run": bool(aw.get("dry_run", false)),
+			"ends_at": int(aw.get("ends_at", 0)),
+			"seconds_left": maxi(0, int(aw.get("ends_at", 0)) - now) if _mmo_war_active else 0,
+			"scores": (aw.get("scores", CastleWarRules.empty_nation_ints()) as Dictionary).duplicate(true),
+			"kills": (aw.get("kills", CastleWarRules.empty_nation_ints()) as Dictionary).duplicate(true),
+			"relic": (aw.get("relic", CastleWarRules.create_relic_state()) as Dictionary).duplicate(true),
+		},
+		"champion": champ.duplicate(true),
+		"last_recap": (_castle_war.get("last_recap", {}) as Dictionary).duplicate(true),
+		"my_guild_id": gid,
+		"my_guild_enlisted": not gid.is_empty() and enlisted.has(gid),
+		"my_guild_is_leader": not guild.is_empty() and str(guild.get("leader_key", "")) == mkey,
+		"my_guild_treasury": int(guild.get("treasury", 0)),
+		"can_enter_ok": bool(can_enter_res["ok"]),
+		"can_enter_error": str(can_enter_res["error"]),
+		"my_kills": my_kills,
+		"my_deaths": my_deaths,
+		"my_est_share": my_est_share,
+	}
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_castle_war_state(payload: Dictionary) -> void:
+	c_castle_war = payload.duplicate(true)
+	var champ: Dictionary = c_castle_war.get("champion", {})
+	var prev_champ := c_champion_nation
+	var prev_exp := c_champion_expires_at
+	c_champion_nation = str(champ.get("nation", ""))
+	c_champion_expires_at = int(champ.get("expires_at", 0))
+	if prev_champ != c_champion_nation or prev_exp != c_champion_expires_at:
+		var world := _world_node()
+		if world != null and world.has_method("update_champion_banners"):
+			world.update_champion_banners(c_champion_nation)
+	castle_war_state_changed.emit()
 
 
 func _begin_war_round() -> void:
@@ -4448,6 +5406,7 @@ func _push_castle_state(target_peer: int = 0) -> void:
 			sync_castle_state.rpc_id(int(pid), peacetime_left, ready_count, _war_ready_peers.has(int(pid)), castle_lock, is_peacetime_castle(), war_counting)
 			if mmorpg:
 				sync_war_schedule.rpc_id(int(pid), WarScheduleRules.seconds_until_open(unix_now()), _mmo_war_open_now(), castle_box)
+				sync_castle_war_state.rpc_id(int(pid), _srv_build_castle_war_payload_for_peer(int(pid)))
 
 
 @rpc("authority", "call_remote", "reliable")
@@ -8080,6 +9039,7 @@ func _voice_member_rows() -> Array:
 	if now - _voice_members_at <= VOICE_MEMBER_TTL_MS and not _voice_members.is_empty():
 		return _voice_members.values()
 	_voice_members.clear()
+	var aw_voice: Dictionary = _castle_war.get("active_war", {})
 	for pid in live_peers():
 		var info: Dictionary = players.get(pid, {})
 		var pawn := _pawn_node(pid)
@@ -8093,6 +9053,7 @@ func _voice_member_rows() -> Array:
 			"party_id": PartyRules.find_member_party_id(_parties, key) if in_voice else "",
 			"call_peer": int(_voice_call.get(pid, 0)),
 			"deaf": _voice_deaf.has(pid),
+			"war_muted": CastleWarRules.is_voice_muted(aw_voice, key),
 			"pos": pawn.global_position if pawn != null else Vector3.ZERO,
 			"zone": player_zone(pid) if mmorpg else "",
 		}
@@ -8818,12 +9779,14 @@ func request_zone_travel(target_zone: String, tower_floor_n: int = 1) -> void:
 	if preview:
 		my_zone_id = z
 		var pawn := _pawn_by_id(1)
-		var world := _world_node()
-		if world != null and world.has_method("enter_mmorpg_zone_client"):
-			world.enter_mmorpg_zone_client(z, tower_floor_n)
 		if pawn != null:
 			pawn.position = ZoneRules.spawn_point(z, 1, my_faction, tower_floor_n)
 			pawn.velocity = Vector3.ZERO
+			if typeof(pawn.info) == TYPE_DICTIONARY:
+				pawn.info["zone"] = z
+		var world := _world_node()
+		if world != null and world.has_method("enter_mmorpg_zone_client"):
+			world.enter_mmorpg_zone_client(z, tower_floor_n)
 		zone_changed.emit(z)
 		return
 	if is_client_connected():
@@ -8846,9 +9809,30 @@ func server_travel_zone(target_zone: String, tower_floor_n: int = 1) -> void:
 		# the client reaches them through the Guardiao da Torre buttons.
 		_send_mmorpg_feedback(sender, "A Torre Infinita abre pelo Guardiao da Torre.")
 		return
-	if z == ZoneRules.ZONE_WAR and not _mmo_war_open_now():
-		_send_mmorpg_feedback(sender, "A Arena da Guerra das Nações só abre no domingo às 12:00 (Brasília). %s" % WarScheduleRules.describe(unix_now()))
-		return
+	if z == ZoneRules.ZONE_WAR:
+		if not _mmo_war_open_now():
+			_send_mmorpg_feedback(sender, "A Arena da Guerra do Castelo só abre no domingo às 12:00 (Brasília). %s" % WarScheduleRules.describe(unix_now()))
+			return
+		var enforce_roster := (not autotest) or _mmo_war_active or not (_castle_war.get("enlisted_guilds", {}) as Dictionary).is_empty()
+		if enforce_roster:
+			_srv_ensure_guilds_loaded()
+			var mkey := _guild_member_key(sender)
+			var nat := str((players[sender] as Dictionary).get("faction", ""))
+			var gate := CastleWarRules.can_enter_war(_castle_war, _guilds, mkey, nat)
+			if not bool(gate["ok"]):
+				var why := str(gate["error"])
+				var gmsg := "Apenas membros de guildas inscritas podem entrar na Guerra do Castelo."
+				match why:
+					"need_guild":
+						gmsg = "Você precisa pertencer a uma guilda inscrita para entrar na Guerra do Castelo."
+					"guild_not_enlisted":
+						gmsg = "Sua guilda não foi inscrita na Guerra do Castelo (inscrição até 1h antes, 500 Ouro)."
+					"joined_after_cutoff":
+						gmsg = "Você entrou na guilda após o fechamento do elenco (1h antes da guerra) e não pode participar desta rodada."
+					"no_enlisted_guilds":
+						gmsg = "Nenhuma guilda foi inscrita para a Guerra do Castelo desta semana."
+				_send_mmorpg_feedback(sender, gmsg)
+				return
 	_srv_travel_peer(sender, z, maxi(1, tower_floor_n))
 
 
@@ -8860,10 +9844,20 @@ func _srv_travel_peer(sender: int, z: String, fn: int) -> void:
 	var world := _world_node()
 	if world != null and world.has_method("ensure_mmorpg_zone_server"):
 		world.ensure_mmorpg_zone_server(z, fn)
+	var prev_zone := player_zone(sender)
 	_peer_zones[sender] = z
 	players[sender]["zone_id"] = z
 	players[sender]["tower_floor"] = fn
 	_voice_members_at = -1000
+	if z == ZoneRules.ZONE_WAR and _mmo_war_active:
+		_srv_ensure_war_participant(sender)
+		_castle_war_dirty = true
+		_castle_sync_dirty = true
+	if z == ZoneRules.ZONE_WAR or prev_zone == ZoneRules.ZONE_WAR:
+		if _mmo_war_active:
+			_srv_sync_war_parties()
+		elif is_peer_live(sender):
+			sync_war_party.rpc_id(sender, [], false, false)
 	if z == ZoneRules.ZONE_TOWER:
 		broadcast_peer_tower_floor(sender, fn)
 	var faction := str((players[sender] as Dictionary).get("faction", "aethor"))
@@ -9171,6 +10165,11 @@ func _srv_apply_pending_gm_actions(pending: Array) -> void:
 				store.complete_gm_action(aid, "failed", server_port, now, "", str(checked.get("error", "invalid_action")))
 			continue
 		var action: Dictionary = checked["action"]
+		var atype := str(action["type"])
+		if AuditRules.is_server_wide_gm_action(atype):
+			if is_primary_offline_handler:
+				_srv_apply_castle_war_gm_action(store, action, aid, now)
+			continue
 		var acc_key := str(action["account_key"])
 		var cid := str(action["char_id"])
 		var peer_id := _srv_find_online_peer(acc_key, cid)
@@ -9244,6 +10243,103 @@ func _srv_apply_pending_gm_actions(pending: Array) -> void:
 				"before": res["before"],
 			}, res["after"], true, "GM: %s (%s)" % [str(res["summary"]), str(action["reason"])])
 			store.complete_gm_action(aid, "applied", server_port, now, str(res["summary"]), "", res["before"], res["after"])
+
+
+## Server-wide GM control actions for production Sunday Castle War operations.
+func _srv_apply_castle_war_gm_action(store: ServerStore, action: Dictionary, aid: String, now: int) -> void:
+	var atype := str(action["type"])
+	var params: Dictionary = action.get("params", {})
+	var before := {
+		"castle_box": castle_box,
+		"war_active": _mmo_war_active,
+		"enlisted_count": (_castle_war.get("enlisted_guilds", {}) as Dictionary).size(),
+		"champion": (_castle_war.get("champion", {}) as Dictionary).duplicate(true),
+	}
+	var summary := ""
+	match atype:
+		"castle_war_status":
+			var aw: Dictionary = _castle_war.get("active_war", {})
+			summary = "box=%d active=%s enlisted=%d champ=%s scores=%s" % [
+				castle_box, str(_mmo_war_active), (_castle_war.get("enlisted_guilds", {}) as Dictionary).size(),
+				str((_castle_war.get("champion", {}) as Dictionary).get("nation", "")),
+				str(aw.get("scores", {})),
+			]
+		"castle_war_start":
+			if _mmo_war_active:
+				store.complete_gm_action(aid, "failed", server_port, now, "", "war_already_active", before, before)
+				return
+			var dry := bool(params.get("dry_run", true))
+			var dur := clampi(int(params.get("duration_sec", WarScheduleRules.DURATION_SECONDS)), 30, 7200)
+			_mmo_begin_war(dry, dur, true)
+			summary = "Castle War started (dry_run=%s, duration=%ds)" % [str(dry), dur]
+		"castle_war_end":
+			if not _mmo_war_active:
+				store.complete_gm_action(aid, "failed", server_port, now, "", "war_not_active", before, before)
+				return
+			_mmo_end_war()
+			summary = "Castle War ended by GM"
+		"castle_war_set_box":
+			if params.has("set"):
+				castle_box = clampi(int(params["set"]), 0, 2_000_000_000)
+			else:
+				castle_box = clampi(castle_box + int(params.get("delta", 0)), 0, 2_000_000_000)
+			_srv_sync_economy(true)
+			_castle_sync_dirty = true
+			_push_castle_state()
+			summary = "Castle Box %d -> %d" % [int(before["castle_box"]), castle_box]
+		"castle_war_set_champion":
+			var nat := str(params.get("nation", "")).strip_edges().to_lower()
+			if nat.is_empty() or nat == "none" or nat == "clear":
+				_castle_war["champion"] = CastleWarRules.create_champion_state()
+				summary = "Champion buff cleared"
+			elif CastleWarRules.valid_nation(nat):
+				var exp := int(params.get("expires_at", WarScheduleRules.next_start(now)))
+				_castle_war["champion"] = {"nation": nat, "won_at": now, "expires_at": maxi(now + 60, exp), "slot_start": WarScheduleRules.last_start(now)}
+				summary = "Champion set to %s until %d" % [nat, int((_castle_war["champion"] as Dictionary)["expires_at"])]
+			else:
+				store.complete_gm_action(aid, "failed", server_port, now, "", "invalid_nation", before, before)
+				return
+			_srv_save_castle_war(true)
+			_srv_refresh_all_pawn_growth()
+			_castle_sync_dirty = true
+			_push_castle_state()
+		_:
+			store.complete_gm_action(aid, "failed", server_port, now, "", "unknown_action_type", before, before)
+			return
+	var after := {
+		"castle_box": castle_box,
+		"war_active": _mmo_war_active,
+		"enlisted_count": (_castle_war.get("enlisted_guilds", {}) as Dictionary).size(),
+		"champion": (_castle_war.get("champion", {}) as Dictionary).duplicate(true),
+	}
+	store.complete_gm_action(aid, "applied", server_port, now, summary, "", before, after)
+
+
+## Autotest-only helper RPC so the headless `castle-war` scenario can drive
+## cutoff/start/end/box transitions deterministically without touching production.
+@rpc("any_peer", "call_remote", "reliable")
+func server_autotest_castle_war_cmd(cmd: String, arg: Dictionary = {}) -> void:
+	if not (is_server and multiplayer.is_server() and autotest and mmorpg):
+		return
+	match cmd:
+		"seed_box":
+			castle_box = maxi(0, int(arg.get("amount", 0)))
+			_push_castle_state()
+		"lock_rosters":
+			_srv_ensure_guilds_loaded()
+			_castle_war = CastleWarRules.lock_rosters(_castle_war, _guilds)
+			_push_castle_state()
+		"begin_war":
+			_mmo_begin_war(bool(arg.get("dry_run", false)), int(arg.get("duration_sec", 120)), true)
+			_push_castle_state()
+		"end_war":
+			_mmo_end_war()
+		"grant_gold":
+			var sender := multiplayer.get_remote_sender_id()
+			if players.has(sender):
+				var w := _server_wallet(sender)
+				w["gold"] = mini(GOLD_CAP, int(w["gold"]) + int(arg.get("amount", 0)))
+				_push_wallet(sender)
 
 
 ## --- Client & Server Bug Reports + Self Activity Log + GM Notices -----------

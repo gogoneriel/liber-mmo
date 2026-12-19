@@ -18,6 +18,7 @@ var _hint_lbl: Label
 
 var _open_kind := ""
 var _open_npc_spec: Dictionary = {}
+var _enlist_use_treasury := true
 var _inspect_peer_id := 0
 var _nearest_npc: Dictionary = {}
 var _nearest_portal: Dictionary = {}
@@ -40,6 +41,8 @@ func _ready() -> void:
 		Game.wallet_changed.connect(_refresh_if_open)
 	if Game.has_signal("castle_state_changed") and not Game.castle_state_changed.is_connected(_refresh_if_open):
 		Game.castle_state_changed.connect(_refresh_if_open)
+	if Game.has_signal("castle_war_state_changed") and not Game.castle_war_state_changed.is_connected(_refresh_if_open):
+		Game.castle_war_state_changed.connect(_refresh_if_open)
 
 
 func _exit_tree() -> void:
@@ -457,8 +460,10 @@ func _fill_war_herald() -> void:
 	var v := VBoxContainer.new()
 	v.add_theme_constant_override("separation", 6)
 	var status_line := Label.new()
-	if Game.is_mmorpg_active() and not Game.preview:
-		if Game.c_war_open:
+	if Game.is_mmorpg_active():
+		if Game.preview:
+			status_line.text = "Modo Solo (Teste Offline): teste a Praça do Castelo, inscrição de 500g, Arena 3-Nações e Buff +20% a qualquer hora."
+		elif Game.c_war_open:
 			status_line.text = "A Guerra das Nações está ABERTA. Entre na Arena pelo botão abaixo."
 		else:
 			var left := Game.c_war_next_in
@@ -496,14 +501,8 @@ func _fill_war_herald() -> void:
 	card.add_child(v)
 	_body.add_child(card)
 
-	if Game.is_mmorpg_active() and not Game.preview:
-		var box_lbl := Label.new()
-		box_lbl.text = "Caixa do castelo: %d Ouro. O vencedor leva a caixa, dividida por abates e mortes." % Game.c_castle_box
-		box_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-		box_lbl.add_theme_font_size_override("font_size", 13)
-		box_lbl.add_theme_color_override("font_color", MenuTheme.GOLD)
-		_body.add_child(box_lbl)
-		_add_war_portal_button()
+	if Game.is_mmorpg_active():
+		_fill_herald_castle_war()
 		return
 
 	var votes := Game.c_war_ready_count
@@ -532,12 +531,231 @@ func _fill_war_herald() -> void:
 	_body.add_child(ready_btn)
 
 
+func _fill_herald_castle_war() -> void:
+	var cw: Dictionary = Game.c_castle_war
+	var aw: Dictionary = cw.get("active_war", {})
+	var champ: Dictionary = cw.get("champion", {})
+	var champ_nat := str(champ.get("nation", ""))
+	var champ_secs := Game.champion_seconds_left()
+
+	# 1. Castle Box + Champion Banner card
+	var econ_card := _info_card()
+	var ev := VBoxContainer.new()
+	ev.add_theme_constant_override("separation", 5)
+	var box_lbl := Label.new()
+	box_lbl.text = "Caixa do Castelo: %d Ouro  (20%% dos gastos de ouro + 100%% das inscrições de 500 Ouro)" % Game.c_castle_box
+	box_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	box_lbl.add_theme_font_size_override("font_size", 13)
+	box_lbl.add_theme_color_override("font_color", GOLD_BRIGHT)
+	ev.add_child(box_lbl)
+
+	var payout_hint := Label.new()
+	payout_hint.text = "Recompensa: nação vencedora divide a Caixa por K/D + ganha +20%% HP, +20%% MP e +20%% ATK por 1 semana."
+	payout_hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	payout_hint.add_theme_font_size_override("font_size", 12)
+	payout_hint.add_theme_color_override("font_color", Color(0.84, 0.88, 0.96))
+	ev.add_child(payout_hint)
+
+	var champ_lbl := Label.new()
+	if CastleWarRules.valid_nation(champ_nat) and champ_secs > 0:
+		champ_lbl.text = "Campeã atual do Castelo: %s (+20%% HP/MP/ATK · resta %dd %02dh)" % [Game.nation_name(champ_nat), champ_secs / 86400, (champ_secs % 86400) / 3600]
+		champ_lbl.add_theme_color_override("font_color", Game.nation_color(champ_nat).lerp(Color.WHITE, 0.35))
+	else:
+		champ_lbl.text = "Campeã atual do Castelo: Nenhuma (aguardando próximo domingo 12:00 Brasília)"
+		champ_lbl.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
+	champ_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	champ_lbl.add_theme_font_size_override("font_size", 12)
+	ev.add_child(champ_lbl)
+	econ_card.add_child(ev)
+	_body.add_child(econ_card)
+
+	# 2. Enlistment status, guild list by nation, and leader 500g CTA
+	var enlist_card := _info_card()
+	var lv := VBoxContainer.new()
+	lv.add_theme_constant_override("separation", 6)
+	var enlist_open := bool(cw.get("enlist_open", false))
+	var roster_locked := bool(cw.get("roster_locked", false))
+	var cutoff_in := int(cw.get("cutoff_in", 0))
+	var win_lbl := Label.new()
+	if bool(aw.get("active", false)):
+		var rem := int(aw.get("seconds_left", 0))
+		win_lbl.text = "GUERRA EM ANDAMENTO · %02d:%02d restantes · Elencos travados" % [rem / 60, rem % 60]
+		win_lbl.add_theme_color_override("font_color", Color(0.55, 0.96, 0.65))
+	elif roster_locked:
+		win_lbl.text = "Inscrições encerradas (1h antes). Elencos travados — prepare-se para as 12:00!"
+		win_lbl.add_theme_color_override("font_color", Color(1.0, 0.78, 0.42))
+	elif enlist_open:
+		win_lbl.text = "Inscrições ABERTAS (até dom. 11:00 Brasília · fecha em %dd %02dh %02dm)" % [cutoff_in / 86400, (cutoff_in % 86400) / 3600, (cutoff_in % 3600) / 60]
+		win_lbl.add_theme_color_override("font_color", Color(0.62, 0.92, 1.0))
+	else:
+		win_lbl.text = "Aguardando próxima janela de inscrição."
+		win_lbl.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
+	win_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	win_lbl.add_theme_font_size_override("font_size", 12)
+	lv.add_child(win_lbl)
+
+	var enlisted: Dictionary = cw.get("enlisted_guilds", {})
+	var by_nat := {"drakhar": [], "aethor": [], "uni": []}
+	for gid in enlisted.keys():
+		var g: Dictionary = enlisted[gid]
+		var nat := str(g.get("nation", "aethor"))
+		if by_nat.has(nat):
+			(by_nat[nat] as Array).append("[%s] %s (%d)" % [str(g.get("tag", "")), str(g.get("name", "")), int(g.get("member_count", 1))])
+	for nat in ["drakhar", "aethor", "uni"]:
+		var arr: Array = by_nat[nat]
+		var row_lbl := Label.new()
+		row_lbl.text = "%s (%d): %s" % [Game.nation_name(nat), arr.size(), (", ".join(arr) if not arr.is_empty() else "nenhuma guilda inscrita")]
+		row_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		row_lbl.add_theme_font_size_override("font_size", 12)
+		row_lbl.add_theme_color_override("font_color", Game.nation_color(nat).lerp(Color.WHITE, 0.35))
+		lv.add_child(row_lbl)
+
+	var my_gid := str(cw.get("my_guild_id", ""))
+	var my_enlisted := bool(cw.get("my_guild_enlisted", false))
+	var my_leader := bool(cw.get("my_guild_is_leader", false))
+	var my_treasury := int(cw.get("my_guild_treasury", 0))
+	if my_enlisted:
+		var ok_lbl := Label.new()
+		ok_lbl.text = "Sua guilda está INSCRITA para a Guerra do Castelo! (500 Ouro na Caixa)"
+		ok_lbl.add_theme_font_size_override("font_size", 12)
+		ok_lbl.add_theme_color_override("font_color", Color(0.45, 0.96, 0.58))
+		lv.add_child(ok_lbl)
+	elif my_leader and enlist_open:
+		var pay_row := HBoxContainer.new()
+		pay_row.add_theme_constant_override("separation", 8)
+		var src_btn := Button.new()
+		var use_tr := _enlist_use_treasury
+		src_btn.text = ("Pagar via: Cofre da Guilda (%dg)" % my_treasury) if use_tr else ("Pagar via: Minha Carteira (%dg)" % Game.gold)
+		src_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		src_btn.custom_minimum_size = Vector2(0, 34)
+		src_btn.focus_mode = Control.FOCUS_NONE
+		MenuTheme.apply_button(src_btn, Color(0.62, 0.86, 1.0), 8, 12, 6)
+		src_btn.pressed.connect(func() -> void:
+			_enlist_use_treasury = not _enlist_use_treasury
+			_rebuild_body()
+		)
+		pay_row.add_child(src_btn)
+
+		var enlist_btn := Button.new()
+		enlist_btn.text = "Inscrever Guilda (500g)"
+		enlist_btn.custom_minimum_size = Vector2(190, 34)
+		enlist_btn.focus_mode = Control.FOCUS_NONE
+		MenuTheme.apply_cta(enlist_btn, GOLD)
+		enlist_btn.pressed.connect(func() -> void:
+			Game.request_castle_war_enlist(_enlist_use_treasury)
+			_hint_lbl.text = "Solicitação de inscrição (500 Ouro) enviada ao servidor."
+		)
+		pay_row.add_child(enlist_btn)
+		lv.add_child(pay_row)
+	else:
+		var info_e := Label.new()
+		if my_gid.is_empty():
+			info_e.text = "Regra: entre em uma guilda e peça ao líder para inscrevê-la (500 Ouro, até 1h antes)."
+		elif not my_leader:
+			info_e.text = "Somente o líder da sua guilda pode inscrevê-la na Guerra do Castelo (500 Ouro)."
+		else:
+			info_e.text = "Janela de inscrição fechada para esta rodada."
+		info_e.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		info_e.add_theme_font_size_override("font_size", 12)
+		info_e.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
+		lv.add_child(info_e)
+	enlist_card.add_child(lv)
+	_body.add_child(enlist_card)
+
+	# 3. Last War Recap card (when available)
+	var recap: Dictionary = cw.get("last_recap", {})
+	if not recap.is_empty():
+		var rc := _info_card()
+		var rv := VBoxContainer.new()
+		rv.add_theme_constant_override("separation", 4)
+		var rwin := str(recap.get("winner", "draw"))
+		var rscores: Dictionary = recap.get("scores", {})
+		var rtitle := Label.new()
+		var win_txt := Game.nation_name(rwin) if CastleWarRules.valid_nation(rwin) else "Empate / Sem vencedor"
+		rtitle.text = "Última Guerra: %s  ·  Rocket %d · Arbone %d · Uni %d  ·  Pago: %dg" % [
+			win_txt,
+			int(rscores.get("drakhar", 0)),
+			int(rscores.get("aethor", 0)),
+			int(rscores.get("uni", 0)),
+			int(recap.get("box_paid", 0)),
+		]
+		rtitle.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		rtitle.add_theme_font_size_override("font_size", 12)
+		rtitle.add_theme_color_override("font_color", GOLD)
+		rv.add_child(rtitle)
+		var top: Array = recap.get("top_fighters", [])
+		for i in mini(3, top.size()):
+			var f: Dictionary = top[i]
+			var fl := Label.new()
+			var tag := ("[%s] " % str(f.get("guild_tag", ""))) if not str(f.get("guild_tag", "")).is_empty() else ""
+			fl.text = "#%d %s%s (%s) — %d/%d K/D · +%dg" % [
+				i + 1, tag, str(f.get("name", "?")), Game.nation_name(str(f.get("nation", "aethor"))),
+				int(f.get("kills", 0)), int(f.get("deaths", 0)), int(f.get("gold", 0))
+			]
+			fl.add_theme_font_size_override("font_size", 11)
+			fl.add_theme_color_override("font_color", Color(0.86, 0.90, 0.96))
+			rv.add_child(fl)
+		rc.add_child(rv)
+		_body.add_child(rc)
+
+	# 4. Enter War Arena CTA with eligibility feedback (+ Solo sandbox controls)
+	if Game.preview:
+		var solo_row := HBoxContainer.new()
+		solo_row.add_theme_constant_override("separation", 8)
+		var start_btn := Button.new()
+		start_btn.text = "Testar Guerra Agora (Solo)" if not bool(aw.get("active", false)) else "Voltar para a Arena da Guerra"
+		start_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		start_btn.custom_minimum_size = Vector2(0, 42)
+		start_btn.focus_mode = Control.FOCUS_NONE
+		MenuTheme.apply_cta(start_btn, GOLD)
+		start_btn.pressed.connect(func() -> void:
+			close_modal()
+			if not Game.is_castle_war_active_now():
+				Game.solo_start_castle_war()
+			else:
+				Game.request_zone_travel(ZoneRules.ZONE_WAR)
+		)
+		solo_row.add_child(start_btn)
+		if bool(aw.get("active", false)):
+			var end_btn := Button.new()
+			end_btn.text = "Encerrar & Receber Buff +20%"
+			end_btn.custom_minimum_size = Vector2(210, 42)
+			end_btn.focus_mode = Control.FOCUS_NONE
+			MenuTheme.apply_button(end_btn, Color(0.50, 0.94, 0.62), 8, 12, 6)
+			end_btn.pressed.connect(func() -> void:
+				Game.solo_end_castle_war()
+				_rebuild_body()
+			)
+			solo_row.add_child(end_btn)
+		_body.add_child(solo_row)
+		return
+
+	_add_war_portal_button()
+	if Game.c_war_open and not bool(cw.get("can_enter_ok", false)):
+		var block_lbl := Label.new()
+		var err := str(cw.get("can_enter_error", ""))
+		match err:
+			"need_guild":
+				block_lbl.text = "Entrada bloqueada: você não pertence a uma guilda."
+			"guild_not_enlisted":
+				block_lbl.text = "Entrada bloqueada: sua guilda não foi inscrita antes das 11:00."
+			"joined_after_cutoff":
+				block_lbl.text = "Entrada bloqueada: você entrou na guilda após o fechamento do elenco (11:00)."
+			_:
+				block_lbl.text = "Entrada restrita a membros de guildas inscritas."
+		block_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		block_lbl.add_theme_font_size_override("font_size", 12)
+		block_lbl.add_theme_color_override("font_color", MenuTheme.DANGER)
+		_body.add_child(block_lbl)
+
+
 func _add_war_portal_button() -> void:
 	var war_portal_btn := Button.new()
-	war_portal_btn.text = "Entrar na Arena da Guerra das Nações"
+	war_portal_btn.text = "Entrar na Arena da Guerra do Castelo"
 	war_portal_btn.custom_minimum_size = Vector2(0, 42)
 	war_portal_btn.focus_mode = Control.FOCUS_NONE
-	war_portal_btn.disabled = not Game.preview and not Game.c_war_open
+	var can_enter := Game.preview or (Game.c_war_open and bool(Game.c_castle_war.get("can_enter_ok", true)))
+	war_portal_btn.disabled = not can_enter
 	MenuTheme.apply_cta(war_portal_btn, GOLD)
 	war_portal_btn.pressed.connect(func() -> void:
 		close_modal()

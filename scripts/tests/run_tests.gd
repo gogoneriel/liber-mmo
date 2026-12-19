@@ -70,6 +70,7 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_update_gate.gd",
 	"res://scripts/tests/test_npc_quest_rules.gd",
 	"res://scripts/tests/test_war_schedule_rules.gd",
+	"res://scripts/tests/test_castle_war_rules.gd",
 	"res://scripts/tests/test_chat_rules.gd",
 	"res://scripts/tests/test_capture_rules.gd",
 	"res://scripts/tests/test_wallet_nft_claim.gd",

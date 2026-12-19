@@ -36,7 +36,24 @@ const GM_ACTION_TYPES := [
 	"change_nation",
 	"rollback_snapshot",
 	"send_notice",
+	"castle_war_status",
+	"castle_war_start",
+	"castle_war_end",
+	"castle_war_set_box",
+	"castle_war_set_champion",
 ]
+
+const SERVER_WIDE_GM_ACTIONS := [
+	"castle_war_status",
+	"castle_war_start",
+	"castle_war_end",
+	"castle_war_set_box",
+	"castle_war_set_champion",
+]
+
+
+static func is_server_wide_gm_action(action_type: String) -> bool:
+	return SERVER_WIDE_GM_ACTIONS.has(action_type.strip_edges().to_lower())
 
 
 static func sanitize_text(raw: Variant, max_len: int) -> String:
@@ -142,15 +159,22 @@ static func validate_gm_action(raw: Variant) -> Dictionary:
 	var action_id := sanitize_text(d.get("action_id", ""), 64)
 	if action_id.is_empty():
 		return {"ok": false, "error": "missing_action_id", "action": {}}
-	var account_key := sanitize_text(d.get("account_key", ""), 64)
-	if account_key.is_empty():
-		return {"ok": false, "error": "missing_account_key", "action": {}}
-	var char_id := sanitize_text(d.get("char_id", ""), 48)
-	if char_id.is_empty():
-		return {"ok": false, "error": "missing_char_id", "action": {}}
 	var action_type := str(d.get("type", "")).strip_edges().to_lower()
 	if not GM_ACTION_TYPES.has(action_type):
 		return {"ok": false, "error": "unknown_action_type", "action": {}}
+	var server_wide := is_server_wide_gm_action(action_type)
+	var account_key := sanitize_text(d.get("account_key", ""), 64)
+	if account_key.is_empty():
+		if server_wide:
+			account_key = "__server__"
+		else:
+			return {"ok": false, "error": "missing_account_key", "action": {}}
+	var char_id := sanitize_text(d.get("char_id", ""), 48)
+	if char_id.is_empty():
+		if server_wide:
+			char_id = "__castle_war__"
+		else:
+			return {"ok": false, "error": "missing_char_id", "action": {}}
 	var reason := sanitize_text(d.get("reason", ""), MAX_REASON_LEN)
 	if reason.length() < 3:
 		return {"ok": false, "error": "reason_required", "action": {}}

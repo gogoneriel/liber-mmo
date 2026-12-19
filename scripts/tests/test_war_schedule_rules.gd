@@ -39,4 +39,19 @@ static func run() -> Dictionary:
 		failures.append("mid-week the next start is the coming Sunday")
 	if WarScheduleRules.describe(SUN - 7200).find("domingo") < 0 or WarScheduleRules.describe(SUN + 60).find("aberta") < 0:
 		failures.append("describe lines are wrong")
+	# 1-hour guild enlistment cutoff (11:00 Brasilia = SUN - 3600).
+	if WarScheduleRules.enlist_deadline(SUN) != SUN - 3600:
+		failures.append("enlist_deadline must be 1 hour before Sunday start")
+	if not WarScheduleRules.is_enlistment_open(SUN - 3601) or WarScheduleRules.is_enlistment_open(SUN - 3600):
+		failures.append("enlistment must stay open until 1h before war and close at exact cutoff")
+	if WarScheduleRules.is_enlistment_open(SUN + 60):
+		failures.append("enlistment must be closed while the war is open")
+	if not WarScheduleRules.is_enlistment_open(SUN + WarScheduleRules.DURATION_SECONDS):
+		failures.append("enlistment for next week must open as soon as the war closes")
+	if WarScheduleRules.seconds_until_cutoff(SUN - 4000) != 400 or WarScheduleRules.seconds_until_cutoff(SUN - 100) != 0:
+		failures.append("seconds_until_cutoff is wrong")
+	if WarScheduleRules.current_slot_id(SUN + 60) != SUN or WarScheduleRules.current_slot_id(SUN - 100) != SUN:
+		failures.append("current_slot_id must identify active or upcoming Sunday slot")
+	if WarScheduleRules.next_war_start_after(SUN) != NEXT_SUN:
+		failures.append("next_war_start_after must return next Sunday start")
 	return {"pass": failures.is_empty(), "failures": failures}

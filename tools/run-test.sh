@@ -229,6 +229,10 @@ run_scenarios() {
   # portal -> mob kill (XP + quest kill + loot drop) -> pickup -> back home.
   run_mmorpg || failed=1
 
+  # Weekly Sunday Castle War (--mmorpg): 500g guild enlistment -> roster lock ->
+  # ZONE_WAR entry -> 3-nation relic capture + superchat -> payout + +20% buff.
+  run_castle_war || failed=1
+
   if [ "$failed" -ne 0 ]; then
     exit 1
   fi
@@ -237,6 +241,11 @@ run_scenarios() {
 run_mmorpg() {
   run_scenario mmorpg 120 "--class=warrior --hunt-zones" "-" \
     "selftest: mmorpg ok" --mmorpg --hunt-zones
+}
+
+run_castle_war() {
+  run_scenario castle-war 60 "" "-" \
+    "selftest: castle-war ok" --mmorpg
 }
 
 case "$MODE" in
@@ -249,6 +258,9 @@ case "$MODE" in
     ;;
   mmorpg)
     run_mmorpg
+    ;;
+  castle-war)
+    run_castle_war
     ;;
   tower-pvp)
     run_scenario tower-pvp 60 "--tower --tower-pvp" "--tower --tower-pvp" \
