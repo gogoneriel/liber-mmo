@@ -90,13 +90,15 @@ static func mic_state(open_mic: bool, ptt_held: bool) -> bool:
 	return open_mic or ptt_held
 
 
-## Which channel the mic feeds. Most specific wins: radio key in War, then an
-## active 1:1 call, then joined party voice, then people standing nearby.
+## Which channel the mic feeds. Inside an active War zone, everyone in the
+## same nation shares the Nation War Party voice room unless on a 1:1 call.
 static func pick_kind(radio_held: bool, in_war: bool, in_call: bool, in_party_voice: bool) -> int:
 	if radio_held and in_war:
 		return KIND_NATION
 	if in_call:
 		return KIND_DIRECT
+	if in_war:
+		return KIND_NATION
 	if in_party_voice:
 		return KIND_PARTY
 	return KIND_PROXIMITY
@@ -143,6 +145,8 @@ static func recipients(kind: int, sender: Dictionary, candidates: Array, in_war:
 	# On the unified server the War is a zone: whoever stands in it is at war.
 	var sender_zone := str(sender.get("zone", ""))
 	var war_here := in_war or sender_zone == "war"
+	if war_here and bool(sender.get("war_muted", false)) and (kind == KIND_NATION or kind == KIND_PROXIMITY):
+		return out
 	for c in candidates:
 		var cand: Dictionary = c
 		var cid := int(cand.get("id", 0))

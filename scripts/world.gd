@@ -67,6 +67,8 @@ var _ring: MeshInstance3D
 var _zone_mat_cache := {}
 var _crystal_material: StandardMaterial3D
 var _ring_material: StandardMaterial3D
+var _war_relic_beam_mat: StandardMaterial3D
+var _champion_banner_mats: Array = []
 var _gold := Color(1.0, 0.8, 0.25)
 var _tower_clearing := false
 var _tower_card: TowerCard
@@ -441,6 +443,7 @@ func _physics_process(delta: float) -> void:
 			var d_c := Vector2(me_c.position.x - stairs_c.x, me_c.position.z - stairs_c.z).length()
 			if d_c <= TowerFloors.STAIRS_REACH * 0.85:
 				request_ascend_stairs()
+	_update_relig_visuals()
 	# The local client reads its own input and sends the intent to the server
 	# at 30 Hz (plus immediately on input/stop edge) via Game, tagged with a
 	# monotonic sequence number for client-side prediction reconciliation.
@@ -1817,6 +1820,42 @@ func _build_war_arena(root: Node3D) -> void:
 	glow.light_energy = 2.5
 	root.add_child(glow)
 
+	# Vertical Central Relic sky-beacon for clear 3-nation ownership readability.
+	_war_relic_beam_mat = StandardMaterial3D.new()
+	_war_relic_beam_mat.albedo_color = Color(_gold.r, _gold.g, _gold.b, 0.22)
+	_war_relic_beam_mat.emission_enabled = true
+	_war_relic_beam_mat.emission = _gold
+	_war_relic_beam_mat.emission_energy_multiplier = 2.5
+	_war_relic_beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_war_relic_beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_static_cyl(root, 0.45, 18.0, 12, Vector3(0.0, 12.5, 0.0), _war_relic_beam_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
+	# Symmetric 3-nation spawn beacons (Rocket North, Arbone SW, Uni SE).
+	var camp_specs := [
+		{"faction": "drakhar", "pos": Vector3(0.0, 0.0, -40.0), "yaw": 0.0},
+		{"faction": "aethor", "pos": Vector3(-34.6, 0.0, 20.0), "yaw": 120.0},
+		{"faction": "uni", "pos": Vector3(34.6, 0.0, 20.0), "yaw": -120.0},
+	]
+	for camp in camp_specs:
+		var cpos: Vector3 = camp["pos"]
+		var ccol := Game.nation_color(str(camp["faction"]))
+		var cmat := StandardMaterial3D.new()
+		cmat.albedo_color = ccol
+		cmat.emission_enabled = true
+		cmat.emission = ccol
+		cmat.emission_energy_multiplier = 1.8
+		_static_cyl(root, 1.1, 0.4, 8, Vector3(cpos.x, 0.2, cpos.z), stone)
+		_static_cyl(root, 0.16, 6.0, 8, Vector3(cpos.x, 3.0, cpos.z), stone)
+		var cloth := QuadMesh.new()
+		cloth.size = Vector2(2.2, 3.4)
+		var flag := MeshInstance3D.new()
+		flag.mesh = cloth
+		flag.position = Vector3(cpos.x, 4.4, cpos.z)
+		flag.rotation_degrees = Vector3(0.0, float(camp["yaw"]), 0.0)
+		cmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		flag.material_override = cmat
+		root.add_child(flag)
+
 
 ## 90m x 90m Castle Main Square (docs/design/castle-square.md):
 ## shared peacetime sanctuary with Central Fountain, North Keep Terrace,
@@ -2030,6 +2069,29 @@ func _build_castle_courtyard(root: Node3D, sliced: bool = false) -> void:
 	for b in CastleLayout.KEEP_BANNERS:
 		_place_castle_banner(b, 5.4, trim_stone, root)
 
+	# Dynamic Castle Champion Victory Banners flanking the Central Fountain / Herald path.
+	_champion_banner_mats.clear()
+	for cx in [-6.8, 6.8]:
+		var pole_pos := Vector3(cx, 0.0, -9.8)
+		_static_cyl(root, 0.16, 6.4, 8, Vector3(pole_pos.x, 3.2, pole_pos.z), trim_stone)
+		_static_cyl(root, 0.34, 0.38, 8, Vector3(pole_pos.x, 6.45, pole_pos.z), _gold_material())
+		_static_box(root, Vector3(2.5, 0.14, 0.14), Vector3(pole_pos.x, 6.22, pole_pos.z + 0.16), _gold_material())
+		var cloth := QuadMesh.new()
+		cloth.size = Vector2(2.2, 3.8)
+		var cbanner := MeshInstance3D.new()
+		cbanner.mesh = cloth
+		cbanner.position = Vector3(pole_pos.x, 4.3, pole_pos.z + 0.18)
+		var cmat := StandardMaterial3D.new()
+		cmat.albedo_color = Color(0.58, 0.44, 0.18)
+		cmat.roughness = 0.68
+		cmat.emission_enabled = true
+		cmat.emission = Color(0.58, 0.44, 0.18) * 0.08
+		cmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		cbanner.material_override = cmat
+		root.add_child(cbanner)
+		_champion_banner_mats.append(cmat)
+	update_champion_banners(Game.c_champion_nation)
+
 	# Balanced courtyard dressing: avenue lamp braziers, fountain plaza planters/benches,
 	# and West Market Row supply clusters.
 	if sliced:
@@ -2144,10 +2206,57 @@ func _tune_castle_piece_meshes(node: Node, cast_shadow: bool, lod_bias: float) -
 		_tune_castle_piece_meshes(child, cast_shadow, lod_bias)
 
 
+func _gold_material() -> StandardMaterial3D:
+	var m := StandardMaterial3D.new()
+	m.albedo_color = _gold
+	m.metallic = 0.75
+	m.roughness = 0.25
+	m.emission_enabled = true
+	m.emission = _gold * 0.4
+	return m
+
+
+func update_champion_banners(nation: String) -> void:
+	var has_champ := CastleWarRules.valid_nation(nation)
+	var col := Game.nation_color(nation) if has_champ else Color(0.58, 0.44, 0.18)
+	for mat_v in _champion_banner_mats:
+		var mat := mat_v as StandardMaterial3D
+		if mat == null:
+			continue
+		mat.albedo_color = col
+		mat.emission = col * (0.40 if has_champ else 0.08)
+
+
 ## The crystal keeps its gold while nobody holds; the ring shows who is
 ## alone inside the radius (faction color), white while contested.
 func _update_relig_visuals() -> void:
 	if _ring == null:
+		return
+	if Game.is_mmorpg_active():
+		var aw: Dictionary = Game.c_castle_war.get("active_war", {}) if not (Game.is_server and multiplayer.is_server()) else Game._castle_war.get("active_war", {})
+		var rel: Dictionary = aw.get("relic", {})
+		var owner_n := str(rel.get("owner", ""))
+		var cap_n := str(rel.get("capturing", ""))
+		var cont := bool(rel.get("contested", false))
+		var prog := float(rel.get("progress", 0.0))
+		var ring_col := Color(_gold, 0.18)
+		var cry_col := _gold
+		if cont:
+			var pulse := 0.24 + 0.14 * absf(sin(float(Time.get_ticks_msec()) * 0.008))
+			ring_col = Color(1.0, 1.0, 1.0, pulse)
+		elif not owner_n.is_empty():
+			cry_col = Game.nation_color(owner_n)
+			ring_col = Color(cry_col, 0.26)
+		elif not cap_n.is_empty() and prog > 0.0:
+			var ccol := Game.nation_color(cap_n)
+			ring_col = Color(ccol, 0.14 + 0.14 * (prog / 100.0))
+			cry_col = _gold.lerp(ccol, (prog / 100.0) * 0.7)
+		_ring_material.albedo_color = ring_col
+		_crystal_material.albedo_color = cry_col
+		_crystal_material.emission = cry_col
+		if _war_relic_beam_mat != null:
+			_war_relic_beam_mat.albedo_color = Color(cry_col.r, cry_col.g, cry_col.b, 0.26 if not owner_n.is_empty() else 0.16)
+			_war_relic_beam_mat.emission = cry_col
 		return
 	var control := Game.c_control if not (Game.is_server and multiplayer.is_server()) else Game.control
 	var contested_flag := Game.c_contested if not (Game.is_server and multiplayer.is_server()) else Game.contested

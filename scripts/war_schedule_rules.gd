@@ -15,6 +15,8 @@ const START_HOUR_UTC := 15
 const DURATION_SECONDS := 1800
 ## The notice window before the start, for the HUD and the chat call.
 const COUNTDOWN_SECONDS := 300
+## Guild enlistment closes 1 hour before Sunday 12:00 Brasilia (11:00 Brasilia).
+const ENLIST_CUTOFF_SECONDS := 3600
 
 
 ## Day of the week for a unix time: 0 is Sunday. 1970-01-01 was a Thursday.
@@ -34,6 +36,41 @@ static func last_start(unix: int) -> int:
 ## Start of the first slot strictly after `unix`.
 static func next_start(unix: int) -> int:
 	return last_start(unix) + WEEK_SECONDS
+
+
+## Slot identifier (Sunday 15:00 UTC unix timestamp) for the currently active
+## war if open, or the upcoming Sunday war otherwise.
+static func current_slot_id(unix: int) -> int:
+	if is_open(unix):
+		return last_start(unix)
+	return next_start(unix)
+
+
+## Unix timestamp when guild enlistment closes for `slot_start` (1h before).
+static func enlist_deadline(slot_start: int) -> int:
+	return slot_start - ENLIST_CUTOFF_SECONDS
+
+
+## Next Sunday's war start strictly after `slot_start` (weekly buff expiry).
+static func next_war_start_after(slot_start: int) -> int:
+	return slot_start + WEEK_SECONDS
+
+
+## True while guild leaders can still enlist for the upcoming Sunday war.
+## Opens immediately after the previous war closes and locks 1h before start.
+static func is_enlistment_open(unix: int) -> bool:
+	if is_open(unix):
+		return false
+	var slot := next_start(unix)
+	return unix < enlist_deadline(slot)
+
+
+## Seconds until the 1-hour enlistment cutoff for the upcoming war. 0 once
+## closed or while the war is running.
+static func seconds_until_cutoff(unix: int) -> int:
+	if not is_enlistment_open(unix):
+		return 0
+	return maxi(0, enlist_deadline(next_start(unix)) - unix)
 
 
 static func is_open(unix: int) -> bool:

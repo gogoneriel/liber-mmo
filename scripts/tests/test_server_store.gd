@@ -12,20 +12,21 @@ const GM_NOTICES := "user://_t_store_gm_notices.cfg"
 const PRESENCE := "user://_t_store_presence.cfg"
 const BUGS := "user://_t_store_bugs.cfg"
 const ACTIVITY := "user://_t_store_activity.cfg"
+const CASTLE_WAR := "user://_t_store_castle_war.cfg"
 
 
 static func _reset() -> void:
 	for path in [
 		ROSTER, AUCTION, NAMES, ECONOMY, GM_QUEUE, GM_RECEIPTS, GM_NOTICES,
 		PRESENCE, "user://_t_store_presence_7777.cfg", "user://_t_store_presence_7778.cfg", "user://_t_store_presence_7779.cfg",
-		BUGS, ACTIVITY,
+		BUGS, ACTIVITY, CASTLE_WAR,
 	]:
 		ConfigFile.new().save(path)
 		ConfigFile.new().save(ServerStore._bak_path(path))
 
 
 static func _store() -> ServerStore:
-	var store := ServerStore.new(ROSTER, AUCTION, NAMES, true, ECONOMY, GM_QUEUE, GM_NOTICES, PRESENCE, BUGS, ACTIVITY, GM_RECEIPTS)
+	var store := ServerStore.new(ROSTER, AUCTION, NAMES, true, ECONOMY, GM_QUEUE, GM_NOTICES, PRESENCE, BUGS, ACTIVITY, GM_RECEIPTS, CASTLE_WAR)
 	store.load_all()
 	return store
 
@@ -203,6 +204,27 @@ static func run() -> Dictionary:
 	var act := gm.get_activity("acc_a", "c1", 10)
 	if act.size() != 1 or str((act[0] as Dictionary).get("summary", "")) != "Level 1 -> 5":
 		failures.append("activity log must persist per character")
+
+	# Castle War crash-safe persistence + .bak recovery + offline gold payout crediting.
+	var cw_store := _store()
+	var cw1 := CastleWarRules.create_state(1797174000)
+	cw1["champion"] = {"nation": "uni", "won_at": 1797175800, "expires_at": 1797778800, "slot_start": 1797174000}
+	cw_store.set_castle_war_state(cw1, true)
+	var cw2 := cw1.duplicate(true)
+	cw2["roster_locked"] = true
+	cw2["locked_rosters"] = {"g1": ["acc_a:c1"]}
+	cw_store.set_castle_war_state(cw2, true)
+	var cw_reloaded := _store().get_castle_war_state()
+	if not bool(cw_reloaded.get("roster_locked", false)) or str((cw_reloaded.get("champion", {}) as Dictionary).get("nation", "")) != "uni":
+		failures.append("castle war state must persist across restarts")
+	ConfigFile.new().save(CASTLE_WAR)
+	var cw_bak := _store().get_castle_war_state()
+	if str((cw_bak.get("champion", {}) as Dictionary).get("nation", "")) != "uni":
+		failures.append("castle war state must recover from .bak when primary is wiped")
+	var pre_gold := int((_store().get_roster("acc_a")[0] as Dictionary).get("gold", 0))
+	var credited := _store().credit_character_gold("acc_a", str((_store().get_roster("acc_a")[0] as Dictionary).get("id", "")), 777, 99999, true)
+	if not bool(credited.get("ok", false)) or int(credited.get("after", 0)) != mini(99999, pre_gold + 777):
+		failures.append("credit_character_gold must safely pay offline character gold")
 
 	# Disabled store (autotest) never touches disk.
 	var off := ServerStore.new(ROSTER, AUCTION, NAMES, false)

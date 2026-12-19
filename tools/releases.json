@@ -1,5 +1,33 @@
 [
   {
+    "build": "29",
+    "date": "2026-12-19",
+    "title": {
+      "pt-BR": "Guerra Semanal do Castelo, Castelo Solo e Menu",
+      "en": "Weekly Sunday Castle War, Solo Castle Mode & Menu Exit"
+    },
+    "summary": {
+      "pt-BR": "A Guerra do Castelo de domingo às 12:00 (Brasília) chegou com batalha de 3 nações pela Relíquia Central, inscrição de guildas (500 Ouro), Caixa do Castelo paga por K/D (online e offline), Buff Campeão +20% HP/MP/ATK por 1 semana, Grupo da Nação com Superchat e modo Castelo Solo para testar tudo offline.",
+      "en": "The Sunday 12:00 BRT Castle War is live: 3-nation Central Relic battle, 500g guild enlistment with 1-hour roster lock, K/D Castle Box payouts (online & offline), weekly +20% HP/MP/ATK Champion nation buff, Nation War Party with leader voice mute & Superchat, Solo Castle testing mode, and a Main Menu Exit button."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Guerra do Castelo (domingo 12:00 Brasília, 30 min): Rocket vs Arbone vs Uni pela Relíquia Central (+5 captura, +1/10s posse, +1 abate)",
+        "Inscrição de guildas pelo líder (500 Ouro do Cofre ou Carteira, 100% na Caixa do Castelo) com travamento de elenco 1 hora antes",
+        "Prêmio da Caixa do Castelo dividido por K/D entre vencedores (crédito automático mesmo offline) + Buff Campeão +20% HP/MP/ATK por 1 semana e estandartes na Praça",
+        "Grupo da Nação automático na Guerra com voz de nação, botão de silenciar/ativar voz por líderes e Superchat tático (/war)",
+        "Modo Castelo Solo no menu principal para explorar a Praça do Castelo e testar a Guerra do Castelo offline a qualquer hora, além do botão Sair no menu principal"
+      ],
+      "en": [
+        "Weekly Sunday Castle War (12:00 BRT, 30 min): Rocket vs Arbone vs Uni fighting over the Central Relic (+5 capture, +1/10s hold, +1 kill)",
+        "Leader-only 500g guild enlistment (Guild Treasury or Personal Wallet, 100% into the Castle Box) with 1-hour roster snapshot lock",
+        "Castle Box K/D payout to winning fighters (including automatic offline gold crediting) + weekly +20% HP/MP/ATK Champion buff and Castle Square banners",
+        "Automatic Nation War Party with nation voice, enlisted guild leader voice mute/unmute controls, and tactical Superchat banners (/war)",
+        "Solo Castle mode from the main menu to explore Castle Square and test Castle War offline anytime, plus a dedicated Main Menu Exit button"
+      ]
+    }
+  },
+  {
     "build": "28",
     "date": "2026-12-19",
     "title": {
