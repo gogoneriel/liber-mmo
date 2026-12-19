@@ -1,5 +1,31 @@
 [
   {
+    "build": "28",
+    "date": "2026-12-18",
+    "title": {
+      "pt-BR": "Movimento Mais Suave e Menos Travadas",
+      "en": "Smoother Movement, Fewer Hitches"
+    },
+    "summary": {
+      "pt-BR": "Seu herói agora responde na hora às teclas, com correções suaves do servidor, e o jogo trava menos em combate, ao entrar nas zonas e com muitos efeitos na tela.",
+      "en": "Your hero now responds instantly to your keys with smooth server corrections, and the game hitches less in combat, on zone entry, and with lots of effects on screen."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Previsão de movimento no cliente com correção suave: sem atraso ao andar e sem 'puxões' para trás",
+        "Servidor envia combate, movimento e chat em canais separados e só para quem está na mesma zona",
+        "Efeitos de sangue e partículas reaproveitados e shaders pré-carregados ao entrar no mundo: menos quedas de FPS",
+        "Câmera mais estável perto de paredes e animações de andar/parar sem 'piscar'"
+      ],
+      "en": [
+        "Client-side movement prediction with soft correction: no input delay and no rubber-banding",
+        "The server sends combat, movement, and chat on separate channels, only to players in the same zone",
+        "Pooled blood and particle effects plus shaders prewarmed on world entry: fewer FPS drops",
+        "Steadier camera near walls and walk/stop animations that no longer pop"
+      ]
+    }
+  },
+  {
     "build": "27",
     "date": "2026-12-18",
     "title": {

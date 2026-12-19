@@ -98,9 +98,12 @@ var owner_id := 1
 var info: Dictionary = {}
 ## Set before add_child for server-spawned NPCs: wins over the roster.
 var custom_info: Dictionary = {}
+static var _active_clone_counts: Dictionary = {}
+
 var is_mob := false
 var is_clone := false
 var clone_owner_id := 0
+var _clone_registered := false
 var clone_ratio := CloneRules.DEFAULT_RATIO
 var clone_until := 0.0
 var clone_slot_index := 0
@@ -118,9 +121,14 @@ var _remote_sprint := false
 ## Skill slot held for aiming (keys 2..6), 0 when none.
 var held_slot := 0
 var sync_accum := 0.0
+var last_input_seq := 0
 var remote_target := Vector3.ZERO
 var remote_has_target := false
 var _net_buf: Dictionary = NetInterp.new_state()
+var _csp: Dictionary = NetInterp.new_csp_state()
+var _csp_visual_offset := Vector3.ZERO
+var _synced_speed_factor := 1.0
+var _pred_jump_at := -10.0
 var _net_yaw_override := 0.0
 var _net_yaw_override_until := 0.0
 var anim: AnimationPlayer
@@ -252,6 +260,13 @@ var _visual_vel := Vector3.ZERO
 var _windup_progress := 0.0
 var _cam_shake_left := 0.0
 var _cam_shake_amp := 0.0
+var _cam_pivot: Node3D
+var _cam_node: Camera3D
+var _cam_target_dist := CAM_DIST
+var _cam_smooth_dist := CAM_DIST
+var _anim_speed_ema := 0.0
+var _move_stop_hold := 0.0
+const MOVE_STOP_HYSTERESIS := 0.08
 var class_code := "paladin"
 ## "key=branch,key=branch" locked at register. Empty ships every base effect.
 var evolutions := ""
@@ -281,6 +296,13 @@ var _anim_strikes: Array[String] = []
 var queued_from_auto := false
 var _aura_nodes: Dictionary = {}
 var _aura_sig := ""
+var _hover_next_at := 0.0
+var _hover_last_mouse := Vector2(-9999.0, -9999.0)
+var _hovered_pawn: CharacterBody3D = null
+var _bar_last_frac := -1.0
+var _bar_last_bg_vis := false
+var _status_tag_sig := ""
+var _status_tag_next_at := 0.0
 ## Playback rate locked while a strike, hit, or death clip is on screen.
 var _action_anim_speed := 1.0
 ## Base scale and resting Y offset of the body mesh, from MESH_BODIES.
@@ -386,6 +408,8 @@ func _ready() -> void:
 		_cam_yaw = PI / 2.0
 	if local_view:
 		arm = SpringArm3D.new()
+		_cam_target_dist = CAM_DIST
+		_cam_smooth_dist = CAM_DIST
 		arm.spring_length = CAM_DIST
 		arm.position = Vector3(0, 1.2, 0)
 		arm.margin = 0.25
@@ -394,9 +418,11 @@ func _ready() -> void:
 		arm.collision_mask = 1
 		add_child(arm)
 		arm.add_excluded_object(get_rid())
-		var cam := Camera3D.new()
-		arm.add_child(cam)
-		cam.current = true
+		_cam_pivot = Node3D.new()
+		arm.add_child(_cam_pivot)
+		_cam_node = Camera3D.new()
+		_cam_pivot.add_child(_cam_node)
+		_cam_node.current = true
 		_apply_camera_rig()
 		_target_marker = Label3D.new()
 		_target_marker.text = "▼"
@@ -413,6 +439,7 @@ func _ready() -> void:
 		_aim_indicator.setup(self)
 		add_child(_aim_indicator)
 	last_anim_pos = global_position
+	_sync_clone_registry()
 	_apply_visual_state()
 
 
@@ -501,6 +528,7 @@ func _refresh_info() -> void:
 
 
 func _exit_tree() -> void:
+	_sync_clone_registry(true)
 	if Game.players_changed.is_connected(_refresh_info):
 		Game.players_changed.disconnect(_refresh_info)
 	if Game.quests_changed.is_connected(_refresh_quest_marker):
@@ -971,10 +999,14 @@ func apply_spawn_spec(spec: Dictionary) -> void:
 	var server_t := float(spec.get("server_t", Game.net_server_clock()))
 	position = pos
 	rotation.y = yaw
+	velocity = Vector3.ZERO
 	remote_target = pos
 	remote_has_target = true
 	_remote_sprint = sprint
-	NetInterp.push(_net_buf, server_t, pos, yaw, Vector3.ZERO, sprint, true)
+	NetInterp.push(_net_buf, server_t, pos, yaw, Vector3.ZERO, sprint, true, Time.get_ticks_msec() * 0.001)
+	_csp = NetInterp.new_csp_state()
+	NetInterp.reconcile_csp(_csp, pos, pos, 0, true, false)
+	_csp_visual_offset = Vector3.ZERO
 	var spec_info_v: Variant = spec.get("info", {})
 	if spec_info_v is Dictionary and not (spec_info_v as Dictionary).is_empty():
 		var sd: Dictionary = spec_info_v
@@ -1006,19 +1038,51 @@ func apply_spawn_spec(spec: Dictionary) -> void:
 	_apply_visual_state()
 
 
+func _uses_csp() -> bool:
+	return arm != null and not Game.preview and not Game.is_server and not is_mob and not is_clone and not _is_bystander()
+
+
+func record_predicted_input(seq: int, moving: bool) -> void:
+	if _uses_csp():
+		NetInterp.record_csp_sample(_csp, seq, position, moving)
+
+
 ## Client: accept a batched snapshot or explicit teleport snap from Game.
-func apply_net_state(server_t: float, pos: Vector3, yaw: float, vel: Vector3, sprint: bool, snap: bool, travel_kind: String = "") -> void:
+func apply_net_state(server_t: float, pos: Vector3, yaw: float, vel: Vector3, sprint: bool, snap: bool, travel_kind: String = "", ack_seq: int = 0) -> void:
 	var prev_pos := position
 	remote_target = pos
 	remote_has_target = true
 	_remote_sprint = sprint
-	var snapped := NetInterp.push(_net_buf, server_t, pos, yaw, vel, sprint, snap)
+	var snapped := NetInterp.push(_net_buf, server_t, pos, yaw, vel, sprint, snap, Time.get_ticks_msec() * 0.001)
+	if _uses_csp():
+		var is_moving := steer_intent().length() > 0.01 or Vector2(velocity.x, velocity.z).length() > 0.2
+		var rec := NetInterp.reconcile_csp(_csp, position, pos, ack_seq, snap, is_moving)
+		if bool(rec["snapped"]):
+			position = rec["pos"]
+			velocity = Vector3.ZERO if snap else vel
+			if snap:
+				rotation.y = yaw
+			if not travel_kind.is_empty():
+				_start_travel(prev_pos, pos, travel_kind)
+			last_anim_pos = global_position
+			_anim_speed_ema = 0.0
+			_move_stop_hold = 0.0
+			_foot_dist = 0.0
+			_foot_wait = 0.25
+			_csp_visual_offset = Vector3.ZERO
+			_apply_camera_rig()
+		elif bool(rec["corrected"]):
+			position = rec["pos"]
+			last_anim_pos += rec["delta"] as Vector3
+		return
 	if snapped:
 		position = pos
 		rotation.y = yaw
 		if not travel_kind.is_empty():
 			_start_travel(prev_pos, pos, travel_kind)
 		last_anim_pos = global_position
+		_anim_speed_ema = 0.0
+		_move_stop_hold = 0.0
 		_foot_dist = 0.0
 		_foot_wait = 0.25
 		_apply_camera_rig()
@@ -1059,14 +1123,19 @@ func _start_travel(from_pos: Vector3, to_pos: Vector3, kind: String) -> void:
 ## ------------------------------------------------------------------- frame --
 
 func _process(delta: float) -> void:
-	if Game.preview or (Game.is_server and multiplayer.is_server()):
+	if Game.is_server and multiplayer.is_server():
 		return
 	if not visible and arm == null:
 		return
 	var dt := minf(delta, 0.1)
-	if bool(_net_buf.get("has", false)):
-		var delay := NetInterp.LOCAL_DELAY if arm != null else NetInterp.REMOTE_DELAY
-		var sample := NetInterp.sample(_net_buf, Game.net_server_clock() - delay, dt)
+	if Game.preview:
+		_tick_camera_visuals(dt)
+		return
+	if _uses_csp():
+		_csp_visual_offset = NetInterp.decay_csp_error(_csp, dt)
+	elif bool(_net_buf.get("has", false)):
+		var delay := NetInterp.recommended_delay(_net_buf, NetInterp.REMOTE_DELAY)
+		var sample := NetInterp.sample(_net_buf, Game.net_server_clock() - delay, dt, _stand_floor_y() + 0.9, ARENA_HALF)
 		position = sample["pos"]
 		var want_yaw := float(sample["yaw"])
 		if arm == null and Game.clock() < _net_yaw_override_until:
@@ -1074,10 +1143,13 @@ func _process(delta: float) -> void:
 		rotation.y = want_yaw
 		if bool(sample.get("snapped", false)):
 			last_anim_pos = global_position
+			_anim_speed_ema = 0.0
+			_move_stop_hold = 0.0
 			_foot_dist = 0.0
-	_apply_camera_rig()
-	_frame_delta = dt
-	_update_anim()
+	_tick_camera_visuals(dt)
+	if not _uses_csp():
+		_frame_delta = dt
+		_update_anim()
 	if _telegraph != null and _telegraph.visible:
 		_telegraph.global_position = Vector3(position.x, AimIndicator.floor_ground_y(position.y), position.z)
 		_telegraph.rotation = Vector3(0.0, _telegraph_yaw, 0.0)
@@ -1096,6 +1168,10 @@ func _physics_process(delta: float) -> void:
 		_update_anim()
 	elif Game.is_server and multiplayer.is_server():
 		return
+	elif _uses_csp():
+		_client_predict_step(capped)
+		_frame_delta = capped
+		_update_anim()
 	if arm != null:
 		_tick_approach()
 	if DisplayServer.get_name() == "headless":
@@ -1120,6 +1196,47 @@ func _physics_process(delta: float) -> void:
 		_telegraph.rotation = Vector3(0.0, _telegraph_yaw, 0.0)
 	_refresh_zone_ring()
 	_refresh_echoes()
+
+
+## Owning client local movement & jump prediction (reconciled against server
+## snapshots via NetInterp.reconcile_csp). Zero damage or combat prediction.
+func _client_predict_step(capped: float) -> void:
+	if not alive:
+		velocity = Vector3.ZERO
+		queued_jump = false
+		return
+	velocity.y -= JumpRules.GRAVITY * capped
+	if Game.tower_hold or Game.c_phase == "encerrada":
+		queued_jump = false
+		velocity.x = 0.0
+		velocity.z = 0.0
+		move_and_slide()
+		_catch_floor()
+		return
+	if queued_jump:
+		queued_jump = false
+		var grounded := is_on_floor()
+		var cc_blocked := bool(_flag_mirror.get("stun", false)) or bool(_flag_mirror.get("root", false)) \
+			or bool(_flag_mirror.get("sleep", false)) or bool(_flag_mirror.get("polymorph", false))
+		if JumpRules.can_jump(alive, Game.c_phase != "encerrada", cc_blocked, grounded, air_jumps_used):
+			velocity.y = JumpRules.JUMP_IMPULSE
+			air_jumps_used = JumpRules.air_jumps_after(grounded, air_jumps_used)
+			_pred_jump_at = Game.clock()
+			_play_jump_anim(grounded)
+	var can_move_local := not bool(_flag_mirror.get("stun", false)) and not bool(_flag_mirror.get("root", false)) and not bool(_flag_mirror.get("sleep", false))
+	var factor := _synced_speed_factor if can_move_local else 0.0
+	if factor <= 0.0:
+		velocity.x = 0.0
+		velocity.z = 0.0
+		move_and_slide()
+		_catch_floor()
+	else:
+		var sprint_mult := SPRINT_MULT if _read_sprint() else 1.0
+		_apply_motion(steer_intent(), factor * sprint_mult, capped)
+	_turn_toward_lock(capped)
+	if is_on_floor():
+		air_jumps_used = 0
+		_cut_jump_anim()
 
 
 ## Preview parity: gravity, jump, motion and the full combat/status/respawn
@@ -1233,10 +1350,11 @@ func _tick_visuals(delta: float) -> void:
 		var atk_imp := Vector3.ZERO
 		if _action_kind == "attack" and _action_anim_left > 0.0 and _attack_span > 0.05:
 			atk_imp = BattleMotion.attack_body_impulse(_swing_variant, _attack_elapsed / _attack_span)
+		var csp_off := _csp_visual_offset.rotated(Vector3.UP, -rotation.y) if _csp_visual_offset.length_squared() > 0.00001 else Vector3.ZERO
 		_body_pivot.position = Vector3(
-			_recoil_offset.x + travel_off.x,
-			travel_arc_y,
-			_recoil_offset.z + travel_off.z + atk_imp.z,
+			_recoil_offset.x + travel_off.x + csp_off.x,
+			travel_arc_y + csp_off.y,
+			_recoil_offset.z + travel_off.z + atk_imp.z + csp_off.z,
 		)
 		var local_v := _visual_vel.rotated(Vector3.UP, -rotation.y)
 		var dyaw := wrapf(rotation.y - _prev_yaw, -PI, PI)
@@ -1257,16 +1375,35 @@ func _tick_visuals(delta: float) -> void:
 		var sq := _land_squash
 		_body_pivot.scale = Vector3(1.0 + sq * 0.45, 1.0 - sq, 1.0 + sq * 0.45)
 	if arm != null:
-		if _cam_shake_left > 0.0:
-			_cam_shake_left = maxf(0.0, _cam_shake_left - dt)
-			var decay := _cam_shake_left / 0.16
-			arm.position = Vector3(
-				randf_range(-_cam_shake_amp, _cam_shake_amp) * decay,
-				1.2 + randf_range(-_cam_shake_amp, _cam_shake_amp) * decay,
-				0.0)
-		else:
-			arm.position = Vector3(0.0, 1.2, 0.0)
+		arm.spring_length = lerpf(arm.spring_length, _cam_target_dist, 1.0 - exp(-14.0 * dt))
 	_refresh_status_tag()
+
+
+func _tick_camera_visuals(dt: float) -> void:
+	if arm == null:
+		return
+	_apply_camera_rig()
+	if _cam_node == null:
+		return
+	var hit_len := arm.get_hit_length()
+	if hit_len <= 0.05:
+		hit_len = arm.spring_length
+	if hit_len < _cam_smooth_dist:
+		# Never clip through walls: pull inward briskly.
+		_cam_smooth_dist = lerpf(_cam_smooth_dist, hit_len, 1.0 - exp(-30.0 * dt))
+		if _cam_smooth_dist > hit_len:
+			_cam_smooth_dist = hit_len
+	else:
+		# Ease camera pull-out after wall occlusion so it never snaps violently.
+		_cam_smooth_dist = lerpf(_cam_smooth_dist, hit_len, 1.0 - exp(-9.0 * dt))
+	var shake_x := 0.0
+	var shake_y := 0.0
+	if _cam_shake_left > 0.0:
+		_cam_shake_left = maxf(0.0, _cam_shake_left - dt)
+		var decay := _cam_shake_left / 0.16
+		shake_x = randf_range(-_cam_shake_amp, _cam_shake_amp) * decay
+		shake_y = randf_range(-_cam_shake_amp, _cam_shake_amp) * decay
+	_cam_node.position = Vector3(shake_x, shake_y, _cam_smooth_dist - hit_len)
 
 
 func _read_keys() -> Vector2:
@@ -1295,7 +1432,7 @@ func sprint_held() -> bool:
 ## What _update_anim plays: the local input in preview, the synced flag on a
 ## client, the accepted intent on the server.
 func _sprinting_now() -> bool:
-	if Game.preview:
+	if Game.preview or _uses_csp():
 		return not is_mob and _read_sprint()
 	if multiplayer.multiplayer_peer != null and multiplayer.is_server():
 		return sprint_intent
@@ -1368,14 +1505,30 @@ func _apply_motion(dir2: Vector2, speed_mult: float, delta: float = 0.016) -> vo
 
 func _update_anim() -> void:
 	if anim == null or not alive:
+		_anim_speed_ema = 0.0
+		_move_stop_hold = 0.0
 		return
 	var dx := global_position.x - last_anim_pos.x
 	var dz := global_position.z - last_anim_pos.z
 	var horiz := sqrt(dx * dx + dz * dz)
 	var dt := maxf(_frame_delta, 0.001)
-	var horiz_speed := horiz / dt
+	var pos_speed := horiz / dt
 	_visual_vel = Vector3(dx / dt, 0.0, dz / dt)
 	last_anim_pos = global_position
+	var is_srv := multiplayer.multiplayer_peer != null and multiplayer.is_server()
+	var raw_speed := pos_speed
+	if not Game.preview and not is_srv and not _uses_csp() and bool(_net_buf.get("has", false)):
+		var net_vel: Vector3 = _net_buf.get("latest_vel", Vector3.ZERO)
+		var net_speed := Vector2(net_vel.x, net_vel.z).length()
+		if net_speed > 0.35:
+			raw_speed = maxf(pos_speed, net_speed * 0.85)
+	_anim_speed_ema = lerpf(_anim_speed_ema, raw_speed, 1.0 - exp(-18.0 * dt))
+	var local_steering := (Game.preview or _uses_csp()) and steer_intent().length() > 0.05
+	if _anim_speed_ema > 0.35 or local_steering:
+		_move_stop_hold = MOVE_STOP_HYSTERESIS
+	elif _move_stop_hold > 0.0:
+		_move_stop_hold = maxf(0.0, _move_stop_hold - dt)
+	var horiz_speed := _anim_speed_ema
 	if _hit_pause_left > 0.0:
 		anim.speed_scale = 0.05
 		return
@@ -1388,12 +1541,11 @@ func _update_anim() -> void:
 			anim.speed_scale = _action_anim_speed
 			_foot_dist = 0.0
 			return
-	var is_srv := multiplayer.multiplayer_peer != null and multiplayer.is_server()
-	var grounded := is_on_floor() if (Game.preview or is_srv) \
+	var grounded := is_on_floor() if (Game.preview or is_srv or _uses_csp()) \
 		else (global_position.y <= _stand_floor_y() + 1.08 and (_anim_jump.is_empty() or anim.current_animation != _anim_jump))
 	var loco := {"state": "idle", "speed_scale": 1.0}
-	if not _is_bystander() and horiz > 0.008:
-		loco = BattleMotion.locomotion_state(horiz_speed, _sprinting_now(), is_mob, not _anim_run.is_empty())
+	if not _is_bystander() and (horiz_speed > 0.35 or (_move_stop_hold > 0.0 and horiz_speed > 0.12)):
+		loco = BattleMotion.locomotion_state(maxf(horiz_speed, 0.4), _sprinting_now(), is_mob, not _anim_run.is_empty())
 	var state_name := str(loco["state"])
 	var moving := state_name != "idle"
 	var running := state_name == "run"
@@ -3930,9 +4082,12 @@ func tower_outgoing(amount: int) -> int:
 ## has no RPC peer, so the mirrors are written locally in the same frame.
 func _sync_status_flags(now: float) -> void:
 	var flags := StatusEffects.flags(state["statuses"], now)
+	var spd := StatusEffects.speed_factor(state["statuses"], now)
+	flags["speed_factor"] = spd
 	var active := StatusEffects.visible_statuses(state["statuses"], now)
 	if Game.preview:
 		_flag_mirror = flags
+		_synced_speed_factor = spd
 		_status_mirror = active
 		_apply_visual_state()
 		return
@@ -3940,10 +4095,14 @@ func _sync_status_flags(now: float) -> void:
 		return
 	var changed := false
 	for key in flags:
-		if bool(flags[key]) != bool(_flag_mirror.get(key, false)):
+		if key == "speed_factor":
+			if absf(float(flags[key]) - float(_flag_mirror.get(key, 1.0))) > 0.01:
+				changed = true
+		elif bool(flags[key]) != bool(_flag_mirror.get(key, false)):
 			changed = true
 	if changed:
 		_flag_mirror = flags
+		_synced_speed_factor = spd
 		Game.broadcast_pawn_status(owner_id, flags)
 	if _statuses_changed(active, _status_mirror):
 		_status_mirror = active
@@ -4035,9 +4194,9 @@ func _unhandled_input(event: InputEvent) -> void:
 	if event is InputEventMouseButton:
 		var button := event as InputEventMouseButton
 		if button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_UP:
-			arm.spring_length = clampf(arm.spring_length - 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
+			_cam_target_dist = clampf(_cam_target_dist - 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
 		elif button.pressed and button.button_index == MOUSE_BUTTON_WHEEL_DOWN:
-			arm.spring_length = clampf(arm.spring_length + 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
+			_cam_target_dist = clampf(_cam_target_dist + 0.8, CAM_DIST_MIN, CAM_DIST_MAX)
 		elif button.pressed and button.button_index == MOUSE_BUTTON_LEFT:
 			Game.close_player_menu()
 			_on_left_click(button.double_click)
@@ -4057,6 +4216,8 @@ func _unhandled_input(event: InputEvent) -> void:
 				if Game.preview:
 					queued_jump = true
 				else:
+					if _uses_csp():
+						queued_jump = true
 					Game.send_jump()
 			elif key == KEY_ESCAPE:
 				var hud_check := get_tree().get_first_node_in_group("hud")
@@ -4931,6 +5092,8 @@ func _aimed_enemy_id(reach: float) -> int:
 
 
 func _view_camera() -> Camera3D:
+	if _cam_node != null and is_instance_valid(_cam_node):
+		return _cam_node
 	if arm == null or arm.get_child_count() == 0:
 		return null
 	return arm.get_child(0) as Camera3D
@@ -5090,9 +5253,16 @@ func _update_hover_ring(locked: CharacterBody3D) -> void:
 		return
 	if Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
 		_hover_ring.visible = false
+		_hovered_pawn = null
 		return
-	var hovered := _pawn_under_cursor()
-	if hovered == null or hovered == locked:
+	var mouse := get_viewport().get_mouse_position()
+	var now_s := Time.get_ticks_msec() * 0.001
+	if mouse.distance_squared_to(_hover_last_mouse) > 4.0 or now_s >= _hover_next_at:
+		_hover_last_mouse = mouse
+		_hover_next_at = now_s + 0.066
+		_hovered_pawn = _pawn_under_cursor()
+	var hovered := _hovered_pawn
+	if hovered == null or not is_instance_valid(hovered) or hovered.is_queued_for_deletion() or not hovered.alive or hovered == locked:
 		_hover_ring.visible = false
 		return
 	var tint := Color(0.45, 0.75, 1.0) if not _is_enemy(hovered) else Color(1.0, 0.85, 0.3)
@@ -5141,10 +5311,12 @@ func _apply_camera_rig() -> void:
 ## All multiplayer RPCs route through /root/Game so a disconnecting or
 ## unready peer never hits a missing World/Players/<id> node.
 
-func apply_client_move(dir: Vector2, sprint: bool = false, face_id: int = 0) -> void:
+func apply_client_move(dir: Vector2, sprint: bool = false, face_id: int = 0, seq: int = 0) -> void:
 	intent = dir
 	sprint_intent = sprint and dir.length() > 0.01
 	face_lock = face_id
+	if seq > last_input_seq:
+		last_input_seq = seq
 
 
 func apply_client_attack(aim_target: int = 0, from_auto: bool = false) -> void:
@@ -5226,7 +5398,7 @@ func apply_sync_swing(hit_ids: Array, hps: Dictionary, swing_pos: Vector3 = Vect
 
 func apply_sync_statuses(active: Dictionary) -> void:
 	_status_mirror = active
-	_refresh_status_tag()
+	_refresh_status_tag(true)
 
 
 func apply_sync_cast(slot: int, ready_at: float) -> void:
@@ -5243,8 +5415,16 @@ func apply_sync_status(flags: Dictionary) -> void:
 		"stealth": bool(flags.get("stealth", false)),
 		"sleep": bool(flags.get("sleep", false)),
 		"shrink": bool(flags.get("shrink", false)),
+		"speed_factor": float(flags.get("speed_factor", 1.0)),
 	}
+	_synced_speed_factor = float(_flag_mirror["speed_factor"])
 	_apply_visual_state()
+
+
+func apply_sync_jump(grounded: bool) -> void:
+	if _uses_csp() and Game.clock() - _pred_jump_at < 0.35:
+		return
+	_play_jump_anim(grounded)
 
 
 ## ----------------------------------------------------------------- visuals --
@@ -5322,20 +5502,32 @@ func _refresh_echoes() -> void:
 		_echo_visuals.clear()
 
 
+func _sync_clone_registry(leaving: bool = false) -> void:
+	var should_count := (not leaving) and is_clone and clone_owner_id > 0 and alive and is_inside_tree()
+	if should_count == _clone_registered:
+		return
+	_clone_registered = should_count
+	var cur := int(_active_clone_counts.get(clone_owner_id, 0))
+	if should_count:
+		_active_clone_counts[clone_owner_id] = cur + 1
+	else:
+		var nxt := maxi(0, cur - 1)
+		if nxt <= 0:
+			_active_clone_counts.erase(clone_owner_id)
+		else:
+			_active_clone_counts[clone_owner_id] = nxt
+
+
 func _has_active_clones() -> bool:
 	if is_mob or _is_bystander() or class_code != "assassin":
 		return false
+	if not is_clone and int(_active_clone_counts.get(owner_id, 0)) > 0:
+		return true
 	var now := Game.clock()
 	var active := active_statuses(now)
 	for key in active:
 		if str(key).begins_with("echo"):
 			return true
-	if not is_clone and is_inside_tree():
-		for node in get_tree().get_nodes_in_group("players"):
-			var pawn := node as CharacterBody3D
-			if pawn != null and is_instance_valid(pawn) and not pawn.is_queued_for_deletion() \
-					and pawn.is_clone and pawn.clone_owner_id == owner_id and pawn.alive:
-				return true
 	return false
 
 
@@ -5343,7 +5535,11 @@ func _clone_deception_active() -> bool:
 	return is_clone or _has_active_clones()
 
 
-func _refresh_status_tag() -> void:
+func _refresh_status_tag(force: bool = false) -> void:
+	var now_s := Time.get_ticks_msec() * 0.001
+	if not force and now_s < _status_tag_next_at:
+		return
+	_status_tag_next_at = now_s + 0.10
 	if _status_mirror.is_empty():
 		if not _aura_sig.is_empty():
 			_aura_sig = ""
@@ -5364,9 +5560,16 @@ func _refresh_status_tag() -> void:
 	var same_faction := Game.are_allies(str(info.get("faction", "aethor")), str(Game.my_faction))
 	var hidden := stealthed() and not (is_local or same_faction)
 	if not alive or hidden or _clone_deception_active() or Game.ui_modal_open:
-		status_tag.visible = false
+		if status_tag.visible:
+			status_tag.visible = false
+			_status_tag_sig = ""
 		return
 	var active := active_statuses(Game.clock())
+	if active.is_empty():
+		if status_tag.visible:
+			status_tag.visible = false
+			_status_tag_sig = ""
+		return
 	var codes: Array = []
 	var has_debuff := false
 	for key in active:
@@ -5380,11 +5583,17 @@ func _refresh_status_tag() -> void:
 		if bool(meta.get("debuff", false)):
 			has_debuff = true
 	if codes.is_empty():
-		status_tag.visible = false
+		if status_tag.visible:
+			status_tag.visible = false
+			_status_tag_sig = ""
 		return
-	status_tag.text = " ".join(codes)
-	status_tag.modulate = Color(1.0, 0.55, 0.45) if has_debuff else Color(0.55, 0.92, 1.0)
-	status_tag.visible = true
+	var txt := " ".join(codes)
+	var tag_sig := ("%s|%d" % [txt, 1 if has_debuff else 0])
+	if tag_sig != _status_tag_sig or not status_tag.visible:
+		_status_tag_sig = tag_sig
+		status_tag.text = txt
+		status_tag.modulate = Color(1.0, 0.55, 0.45) if has_debuff else Color(0.55, 0.92, 1.0)
+		status_tag.visible = true
 
 
 func _update_overhead_bar() -> void:
@@ -5392,12 +5601,17 @@ func _update_overhead_bar() -> void:
 		return
 	var max_hp := maxf(1.0, float(state.get("max_hp", 100)))
 	var fraction := clampf(float(state.get("hp", 0.0)) / max_hp, 0.0, 1.0)
+	var bg_vis := hp_bar_bg.visible
+	if absf(fraction - _bar_last_frac) < 0.0005 and bg_vis == _bar_last_bg_vis:
+		return
+	_bar_last_frac = fraction
+	_bar_last_bg_vis = bg_vis
 	# Left edge stays put. The fill only grows to the right, inside the track.
 	var full_w := 0.86
 	var width := full_w * fraction
 	hp_bar_fill_mesh.size = Vector2(maxf(width, 0.001), 0.08)
 	hp_bar_fill.position = Vector3(-(full_w - width) * 0.5, 0.0, 0.015)
-	hp_bar_fill.visible = hp_bar_bg.visible and fraction > 0.001
+	hp_bar_fill.visible = bg_vis and fraction > 0.001
 
 
 ## Scale overhead labels and HP bar smoothly with camera distance so zooming
@@ -5463,6 +5677,7 @@ func _face_overhead_bar() -> void:
 ## One visual pass from the current state: death dim, invulnerability alpha,
 ## polymorph scale, stealth visibility and the tag words.
 func _apply_visual_state() -> void:
+	_sync_clone_registry()
 	if knight == null:
 		return
 	# Preview keeps the mesh in step with the status clock every frame, so a

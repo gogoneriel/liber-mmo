@@ -13,8 +13,8 @@ const SPAWNS := {
 	"drakhar": Vector3(0.0, 1.5, -38.0),
 	"uni": Vector3(38.0, 1.5, 0.0),
 }
-const INTENT_INTERVAL := 1.0 / 20.0
-const INTENT_CHANGE_CAP := 0.025
+const INTENT_INTERVAL := 1.0 / 30.0
+const INTENT_CHANGE_CAP := 0.016
 const TOWER_PIECES := "res://assets/tower/environment/"
 const CASTLE_PIECES := "res://assets/castle/environment/"
 const CASTLE_TEXTURES := "res://assets/castle/textures/"
@@ -61,8 +61,10 @@ var _intent_accum := 0.0
 var _last_intent_dir := Vector2.ZERO
 var _last_intent_sprint := false
 var _last_intent_face := 0
-var _crystal: CSGCylinder3D
-var _ring: CSGCylinder3D
+var _input_seq := 0
+var _crystal: MeshInstance3D
+var _ring: MeshInstance3D
+var _zone_mat_cache := {}
 var _crystal_material: StandardMaterial3D
 var _ring_material: StandardMaterial3D
 var _gold := Color(1.0, 0.8, 0.25)
@@ -158,6 +160,9 @@ func _finish_ready_sliced() -> void:
 
 
 func _after_environment_ready() -> void:
+	if not Game.is_server and not Game.autotest and DisplayServer.get_name() != "headless":
+		FxShaders.prewarm_all(self)
+		BloodFx.prewarm(self)
 	if Game.tower and Game.is_server and multiplayer.is_server():
 		_spawn_shopkeeper()
 		_spawn_connected_players()
@@ -437,7 +442,8 @@ func _physics_process(delta: float) -> void:
 			if d_c <= TowerFloors.STAIRS_REACH * 0.85:
 				request_ascend_stairs()
 	# The local client reads its own input and sends the intent to the server
-	# at 20 Hz (plus immediately on input change, capped) via Game.
+	# at 30 Hz (plus immediately on input/stop edge) via Game, tagged with a
+	# monotonic sequence number for client-side prediction reconciliation.
 	if not Game.is_client_connected():
 		return
 	var me := players_root.get_node_or_null(str(multiplayer.get_unique_id()))
@@ -447,13 +453,17 @@ func _physics_process(delta: float) -> void:
 	var dir: Vector2 = me.steer_intent()
 	var sprint: bool = me.sprint_held()
 	var face_id: int = me.face_lock_id()
+	var stop_edge := dir.length_squared() <= 0.0001 and _last_intent_dir.length_squared() > 0.0001
 	var changed := dir.distance_squared_to(_last_intent_dir) > 0.0004 or sprint != _last_intent_sprint or face_id != _last_intent_face
-	if _intent_accum >= INTENT_INTERVAL or (changed and _intent_accum >= INTENT_CHANGE_CAP):
+	if _intent_accum >= INTENT_INTERVAL or stop_edge or (changed and _intent_accum >= INTENT_CHANGE_CAP):
 		_intent_accum = 0.0
 		_last_intent_dir = dir
 		_last_intent_sprint = sprint
 		_last_intent_face = face_id
-		Game.send_move(dir, sprint, face_id)
+		_input_seq += 1
+		if me.has_method("record_predicted_input"):
+			me.record_predicted_input(_input_seq, dir.length_squared() > 0.0001)
+		Game.send_move(dir, sprint, face_id, _input_seq)
 	if Game.autotest:
 		# The locked line is players_seen: dummies (faction mob), clones and shopkeeper never count.
 		var seen := 0
@@ -1725,15 +1735,38 @@ func _build_environment(sliced: bool = false) -> void:
 	_apply_realm_for_phase()
 
 
+func _static_box(parent: Node3D, size: Vector3, pos: Vector3, mat: Material, cast_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON) -> MeshInstance3D:
+	var mesh := BoxMesh.new()
+	mesh.size = size
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.position = pos
+	node.material_override = mat
+	node.cast_shadow = cast_shadow
+	parent.add_child(node)
+	return node
+
+
+func _static_cyl(parent: Node3D, radius: float, height: float, sides: int, pos: Vector3, mat: Material, cast_shadow := GeometryInstance3D.SHADOW_CASTING_SETTING_ON) -> MeshInstance3D:
+	var mesh := CylinderMesh.new()
+	mesh.top_radius = radius
+	mesh.bottom_radius = radius
+	mesh.height = height
+	mesh.radial_segments = sides
+	mesh.rings = 1
+	var node := MeshInstance3D.new()
+	node.mesh = mesh
+	node.position = pos
+	node.material_override = mat
+	node.cast_shadow = cast_shadow
+	parent.add_child(node)
+	return node
+
+
 func _build_war_arena(root: Node3D) -> void:
-	var ground := CSGBox3D.new()
-	ground.size = Vector3(100.0, 1.0, 100.0)
-	ground.position = Vector3(0.0, -0.5, 0.0)
-	ground.use_collision = false
 	var grass := StandardMaterial3D.new()
 	grass.albedo_color = Color(0.48, 0.40, 0.22)
-	ground.material = grass
-	root.add_child(ground)
+	_static_box(root, Vector3(100.0, 1.0, 100.0), Vector3(0.0, -0.5, 0.0), grass, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 
 	# Stone walls ringing the field.
 	var stone := StandardMaterial3D.new()
@@ -1746,26 +1779,14 @@ func _build_war_arena(root: Node3D) -> void:
 	]
 	for spec in wall_specs:
 		_add_tower_collider(BoxShape3D.new(), spec[0], spec[1], root)
-		var wall := CSGBox3D.new()
-		wall.position = spec[0]
-		wall.size = spec[1]
-		wall.use_collision = false
-		wall.material = stone
-		root.add_child(wall)
+		_static_box(root, spec[1], spec[0], stone)
 	# Corner towers, for the castle silhouette from the preview.
 	for corner in [Vector3(-48.0, 4.0, -48.0), Vector3(48.0, 4.0, -48.0), Vector3(-48.0, 4.0, 48.0), Vector3(48.0, 4.0, 48.0)]:
 		var cyl_col := CylinderShape3D.new()
 		cyl_col.radius = 4.0
 		cyl_col.height = 10.0
 		_add_tower_collider(cyl_col, corner, Vector3.ZERO, root)
-		var tower := CSGCylinder3D.new()
-		tower.position = corner
-		tower.radius = 4.0
-		tower.height = 10.0
-		tower.sides = 8
-		tower.use_collision = false
-		tower.material = stone
-		root.add_child(tower)
+		_static_cyl(root, 4.0, 10.0, 8, corner, stone)
 	_build_banners(root)
 
 	# The Relíquia Central: a glowing gold crystal on a stone plinth.
@@ -1773,40 +1794,21 @@ func _build_war_arena(root: Node3D) -> void:
 	war_plinth_shape.radius = 3.0
 	war_plinth_shape.height = 1.2
 	_add_tower_collider(war_plinth_shape, Vector3(0.0, 0.6, 0.0), Vector3.ZERO, root)
-	var plinth := CSGCylinder3D.new()
-	plinth.position = Vector3(0.0, 0.6, 0.0)
-	plinth.radius = 3.0
-	plinth.height = 1.2
-	plinth.sides = 8
-	plinth.use_collision = false
-	plinth.material = stone
-	root.add_child(plinth)
-	_crystal = CSGCylinder3D.new()
-	_crystal.position = Vector3(0.0, 3.4, 0.0)
-	_crystal.radius = 1.4
-	_crystal.height = 3.6
-	_crystal.sides = 6
-	_crystal.rotation_degrees = Vector3(0.0, 20.0, 0.0)
+	_static_cyl(root, 3.0, 1.2, 8, Vector3(0.0, 0.6, 0.0), stone)
 	_crystal_material = StandardMaterial3D.new()
 	_crystal_material.albedo_color = _gold
 	_crystal_material.emission_enabled = true
 	_crystal_material.emission = Color(1.0, 0.72, 0.2)
 	_crystal_material.emission_energy_multiplier = 6.0
-	_crystal.material = _crystal_material
-	root.add_child(_crystal)
+	_crystal = _static_cyl(root, 1.4, 3.6, 6, Vector3(0.0, 3.4, 0.0), _crystal_material)
+	_crystal.rotation_degrees = Vector3(0.0, 20.0, 0.0)
 
 	# The capture ring: radius 8, flat on the ground, colored by the sync.
-	_ring = CSGCylinder3D.new()
-	_ring.position = Vector3(0.0, 0.1, 0.0)
-	_ring.radius = 8.0
-	_ring.height = 0.2
-	_ring.sides = 32
 	_ring_material = StandardMaterial3D.new()
 	_ring_material.albedo_color = Color(_gold, 0.18)
 	_ring_material.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
 	_ring_material.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
-	_ring.material = _ring_material
-	root.add_child(_ring)
+	_ring = _static_cyl(root, 8.0, 0.2, 32, Vector3(0.0, 0.1, 0.0), _ring_material, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 
 	var glow := OmniLight3D.new()
 	glow.position = Vector3(0.0, 3.5, 0.0)
@@ -1885,38 +1887,15 @@ func _build_castle_courtyard(root: Node3D, sliced: bool = false) -> void:
 	var plaza_mat := _castle_pbr_material(
 		"castle_plaza_cobble", 0.24, Color(0.78, 0.75, 0.70), 1.25, 0.92, Color(0.56, 0.52, 0.45)
 	)
-	var floor_box := CSGBox3D.new()
-	floor_box.size = Vector3(92.0, 1.0, 92.0)
-	floor_box.position = Vector3(0.0, -0.5, 0.0)
-	floor_box.use_collision = false
-	floor_box.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	floor_box.material = plaza_mat
-	root.add_child(floor_box)
+	_static_box(root, Vector3(92.0, 1.0, 92.0), Vector3(0.0, -0.5, 0.0), plaza_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 
 	# Darker trimmed stone cross-avenues & central dais.
 	var road_mat := _castle_pbr_material(
 		"castle_avenue_flagstone", 0.22, Color(0.95, 0.96, 1.0), 1.1, 0.88, Color(0.39, 0.36, 0.32)
 	)
-	var ns_road := CSGBox3D.new()
-	ns_road.size = Vector3(9.0, 0.06, 82.0)
-	ns_road.position = Vector3(0.0, 0.03, 0.0)
-	ns_road.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ns_road.material = road_mat
-	root.add_child(ns_road)
-	var ew_road := CSGBox3D.new()
-	ew_road.size = Vector3(72.0, 0.06, 8.0)
-	ew_road.position = Vector3(-4.0, 0.03, 0.0)
-	ew_road.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ew_road.material = road_mat
-	root.add_child(ew_road)
-	var center_dais := CSGCylinder3D.new()
-	center_dais.radius = 9.5
-	center_dais.height = 0.12
-	center_dais.sides = 8
-	center_dais.position = Vector3(0.0, 0.06, 0.0)
-	center_dais.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	center_dais.material = road_mat
-	root.add_child(center_dais)
+	_static_box(root, Vector3(9.0, 0.06, 82.0), Vector3(0.0, 0.03, 0.0), road_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_static_box(root, Vector3(72.0, 0.06, 8.0), Vector3(-4.0, 0.03, 0.0), road_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_static_cyl(root, 9.5, 0.12, 8, Vector3(0.0, 0.06, 0.0), road_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 
 	# Curtain walls, battlements & 4 tall corner watchtowers (Tripo 3D architecture kit,
 	# falling back to PBR masonry boxes if an asset is missing).
@@ -1950,11 +1929,7 @@ func _build_castle_courtyard(root: Node3D, sliced: bool = false) -> void:
 			[Vector3(-half - 1.0, 3.2, 0.0), Vector3(2.2, 6.4, 92.0)],
 			[Vector3(half + 1.0, 3.2, 0.0), Vector3(2.2, 6.4, 92.0)],
 		]:
-			var wall := CSGBox3D.new()
-			wall.position = spec[0]
-			wall.size = spec[1]
-			wall.material = castle_stone
-			root.add_child(wall)
+			_static_box(root, spec[1], spec[0], castle_stone)
 
 	var tower_path := CASTLE_PIECES + "castle_watchtower.glb"
 	var corner_specs := [
@@ -1969,20 +1944,8 @@ func _build_castle_courtyard(root: Node3D, sliced: bool = false) -> void:
 	else:
 		for cs in corner_specs:
 			var corner: Vector3 = (cs["pos"] as Vector3) + Vector3(0.0, 6.5, 0.0)
-			var ct := CSGCylinder3D.new()
-			ct.position = corner
-			ct.radius = 4.4
-			ct.height = 13.0
-			ct.sides = 10
-			ct.material = castle_stone
-			root.add_child(ct)
-			var cap := CSGCylinder3D.new()
-			cap.position = corner + Vector3(0.0, 7.2, 0.0)
-			cap.radius = 4.9
-			cap.height = 1.4
-			cap.sides = 10
-			cap.material = trim_stone
-			root.add_child(cap)
+			_static_cyl(root, 4.4, 13.0, 10, corner, castle_stone)
+			_static_cyl(root, 4.9, 1.4, 10, corner + Vector3(0.0, 7.2, 0.0), trim_stone)
 
 	# Center Fountain (Tripo bespoke GLB) + shimmering water disc + warm plaza light.
 	if sliced:
@@ -1997,13 +1960,7 @@ func _build_castle_courtyard(root: Node3D, sliced: bool = false) -> void:
 	water_mat.emission_energy_multiplier = 0.7
 	water_mat.roughness = 0.12
 	water_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-	var pool := CSGCylinder3D.new()
-	pool.radius = 2.05
-	pool.height = 0.14
-	pool.sides = 8
-	pool.position = Vector3(0.0, 0.86, 0.0)
-	pool.material = water_mat
-	root.add_child(pool)
+	_static_cyl(root, 2.05, 0.14, 8, Vector3(0.0, 0.86, 0.0), water_mat)
 	var fountain_light := OmniLight3D.new()
 	fountain_light.position = Vector3(0.0, 5.5, 0.0)
 	fountain_light.light_color = Color(1.0, 0.88, 0.64)
@@ -2012,12 +1969,7 @@ func _build_castle_courtyard(root: Node3D, sliced: bool = false) -> void:
 	root.add_child(fountain_light)
 
 	# North Keep Terrace + Keep Gatehouse facade (Tripo bespoke GLB).
-	var terrace := CSGBox3D.new()
-	terrace.size = Vector3(24.0, 0.24, 9.0)
-	terrace.position = Vector3(0.0, 0.12, -35.5)
-	terrace.material = trim_stone
-	terrace.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	root.add_child(terrace)
+	_static_box(root, Vector3(24.0, 0.24, 9.0), Vector3(0.0, 0.12, -35.5), trim_stone, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	_place_castle_piece("castle_keep_gate", Vector3(0.0, 0.0, -40.5), 0.0, 18.0, "width", root, true, 0.45)
 
 	# West Market Row: Alquimista & Leiloeiro canopies (Tripo bespoke GLB).
@@ -2032,14 +1984,7 @@ func _build_castle_courtyard(root: Node3D, sliced: bool = false) -> void:
 	var sand_mat := _castle_pbr_material(
 		"castle_arena_sand", 0.26, Color(1.04, 1.0, 0.94), 0.95, 0.95, Color(0.68, 0.58, 0.40)
 	)
-	var ring_floor := CSGCylinder3D.new()
-	ring_floor.radius = CastleLayout.DUEL_RING_RADIUS
-	ring_floor.height = 0.08
-	ring_floor.sides = 40
-	ring_floor.position = CastleLayout.DUEL_RING_CENTER + Vector3(0.0, 0.04, 0.0)
-	ring_floor.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	ring_floor.material = sand_mat
-	root.add_child(ring_floor)
+	_static_cyl(root, CastleLayout.DUEL_RING_RADIUS, 0.08, 40, CastleLayout.DUEL_RING_CENTER + Vector3(0.0, 0.04, 0.0), sand_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 	var border_mesh := TorusMesh.new()
 	border_mesh.inner_radius = CastleLayout.DUEL_RING_RADIUS - 0.25
 	border_mesh.outer_radius = CastleLayout.DUEL_RING_RADIUS + 0.25
@@ -2076,16 +2021,8 @@ func _build_castle_courtyard(root: Node3D, sliced: bool = false) -> void:
 		_place_castle_piece("castle_south_gate", Vector3(0.0, 0.0, 44.5), 90.0, 21.0, "width", root, true, 0.45)
 	else:
 		for gx in [-7.5, 7.5]:
-			var gp := CSGBox3D.new()
-			gp.size = Vector3(3.0, 9.5, 3.4)
-			gp.position = Vector3(gx, 4.75, 43.2)
-			gp.material = castle_stone
-			root.add_child(gp)
-		var arch := CSGBox3D.new()
-		arch.size = Vector3(18.0, 2.4, 3.6)
-		arch.position = Vector3(0.0, 8.8, 43.2)
-		arch.material = trim_stone
-		root.add_child(arch)
+			_static_box(root, Vector3(3.0, 9.5, 3.4), Vector3(gx, 4.75, 43.2), castle_stone)
+		_static_box(root, Vector3(18.0, 2.4, 3.6), Vector3(0.0, 8.8, 43.2), trim_stone)
 
 	# 3D heraldic nation banners at the South Gate and North Keep Terrace.
 	for b in CastleLayout.SOUTH_BANNERS:
@@ -2115,12 +2052,7 @@ func _place_castle_banner(spec: Dictionary, height: float, fallback_mat: Materia
 	if not piece.is_empty() and ResourceLoader.exists(CASTLE_PIECES + piece + ".glb"):
 		_place_castle_piece(piece, bpos, byaw, height, "height", root, false, 0.35)
 		return
-	var pole := CSGCylinder3D.new()
-	pole.radius = 0.14
-	pole.height = 6.8
-	pole.position = Vector3(bpos.x, bpos.y + 3.4, bpos.z + 0.35)
-	pole.material = fallback_mat
-	root.add_child(pole)
+	_static_cyl(root, 0.14, 6.8, 8, Vector3(bpos.x, bpos.y + 3.4, bpos.z + 0.35), fallback_mat)
 	var cloth := QuadMesh.new()
 	cloth.size = Vector2(2.6, 4.2)
 	var banner := MeshInstance3D.new()
@@ -2306,12 +2238,7 @@ func _build_tower_hall(sliced: bool = false) -> void:
 		stone.albedo_color = Color(0.17, 0.16, 0.15)
 		stone.roughness = 0.95
 	# The stone mesh rides the shell. Collision is per floor in _ensure_floor_physics.
-	var ground := CSGBox3D.new()
-	ground.size = Vector3(100.0, 1.0, 100.0)
-	ground.position = Vector3(0.0, -0.5, 0.0)
-	ground.use_collision = false
-	ground.material = stone
-	_tower_shell.add_child(ground)
+	_static_box(_tower_shell, Vector3(100.0, 1.0, 100.0), Vector3(0.0, -0.5, 0.0), stone, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 
 	# Permanent perimeter cloister walls (west wall leaves doorway for exit stairs).
 	for z in [-45.0, -35.0, -25.0, -15.0, -8.5, 8.5, 15.0, 25.0, 35.0, 45.0]:
@@ -2771,20 +2698,28 @@ func _apply_zone_atmosphere(zone_id: String) -> void:
 	_world_env_res.ambient_light_energy = float(pal["ambient"])
 
 
+func _cached_zone_material(color: Color, glow: float, roughness: float) -> StandardMaterial3D:
+	var key := "%s|%.2f|%.2f" % [color.to_html(true), glow, roughness]
+	if _zone_mat_cache.has(key):
+		return _zone_mat_cache[key] as StandardMaterial3D
+	var mat := StandardMaterial3D.new()
+	mat.albedo_color = color
+	mat.roughness = roughness
+	if glow > 0.0:
+		mat.emission_enabled = true
+		mat.emission = color
+		mat.emission_energy_multiplier = glow
+	_zone_mat_cache[key] = mat
+	return mat
+
+
 func _zone_box(parent: Node3D, pos: Vector3, size: Vector3, color: Color, glow: float = 0.0) -> MeshInstance3D:
 	var mesh := BoxMesh.new()
 	mesh.size = size
 	var node := MeshInstance3D.new()
 	node.mesh = mesh
 	node.position = pos
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.roughness = 0.9
-	if glow > 0.0:
-		mat.emission_enabled = true
-		mat.emission = color
-		mat.emission_energy_multiplier = glow
-	node.material_override = mat
+	node.material_override = _cached_zone_material(color, glow, 0.9)
 	parent.add_child(node)
 	return node
 
@@ -2798,14 +2733,7 @@ func _zone_cylinder(parent: Node3D, pos: Vector3, radius: float, height: float, 
 	var node := MeshInstance3D.new()
 	node.mesh = mesh
 	node.position = pos
-	var mat := StandardMaterial3D.new()
-	mat.albedo_color = color
-	mat.roughness = 0.85
-	if glow > 0.0:
-		mat.emission_enabled = true
-		mat.emission = color
-		mat.emission_energy_multiplier = glow
-	node.material_override = mat
+	node.material_override = _cached_zone_material(color, glow, 0.85)
 	parent.add_child(node)
 	return node
 
