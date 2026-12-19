@@ -78,7 +78,7 @@ var _remote_checked_at := 0
 var _downloading := false
 var _phase := ""
 var _redirects := 0
-## Queued delta file entries from version.json windows_files / linux_files / mac_files.
+## Queued delta file entries from version.json windows_files / linux_files.
 var _file_queue: Array = []
 var _file_index := 0
 var _file_dest := ""
@@ -1211,22 +1211,11 @@ func _start_installed_game() -> void:
 		_start_dev_checkout()
 		return
 	var game := _game_path()
-	var ready := DirAccess.dir_exists_absolute(game) if OS.get_name() == "macOS" else FileAccess.file_exists(game)
-	if not ready:
+	if not FileAccess.file_exists(game):
 		_headline_lbl.text = "Jogo não encontrado"
 		_status.text = "Tente verificar atualizações novamente para restaurar os arquivos."
 		_recheck_btn.visible = true
 		_no.visible = true
-		return
-	if OS.get_name() == "macOS":
-		var mac_bin := game.path_join("Contents/MacOS/LiberEtherGame")
-		if FileAccess.file_exists(mac_bin):
-			_launch_and_watch(mac_bin, PackedStringArray())
-			return
-		_pass_child_env()
-		OS.create_process("/usr/bin/open", ["-n", game])
-		_clear_child_env()
-		get_tree().quit()
 		return
 	_launch_and_watch(game, PackedStringArray())
 
@@ -1388,8 +1377,6 @@ static func _b64url_decode(text: String) -> PackedByteArray:
 func _download_url() -> String:
 	var key := ""
 	match OS.get_name():
-		"macOS":
-			key = "mac"
 		"Windows":
 			key = "windows"
 		"Linux":
@@ -1404,8 +1391,6 @@ func _download_url() -> String:
 
 static func _platform_files_key(os_name: String) -> String:
 	match os_name:
-		"macOS":
-			return "mac_files"
 		"Windows":
 			return "windows_files"
 		"Linux":
@@ -1474,7 +1459,7 @@ static func _local_file_matches(path: String, expected_sha: String, expected_siz
 
 static func _needs_exec_bit(dest_path: String) -> bool:
 	var norm := dest_path.replace("\\", "/")
-	return norm.ends_with(".x86_64") or norm.contains("/Contents/MacOS/")
+	return norm.ends_with(".x86_64")
 
 
 static func _verify_and_install_part(tmp_path: String, dest_path: String, expected_sha: String, expected_size: int) -> bool:
@@ -1549,17 +1534,12 @@ func _write_local_build(build: String) -> void:
 func _install_dir() -> String:
 	if not OS.has_feature("template"):
 		return ProjectSettings.globalize_path("res://")
-	var exe := OS.get_executable_path()
-	if OS.get_name() == "macOS":
-		return exe.get_base_dir().get_base_dir().get_base_dir().get_base_dir()
-	return exe.get_base_dir()
+	return OS.get_executable_path().get_base_dir()
 
 
 func _game_path() -> String:
 	var root := _install_dir()
 	match OS.get_name():
-		"macOS":
-			return root.path_join("game/LiberEtherGame.app")
 		"Linux":
 			return root.path_join("game/liber-mmo_linux.x86_64")
 		_:
@@ -1757,8 +1737,6 @@ func _action_for(local_build: String, published: String, request_ok: bool) -> St
 func _install_zip(zip_path: String) -> bool:
 	if zip_path.ends_with(".tar.gz"):
 		return _install_targz(zip_path, _install_dir())
-	if OS.get_name() == "macOS":
-		return _install_zip_unzip(zip_path, _install_dir())
 	return _install_zip_reader(zip_path, _install_dir())
 
 
@@ -1773,15 +1751,6 @@ func _install_targz(archive_path: String, dest_root: String) -> bool:
 	if FileAccess.file_exists(linux_game):
 		_mark_executable(linux_game)
 	return true
-
-
-func _install_zip_unzip(zip_path: String, dest_root: String) -> bool:
-	var output: Array = []
-	var code := OS.execute("/usr/bin/unzip", [
-		"-o", "-d", dest_root, zip_path,
-		"-x", "LiberEther.app/*", "LiberEther.exe",
-	], output, true)
-	return code == 0
 
 
 func _install_zip_reader(zip_path: String, dest_root: String) -> bool:
@@ -1852,13 +1821,13 @@ func _self_test() -> bool:
 		return false
 	if _extract_allowed("../evil.txt") or _extract_allowed("game/../../evil.txt"):
 		return false
-	if _extract_allowed("LiberEther.exe") or _extract_allowed("LiberEther.app/Contents/Info.plist") or _extract_allowed("LiberEther.x86_64") or _extract_allowed("install.sh"):
+	if _extract_allowed("LiberEther.exe") or _extract_allowed("LiberEther.x86_64") or _extract_allowed("install.sh"):
 		return false
 	if not _extract_allowed("build.txt") or not _extract_allowed("game/liber-mmo_linux.x86_64"):
 		return false
-	if not _extract_allowed("game/liber-mmo_assets.pck") or not _extract_allowed("game/LiberEtherGame.app/Contents/Resources/liber-mmo_assets.pck"):
+	if not _extract_allowed("game/liber-mmo_assets.pck") or not _extract_allowed("game/liber-mmo_windows.pck"):
 		return false
-	if not _needs_exec_bit("game/liber-mmo_linux.x86_64") or not _needs_exec_bit("game/LiberEtherGame.app/Contents/MacOS/LiberEtherGame"):
+	if not _needs_exec_bit("game/liber-mmo_linux.x86_64"):
 		return false
 	if _needs_exec_bit("game/liber-mmo_assets.pck"):
 		return false
@@ -1881,7 +1850,7 @@ func _self_test() -> bool:
 		return false
 	if _read_text(root.path_join("LiberEther.exe")) != "LAUNCHER":
 		return false
-	if FileAccess.file_exists(root.path_join("LiberEther.app/Contents/Info.plist")):
+	if FileAccess.file_exists(root.path_join("install.sh")):
 		return false
 
 	# Hash delta plan: split code pck changes while cached assets pck stays untouched.
@@ -1972,11 +1941,10 @@ func _pack_sample(zip_path: String) -> bool:
 	if packer.open(zip_path) != OK:
 		return false
 	_pack_file(packer, "LiberEther.exe", "NEWLAUNCHER")
-	_pack_file(packer, "LiberEther.app/Contents/Info.plist", "launcher-app")
+	_pack_file(packer, "install.sh", "INSTALLER")
 	_pack_file(packer, "build.txt", "2")
 	_pack_file(packer, "game/liber-mmo_windows.exe", "NEWGAME")
 	_pack_file(packer, "game/nested/ok.txt", "ok")
-	_pack_file(packer, "game/LiberEtherGame.app/Contents/Info.plist", "game")
 	packer.close()
 	return true
 

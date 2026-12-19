@@ -2,7 +2,7 @@
 # LiberEther MMO — always the Godot 4.6.3 build, never bare `godot`.
 # The desktop shortcut opens the LiberPass launcher. After a valid ticket
 # the launcher starts this checkout as a client of the public server,
-# the same world Mac and Windows downloads join.
+# the same world Windows and Linux downloads join.
 set -u
 GODOT="${HOME}/.local/bin/godot46/Godot_v4.6.3-stable_linux.x86_64"
 SOURCE="$(readlink -f "$0")"

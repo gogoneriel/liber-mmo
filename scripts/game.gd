@@ -400,11 +400,7 @@ func _mount_assets_pack() -> void:
 	var assets_pck := OS.get_environment("LIBER_ASSETS_PCK").strip_edges()
 	if assets_pck.is_empty():
 		var exe_dir := OS.get_executable_path().get_base_dir()
-		if OS.get_name() == "macOS":
-			# LiberEtherGame.app/Contents/MacOS -> ../Resources/liber-mmo_assets.pck
-			assets_pck = exe_dir.get_base_dir().path_join("Resources/liber-mmo_assets.pck")
-		else:
-			assets_pck = exe_dir.path_join("liber-mmo_assets.pck")
+		assets_pck = exe_dir.path_join("liber-mmo_assets.pck")
 	if not assets_pck.is_empty():
 		# replace_files=false ensures small code/UI overrides in the main .pck win.
 		ProjectSettings.load_resource_pack(assets_pck, false)

@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Stage LiberEther desktop releases (Windows, macOS, Linux), split each game .pck
+# Stage LiberEther desktop releases (Windows, Linux), split each game .pck
 # into a tiny code/UI pack (~8 MB) + deterministic heavy assets pack (~1.16 GB),
 # pack cold-install archives, and emit version.json with per-file SHA-256 entries
 # and community patch notes from tools/releases.json.
@@ -11,8 +11,6 @@
 #     --windows-pck build/desktop-10/staging/liber-mmo_windows.pck \
 #     --out build/desktop-10 \
 #     [--launcher-exe build/desktop-10/staging/LiberEther.exe] \
-#     [--mac-game build/desktop-10/staging/liber-mmo_macos_game.zip] \
-#     [--launcher-mac build/desktop-10/staging/LiberEther.app] \
 #     [--linux-bin build/desktop-10/staging/liber-mmo_linux.x86_64] \
 #     [--linux-pck build/desktop-10/staging/liber-mmo_linux.pck] \
 #     [--launcher-linux build/desktop-10/staging/LiberEther.x86_64] \
@@ -28,8 +26,6 @@ WIN_EXE=""
 WIN_PCK=""
 OUT=""
 LAUNCHER_EXE=""
-MAC_GAME=""
-LAUNCHER_MAC=""
 LINUX_BIN=""
 LINUX_PCK=""
 LAUNCHER_LINUX=""
@@ -44,8 +40,6 @@ while [[ $# -gt 0 ]]; do
     --windows-pck) WIN_PCK="${2:-}"; shift 2 ;;
     --out) OUT="${2:-}"; shift 2 ;;
     --launcher-exe) LAUNCHER_EXE="${2:-}"; shift 2 ;;
-    --mac-game) MAC_GAME="${2:-}"; shift 2 ;;
-    --launcher-mac) LAUNCHER_MAC="${2:-}"; shift 2 ;;
     --linux-bin) LINUX_BIN="${2:-}"; shift 2 ;;
     --linux-pck) LINUX_PCK="${2:-}"; shift 2 ;;
     --launcher-linux) LAUNCHER_LINUX="${2:-}"; shift 2 ;;
@@ -53,7 +47,7 @@ while [[ $# -gt 0 ]]; do
     --icon) ICON_FILE="${2:-}"; shift 2 ;;
     --cdn-prefix) CDN_PREFIX="${2:-}"; shift 2 ;;
     -h|--help)
-      sed -n '2,23p' "$0"
+      sed -n '2,21p' "$0"
       exit 0
       ;;
     *)
@@ -104,75 +98,6 @@ cp -f "$REL/build.txt" "$FILES/build.txt"
 cp -f "$REL/game/liber-mmo_windows.exe" "$FILES/liber-mmo_windows.exe"
 cp -f "$REL/game/liber-mmo_windows.pck" "$FILES/liber-mmo_windows.pck"
 cp -f "$REL/game/liber-mmo_assets.pck" "$FILES/liber-mmo_assets.pck"
-
-HAS_MAC=0
-if [[ -n "$MAC_GAME" && -e "$MAC_GAME" ]]; then
-  HAS_MAC=1
-  MAC_REL="$OUT/mac_release"
-  rm -rf "$MAC_REL"
-  mkdir -p "$MAC_REL/game"
-  printf '%s' "$BUILD" > "$MAC_REL/build.txt"
-  if [[ -d "$MAC_GAME" ]]; then
-    cp -a "$MAC_GAME" "$MAC_REL/game/LiberEtherGame.app"
-  else
-    TMP_MAC="$OUT/_mac_unpack"
-    rm -rf "$TMP_MAC"
-    mkdir -p "$TMP_MAC"
-    unzip -qo "$MAC_GAME" -d "$TMP_MAC"
-    APP_FOUND="$(find "$TMP_MAC" -maxdepth 2 -name '*.app' -type d | head -n 1)"
-    if [[ -n "$APP_FOUND" ]]; then
-      cp -a "$APP_FOUND" "$MAC_REL/game/LiberEtherGame.app"
-    else
-      echo "no .app found inside $MAC_GAME" >&2
-      exit 1
-    fi
-    rm -rf "$TMP_MAC"
-  fi
-
-  MAC_RES_DIR="$MAC_REL/game/LiberEtherGame.app/Contents/Resources"
-  MAC_FULL_PCK="$(find "$MAC_RES_DIR" -maxdepth 1 -name '*.pck' -type f | head -n 1)"
-  if [[ -n "$MAC_FULL_PCK" ]]; then
-    MAC_PCK_NAME="$(basename "$MAC_FULL_PCK")"
-    echo "Splitting macOS PCK ($MAC_PCK_NAME)..."
-    python3 "${SCRIPT_DIR}/split_pck.py" \
-      "$MAC_FULL_PCK" \
-      "$MAC_RES_DIR/${MAC_PCK_NAME}.code" \
-      "$MAC_RES_DIR/liber-mmo_assets.pck"
-    mv -f "$MAC_RES_DIR/${MAC_PCK_NAME}.code" "$MAC_FULL_PCK"
-    cp -f "$MAC_FULL_PCK" "$FILES/liber-mmo_macos.pck"
-    cp -f "$MAC_RES_DIR/liber-mmo_assets.pck" "$FILES/liber-mmo_macos_assets.pck"
-  fi
-  MAC_BIN="$(find "$MAC_REL/game/LiberEtherGame.app/Contents/MacOS" -maxdepth 1 -type f | head -n 1)"
-  if [[ -n "$MAC_BIN" ]]; then
-    cp -f "$MAC_BIN" "$FILES/liber-mmo_macos_bin"
-  fi
-
-  MAC_ZIP_ITEMS=(build.txt game)
-  if [[ -n "$LAUNCHER_MAC" && -e "$LAUNCHER_MAC" ]]; then
-    if [[ -d "$LAUNCHER_MAC" ]]; then
-      cp -a "$LAUNCHER_MAC" "$MAC_REL/LiberEther.app"
-    else
-      TMP_LMAC="$OUT/_lmac_unpack"
-      rm -rf "$TMP_LMAC"
-      mkdir -p "$TMP_LMAC"
-      unzip -qo "$LAUNCHER_MAC" -d "$TMP_LMAC"
-      LAPP_FOUND="$(find "$TMP_LMAC" -maxdepth 2 -name '*.app' -type d | head -n 1)"
-      if [[ -n "$LAPP_FOUND" ]]; then
-        cp -a "$LAPP_FOUND" "$MAC_REL/LiberEther.app"
-      else
-        echo "no launcher .app found inside $LAUNCHER_MAC" >&2
-        exit 1
-      fi
-      rm -rf "$TMP_LMAC"
-    fi
-    MAC_ZIP_ITEMS+=(LiberEther.app)
-  fi
-  (
-    cd "$MAC_REL"
-    rm -f "../liber-mmo_macos.zip"
-    zip -qry "../liber-mmo_macos.zip" "${MAC_ZIP_ITEMS[@]}"
-  )
-fi
 
 HAS_LINUX=0
 if [[ -n "$LINUX_BIN" && -n "$LINUX_PCK" ]]; then
@@ -276,15 +201,14 @@ INSTALL_EOF
 fi
 
 # Generate version.json cleanly via Python (valid JSON + releases changelog + delta manifests).
-python3 - "$BUILD" "$CDN_PREFIX" "$FILES" "$OUT/version.json" "$RELEASES_JSON" "$HAS_LINUX" "$HAS_MAC" "$OUT" <<'PY_EOF'
+python3 - "$BUILD" "$CDN_PREFIX" "$FILES" "$OUT/version.json" "$RELEASES_JSON" "$HAS_LINUX" <<'PY_EOF'
 import hashlib
 import json
 import os
 import sys
 
-build, cdn, files_dir, out_json, releases_path, has_linux, has_mac, out_root = sys.argv[1:9]
+build, cdn, files_dir, out_json, releases_path, has_linux = sys.argv[1:7]
 has_linux = has_linux == "1"
-has_mac = has_mac == "1"
 
 def entry(rel_path: str, file_name: str) -> dict:
     full = os.path.join(files_dir, file_name)
@@ -306,7 +230,6 @@ manifest = {
     "build": build,
     "patch_split": True,
     "windows": f"{cdn}/liber-mmo_windows.zip",
-    "mac": f"{cdn}/liber-mmo_macos.zip",
 }
 if has_linux:
     manifest["linux"] = f"{cdn}/liber-mmo_linux.tar.gz"
@@ -327,31 +250,6 @@ if has_linux:
         entry("game/liber-mmo_assets.pck", lin_assets),
     ]
 
-if has_mac:
-    mac_res = os.path.join(out_root, "mac_release/game/LiberEtherGame.app/Contents/Resources")
-    mac_pck_name = "LiberEther MMO.pck"
-    if os.path.isdir(mac_res):
-        for fn in sorted(os.listdir(mac_res)):
-            if fn.endswith(".pck") and fn != "liber-mmo_assets.pck":
-                mac_pck_name = fn
-                break
-    mac_bin_dir = os.path.join(out_root, "mac_release/game/LiberEtherGame.app/Contents/MacOS")
-    mac_bin_name = "LiberEtherGame"
-    if os.path.isdir(mac_bin_dir):
-        for fn in sorted(os.listdir(mac_bin_dir)):
-            if os.path.isfile(os.path.join(mac_bin_dir, fn)):
-                mac_bin_name = fn
-                break
-    mac_files = [entry("build.txt", "build.txt")]
-    if os.path.isfile(os.path.join(files_dir, "liber-mmo_macos_bin")):
-        mac_files.append(entry(f"game/LiberEtherGame.app/Contents/MacOS/{mac_bin_name}", "liber-mmo_macos_bin"))
-    if os.path.isfile(os.path.join(files_dir, "liber-mmo_macos.pck")):
-        mac_files.append(entry(f"game/LiberEtherGame.app/Contents/Resources/{mac_pck_name}", "liber-mmo_macos.pck"))
-    if os.path.isfile(os.path.join(files_dir, "liber-mmo_macos_assets.pck")):
-        mac_files.append(entry("game/LiberEtherGame.app/Contents/Resources/liber-mmo_assets.pck", "liber-mmo_macos_assets.pck"))
-    if len(mac_files) > 1:
-        manifest["mac_files"] = mac_files
-
 if os.path.isfile(releases_path):
     with open(releases_path, "r", encoding="utf-8") as rf:
         releases = json.load(rf)
@@ -365,9 +263,6 @@ PY_EOF
 
 echo "staged:   $REL"
 echo "windows:  $OUT/liber-mmo_windows.zip ($(du -h "$OUT/liber-mmo_windows.zip" | awk '{print $1}'))"
-if [[ -f "$OUT/liber-mmo_macos.zip" ]]; then
-  echo "macos:    $OUT/liber-mmo_macos.zip ($(du -h "$OUT/liber-mmo_macos.zip" | awk '{print $1}'))"
-fi
 if [[ -f "$OUT/liber-mmo_linux.tar.gz" ]]; then
   echo "linux:    $OUT/liber-mmo_linux.tar.gz ($(du -h "$OUT/liber-mmo_linux.tar.gz" | awk '{print $1}'))"
 fi
