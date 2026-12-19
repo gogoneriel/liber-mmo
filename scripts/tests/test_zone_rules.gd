@@ -59,7 +59,8 @@ static func _check_open(failures: Array[String]) -> void:
 		var p := ZoneRules.spawn_point(str(z), 3, "aethor", 1)
 		if absf(p.y - ZoneRules.zone_y(str(z))) > 3.0:
 			failures.append("spawn for %s is off its Y band: %s" % [z, str(p)])
-		if absf(p.x) > 48.0 or absf(p.z) > 48.0:
+		var max_extent := WarCastleLayout.OUTER_HALF_EXTENT if str(z) == ZoneRules.ZONE_WAR else 48.0
+		if absf(p.x) > max_extent or absf(p.z) > max_extent:
 			failures.append("spawn for %s is outside the arena" % z)
 
 	# Portals connect zones both ways and sit on their zone's floor.

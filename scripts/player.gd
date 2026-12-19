@@ -246,6 +246,13 @@ var hp_bar_fill: MeshInstance3D
 var hp_bar_bg: MeshInstance3D
 var hp_bar_fill_mesh: QuadMesh
 var flash_mesh: MeshInstance3D
+var _relic_shine_root: Node3D
+var _relic_shine_sphere: MeshInstance3D
+var _relic_shine_sphere_mat: StandardMaterial3D
+var _relic_shine_crystal: MeshInstance3D
+var _relic_shine_beam: MeshInstance3D
+var _relic_shine_spin := 0.0
+var _spawn_shield_mesh: MeshInstance3D
 var collision_shape: CollisionShape3D
 var _base_colors: Array = []
 var flash_left := 0.0
@@ -350,7 +357,7 @@ func _ready() -> void:
 		Game.players_changed.connect(_refresh_info)
 	class_code = SkillData.normalize_class(str(info.get("class", "paladin")))
 	evolutions = str(info.get("evolutions", ""))
-	is_mob = is_mob or str(info.get("faction", "")) == MobData.FACTION
+	is_mob = is_mob or bool(info.get("mob", false)) or str(info.get("faction", "")) == MobData.FACTION
 	is_clone = is_clone or bool(info.get("is_clone", false))
 	if info.has("clone_owner"):
 		clone_owner_id = int(info.get("clone_owner", clone_owner_id))
@@ -380,6 +387,10 @@ func _ready() -> void:
 		var hhp := maxi(20, int(info.get("hp", 120)))
 		state["hp"] = hhp
 		state["max_hp"] = hhp
+	elif bool(info.get("war_bot", false)) and is_mob:
+		var whp := maxi(40, int(info.get("max_hp", 110)))
+		state["hp"] = whp
+		state["max_hp"] = whp
 	elif Game.tower and is_mob:
 		var floor_n := int(info.get("floor", 1))
 		var party_n := int(info.get("party_size", 1))
@@ -397,6 +408,7 @@ func _ready() -> void:
 	_build_tags()
 	_build_overhead_bar()
 	_build_flash()
+	_build_relic_shine_vfx()
 	if not is_mob and not is_clone and not _is_bystander():
 		sync_eth_companion()
 
@@ -415,6 +427,15 @@ func _ready() -> void:
 	if Game.tower and not is_mob and not is_clone:
 		# The camp is due west of the tower entrance. Look at it.
 		_cam_yaw = PI / 2.0
+	elif Game.uses_war_castle_relic_rules() and not is_mob and not is_clone:
+		# Face inward from the nation's outer base straight through its open gate toward the Relic.
+		var my_nat := str(info.get("faction", Game.my_faction))
+		if my_nat == "drakhar":
+			_cam_yaw = -PI * 0.5
+		elif my_nat == "uni":
+			_cam_yaw = PI * 0.5
+		else:
+			_cam_yaw = 0.0
 	if local_view:
 		arm = SpringArm3D.new()
 		_cam_target_dist = CAM_DIST
@@ -968,6 +989,142 @@ func _build_flash() -> void:
 	add_child(flash_mesh)
 
 
+func _build_relic_shine_vfx() -> void:
+	if DisplayServer.get_name() == "headless":
+		return
+	_relic_shine_root = Node3D.new()
+	_relic_shine_root.name = "RelicCarrierShine"
+	_relic_shine_root.visible = false
+	add_child(_relic_shine_root)
+
+	# Huge round pulsing golden-ether sphere (~3.0m radius) enveloping the carrier.
+	var sphere_m := SphereMesh.new()
+	sphere_m.radius = 2.95
+	sphere_m.height = 5.9
+	sphere_m.radial_segments = 28
+	sphere_m.rings = 16
+	_relic_shine_sphere_mat = StandardMaterial3D.new()
+	_relic_shine_sphere_mat.albedo_color = Color(1.0, 0.84, 0.24, 0.24)
+	_relic_shine_sphere_mat.emission_enabled = true
+	_relic_shine_sphere_mat.emission = Color(1.0, 0.78, 0.18)
+	_relic_shine_sphere_mat.emission_energy_multiplier = 2.8
+	_relic_shine_sphere_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_relic_shine_sphere_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_relic_shine_sphere_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	_relic_shine_sphere_mat.no_depth_test = false
+	_relic_shine_sphere = MeshInstance3D.new()
+	_relic_shine_sphere.mesh = sphere_m
+	_relic_shine_sphere.material_override = _relic_shine_sphere_mat
+	_relic_shine_sphere.position = Vector3(0.0, 0.5, 0.0)
+	_relic_shine_sphere.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_relic_shine_root.add_child(_relic_shine_sphere)
+
+	# Bright ground ring under the huge round shine so the carrier footprint pops.
+	var g_ring := TorusMesh.new()
+	g_ring.inner_radius = 2.65
+	g_ring.outer_radius = 2.95
+	g_ring.rings = 36
+	g_ring.ring_segments = 8
+	var g_mat := StandardMaterial3D.new()
+	g_mat.albedo_color = Color(1.0, 0.90, 0.35, 0.85)
+	g_mat.emission_enabled = true
+	g_mat.emission = Color(1.0, 0.82, 0.24)
+	g_mat.emission_energy_multiplier = 3.5
+	g_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	g_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	var g_inst := MeshInstance3D.new()
+	g_inst.mesh = g_ring
+	g_inst.material_override = g_mat
+	g_inst.position = Vector3(0.0, -0.78, 0.0)
+	g_inst.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_relic_shine_root.add_child(g_inst)
+
+	# Orbiting floating golden relic crystal overhead.
+	var cry_m := CylinderMesh.new()
+	cry_m.top_radius = 0.05
+	cry_m.bottom_radius = 0.48
+	cry_m.height = 1.45
+	cry_m.radial_segments = 6
+	var cry_mat := StandardMaterial3D.new()
+	cry_mat.albedo_color = Color(1.0, 0.92, 0.40)
+	cry_mat.emission_enabled = true
+	cry_mat.emission = Color(1.0, 0.82, 0.22)
+	cry_mat.emission_energy_multiplier = 5.5
+	_relic_shine_crystal = MeshInstance3D.new()
+	_relic_shine_crystal.mesh = cry_m
+	_relic_shine_crystal.material_override = cry_mat
+	_relic_shine_crystal.position = Vector3(0.0, 3.0, 0.0)
+	_relic_shine_crystal.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_relic_shine_root.add_child(_relic_shine_crystal)
+
+	# Tall vertical sky-beam visible over the inner Main Square walls.
+	var beam_m := CylinderMesh.new()
+	beam_m.top_radius = 0.40
+	beam_m.bottom_radius = 0.65
+	beam_m.height = 28.0
+	beam_m.radial_segments = 12
+	var beam_mat := StandardMaterial3D.new()
+	beam_mat.albedo_color = Color(1.0, 0.86, 0.28, 0.22)
+	beam_mat.emission_enabled = true
+	beam_mat.emission = Color(1.0, 0.82, 0.24)
+	beam_mat.emission_energy_multiplier = 3.0
+	beam_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	beam_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_relic_shine_beam = MeshInstance3D.new()
+	_relic_shine_beam.mesh = beam_m
+	_relic_shine_beam.material_override = beam_mat
+	_relic_shine_beam.position = Vector3(0.0, 15.0, 0.0)
+	_relic_shine_beam.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_relic_shine_root.add_child(_relic_shine_beam)
+
+	var shine_light := OmniLight3D.new()
+	shine_light.position = Vector3(0.0, 1.4, 0.0)
+	shine_light.light_color = Color(1.0, 0.84, 0.30)
+	shine_light.omni_range = 16.0
+	shine_light.light_energy = 3.2
+	_relic_shine_root.add_child(shine_light)
+
+	# Subtle 4s post-respawn invulnerability bubble.
+	var sh_m := SphereMesh.new()
+	sh_m.radius = 1.15
+	sh_m.height = 2.3
+	sh_m.radial_segments = 18
+	sh_m.rings = 10
+	var sh_mat := StandardMaterial3D.new()
+	sh_mat.albedo_color = Color(0.55, 0.90, 1.0, 0.16)
+	sh_mat.emission_enabled = true
+	sh_mat.emission = Color(0.45, 0.85, 1.0)
+	sh_mat.emission_energy_multiplier = 1.5
+	sh_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	sh_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_spawn_shield_mesh = MeshInstance3D.new()
+	_spawn_shield_mesh.mesh = sh_m
+	_spawn_shield_mesh.material_override = sh_mat
+	_spawn_shield_mesh.position = Vector3(0.0, 0.15, 0.0)
+	_spawn_shield_mesh.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	_spawn_shield_mesh.visible = false
+	add_child(_spawn_shield_mesh)
+
+
+func _tick_relic_shine_and_shield(dt: float) -> void:
+	if _relic_shine_root != null:
+		var carrying := alive and Game.is_relic_carrier(owner_id)
+		_relic_shine_root.visible = carrying
+		if carrying:
+			_relic_shine_spin += dt
+			var pulse := 1.0 + 0.07 * sin(_relic_shine_spin * 4.5)
+			if _relic_shine_sphere != null:
+				_relic_shine_sphere.scale = Vector3.ONE * pulse
+			if _relic_shine_sphere_mat != null:
+				_relic_shine_sphere_mat.albedo_color.a = 0.21 + 0.08 * (0.5 + 0.5 * sin(_relic_shine_spin * 4.5))
+			if _relic_shine_crystal != null:
+				_relic_shine_crystal.rotation.y = _relic_shine_spin * 2.2
+				_relic_shine_crystal.position.y = 3.0 + 0.22 * sin(_relic_shine_spin * 3.5)
+	if _spawn_shield_mesh != null:
+		var show_shield := alive and Game.uses_war_castle_relic_rules() and float(state.get("invuln_until", -1.0)) > Game.clock()
+		_spawn_shield_mesh.visible = show_shield
+
+
 ## Server: pack this pawn's full initial state for explicit Game spawn RPCs.
 func build_spawn_spec() -> Dictionary:
 	var now := Game.sim_clock
@@ -1175,7 +1332,7 @@ func _process(delta: float) -> void:
 		_render_pos = position
 	elif bool(_net_buf.get("has", false)):
 		var delay := NetInterp.recommended_delay(_net_buf, NetInterp.REMOTE_DELAY)
-		var sample := NetInterp.sample(_net_buf, Game.net_server_clock() - delay, dt, _stand_floor_y() + 0.9, ARENA_HALF)
+		var sample := NetInterp.sample(_net_buf, Game.net_server_clock() - delay, dt, _stand_floor_y() + 0.9, _arena_half_extent())
 		position = sample["pos"]
 		var want_yaw := float(sample["yaw"])
 		if arm == null and Game.clock() < _net_yaw_override_until:
@@ -1278,8 +1435,10 @@ func _client_predict_step(capped: float) -> void:
 		move_and_slide()
 		_catch_floor()
 	else:
-		var sprint_mult := SPRINT_MULT if _read_sprint() else 1.0
-		_apply_motion(steer_intent(), factor * sprint_mult, capped)
+		var carrying := Game.is_relic_carrier(owner_id)
+		var sprint_mult := 1.0 if carrying else (SPRINT_MULT if _read_sprint() else 1.0)
+		var carry_mult := Game.carrier_speed_mult(owner_id)
+		_apply_motion(steer_intent(), factor * sprint_mult * carry_mult, capped)
 	_turn_toward_lock(capped)
 	if is_on_floor():
 		air_jumps_used = 0
@@ -1320,14 +1479,18 @@ func _local_step(capped: float) -> void:
 			_mob_ai_step(now, true)
 		elif is_clone:
 			_clone_ai_step(now, true)
+		var carrying := Game.is_relic_carrier(owner_id)
 		var factor := StatusEffects.speed_factor(state["statuses"], now)
-		# Sprint rides on top of every status factor; dummies and clones never sprint.
-		var sprint_mult := SPRINT_MULT if (not is_mob and not is_clone and _read_sprint()) else 1.0
+		# Sprint rides on top of every status factor; dummies, clones, and relic carriers never sprint.
+		var sprint_mult := SPRINT_MULT if (not is_mob and not is_clone and not carrying and _read_sprint()) else 1.0
 		var steer := intent if (is_mob or is_clone) else steer_intent()
 		# Same Predator rule as the server step: a cap under 1 m/s breaks
 		# as soon as you steer. The walk branch clamps instead.
 		var move_cap := -1.0
 		var statuses: Dictionary = state["statuses"]
+		if carrying and statuses.has("stealth"):
+			statuses.erase("stealth")
+			_sync_status_flags(now)
 		if not is_mob and not is_clone and StatusEffects.has(statuses, "stealth", now):
 			var stealth_entry: Dictionary = statuses["stealth"]
 			if stealth_entry.has("move_cap"):
@@ -1336,7 +1499,7 @@ func _local_step(capped: float) -> void:
 			statuses.erase("stealth")
 			move_cap = -1.0
 			_sync_status_flags(now)
-		var speed_mult := maxf(factor, 0.0) * sprint_mult
+		var speed_mult := maxf(factor, 0.0) * sprint_mult * Game.carrier_speed_mult(owner_id)
 		if move_cap >= 1.0 and speed_mult > 0.0:
 			speed_mult = minf(speed_mult, move_cap / SPEED)
 		_apply_motion(steer, speed_mult, capped)
@@ -1355,6 +1518,7 @@ func _local_step(capped: float) -> void:
 
 func _tick_visuals(delta: float) -> void:
 	var dt := minf(delta, 0.1)
+	_tick_relic_shine_and_shield(dt)
 	if flash_left > 0.0:
 		flash_left = maxf(0.0, flash_left - dt)
 		if flash_left <= 0.0:
@@ -1531,6 +1695,12 @@ func _catch_floor() -> void:
 			velocity.y = 0.0
 
 
+func _arena_half_extent() -> float:
+	if Game.uses_war_castle_relic_rules():
+		return WarCastleLayout.OUTER_HALF_EXTENT - 2.0
+	return ARENA_HALF
+
+
 func _apply_motion(dir2: Vector2, speed_mult: float, delta: float = 0.016) -> void:
 	var dir := Vector3(dir2.x, 0.0, dir2.y)
 	var desired_xz := Vector2(dir.x, dir.z) * SPEED * speed_mult
@@ -1544,8 +1714,9 @@ func _apply_motion(dir2: Vector2, speed_mult: float, delta: float = 0.016) -> vo
 		var turn_rate := BattleMotion.MOB_TURN_RATE if is_mob else BattleMotion.FREE_TURN_RATE
 		rotation.y = BattleMotion.step_facing_yaw(rotation.y, want_yaw, delta, turn_rate)
 	move_and_slide()
-	position.x = clampf(position.x, -ARENA_HALF, ARENA_HALF)
-	position.z = clampf(position.z, -ARENA_HALF, ARENA_HALF)
+	var half_ext := _arena_half_extent()
+	position.x = clampf(position.x, -half_ext, half_ext)
+	position.z = clampf(position.z, -half_ext, half_ext)
 	_catch_floor()
 
 
@@ -1830,6 +2001,10 @@ func _server_move_step(capped: float, now: float, phase: String) -> void:
 			# plays the clip from the sync, exactly like a Golpe.
 			Game.broadcast_pawn_jump(owner_id, grounded)
 			_jump_landing_due = true
+	var carrying := Game.is_relic_carrier(owner_id)
+	if carrying and statuses.has("stealth"):
+		statuses.erase("stealth")
+		_sync_status_flags(now)
 	var factor := StatusEffects.speed_factor(statuses, now)
 	var move_cap := -1.0
 	if StatusEffects.has(statuses, "stealth", now):
@@ -1849,7 +2024,8 @@ func _server_move_step(capped: float, now: float, phase: String) -> void:
 		move_and_slide()
 		_catch_floor()
 	else:
-		var speed_mult := factor * (SPRINT_MULT if sprint_intent else 1.0)
+		var sprint_mult := 1.0 if carrying else (SPRINT_MULT if sprint_intent else 1.0)
+		var speed_mult := factor * sprint_mult * Game.carrier_speed_mult(owner_id)
 		if move_cap >= 1.0 and speed_mult > 0.0:
 			speed_mult = minf(speed_mult, move_cap / SPEED)
 		_apply_motion(intent, speed_mult, capped)
@@ -2054,8 +2230,9 @@ func _lunge_toward(target: Vector3) -> void:
 	if Vector2(next.x, next.z).length() < 3.4:
 		return
 	var prev := position
-	position.x = clampf(next.x, -ARENA_HALF, ARENA_HALF)
-	position.z = clampf(next.z, -ARENA_HALF, ARENA_HALF)
+	var half_ext := _arena_half_extent()
+	position.x = clampf(next.x, -half_ext, half_ext)
+	position.z = clampf(next.z, -half_ext, half_ext)
 	_start_travel(prev, position, "lunge")
 	_note_position("lunge")
 
@@ -2183,6 +2360,8 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 		StatusEffects.apply(statuses, "evasion", now, float(skill["buff_time"]), {"value": float(skill["evasion"])})
 		return
 	if key == "hide" or key == "camouflage":
+		if Game.carrier_blocks_stealth(owner_id):
+			return
 		StatusEffects.apply(statuses, "stealth", now, float(skill["stealth"]),
 			{"break_on_damage": bool(skill.get("stealth_break_on_damage", true))})
 		return
@@ -2293,6 +2472,8 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 		_cast_unbreakable(skill, now)
 		return true
 	if skill.has("stealth"):
+		if Game.carrier_blocks_stealth(owner_id):
+			return true
 		var data := {
 			"break_on_damage": bool(skill.get("stealth_break_on_damage", true)),
 			"persist": bool(skill.get("stealth_persist", false)),
@@ -2431,7 +2612,8 @@ func _summon_echoes(skill: Dictionary, now: float) -> void:
 	# tell who remained stationary at the center of the smoke burst.
 	var step_side := 1.0 if rng.randf() >= 0.5 else -1.0
 	var shifted := origin_flat + right * (step_side * 0.85)
-	if absf(shifted.x) < ARENA_HALF - 1.2 and absf(shifted.y) < ARENA_HALF - 1.2 and shifted.length() > PLINTH_RADIUS + 1.0:
+	var half_ext := _arena_half_extent()
+	if absf(shifted.x) < half_ext - 1.2 and absf(shifted.y) < half_ext - 1.2 and shifted.length() > PLINTH_RADIUS + 1.0:
 		var prev := position
 		position.x = shifted.x
 		position.z = shifted.y
@@ -2440,8 +2622,8 @@ func _summon_echoes(skill: Dictionary, now: float) -> void:
 	for i in offsets.size():
 		var off: Vector2 = offsets[i]
 		var target_flat := origin_flat + right * off.x + forward * off.y
-		target_flat.x = clampf(target_flat.x, -ARENA_HALF + 0.8, ARENA_HALF - 0.8)
-		target_flat.y = clampf(target_flat.y, -ARENA_HALF + 0.8, ARENA_HALF - 0.8)
+		target_flat.x = clampf(target_flat.x, -half_ext + 0.8, half_ext - 0.8)
+		target_flat.y = clampf(target_flat.y, -half_ext + 0.8, half_ext - 0.8)
 		if target_flat.length() < PLINTH_RADIUS + 0.8:
 			var push := target_flat.normalized() if target_flat.length() > 0.01 else Vector2(1.0, 0.0)
 			target_flat = push * (PLINTH_RADIUS + 0.85)
@@ -2578,8 +2760,9 @@ func _step_behind_angled(target_pawn: CharacterBody3D, gap: float, angle_offset:
 		target_pawn.position.x - sin(target_yaw) * gap,
 		maxf(position.y, 0.9),
 		target_pawn.position.z - cos(target_yaw) * gap)
-	behind.x = clampf(behind.x, -ARENA_HALF, ARENA_HALF)
-	behind.z = clampf(behind.z, -ARENA_HALF, ARENA_HALF)
+	var half_ext := _arena_half_extent()
+	behind.x = clampf(behind.x, -half_ext, half_ext)
+	behind.z = clampf(behind.z, -half_ext, half_ext)
 	var flat := Vector2(behind.x, behind.z)
 	if flat.length() < PLINTH_RADIUS + 0.5:
 		var push := flat.normalized() if flat.length() > 0.01 else Vector2(1.0, 0.0)
@@ -2808,10 +2991,11 @@ func _step_back(distance: float) -> void:
 	var candidate := Vector2(position.x, position.z)
 	var step := 0.4
 	var walked := 0.0
+	var half_ext := _arena_half_extent()
 	while walked < distance:
 		var advance := minf(step, distance - walked)
 		var next := candidate + dir * advance
-		if absf(next.x) > ARENA_HALF or absf(next.y) > ARENA_HALF:
+		if absf(next.x) > half_ext or absf(next.y) > half_ext:
 			break
 		if next.length() < PLINTH_RADIUS + 0.5:
 			break
@@ -2920,9 +3104,10 @@ func _dash_toward(flat_target: Vector2, stop_distance: float, max_distance: floa
 	var candidate := position
 	var step := 0.4
 	var walked := 0.0
+	var half_ext := _arena_half_extent()
 	while walked < distance:
 		var probe := Vector3(position.x + dir.x * (walked + step), position.y, position.z + dir.y * (walked + step))
-		if absf(probe.x) > ARENA_HALF or absf(probe.z) > ARENA_HALF:
+		if absf(probe.x) > half_ext or absf(probe.z) > half_ext:
 			break
 		if Vector2(probe.x, probe.z).length() < PLINTH_RADIUS + 0.5:
 			break
@@ -2949,10 +3134,11 @@ func _pull_enemy(target_pawn: CharacterBody3D, stop_distance: float) -> void:
 	var candidate := start
 	var step := 0.4
 	var walked := 0.0
+	var half_ext := _arena_half_extent()
 	while walked < distance:
 		var advance := minf(step, distance - walked)
 		var next := candidate + dir * advance
-		if absf(next.x) > ARENA_HALF or absf(next.y) > ARENA_HALF:
+		if absf(next.x) > half_ext or absf(next.y) > half_ext:
 			break
 		if next.length() < PLINTH_RADIUS + 0.5:
 			break
@@ -3048,8 +3234,9 @@ func _step_behind(target_pawn: CharacterBody3D, gap: float) -> void:
 		target_pawn.position.x - sin(target_yaw) * gap,
 		maxf(position.y, 0.9),
 		target_pawn.position.z - cos(target_yaw) * gap)
-	behind.x = clampf(behind.x, -ARENA_HALF, ARENA_HALF)
-	behind.z = clampf(behind.z, -ARENA_HALF, ARENA_HALF)
+	var half_ext := _arena_half_extent()
+	behind.x = clampf(behind.x, -half_ext, half_ext)
+	behind.z = clampf(behind.z, -half_ext, half_ext)
 	var flat := Vector2(behind.x, behind.z)
 	if flat.length() < PLINTH_RADIUS + 0.5:
 		var push := flat.normalized() if flat.length() > 0.01 else Vector2(1.0, 0.0)
@@ -3378,6 +3565,8 @@ func _note_position(travel_kind: String = "") -> void:
 func _respawn_position() -> Vector3:
 	if has_spawn_override:
 		return spawn_override
+	if Game.uses_war_castle_at_origin():
+		return WarCastleLayout.spawn_point(owner_id, str(info.get("faction", "aethor")), 0.0)
 	if Game.is_mmorpg_active() and not is_mob:
 		var zid := str(info.get("zone_id", "castle"))
 		return ZoneRules.spawn_point(zid, owner_id, str(info.get("faction", "aethor")), maxi(1, int(info.get("tower_floor", 1))))
@@ -3569,6 +3758,15 @@ func _server_respawn_step(now: float) -> void:
 				Game.send_pawn_tower_entrance(owner_id)
 		_note_position()
 		return
+	var in_war_castle := Game.uses_war_castle_at_origin() or (Game.is_mmorpg_active() and str(info.get("zone_id", "")) == ZoneRules.ZONE_WAR)
+	if in_war_castle:
+		if now - died_at < RelicCarryRules.WAR_RESPAWN_SEC:
+			return
+		_server_revive(now + RelicCarryRules.SPAWN_SHIELD_SEC)
+		position = _respawn_position()
+		rotation.y = WarCastleLayout.spawn_yaw(str(info.get("faction", "aethor")))
+		_note_position()
+		return
 	if not RespawnRules.respawn_due(died_at, now):
 		return
 	_server_revive(now + RespawnRules.INVULN_SECONDS)
@@ -3724,6 +3922,8 @@ func _server_die(killer_name: String, killer_player_id: int = 0) -> void:
 	collision_shape.set_deferred("disabled", true)
 	_play_death_anim()
 	Game.report_kill(killer_name, str(info.get("name", "?")))
+	if Game.uses_war_castle_relic_rules():
+		Game.on_war_castle_pawn_died(owner_id, killer_player_id, global_position)
 	# Read the killer before the reset below: kill XP goes to who landed the hit.
 	var killer_id := last_hitter_id
 	if is_mob:
@@ -3773,6 +3973,8 @@ func after_damage(attacker_name: String, result: Dictionary, attacker_id: int = 
 	if Game.preview and int(result.get("dealt", 0)) > 0:
 		flash_left = 0.12
 		flash_mesh.visible = true
+	if int(result.get("dealt", 0)) > 0 and Game.uses_war_castle_relic_rules():
+		Game.on_war_castle_pawn_damaged(owner_id)
 	_emit_hit_event(attacker_id, _hit_payload(result, attacker_id, attacker_pos, true))
 	if bleed and damage_type == "physical" and int(result.get("dealt", 0)) >= 1:
 		_broadcast_blood(attacker_pos, bool(result.get("crit", false)), bool(result.get("killed", false)))

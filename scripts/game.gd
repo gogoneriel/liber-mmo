@@ -13,9 +13,10 @@ const PORT := 7777
 const DEFAULT_SERVER_HOST := "play.liberether.com"
 const TOWER_PORT_START := 7778
 const TOWER_PORT_COUNT := 1
+const WAR_DEMO_PORT := 7780
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "29"
+const BUILD_ID := "30"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
@@ -99,6 +100,14 @@ var _store: ServerStore = null
 var preview := false
 ## Solo Castle Main Square preview (--castle --preview).
 var castle_preview := false
+## Dedicated Castle War Demo Waiting Room server/client (UDP 7780, --war-demo).
+var war_demo := false
+var _war_demo_room: Dictionary = WarDemoRoomRules.create_state()
+var c_war_demo_room: Dictionary = WarDemoRoomRules.create_state()
+var _relic_carry: Dictionary = RelicCarryRules.create_state(0.0)
+var c_relic_carry: Dictionary = RelicCarryRules.create_state(0.0)
+var _relic_carry_sync_accum := 0.0
+var _war_demo_sync_accum := 0.0
 ## Server flag (--castle) keeping the War server permanently in peacetime Castle Square.
 var castle_lock := false
 var peacetime_seconds := CastleLayout.PEACETIME_DEFAULT_SECONDS
@@ -145,6 +154,8 @@ signal wallet_nft_synced(event: Dictionary)
 signal castle_war_state_changed
 signal war_party_changed
 signal war_superchat_received(sender_name: String, nation: String, guild_tag: String, text: String)
+signal war_demo_room_changed
+signal relic_carry_changed
 const GOLD_CAP := 99999
 const POTION_CAP := 999
 var gold := 0
@@ -693,6 +704,11 @@ func close_peer() -> void:
 	c_ground_drops.clear()
 	_roster_mode = false
 	_roster_pending_op = {}
+	war_demo = false
+	_war_demo_room = WarDemoRoomRules.create_state()
+	c_war_demo_room = WarDemoRoomRules.create_state()
+	_relic_carry = RelicCarryRules.create_state(0.0)
+	c_relic_carry = RelicCarryRules.create_state(0.0)
 
 
 func is_peer_connected(peer_id: int) -> bool:
@@ -748,14 +764,26 @@ func _pawn_node(pawn_id: int) -> CharacterBody3D:
 	return node as CharacterBody3D
 
 
-func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool = false, pvp_mode: bool = false, mmorpg_mode: bool = false) -> Error:
+func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool = false, pvp_mode: bool = false, mmorpg_mode: bool = false, war_demo_mode: bool = false) -> Error:
 	close_peer()
 	preview = false
-	mmorpg = mmorpg_mode and not tower_mode
+	war_demo = war_demo_mode and not tower_mode
+	mmorpg = mmorpg_mode and not tower_mode and not war_demo
 	tower = tower_mode
 	tower_pvp = tower_mode and pvp_mode
 	if mmorpg:
 		castle_lock = true
+	if war_demo:
+		castle_lock = false
+		_war_demo_room = WarDemoRoomRules.create_state()
+		c_war_demo_room = WarDemoRoomRules.create_state()
+		_relic_carry = RelicCarryRules.create_state(0.0)
+		c_relic_carry = RelicCarryRules.create_state(0.0)
+		_relic_carry_sync_accum = 0.0
+		_war_demo_sync_accum = 0.0
+	else:
+		_relic_carry = RelicCarryRules.create_state(ZoneRules.zone_y(ZoneRules.ZONE_WAR) if mmorpg else 0.0)
+		c_relic_carry = _relic_carry.duplicate(true)
 	_peer_levels.clear()
 	_peer_npc_quests.clear()
 	_peer_zones.clear()
@@ -829,7 +857,9 @@ func start_server(tower_mode: bool = false, port: int = PORT, force_auth: bool =
 	if not multiplayer.peer_disconnected.is_connected(_on_peer_disconnected):
 		multiplayer.peer_disconnected.connect(_on_peer_disconnected)
 	var mode_tag := ""
-	if mmorpg:
+	if war_demo:
+		mode_tag = " (war-demo)"
+	elif mmorpg:
 		mode_tag = " (mmorpg)"
 	elif tower_mode:
 		mode_tag = " (tower pvp)" if tower_pvp else " (tower)"
@@ -841,10 +871,15 @@ func start_tower_server(port: int = PORT, force_auth: bool = false, pvp_mode: bo
 	return start_server(true, port, force_auth, pvp_mode)
 
 
-func start_client(address: String, tower_mode: bool = false, port: int = PORT, is_reconnect: bool = false, roster_mode: bool = false) -> Error:
+func start_war_demo_server(port: int = WAR_DEMO_PORT, force_auth: bool = false) -> Error:
+	return start_server(false, port, force_auth, false, false, true)
+
+
+func start_client(address: String, tower_mode: bool = false, port: int = PORT, is_reconnect: bool = false, roster_mode: bool = false, war_demo_mode: bool = false) -> Error:
 	close_peer()
 	_roster_mode = roster_mode
 	preview = false
+	war_demo = war_demo_mode and not tower_mode
 	tower = tower_mode
 	tower_pvp = tower_mode and port == TowerData.PVP_PORT
 	is_server = false
@@ -856,6 +891,10 @@ func start_client(address: String, tower_mode: bool = false, port: int = PORT, i
 	players.clear()
 	npcs.clear()
 	castle_preview = false
+	_war_demo_room = WarDemoRoomRules.create_state()
+	c_war_demo_room = WarDemoRoomRules.create_state()
+	_relic_carry = RelicCarryRules.create_state(0.0)
+	c_relic_carry = RelicCarryRules.create_state(0.0)
 	c_my_duel.clear()
 	c_my_trade.clear()
 	c_duel_leaderboard.clear()
@@ -906,6 +945,10 @@ func start_client(address: String, tower_mode: bool = false, port: int = PORT, i
 
 func start_tower_client(address: String, port: int = PORT) -> Error:
 	return start_client(address, true, port)
+
+
+func start_war_demo_client(address: String, port: int = WAR_DEMO_PORT) -> Error:
+	return start_client(address, false, port, false, false, true)
 
 
 func _release_peer_auth(peer_id: int) -> void:
@@ -996,6 +1039,8 @@ func _on_peer_disconnected(id: int) -> void:
 	var had := players.has(id)
 	if had:
 		players.erase(id)
+	if war_demo:
+		_srv_on_war_demo_peer_left(id)
 	_wallets.erase(id)
 	print("[game] peer %d disconnected after %.1fs (registered=%s ready=%s players=%d)" % [id, age, str(was_registered), str(was_ready), players.size()])
 	if had:
@@ -1227,6 +1272,8 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 		"zone_id": start_zone,
 		"level": start_level,
 	}
+	if war_demo:
+		_srv_on_war_demo_peer_joined(sender, clean_name, class_code)
 	_peer_quests[sender] = QuestRules.sanitize_state(saved_slot.get("quests", {}))
 	_peer_npc_quests[sender] = QuestRules.sanitize_npc_state(saved_slot.get("npc_quests", {}))
 	_peer_pinned[sender] = QuestRules.sanitize_pinned(saved_slot.get("pinned_quests", QuestRules.default_pinned()))
@@ -1324,6 +1371,9 @@ func _finish_peer_ready(sender: int) -> void:
 			sync_tower_rank.rpc_id(sender, TowerRank.sorted_entries(tower_records))
 		if world.has_method("on_tower_player_joined"):
 			world.on_tower_player_joined(sender)
+	elif war_demo:
+		_srv_broadcast_war_demo_state()
+		_srv_broadcast_relic_carry_state()
 	else:
 		if is_peer_live(sender):
 			sync_match.rpc_id(sender, score["aethor"], score["drakhar"], seconds_left, match_phase,
@@ -1332,6 +1382,8 @@ func _finish_peer_ready(sender: int) -> void:
 			_push_castle_state(sender)
 			_push_duel_board(sender)
 			_push_auction_snapshot(sender)
+			if mmorpg:
+				sync_relic_carry_state.rpc_id(sender, _relic_carry)
 
 
 ## Server only: push the roster to every ready client.
@@ -2340,6 +2392,12 @@ func can_pawns_harm(attacker_id: int, attacker_faction: String, victim_id: int, 
 				return false
 			return true
 		return false
+	if war_demo:
+		if not is_war_demo_running():
+			return false
+		return not are_allies(attacker_faction, victim_faction)
+	if preview and castle_preview:
+		return not are_allies(attacker_faction, victim_faction)
 	if is_peacetime_castle():
 		return are_active_duel_opponents(ea, ev)
 	if are_allies(attacker_faction, victim_faction):
@@ -2377,8 +2435,8 @@ func _physics_process(delta: float) -> void:
 		# real wall time so cooldowns never stretch when frame rate drops.
 		_advance_sim_clock(capped)
 		_resolve_blasts()
-		if castle_preview and mmorpg:
-			_step_solo_castle_war(capped)
+		if castle_preview:
+			_step_solo_war_castle(capped)
 		return
 	if is_server and multiplayer.is_server():
 		_voice_server_tick()
@@ -2421,6 +2479,9 @@ func _server_frame(capped: float) -> void:
 	_process_peer_timeouts()
 	if mmorpg:
 		_step_ground_drops(capped)
+	if war_demo:
+		_step_war_demo_server(capped)
+		return
 	if tower:
 		var tower_pawns := _live_pawns()
 		var active := not tower_hold
@@ -4573,6 +4634,9 @@ func _mmo_begin_war(dry_run: bool = false, duration_sec: int = WarScheduleRules.
 	_war_superchat_last.clear()
 	_castle_war_dirty = false
 	_castle_war_save_accum = 0.0
+	_relic_carry = RelicCarryRules.create_state(ZoneRules.zone_y(ZoneRules.ZONE_WAR))
+	c_relic_carry = _relic_carry.duplicate(true)
+	_srv_broadcast_relic_carry_state()
 	_srv_save_castle_war(true)
 	# Expiring / pausing the previous champion buff cleanly at battle start.
 	_srv_refresh_all_pawn_growth()
@@ -4583,40 +4647,38 @@ func _mmo_begin_war(dry_run: bool = false, duration_sec: int = WarScheduleRules.
 
 
 func _step_mmo_war_relic(pawns: Array, capped: float) -> void:
-	var counts := CastleWarRules.empty_nation_ints()
+	var snaps: Array = []
 	for pawn in pawns:
-		if pawn.is_mob or pawn.is_clone or not pawn.alive:
+		if pawn.is_mob or pawn.is_clone:
 			continue
 		if player_zone(int(pawn.owner_id)) != ZoneRules.ZONE_WAR:
 			continue
-		if not RelicRules.in_radius(pawn.position):
-			continue
-		var f := str(pawn.info.get("faction", ""))
-		if counts.has(f):
-			counts[f] = int(counts[f]) + 1
+		snaps.append({
+			"id": int(pawn.owner_id),
+			"name": str(pawn.info.get("name", "Hero")),
+			"nation": str(pawn.info.get("faction", "")),
+			"pos": pawn.position,
+			"alive": bool(pawn.alive),
+		})
+	var res := RelicCarryRules.step(_relic_carry, snaps, capped)
+	_relic_carry = res["state"]
+	var ev := str(res["event"])
 	var aw: Dictionary = _castle_war["active_war"]
-	var res := CastleWarRules.step_relic(aw["relic"], counts, capped)
-	aw["relic"] = res["relic"]
-	var scores_map: Dictionary = aw["scores"]
-	var cap_nat := str(res["captured_by"])
-	var cap_pts := int(res["capture_points"])
-	if cap_pts > 0 and scores_map.has(cap_nat):
-		scores_map[cap_nat] = int(scores_map[cap_nat]) + cap_pts
+	aw["scores"] = (_relic_carry["scores"] as Dictionary).duplicate(true)
+	if not ev.is_empty():
+		_announce_relic_carry_event(ev, str(res["event_nation"]), str(res["event_actor"]))
 		_castle_war_dirty = true
 		_castle_sync_dirty = true
-		_srv_save_castle_war(false)
-		system_chat("Relíquia Central capturada por %s (+%d pts)!" % [nation_name(cap_nat), cap_pts])
-		for pawn in pawns:
-			if pawn.alive and not pawn.is_mob and not pawn.is_clone and player_zone(int(pawn.owner_id)) == ZoneRules.ZONE_WAR:
-				if RelicRules.in_radius(pawn.position) and str(pawn.info.get("faction", "")) == cap_nat and players.has(int(pawn.owner_id)):
-					record_quest_event(int(pawn.owner_id), "war_relic", 1)
-	var hold_nat := str(res["hold_nation"])
-	var hold_pts := int(res["hold_points"])
-	if hold_pts > 0 and scores_map.has(hold_nat):
-		scores_map[hold_nat] = int(scores_map[hold_nat]) + hold_pts
-		_castle_war_dirty = true
-		_castle_sync_dirty = true
-	if bool(res["changed"]):
+		if ev == "delivered" or ev == "won":
+			_srv_save_castle_war(false)
+			for pawn in pawns:
+				if pawn.alive and not pawn.is_mob and not pawn.is_clone and player_zone(int(pawn.owner_id)) == ZoneRules.ZONE_WAR:
+					if str(pawn.info.get("faction", "")) == str(res["event_nation"]) and players.has(int(pawn.owner_id)):
+						record_quest_event(int(pawn.owner_id), "war_relic", 1)
+	_relic_carry_sync_accum += capped
+	if bool(res["changed"]) and (not ev.is_empty() or _relic_carry_sync_accum >= 0.15):
+		_relic_carry_sync_accum = 0.0
+		_srv_broadcast_relic_carry_state()
 		_castle_sync_dirty = true
 
 
@@ -10470,4 +10532,381 @@ func gm_notice_received(notice: Dictionary) -> void:
 		return
 	social_toast_received.emit("gm_notice", notice.duplicate(true))
 	mmorpg_feedback.emit("[GM] %s" % text)
+
+
+## ============================================================================
+## Castle Battle Map (2-ring, 3 gates), Relic Carry/Steal & Demo War Room (7780)
+## ============================================================================
+
+func uses_war_castle_at_origin() -> bool:
+	return (preview and castle_preview) or war_demo
+
+
+func uses_war_castle_relic_rules() -> bool:
+	return uses_war_castle_at_origin() or (is_mmorpg_active() and my_zone_id == ZoneRules.ZONE_WAR)
+
+
+func current_relic_carry_state() -> Dictionary:
+	if preview or (is_server and multiplayer.is_server()):
+		return _relic_carry
+	return c_relic_carry
+
+
+func current_war_demo_room() -> Dictionary:
+	if is_server and multiplayer.is_server():
+		return _war_demo_room
+	return c_war_demo_room
+
+
+func is_war_demo_lobby() -> bool:
+	return war_demo and str(current_war_demo_room().get("phase", "")) == WarDemoRoomRules.PHASE_LOBBY
+
+
+func is_war_demo_running() -> bool:
+	return war_demo and str(current_war_demo_room().get("phase", "")) == WarDemoRoomRules.PHASE_RUNNING
+
+
+func is_war_demo_ended() -> bool:
+	return war_demo and str(current_war_demo_room().get("phase", "")) == WarDemoRoomRules.PHASE_ENDED
+
+
+func is_relic_carrier(pawn_id: int) -> bool:
+	if not uses_war_castle_relic_rules():
+		return false
+	return RelicCarryRules.is_carrier(current_relic_carry_state(), pawn_id)
+
+
+func carrier_speed_mult(pawn_id: int) -> float:
+	if not uses_war_castle_relic_rules():
+		return 1.0
+	return RelicCarryRules.carrier_speed_mult(current_relic_carry_state(), pawn_id)
+
+
+func carrier_blocks_stealth(pawn_id: int) -> bool:
+	if not uses_war_castle_relic_rules():
+		return false
+	return RelicCarryRules.blocks_stealth(current_relic_carry_state(), pawn_id)
+
+
+func init_solo_war_castle() -> void:
+	_relic_carry = RelicCarryRules.create_state(0.0)
+	c_relic_carry = _relic_carry.duplicate(true)
+	_relic_carry_sync_accum = 0.0
+	relic_carry_changed.emit()
+
+
+func _step_solo_war_castle(capped: float) -> void:
+	var pawns := _live_pawns()
+	var snaps: Array = []
+	for pawn in pawns:
+		if pawn.is_clone:
+			continue
+		if pawn.is_mob and not bool(pawn.info.get("war_bot", false)):
+			continue
+		snaps.append({
+			"id": int(pawn.owner_id),
+			"name": str(pawn.info.get("name", "Hero")),
+			"nation": str(pawn.info.get("faction", my_faction)),
+			"pos": pawn.position,
+			"alive": bool(pawn.alive),
+		})
+	var res := RelicCarryRules.step(_relic_carry, snaps, capped)
+	_relic_carry = res["state"]
+	c_relic_carry = _relic_carry.duplicate(true)
+	var ev := str(res["event"])
+	if not ev.is_empty():
+		_announce_relic_carry_event(ev, str(res["event_nation"]), str(res["event_actor"]))
+	if bool(res["changed"]):
+		relic_carry_changed.emit()
+
+
+func on_war_castle_pawn_damaged(victim_id: int) -> void:
+	if not (preview or (is_server and multiplayer.is_server())):
+		return
+	var res := RelicCarryRules.interrupt_channel_on_damage(_relic_carry, victim_id)
+	if bool(res["interrupted"]):
+		_relic_carry = res["state"]
+		if preview:
+			c_relic_carry = _relic_carry.duplicate(true)
+			relic_carry_changed.emit()
+		else:
+			_srv_broadcast_relic_carry_state()
+
+
+func on_war_castle_pawn_died(victim_id: int, killer_id: int, death_pos: Vector3) -> void:
+	if not (preview or (is_server and multiplayer.is_server())):
+		return
+	var changed := false
+	var drop := RelicCarryRules.drop_relic_from_carrier(_relic_carry, victim_id, death_pos)
+	if bool(drop["dropped"]):
+		_relic_carry = drop["state"]
+		changed = true
+		_announce_relic_carry_event("dropped", "", "")
+	if killer_id > 0 and killer_id != victim_id:
+		var killer_pawn := _pawn_node(killer_id)
+		var knat := str(killer_pawn.info.get("faction", "")) if killer_pawn != null else ""
+		if RelicCarryRules.valid_nation(knat):
+			_relic_carry = RelicCarryRules.record_kill(_relic_carry, knat)
+			changed = true
+	if war_demo and is_server and multiplayer.is_server():
+		_war_demo_room = WarDemoRoomRules.record_kd(_war_demo_room, killer_id, victim_id)
+		_srv_broadcast_war_demo_state()
+	if changed:
+		if preview:
+			c_relic_carry = _relic_carry.duplicate(true)
+			relic_carry_changed.emit()
+		else:
+			_srv_broadcast_relic_carry_state()
+
+
+func _announce_relic_carry_event(ev: String, nat: String, actor: String) -> void:
+	var nname := nation_name(nat) if RelicCarryRules.valid_nation(nat) else ""
+	var msg := ""
+	match ev:
+		"picked_up":
+			msg = "Relíquia capturada por %s (%s)! Levem à base ou matem para roubar!" % [actor, nname]
+		"stolen":
+			msg = "Relíquia ROUBADA do chão por %s (%s)!" % [actor, nname]
+		"dropped":
+			msg = "O portador caiu! A Relíquia está no chão (5s para roubar · volta ao centro em 20s)."
+		"returned":
+			msg = "A Relíquia voltou ao Altar Central da Praça!"
+		"delivered":
+			var sc: Dictionary = _relic_carry.get("scores", {})
+			msg = "%s entregou a Relíquia na base de %s! (%d/%d)" % [actor, nname, int(sc.get(nat, 0)), RelicCarryRules.WIN_DELIVERIES]
+		"respawned":
+			msg = "Nova Relíquia apareceu no Altar Central!"
+		"won":
+			msg = "VITÓRIA DE %s! %s entregou a 3ª Relíquia e venceu a Guerra do Castelo!" % [nname.to_upper(), actor]
+	if msg.is_empty():
+		return
+	if preview:
+		chat_received.emit("Sistema", "sys", msg, false)
+	elif is_server and multiplayer.is_server():
+		system_chat(msg)
+
+
+func _srv_sync_war_demo_nations_to_roster() -> void:
+	var room_players: Dictionary = _war_demo_room.get("players", {})
+	for pid_v in room_players.keys():
+		var pid := int(pid_v)
+		var nat := str((room_players[pid_v] as Dictionary).get("nation", "drakhar"))
+		if players.has(pid):
+			players[pid]["faction"] = nat
+		var pawn := _pawn_node(pid)
+		if pawn != null and typeof(pawn.info) == TYPE_DICTIONARY:
+			pawn.info["faction"] = nat
+	_sync_players()
+
+
+func _srv_on_war_demo_peer_joined(peer_id: int, clean_name: String, class_code: String) -> void:
+	_war_demo_room = WarDemoRoomRules.add_player(_war_demo_room, peer_id, clean_name, class_code)
+	_srv_sync_war_demo_nations_to_roster()
+	_srv_broadcast_war_demo_state()
+
+
+func _srv_on_war_demo_peer_left(peer_id: int) -> void:
+	var pawn := _pawn_node(peer_id)
+	var dpos := pawn.global_position if pawn != null else Vector3.ZERO
+	var drop := RelicCarryRules.drop_relic_from_carrier(_relic_carry, peer_id, dpos)
+	if bool(drop["dropped"]):
+		_relic_carry = drop["state"]
+		_announce_relic_carry_event("dropped", "", "")
+		_srv_broadcast_relic_carry_state()
+	_war_demo_room = WarDemoRoomRules.remove_player(_war_demo_room, peer_id)
+	_srv_sync_war_demo_nations_to_roster()
+	_srv_broadcast_war_demo_state()
+
+
+func _srv_start_war_demo_match() -> void:
+	_war_demo_room = WarDemoRoomRules.start_match(_war_demo_room)
+	_relic_carry = RelicCarryRules.create_state(0.0)
+	_srv_sync_war_demo_nations_to_roster()
+	var now := sim_clock
+	var room_players: Dictionary = _war_demo_room.get("players", {})
+	for pid_v in room_players.keys():
+		var pid := int(pid_v)
+		var nat := str((room_players[pid_v] as Dictionary).get("nation", "drakhar"))
+		var pawn := _pawn_node(pid)
+		if pawn != null:
+			pawn._server_revive(now + RelicCarryRules.SPAWN_SHIELD_SEC)
+			pawn.position = WarCastleLayout.spawn_point(pid, nat, 0.0)
+			pawn.rotation.y = WarCastleLayout.spawn_yaw(nat)
+			pawn.velocity = Vector3.ZERO
+			pawn.intent = Vector2.ZERO
+			pawn._note_position("teleport")
+	_srv_broadcast_war_demo_state()
+	_srv_broadcast_relic_carry_state()
+	system_chat("Guerra Demo iniciada! Primeiro a entregar 3 Relíquias na própria base vence!")
+
+
+func _srv_return_war_demo_lobby() -> void:
+	_war_demo_room = WarDemoRoomRules.return_to_lobby(_war_demo_room)
+	_relic_carry = RelicCarryRules.create_state(0.0)
+	_srv_sync_war_demo_nations_to_roster()
+	var now := sim_clock
+	for pid_v in players.keys():
+		var pid := int(pid_v)
+		var pawn := _pawn_node(pid)
+		if pawn != null:
+			pawn._server_revive(now + 1.0)
+			var lpos := WarCastleLayout.lobby_spawn_point(pid, 0.0)
+			pawn.position = lpos
+			pawn.rotation.y = atan2(-lpos.x, -lpos.z)
+			pawn.velocity = Vector3.ZERO
+			pawn.intent = Vector2.ZERO
+			pawn._note_position("teleport")
+	_srv_broadcast_war_demo_state()
+	_srv_broadcast_relic_carry_state()
+
+
+func _step_war_demo_server(capped: float) -> void:
+	var pawns := _live_pawns()
+	var phase := str(_war_demo_room.get("phase", WarDemoRoomRules.PHASE_LOBBY))
+	var running := phase == WarDemoRoomRules.PHASE_RUNNING
+	var move_phase := "em_jogo" if phase != WarDemoRoomRules.PHASE_ENDED else "encerrada"
+
+	for pawn in pawns:
+		pawn._server_move_step(capped, sim_clock, move_phase)
+	for pawn in pawns:
+		pawn._server_swing_step(sim_clock, running)
+	for pawn in pawns:
+		pawn._server_cast_step(sim_clock, running)
+	if running:
+		for pawn in pawns:
+			pawn._server_respawn_step(sim_clock)
+	for pawn in pawns:
+		pawn._clone_ai_step(sim_clock, running)
+	for pawn in pawns:
+		pawn._server_status_step(capped, sim_clock)
+
+	if phase == WarDemoRoomRules.PHASE_LOBBY:
+		var lres := WarDemoRoomRules.step_lobby(_war_demo_room, capped)
+		_war_demo_room = lres["state"]
+		if bool(lres["auto_start"]):
+			_srv_start_war_demo_match()
+		else:
+			_war_demo_sync_accum += capped
+			if bool(lres["changed"]) and _war_demo_sync_accum >= 0.25:
+				_war_demo_sync_accum = 0.0
+				_srv_broadcast_war_demo_state()
+	elif running:
+		var snaps: Array = []
+		for pawn in pawns:
+			if pawn.is_mob or pawn.is_clone:
+				continue
+			snaps.append({
+				"id": int(pawn.owner_id),
+				"name": str(pawn.info.get("name", "Hero")),
+				"nation": str(pawn.info.get("faction", "drakhar")),
+				"pos": pawn.position,
+				"alive": bool(pawn.alive),
+			})
+		var res := RelicCarryRules.step(_relic_carry, snaps, capped)
+		_relic_carry = res["state"]
+		var ev := str(res["event"])
+		if not ev.is_empty():
+			_announce_relic_carry_event(ev, str(res["event_nation"]), str(res["event_actor"]))
+		if ev == "won":
+			_war_demo_room = WarDemoRoomRules.end_match(_war_demo_room, str(_relic_carry["winner"]))
+			_srv_broadcast_war_demo_state()
+			_srv_broadcast_relic_carry_state()
+		else:
+			_relic_carry_sync_accum += capped
+			if bool(res["changed"]) and (not ev.is_empty() or _relic_carry_sync_accum >= 0.15):
+				_relic_carry_sync_accum = 0.0
+				_srv_broadcast_relic_carry_state()
+
+	_resolve_projectiles(capped)
+	_resolve_blasts()
+	_pawn_sync_accum += capped
+	if _pawn_sync_accum >= PAWN_SYNC_INTERVAL:
+		_pawn_sync_accum = 0.0
+		_broadcast_pawn_states()
+
+
+func _srv_broadcast_war_demo_state() -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	c_war_demo_room = _war_demo_room.duplicate(true)
+	for pid in live_peers():
+		sync_war_demo_room_state.rpc_id(pid, _war_demo_room)
+	war_demo_room_changed.emit()
+
+
+func _srv_broadcast_relic_carry_state() -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	c_relic_carry = _relic_carry.duplicate(true)
+	for pid in live_peers():
+		sync_relic_carry_state.rpc_id(pid, _relic_carry)
+	relic_carry_changed.emit()
+
+
+func request_demo_set_ready(is_ready: bool) -> void:
+	if war_demo and not is_server and multiplayer.multiplayer_peer != null:
+		server_demo_set_ready.rpc_id(1, is_ready)
+
+
+func request_demo_start_now() -> void:
+	if war_demo and not is_server and multiplayer.multiplayer_peer != null:
+		server_demo_start_now.rpc_id(1)
+
+
+func request_demo_return_lobby() -> void:
+	if war_demo and not is_server and multiplayer.multiplayer_peer != null:
+		server_demo_return_lobby.rpc_id(1)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_demo_set_ready(is_ready: bool) -> void:
+	if not (multiplayer.is_server() and war_demo):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	_war_demo_room = WarDemoRoomRules.set_ready(_war_demo_room, sender, is_ready)
+	_srv_broadcast_war_demo_state()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_demo_start_now() -> void:
+	if not (multiplayer.is_server() and war_demo):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	var chk := WarDemoRoomRules.can_leader_start(_war_demo_room, sender)
+	if not bool(chk["ok"]):
+		return
+	_srv_start_war_demo_match()
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_demo_return_lobby() -> void:
+	if not (multiplayer.is_server() and war_demo):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	if str(_war_demo_room.get("phase", "")) == WarDemoRoomRules.PHASE_ENDED:
+		_srv_return_war_demo_lobby()
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_war_demo_room_state(payload: Dictionary) -> void:
+	c_war_demo_room = WarDemoRoomRules.sanitize_state(payload)
+	if war_demo and multiplayer.multiplayer_peer != null:
+		var me := multiplayer.get_unique_id()
+		var rp: Dictionary = c_war_demo_room.get("players", {})
+		if rp.has(me):
+			var nat := str((rp[me] as Dictionary).get("nation", ""))
+			if RelicCarryRules.valid_nation(nat):
+				my_faction = nat
+	war_demo_room_changed.emit()
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_relic_carry_state(payload: Dictionary) -> void:
+	c_relic_carry = RelicCarryRules.sanitize_state(payload)
+	relic_carry_changed.emit()
+
 

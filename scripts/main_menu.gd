@@ -58,6 +58,8 @@ var _castle_launch_btn: Button
 var _update_btn: Button
 var _updates_top_btn: Button
 var _bug_top_btn: Button
+var _war_choice_modal: Control
+var _war_choice_addr_edit: LineEdit
 var _exit_top_btn: Button
 var _updates_modal: UpdatesModalUI
 var _bug_report_modal: BugReportUI
@@ -124,11 +126,11 @@ func _ready() -> void:
 	# Hunting zones stay closed unless a dev/test process opts in.
 	ZoneRules.hunt_enabled = "--hunt-zones" in args
 	if "--server" in args:
-		_start_server("--tower" in args, "--tower-pvp" in args, "--mmorpg" in args)
+		_start_server("--tower" in args, "--tower-pvp" in args, "--mmorpg" in args, "--war-demo" in args)
 		return
 	if "--preview" in args and not Game.is_strict_online_build():
 		Game.castle_preview = not ("--field" in args)
-		_start_preview()
+		_start_preview("--castle" in args)
 		return
 	# A finished visit or rejected join returns here; CLI auto-start must not loop.
 	var returning := Game._tower_closing or not Game.tower_join_error.is_empty()
@@ -136,7 +138,8 @@ func _ready() -> void:
 		Game._tower_closing = false
 	if "--client" in args and not returning:
 		var address := "127.0.0.1"
-		var port := Game.PORT
+		var is_demo := "--war-demo" in args
+		var port := Game.WAR_DEMO_PORT if is_demo else Game.PORT
 		if "--tower" in args:
 			port = TowerData.port_for_mode("--tower-pvp" in args)
 		for arg in args:
@@ -146,7 +149,7 @@ func _ready() -> void:
 				var parsed_p := int(arg.substr(7))
 				if parsed_p >= 1024 and parsed_p <= 65535:
 					port = parsed_p
-		_join(address, "--tower" in args, port)
+		_join(address, "--tower" in args, port, is_demo)
 		return
 	if "--tower" in args and not returning and not Game.is_strict_online_build():
 		_start_tower()
@@ -156,11 +159,11 @@ func _ready() -> void:
 	_build_menu()
 
 
-func _start_server(tower_mode: bool = false, pvp_mode: bool = false, mmorpg_mode: bool = false) -> void:
+func _start_server(tower_mode: bool = false, pvp_mode: bool = false, mmorpg_mode: bool = false, war_demo_mode: bool = false) -> void:
 	Game.match_seconds = MatchRules.MATCH_SECONDS
 	Game.castle_lock = mmorpg_mode
 	Game.peacetime_seconds = CastleLayout.PEACETIME_DEFAULT_SECONDS
-	var port := Game.PORT
+	var port := Game.WAR_DEMO_PORT if war_demo_mode else Game.PORT
 	if tower_mode:
 		port = TowerData.port_for_mode(pvp_mode)
 	var force_auth := false
@@ -185,7 +188,13 @@ func _start_server(tower_mode: bool = false, pvp_mode: bool = false, mmorpg_mode
 		elif arg == "--require-auth":
 			force_auth = true
 	Game.seconds_left = Game.match_seconds
-	var err := Game.start_tower_server(port, force_auth, pvp_mode) if tower_mode else Game.start_server(false, port, force_auth, false, mmorpg_mode)
+	var err: Error
+	if war_demo_mode:
+		err = Game.start_war_demo_server(port, force_auth)
+	elif tower_mode:
+		err = Game.start_tower_server(port, force_auth, pvp_mode)
+	else:
+		err = Game.start_server(false, port, force_auth, false, mmorpg_mode)
 	if err != OK:
 		print("[menu] could not start server: %s" % err)
 		get_tree().quit(1)
@@ -193,11 +202,17 @@ func _start_server(tower_mode: bool = false, pvp_mode: bool = false, mmorpg_mode
 	get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
 
 
-func _join(address: String, tower_mode: bool = false, port: int = Game.PORT) -> void:
+func _join(address: String, tower_mode: bool = false, port: int = Game.PORT, war_demo_mode: bool = false) -> void:
 	Game.my_name = "Ralph" if Game.my_name.is_empty() else Game.my_name
 	if not Game.autotest:
 		Game.show_loading(Locale.line(Game.lang, "loading_tower" if tower_mode else "loading_world"))
-	var err := Game.start_tower_client(address, port) if tower_mode else Game.start_client(address, false, port)
+	var err: Error
+	if war_demo_mode:
+		err = Game.start_war_demo_client(address, port)
+	elif tower_mode:
+		err = Game.start_tower_client(address, port)
+	else:
+		err = Game.start_client(address, false, port)
 	if err != OK:
 		Game.hide_loading()
 		print("[menu] could not start client: %s" % err)
@@ -1234,8 +1249,141 @@ func _remember_player() -> void:
 func _on_preview_pressed() -> void:
 	AudioDirector.play_ui("ui_confirm")
 	_remember_player()
-	Game.castle_preview = true
-	_start_preview()
+	_open_war_choice_modal()
+
+
+func _open_war_choice_modal() -> void:
+	if _war_choice_modal != null and is_instance_valid(_war_choice_modal):
+		_war_choice_modal.queue_free()
+	var overlay := ColorRect.new()
+	overlay.name = "WarChoiceModal"
+	overlay.color = Color(0.02, 0.03, 0.06, 0.78)
+	overlay.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.z_index = 90
+	overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(overlay)
+	_war_choice_modal = overlay
+
+	var center := CenterContainer.new()
+	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	overlay.add_child(center)
+
+	var card := PanelContainer.new()
+	card.custom_minimum_size = Vector2(540, 0)
+	card.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.065, 0.078, 0.125, 0.98), Color(MenuTheme.GOLD.r, MenuTheme.GOLD.g, MenuTheme.GOLD.b, 0.85), 14, 2, 24, 20
+	))
+	center.add_child(card)
+
+	var box := VBoxContainer.new()
+	box.add_theme_constant_override("separation", 12)
+	card.add_child(box)
+
+	var title := MenuTheme.make_label(Locale.line(Game.lang, "war_choice_title"), 20, MenuTheme.GOLD_BRIGHT)
+	title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(title)
+
+	var desc := MenuTheme.make_label(Locale.line(Game.lang, "war_choice_desc"), 12, MenuTheme.TEXT_MUTED)
+	desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	desc.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	box.add_child(desc)
+
+	# Option 1: Offline Solo Castle Battle Preview
+	var solo_btn := Button.new()
+	solo_btn.custom_minimum_size = Vector2(0, 56)
+	solo_btn.text = "%s\n%s" % [Locale.line(Game.lang, "war_choice_solo"), Locale.line(Game.lang, "war_choice_solo_sub")]
+	MenuTheme.apply_cta(solo_btn, Color(0.35, 0.82, 0.62))
+	solo_btn.pressed.connect(func() -> void:
+		AudioDirector.play_ui("ui_confirm")
+		_close_war_choice_modal()
+		Game.castle_preview = true
+		_start_preview(false)
+	)
+	box.add_child(solo_btn)
+
+	# Option 2: Dedicated War Demo Waiting Room (UDP 7780)
+	var demo_btn := Button.new()
+	demo_btn.custom_minimum_size = Vector2(0, 56)
+	demo_btn.text = "%s\n%s" % [Locale.line(Game.lang, "war_choice_demo"), Locale.line(Game.lang, "war_choice_demo_sub")]
+	MenuTheme.apply_cta(demo_btn, MenuTheme.GOLD)
+	demo_btn.pressed.connect(func() -> void:
+		AudioDirector.play_ui("ui_confirm")
+		var host := Game.server_address
+		if _war_choice_addr_edit != null and not _war_choice_addr_edit.text.strip_edges().is_empty():
+			host = _war_choice_addr_edit.text.strip_edges()
+		elif _address_edit != null and not _address_edit.text.strip_edges().is_empty():
+			host = _address_edit.text.strip_edges()
+		_close_war_choice_modal()
+		_begin_war_demo_join(host)
+	)
+	box.add_child(demo_btn)
+
+	if not Game.is_strict_online_build():
+		var dev_row := HBoxContainer.new()
+		dev_row.add_theme_constant_override("separation", 8)
+		var host_lbl := MenuTheme.make_label("%s:" % Locale.line(Game.lang, "label_server"), 12, MenuTheme.TEXT_MUTED)
+		dev_row.add_child(host_lbl)
+		_war_choice_addr_edit = LineEdit.new()
+		_war_choice_addr_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		_war_choice_addr_edit.text = _address_edit.text.strip_edges() if _address_edit != null else Game.DEFAULT_SERVER_HOST
+		MenuTheme.apply_input(_war_choice_addr_edit)
+		dev_row.add_child(_war_choice_addr_edit)
+		var host_btn := Button.new()
+		host_btn.text = Locale.line(Game.lang, "war_choice_host")
+		MenuTheme.apply_button(host_btn, Color(0.55, 0.72, 0.98))
+		host_btn.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_confirm")
+			_close_war_choice_modal()
+			_start_server(false, false, false, true)
+		)
+		dev_row.add_child(host_btn)
+		box.add_child(dev_row)
+	else:
+		_war_choice_addr_edit = null
+
+	var cancel_btn := Button.new()
+	cancel_btn.text = Locale.line(Game.lang, "war_choice_cancel")
+	cancel_btn.custom_minimum_size = Vector2(0, 34)
+	MenuTheme.apply_button(cancel_btn, MenuTheme.TEXT_MUTED)
+	cancel_btn.pressed.connect(func() -> void:
+		AudioDirector.play_ui("ui_click")
+		_close_war_choice_modal()
+	)
+	box.add_child(cancel_btn)
+
+
+func _close_war_choice_modal() -> void:
+	if _war_choice_modal != null and is_instance_valid(_war_choice_modal):
+		_war_choice_modal.queue_free()
+	_war_choice_modal = null
+	_war_choice_addr_edit = null
+
+
+func _begin_war_demo_join(host: String) -> void:
+	if Game.is_strict_online_build() and not Game.has_client_auth():
+		_set_status(Locale.line(Game.lang, "auth_gate_notice"), true)
+		return
+	Game.preview = false
+	Game.castle_preview = false
+	var address := host.strip_edges()
+	if address.is_empty():
+		address = Game.DEFAULT_SERVER_HOST
+	_join_target_host = address
+	_tower_auto_scan = false
+	_tower_scan_offset = 0
+	_join_attempt_id += 1
+	var attempt := _join_attempt_id
+	Game.show_loading(Locale.line(Game.lang, "loading_connecting"))
+	var err := Game.start_war_demo_client(address, Game.WAR_DEMO_PORT)
+	if err != OK:
+		Game.hide_loading()
+		_set_status(Locale.line(Game.lang, "status_no_server"), true)
+		return
+	join_waiting = true
+	_set_status(Locale.line(Game.lang, "status_connecting"), false)
+	if not multiplayer.connection_failed.is_connected(_on_menu_failed):
+		multiplayer.connection_failed.connect(_on_menu_failed, CONNECT_ONE_SHOT)
+	get_tree().create_timer(5.0).timeout.connect(_on_menu_timeout.bind(attempt))
 
 
 func _on_exit_game_pressed() -> void:
@@ -1376,14 +1524,15 @@ func _on_check_updates_requested() -> void:
 		_updates_modal.set_feedback(Locale.line(Game.lang, "updates_need_launcher"), true)
 
 
-func _start_preview() -> void:
+func _start_preview(peacetime_castle: bool = false) -> void:
 	join_waiting = false
 	_tower_auto_scan = false
 	Game.close_peer()
 	Game.tower = false
+	Game.war_demo = false
 	Game.preview = true
 	Game.is_server = false
-	if Game.castle_preview:
+	if Game.castle_preview and peacetime_castle:
 		Game.mmorpg = true
 		Game.my_zone_id = ZoneRules.ZONE_CASTLE
 		Game.match_phase = "aguardando"
@@ -1396,6 +1545,21 @@ func _start_preview() -> void:
 		if Game.eth_spares.is_empty():
 			Game.eth_spares.append(EthRelicRules.new_relic(4, "holy"))
 		Game.init_solo_castle_war_sandbox()
+		Game.wallet_changed.emit()
+	elif Game.castle_preview:
+		# Solo Castle Battle preview: 2-ring castle map, 3 open gates, 0 NPCs,
+		# full 10s/5s Relic Carry & Steal loop + optional 2 enemy war bots.
+		Game.mmorpg = false
+		Game.my_zone_id = ZoneRules.ZONE_WAR
+		Game.match_phase = "em_jogo"
+		if Game.gold < 1000:
+			Game.gold = 1000
+		if int(Game.potions.get("hp5", 0)) == 0:
+			Game.potions["hp5"] = 3
+			Game.potions["mp5"] = 3
+		if Game.eth_spares.is_empty():
+			Game.eth_spares.append(EthRelicRules.new_relic(4, "holy"))
+		Game.init_solo_war_castle()
 		Game.wallet_changed.emit()
 	else:
 		Game.mmorpg = false

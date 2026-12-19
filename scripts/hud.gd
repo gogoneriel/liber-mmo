@@ -191,6 +191,20 @@ var _quest_tracker_collapsed := false
 var _player_menu: PlayerContextMenu
 var _social_toasts: SocialToastUI
 var _social_badge_lbl: Label
+var _demo_lobby_panel: PanelContainer
+var _demo_lobby_status: Label
+var _demo_lobby_roster: VBoxContainer
+var _demo_ready_btn: Button
+var _demo_start_btn: Button
+var _war_recap_overlay: CenterContainer
+var _war_recap_winner: Label
+var _war_recap_scores: Label
+var _war_recap_kd: VBoxContainer
+var _war_recap_btn: Button
+var _solo_war_pill: PanelContainer
+var _solo_bots_btn: Button
+var _demo_lobby_sig := ""
+var _war_recap_sig := ""
 
 
 func _ready() -> void:
@@ -226,6 +240,10 @@ func _ready() -> void:
 		Game.war_party_changed.connect(_refresh_war_party_panel)
 	if Game.has_signal("war_superchat_received") and not Game.war_superchat_received.is_connected(_on_war_superchat):
 		Game.war_superchat_received.connect(_on_war_superchat)
+	if Game.has_signal("war_demo_room_changed") and not Game.war_demo_room_changed.is_connected(_refresh_war_demo_overlays):
+		Game.war_demo_room_changed.connect(_refresh_war_demo_overlays)
+	if Game.has_signal("relic_carry_changed") and not Game.relic_carry_changed.is_connected(_refresh_war_demo_overlays):
+		Game.relic_carry_changed.connect(_refresh_war_demo_overlays)
 	if not Game.progression_changed.is_connected(_refresh_tower_exp):
 		Game.progression_changed.connect(_refresh_tower_exp)
 	if not Game.wallet_changed.is_connected(_refresh_quest_tracker):
@@ -279,6 +297,7 @@ func _ready() -> void:
 		add_child(auction_ui)
 	_build_hud_modals()
 	_build_castle_war_hud()
+	_build_war_demo_overlays()
 	_voice_hud = VoiceHudUI.new()
 	_voice_hud.name = "VoiceHudUI"
 	add_child(_voice_hud)
@@ -334,6 +353,10 @@ func _exit_tree() -> void:
 		Game.war_party_changed.disconnect(_refresh_war_party_panel)
 	if Game.has_signal("war_superchat_received") and Game.war_superchat_received.is_connected(_on_war_superchat):
 		Game.war_superchat_received.disconnect(_on_war_superchat)
+	if Game.has_signal("war_demo_room_changed") and Game.war_demo_room_changed.is_connected(_refresh_war_demo_overlays):
+		Game.war_demo_room_changed.disconnect(_refresh_war_demo_overlays)
+	if Game.has_signal("relic_carry_changed") and Game.relic_carry_changed.is_connected(_refresh_war_demo_overlays):
+		Game.relic_carry_changed.disconnect(_refresh_war_demo_overlays)
 	if Game.progression_changed.is_connected(_refresh_tower_exp):
 		Game.progression_changed.disconnect(_refresh_tower_exp)
 	if Game.wallet_changed.is_connected(_refresh_quest_tracker):
@@ -1522,38 +1545,29 @@ func _refresh_clock_and_scores() -> void:
 		if peacetime_war_center != null:
 			peacetime_war_center.visible = false
 		return
+	if Game.uses_war_castle_at_origin():
+		score_center.visible = true
+		if peacetime_war_center != null:
+			peacetime_war_center.visible = false
+		_refresh_relic_carry_scoreboard(Game.current_relic_carry_state())
+		if coords_label != null:
+			coords_label.text = "Castelo · Guerra"
+		_refresh_war_demo_overlays()
+		if banner_panel != null:
+			banner_panel.visible = false
+		return
 	if Game.is_mmorpg_active():
 		var in_war_battle := Game.my_zone_id == ZoneRules.ZONE_WAR and Game.is_castle_war_active_now()
 		if in_war_battle:
 			score_center.visible = true
 			if peacetime_war_center != null:
 				peacetime_war_center.visible = false
+			var rc := Game.current_relic_carry_state()
+			_refresh_relic_carry_scoreboard(rc)
 			var aw: Dictionary = Game.c_castle_war.get("active_war", {})
 			var rem := int(aw.get("seconds_left", 0))
-			timer_label.text = "%02d:%02d" % [rem / 60, rem % 60]
-			var sc: Dictionary = aw.get("scores", {})
-			score_blue.text = str(int(sc.get("aethor", 0)))
-			score_red.text = str(int(sc.get("drakhar", 0)))
-			score_uni.text = str(int(sc.get("uni", 0)))
-			var rel: Dictionary = aw.get("relic", {})
-			var owner_n := str(rel.get("owner", ""))
-			var cap_n := str(rel.get("capturing", ""))
-			var prog := float(rel.get("progress", 0.0))
-			var cont := bool(rel.get("contested", false))
-			relic_bar.value = 100.0 if not owner_n.is_empty() else prog
-			if cont:
-				relic_bar.modulate = Color(0.92, 0.92, 0.98)
-				var who := Game.nation_name(owner_n) if not owner_n.is_empty() else (Game.nation_name(cap_n) if not cap_n.is_empty() else "neutra")
-				relic_label.text = "Contestada · %s %d%%" % [who, int(round(prog))]
-			elif not owner_n.is_empty():
-				relic_bar.modulate = Game.nation_color(owner_n)
-				relic_label.text = "%s detém a Relíquia" % Game.nation_name(owner_n)
-			elif not cap_n.is_empty() and prog > 0.0:
-				relic_bar.modulate = Game.nation_color(cap_n)
-				relic_label.text = "%s %d%%" % [Game.nation_name(cap_n), int(round(prog))]
-			else:
-				relic_bar.modulate = GOLD
-				relic_label.text = "Relíquia Neutra"
+			if rem > 0 and str(rc.get("winner", "")).is_empty():
+				timer_label.text = "%02d:%02d · 3 Relíquias" % [rem / 60, rem % 60]
 		else:
 			score_center.visible = false
 			if peacetime_war_center != null:
@@ -1569,6 +1583,7 @@ func _refresh_clock_and_scores() -> void:
 		if coords_label != null:
 			coords_label.text = str(ZoneRules.zone_spec(Game.my_zone_id).get("name", "Castelo Central"))
 		_refresh_castle_war_hud()
+		_refresh_war_demo_overlays()
 		_refresh_banner()
 		return
 	if Game.is_peacetime_castle():
@@ -3007,6 +3022,9 @@ func _build_quest_tracker() -> void:
 func _refresh_quest_tracker() -> void:
 	if _quest_tracker_panel == null or _quest_tracker_body == null:
 		return
+	if Game.uses_war_castle_at_origin():
+		_quest_tracker_panel.visible = false
+		return
 	var lang := Game.lang
 	_quest_tracker_title.text = Locale.line(lang, "quests_tracker_title")
 	_quest_tracker_toggle.text = "+" if _quest_tracker_collapsed else "−"
@@ -3188,6 +3206,18 @@ func _layout_fixed() -> void:
 		_pin(_war_party_panel, 1.0, 0.0, 1.0, 0.0, -284.0, 222.0, -16.0, 488.0)
 	if _superchat_center != null:
 		_pin(_superchat_center, 0.0, 0.0, 1.0, 0.0, 0.0, 8.0 + content_h + 38.0, 0.0, 8.0 + content_h + 116.0)
+	if _demo_lobby_panel != null:
+		var dl_sz := _demo_lobby_panel.get_combined_minimum_size()
+		var dl_w := maxf(330.0, dl_sz.x)
+		var dl_h := maxf(180.0, dl_sz.y)
+		_pin(_demo_lobby_panel, 0.0, 0.0, 0.0, 0.0, EDGE, 114.0, EDGE + dl_w, 114.0 + dl_h)
+	if _war_recap_overlay != null:
+		_pin(_war_recap_overlay, 0.0, 0.0, 1.0, 1.0, 0.0, 0.0, 0.0, 0.0)
+	if _solo_war_pill != null:
+		var sw_sz := _solo_war_pill.get_combined_minimum_size()
+		var sw_w := maxf(212.0, sw_sz.x)
+		var sw_h := maxf(36.0, sw_sz.y)
+		_pin(_solo_war_pill, 1.0, 0.0, 1.0, 0.0, -16.0 - sw_w, 218.0, -16.0, 218.0 + sw_h)
 	var menu_sz := menu_row.get_combined_minimum_size()
 	_pin(menu_row, 1.0, 1.0, 1.0, 1.0, -EDGE - menu_sz.x, -28.0 - menu_sz.y, -EDGE, -28.0)
 	if capture_row != null:
@@ -3681,6 +3711,288 @@ func _notification(what: int) -> void:
 		_drag = {}
 
 
+func _refresh_relic_carry_scoreboard(rc: Dictionary) -> void:
+	var scores: Dictionary = rc.get("scores", {})
+	var win_n := RelicCarryRules.WIN_DELIVERIES
+	score_red.text = "%d/%d" % [int(scores.get("drakhar", 0)), win_n]
+	score_blue.text = "%d/%d" % [int(scores.get("aethor", 0)), win_n]
+	score_uni.text = "%d/%d" % [int(scores.get("uni", 0)), win_n]
+
+	var winner := str(rc.get("winner", ""))
+	if Game.is_war_demo_lobby():
+		timer_label.text = Locale.line(Game.lang, "demo_lobby_title")
+	elif not winner.is_empty():
+		timer_label.text = Locale.line(Game.lang, "demo_recap_winner") % Game.nation_name(winner).to_upper()
+	else:
+		timer_label.text = "PRIMEIRO A %d RELÍQUIAS" % win_n
+
+	var st := str(rc.get("state", RelicCarryRules.STATE_CENTER))
+	var ch_id := int(rc.get("channel_peer_id", 0))
+	var ch_name := str(rc.get("channel_name", ""))
+	var ch_nat := str(rc.get("channel_nation", ""))
+	var ch_prog := float(rc.get("channel_elapsed", 0.0))
+	var ch_dur := maxf(0.1, float(rc.get("channel_duration", RelicCarryRules.CENTER_CHANNEL_SEC)))
+	var contested := bool(rc.get("contested", false))
+
+	if st == RelicCarryRules.STATE_CARRIED:
+		var cname := str(rc.get("carrier_name", "Herói"))
+		var cnat := str(rc.get("carrier_nation", ""))
+		relic_bar.value = 100.0
+		relic_bar.modulate = Game.nation_color(cnat) if RelicCarryRules.valid_nation(cnat) else GOLD
+		relic_label.text = "Com %s (%s) — Leve à Base ou Mate para Roubar!" % [cname, Game.nation_name(cnat)]
+	elif st == RelicCarryRules.STATE_DROPPED:
+		var ret_left := float(rc.get("drop_timer", 0.0))
+		if contested:
+			relic_bar.value = clampf(ch_prog / ch_dur * 100.0, 0.0, 100.0)
+			relic_bar.modulate = Color(0.95, 0.95, 1.0)
+			relic_label.text = "Relíquia Caída Contestada · volta em %ds" % int(ceil(ret_left))
+		elif ch_id > 0:
+			var rem := maxf(0.0, ch_dur - ch_prog)
+			relic_bar.value = clampf(ch_prog / ch_dur * 100.0, 0.0, 100.0)
+			relic_bar.modulate = Game.nation_color(ch_nat) if RelicCarryRules.valid_nation(ch_nat) else GOLD
+			relic_label.text = "%s (%s) roubando do chão… %.1fs" % [ch_name, Game.nation_name(ch_nat), rem]
+		else:
+			relic_bar.value = 0.0
+			relic_bar.modulate = Color(1.0, 0.72, 0.25)
+			relic_label.text = "Relíquia Caída · 5s para roubar · volta em %ds" % int(ceil(ret_left))
+	elif st == RelicCarryRules.STATE_RESPAWNING:
+		var rleft := float(rc.get("respawn_timer", 0.0))
+		relic_bar.value = clampf((1.0 - rleft / RelicCarryRules.RESPAWN_DELAY_SEC) * 100.0, 0.0, 100.0)
+		relic_bar.modulate = GOLD
+		relic_label.text = "Nova Relíquia no Centro em %.1fs…" % maxf(0.0, rleft)
+	else:
+		if contested:
+			relic_bar.value = clampf(ch_prog / ch_dur * 100.0, 0.0, 100.0)
+			relic_bar.modulate = Color(0.95, 0.95, 1.0)
+			relic_label.text = "Relíquia Contestada no Altar Central!"
+		elif ch_id > 0:
+			var rem := maxf(0.0, ch_dur - ch_prog)
+			relic_bar.value = clampf(ch_prog / ch_dur * 100.0, 0.0, 100.0)
+			relic_bar.modulate = Game.nation_color(ch_nat) if RelicCarryRules.valid_nation(ch_nat) else GOLD
+			relic_label.text = "%s (%s) capturando… %.1fs" % [ch_name, Game.nation_name(ch_nat), rem]
+		else:
+			relic_bar.value = 0.0
+			relic_bar.modulate = GOLD
+			relic_label.text = "Relíquia no Centro · fique 10s no anel para capturar"
+
+
+func _build_war_demo_overlays() -> void:
+	# 1. In-Castle Waiting Room overlay (non-blocking left card so players can walk in lobby)
+	_demo_lobby_panel = PanelContainer.new()
+	_demo_lobby_panel.name = "DemoLobbyPanel"
+	_demo_lobby_panel.visible = false
+	_demo_lobby_panel.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.055, 0.068, 0.11, 0.92), Color(GOLD.r, GOLD.g, GOLD.b, 0.72), 10, 2, 14, 12
+	))
+	var lbox := VBoxContainer.new()
+	lbox.add_theme_constant_override("separation", 8)
+	_demo_lobby_panel.add_child(lbox)
+
+	var ltitle := _label(Locale.line(Game.lang, "demo_lobby_title"), 15, MenuTheme.GOLD_BRIGHT)
+	lbox.add_child(ltitle)
+	_demo_lobby_status = _label(Locale.line(Game.lang, "demo_lobby_wait"), 12, Color(0.84, 0.88, 0.96))
+	_demo_lobby_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	lbox.add_child(_demo_lobby_status)
+	_demo_lobby_roster = VBoxContainer.new()
+	_demo_lobby_roster.add_theme_constant_override("separation", 4)
+	lbox.add_child(_demo_lobby_roster)
+
+	var lbtns := HBoxContainer.new()
+	lbtns.add_theme_constant_override("separation", 8)
+	_demo_ready_btn = Button.new()
+	_demo_ready_btn.text = Locale.line(Game.lang, "demo_lobby_ready_btn")
+	MenuTheme.apply_button(_demo_ready_btn, Color(0.35, 0.85, 0.62))
+	_demo_ready_btn.pressed.connect(func() -> void:
+		var me := multiplayer.get_unique_id() if multiplayer.multiplayer_peer != null else 0
+		var room := Game.current_war_demo_room()
+		var players_map: Dictionary = room.get("players", {})
+		var cur_ready := bool((players_map.get(me, {}) as Dictionary).get("ready", false))
+		Game.request_demo_set_ready(not cur_ready)
+	)
+	lbtns.add_child(_demo_ready_btn)
+
+	_demo_start_btn = Button.new()
+	_demo_start_btn.text = Locale.line(Game.lang, "demo_lobby_start_btn")
+	MenuTheme.apply_cta(_demo_start_btn, GOLD)
+	_demo_start_btn.pressed.connect(func() -> void:
+		Game.request_demo_start_now()
+	)
+	lbtns.add_child(_demo_start_btn)
+	lbox.add_child(lbtns)
+	add_child(_demo_lobby_panel)
+
+	# 2. Match Recap Overlay (shown when a nation hits 3/3 deliveries)
+	_war_recap_overlay = CenterContainer.new()
+	_war_recap_overlay.name = "WarRecapOverlay"
+	_war_recap_overlay.visible = false
+	_war_recap_overlay.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(_war_recap_overlay)
+
+	var rcard := PanelContainer.new()
+	rcard.custom_minimum_size = Vector2(460, 0)
+	rcard.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.055, 0.068, 0.115, 0.96), Color(GOLD.r, GOLD.g, GOLD.b, 0.88), 14, 2, 22, 18
+	))
+	_war_recap_overlay.add_child(rcard)
+	var rbox := VBoxContainer.new()
+	rbox.add_theme_constant_override("separation", 10)
+	rcard.add_child(rbox)
+	var rsub := _label(Locale.line(Game.lang, "demo_recap_title"), 12, MenuTheme.TEXT_MUTED)
+	rsub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rbox.add_child(rsub)
+	_war_recap_winner = _label("", 24, MenuTheme.GOLD_BRIGHT)
+	_war_recap_winner.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rbox.add_child(_war_recap_winner)
+	_war_recap_scores = _label("", 15, Color(0.92, 0.94, 0.98))
+	_war_recap_scores.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	rbox.add_child(_war_recap_scores)
+	_war_recap_kd = VBoxContainer.new()
+	_war_recap_kd.add_theme_constant_override("separation", 3)
+	rbox.add_child(_war_recap_kd)
+	_war_recap_btn = Button.new()
+	_war_recap_btn.custom_minimum_size = Vector2(0, 42)
+	MenuTheme.apply_cta(_war_recap_btn, GOLD)
+	_war_recap_btn.pressed.connect(func() -> void:
+		if Game.war_demo:
+			Game.request_demo_return_lobby()
+		else:
+			var world := get_tree().current_scene
+			if world != null and world.has_method("reset_solo_war_round"):
+				world.call("reset_solo_war_round")
+	)
+	rbox.add_child(_war_recap_btn)
+
+	# 3. Solo Helper Pill (Bots toggle + Reset)
+	_solo_war_pill = PanelContainer.new()
+	_solo_war_pill.name = "SoloWarPill"
+	_solo_war_pill.visible = false
+	_solo_war_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.055, 0.068, 0.11, 0.88), Color(GOLD.r, GOLD.g, GOLD.b, 0.55), 8, 1, 8, 6
+	))
+	var srow := HBoxContainer.new()
+	srow.add_theme_constant_override("separation", 6)
+	_solo_war_pill.add_child(srow)
+	_solo_bots_btn = Button.new()
+	_solo_bots_btn.text = Locale.line(Game.lang, "solo_bots_off")
+	MenuTheme.apply_button(_solo_bots_btn, Color(0.45, 0.85, 0.65), 6, 8, 4)
+	_solo_bots_btn.pressed.connect(func() -> void:
+		var world := get_tree().current_scene
+		if world != null and world.has_method("toggle_solo_war_bots"):
+			world.call("toggle_solo_war_bots")
+			_refresh_war_demo_overlays()
+	)
+	srow.add_child(_solo_bots_btn)
+	var sreset := Button.new()
+	sreset.text = Locale.line(Game.lang, "solo_reset_btn")
+	MenuTheme.apply_button(sreset, GOLD, 6, 8, 4)
+	sreset.pressed.connect(func() -> void:
+		var world := get_tree().current_scene
+		if world != null and world.has_method("reset_solo_war_round"):
+			world.call("reset_solo_war_round")
+			_refresh_war_demo_overlays()
+	)
+	srow.add_child(sreset)
+	add_child(_solo_war_pill)
+
+
+func _refresh_war_demo_overlays() -> void:
+	if _demo_lobby_panel == null:
+		return
+	var show_solo_pill := Game.preview and Game.castle_preview and not Game.is_mmorpg_active()
+	_solo_war_pill.visible = show_solo_pill
+	if show_solo_pill and _solo_bots_btn != null:
+		var world := get_tree().current_scene
+		var has_bots := world != null and world.has_method("has_solo_war_bots") and bool(world.call("has_solo_war_bots"))
+		_solo_bots_btn.text = Locale.line(Game.lang, "solo_bots_on" if has_bots else "solo_bots_off")
+
+	var show_lobby := Game.is_war_demo_lobby()
+	_demo_lobby_panel.visible = show_lobby
+	if show_lobby:
+		var room := Game.current_war_demo_room()
+		var me := multiplayer.get_unique_id() if multiplayer.multiplayer_peer != null else 0
+		var leader_id := int(room.get("leader_id", 0))
+		var cd := float(room.get("countdown", -1.0))
+		var rc_cnt := WarDemoRoomRules.ready_count(room)
+		var total := (room.get("players", {}) as Dictionary).size()
+		if cd >= 0.0:
+			_demo_lobby_status.text = Locale.line(Game.lang, "demo_lobby_countdown") % [int(ceil(cd)), rc_cnt, total]
+		else:
+			_demo_lobby_status.text = "%s (%d/%d prontos)" % [Locale.line(Game.lang, "demo_lobby_wait"), rc_cnt, total]
+		var pmap: Dictionary = room.get("players", {})
+		var ids: Array = pmap.keys()
+		ids.sort()
+		var sig_parts: Array[String] = [str(leader_id)]
+		var my_ready := false
+		for pid_v in ids:
+			var pid := int(pid_v)
+			var p: Dictionary = pmap[pid_v]
+			if pid == me:
+				my_ready = bool(p.get("ready", false))
+			sig_parts.append("%d:%s:%s:%d" % [pid, str(p.get("name", "")), str(p.get("nation", "")), 1 if bool(p.get("ready", false)) else 0])
+		var sig := "|".join(sig_parts)
+		if sig != _demo_lobby_sig:
+			_demo_lobby_sig = sig
+			for child in _demo_lobby_roster.get_children():
+				child.queue_free()
+			for pid_v in ids:
+				var pid := int(pid_v)
+				var p: Dictionary = pmap[pid_v]
+				var nat := str(p.get("nation", "drakhar"))
+				var tag := "[Líder] " if pid == leader_id else ""
+				var rtag := " ✓ Pronto" if bool(p.get("ready", false)) else " · Aguardando"
+				var row_lbl := _label("%s%s · %s%s" % [tag, str(p.get("name", "Herói")), Game.nation_name(nat), rtag], 12, Game.nation_color(nat))
+				_demo_lobby_roster.add_child(row_lbl)
+		_demo_ready_btn.text = Locale.line(Game.lang, "demo_lobby_unready_btn" if my_ready else "demo_lobby_ready_btn")
+		_demo_start_btn.visible = (me == leader_id)
+		_demo_start_btn.disabled = total < 1
+
+	var rc := Game.current_relic_carry_state()
+	var winner := str(rc.get("winner", ""))
+	var show_recap := Game.uses_war_castle_at_origin() and not winner.is_empty()
+	_war_recap_overlay.visible = show_recap
+	if show_recap:
+		var sc: Dictionary = rc.get("scores", {})
+		var kills: Dictionary = rc.get("kills", {})
+		var rsig := "%s:%d:%d:%d:%d:%d:%d:%d" % [
+			winner,
+			int(sc.get("drakhar", 0)), int(sc.get("aethor", 0)), int(sc.get("uni", 0)),
+			int(kills.get("drakhar", 0)), int(kills.get("aethor", 0)), int(kills.get("uni", 0)),
+			1 if Game.war_demo else 0,
+		]
+		if rsig != _war_recap_sig:
+			_war_recap_sig = rsig
+			_war_recap_winner.text = Locale.line(Game.lang, "demo_recap_winner") % Game.nation_name(winner).to_upper()
+			_war_recap_winner.add_theme_color_override("font_color", Game.nation_color(winner))
+			_war_recap_scores.text = "Rocket %d/3  ·  Arbone %d/3  ·  Uni %d/3" % [
+				int(sc.get("drakhar", 0)), int(sc.get("aethor", 0)), int(sc.get("uni", 0))
+			]
+			for child in _war_recap_kd.get_children():
+				child.queue_free()
+			if Game.war_demo:
+				var pmap: Dictionary = Game.current_war_demo_room().get("players", {})
+				var ids: Array = pmap.keys()
+				ids.sort()
+				for pid_v in ids:
+					var p: Dictionary = pmap[pid_v]
+					var nat := str(p.get("nation", "drakhar"))
+					var lbl := _label("%s (%s) — %d Abates / %d Mortes" % [
+						str(p.get("name", "Herói")), Game.nation_name(nat),
+						int(p.get("kills", 0)), int(p.get("deaths", 0))
+					], 12, Game.nation_color(nat))
+					lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+					_war_recap_kd.add_child(lbl)
+				_war_recap_btn.text = Locale.line(Game.lang, "demo_recap_return")
+			else:
+				var klbl := _label("Abates: Rocket %d · Arbone %d · Uni %d" % [
+					int(kills.get("drakhar", 0)), int(kills.get("aethor", 0)), int(kills.get("uni", 0))
+				], 12, Color(0.82, 0.86, 0.94))
+				klbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+				_war_recap_kd.add_child(klbl)
+				_war_recap_btn.text = Locale.line(Game.lang, "demo_recap_play_again")
+	else:
+		_war_recap_sig = ""
+
+
 ## Round minimap: arena circle, the 8 m relic radius, the relic dot colored
 ## by possession, faction dots (dead dimmed, enemy stealth hidden).
 class Minimap:
@@ -3689,6 +4001,9 @@ class Minimap:
 	func _draw() -> void:
 		if Game.tower:
 			_draw_tower()
+			return
+		if Game.uses_war_castle_relic_rules():
+			_draw_war_castle()
 			return
 		var center := size * 0.5
 		var radius := minf(center.x, center.y) - 4.0
@@ -3801,6 +4116,96 @@ class Minimap:
 					pcol = Color(pcol, 0.4)
 				draw_circle(pt, 4.0, pcol)
 				draw_arc(pt, 5.0, 0.0, TAU, 16, Color(1, 1, 1, 0.85), 1.1, true)
+
+	func _draw_war_castle() -> void:
+		var pad := 5.0
+		var box := Rect2(pad, pad, size.x - pad * 2.0, size.y - pad * 2.0)
+		draw_rect(box, Color(0.055, 0.068, 0.105, 0.94), true)
+		draw_rect(box, Color(0.95, 0.80, 0.35, 0.65), false, 1.6)
+		var outer := WarCastleLayout.OUTER_HALF_EXTENT
+		var span := outer * 2.0
+		var map_pt := func(wx: float, wz: float) -> Vector2:
+			var nx := clampf((wx + outer) / span, 0.0, 1.0)
+			var nz := clampf((wz + outer) / span, 0.0, 1.0)
+			return Vector2(box.position.x + nx * box.size.x, box.position.y + nz * box.size.y)
+
+		# Inner Main Square (±45m) floor fill
+		var sq_tl: Vector2 = map_pt.call(-WarCastleLayout.INNER_HALF_EXTENT, -WarCastleLayout.INNER_HALF_EXTENT)
+		var sq_br: Vector2 = map_pt.call(WarCastleLayout.INNER_HALF_EXTENT, WarCastleLayout.INNER_HALF_EXTENT)
+		draw_rect(Rect2(sq_tl, sq_br - sq_tl), Color(0.14, 0.16, 0.22, 0.92), true)
+
+		# North Keep silhouette (-Z)
+		var keep_tl: Vector2 = map_pt.call(-22.0, -56.0)
+		var keep_br: Vector2 = map_pt.call(22.0, -43.0)
+		draw_rect(Rect2(keep_tl, keep_br - keep_tl), Color(0.32, 0.34, 0.42, 0.95), true)
+
+		# Inner walls with 3 open gate gaps (West -X, South +Z, East +X)
+		var wcol := Color(0.76, 0.78, 0.86, 0.72)
+		var gw := WarCastleLayout.GATE_OPENING_HALF_WIDTH
+		var ie := WarCastleLayout.INNER_HALF_EXTENT
+		# North solid
+		draw_line(map_pt.call(-ie, -ie), map_pt.call(ie, -ie), wcol, 1.6)
+		# South split (open South Gate)
+		draw_line(map_pt.call(-ie, ie), map_pt.call(-gw, ie), wcol, 1.6)
+		draw_line(map_pt.call(gw, ie), map_pt.call(ie, ie), wcol, 1.6)
+		# West split (open West Gate)
+		draw_line(map_pt.call(-ie, -ie), map_pt.call(-ie, -gw), wcol, 1.6)
+		draw_line(map_pt.call(-ie, gw), map_pt.call(-ie, ie), wcol, 1.6)
+		# East split (open East Gate)
+		draw_line(map_pt.call(ie, -ie), map_pt.call(ie, -gw), wcol, 1.6)
+		draw_line(map_pt.call(ie, gw), map_pt.call(ie, ie), wcol, 1.6)
+
+		# 3 outer Nation Base Delivery Altar markers
+		for nat in RelicCarryRules.NATIONS:
+			var apos := WarCastleLayout.base_altar_pos(nat, 0.0)
+			var apt: Vector2 = map_pt.call(apos.x, apos.z)
+			var ncol := Game.nation_color(nat)
+			draw_circle(apt, 6.2, Color(ncol.r, ncol.g, ncol.b, 0.28))
+			draw_arc(apt, 6.2, 0.0, TAU, 20, ncol, 1.6, true)
+			draw_circle(apt, 2.5, ncol)
+
+		# Central Relic Altar ring
+		var cpt: Vector2 = map_pt.call(0.0, 0.0)
+		var cr := RelicCarryRules.CENTER_PICKUP_RADIUS / span * box.size.x
+		draw_arc(cpt, maxf(4.5, cr), 0.0, TAU, 24, Color(1.0, 0.85, 0.30, 0.50), 1.1, true)
+
+		# Living players
+		var my_faction := str(Game.my_faction)
+		var my_id := 1 if Game.preview else (multiplayer.get_unique_id() if multiplayer.multiplayer_peer != null else 0)
+		for pawn in get_tree().get_nodes_in_group("players"):
+			if not is_instance_valid(pawn) or not (pawn is Node3D):
+				continue
+			if pawn.get("is_clone"):
+				continue
+			var is_mob := bool(pawn.get("is_mob"))
+			var pinfo: Dictionary = pawn.get("info") if typeof(pawn.get("info")) == TYPE_DICTIONARY else {}
+			if is_mob and not bool(pinfo.get("war_bot", false)):
+				continue
+			var pnat := str(pinfo.get("faction", "aethor"))
+			var enemy := not Game.are_allies(pnat, my_faction)
+			var fmirror: Dictionary = pawn.get("_flag_mirror") if typeof(pawn.get("_flag_mirror")) == TYPE_DICTIONARY else {}
+			if enemy and bool(fmirror.get("stealth", false)):
+				continue
+			var pt: Vector2 = map_pt.call((pawn as Node3D).position.x, (pawn as Node3D).position.z)
+			var pcol := Game.nation_color(pnat)
+			if not bool(pawn.get("alive")):
+				pcol = Color(pcol.r, pcol.g, pcol.b, 0.35)
+			var is_me := int(pawn.get("owner_id")) == my_id and not is_mob
+			draw_circle(pt, 3.8 if is_me else 3.2, pcol)
+			if is_me:
+				draw_arc(pt, 5.2, 0.0, TAU, 16, Color(1, 1, 1, 0.92), 1.2, true)
+
+		# Pulsing golden beacon on live Relic or Relic Carrier (visible to all nations!)
+		var rc := Game.current_relic_carry_state()
+		var rst := str(rc.get("state", RelicCarryRules.STATE_CENTER))
+		if rst != RelicCarryRules.STATE_RESPAWNING:
+			var rpos: Vector3 = rc.get("pos", Vector3.ZERO)
+			var rpt: Vector2 = map_pt.call(rpos.x, rpos.z)
+			var pulse := 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.009)
+			var beacon_r := (7.0 + pulse * 4.5) if rst == RelicCarryRules.STATE_CARRIED else (5.0 + pulse * 2.5)
+			draw_circle(rpt, beacon_r, Color(1.0, 0.86, 0.25, 0.24 + pulse * 0.18))
+			draw_arc(rpt, beacon_r, 0.0, TAU, 24, Color(1.0, 0.92, 0.42, 0.96), 1.8, true)
+			draw_circle(rpt, 3.4, Color(1.0, 0.96, 0.60, 1.0))
 
 
 ## A flask and one pip per potion tier, drawn over the shortcut slot.
