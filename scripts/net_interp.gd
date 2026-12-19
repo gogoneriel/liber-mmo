@@ -15,6 +15,14 @@ const ARENA_HALF := 47.0
 const ERROR_DECAY := 16.0
 const YAW_SMOOTH := 22.0
 
+## Client-side prediction (CSP) reconciliation constants for the owning pawn.
+const CSP_DEADBAND_MOVING := 0.35
+const CSP_DEADBAND_IDLE := 0.05
+const CSP_HARD_SNAP_DIST := 4.5
+const CSP_RECONCILE_ALPHA := 0.28
+const CSP_ERROR_DECAY := 18.0
+const CSP_MAX_PENDING := 64
+
 
 static func new_state() -> Dictionary:
 	return {
@@ -30,7 +38,120 @@ static func new_state() -> Dictionary:
 		"error": Vector3.ZERO,
 		"was_extrap": false,
 		"snapped": false,
+		"last_arrival_t": -1.0,
+		"jitter_ema": 0.0,
 	}
+
+
+static func new_csp_state() -> Dictionary:
+	return {
+		"pending": [],
+		"last_ack_seq": 0,
+		"visual_error": Vector3.ZERO,
+		"has_auth": false,
+	}
+
+
+## Record the client's predicted position for an outgoing input sequence number.
+static func record_csp_sample(csp: Dictionary, seq: int, pos: Vector3, moving: bool) -> void:
+	if seq <= 0:
+		return
+	var pending: Array = csp["pending"]
+	pending.append({"seq": seq, "pos": pos, "moving": moving})
+	while pending.size() > CSP_MAX_PENDING:
+		pending.pop_front()
+
+
+## Reconcile the owning client's predicted position against an authoritative
+## server snapshot. Uses the recorded predicted position at `ack_seq` so
+## steady network latency never pulls the player backwards (no rubberbanding).
+static func reconcile_csp(
+	csp: Dictionary,
+	predicted_pos: Vector3,
+	auth_pos: Vector3,
+	ack_seq: int,
+	force_snap: bool = false,
+	is_moving: bool = false
+) -> Dictionary:
+	var pending: Array = csp["pending"]
+	var had_auth := bool(csp.get("has_auth", false))
+	csp["has_auth"] = true
+
+	var matched_pos := predicted_pos
+	var found_match := false
+	if ack_seq > 0:
+		if ack_seq > int(csp.get("last_ack_seq", 0)):
+			csp["last_ack_seq"] = ack_seq
+		var kept: Array = []
+		for entry in pending:
+			var e: Dictionary = entry
+			var eseq := int(e["seq"])
+			if eseq == ack_seq:
+				matched_pos = e["pos"]
+				found_match = true
+			elif eseq > ack_seq:
+				kept.append(e)
+		csp["pending"] = kept
+		pending = kept
+
+	var should_snap := force_snap or not had_auth
+	var delta_err := auth_pos - (matched_pos if found_match else predicted_pos)
+	if not should_snap:
+		if delta_err.length() > CSP_HARD_SNAP_DIST or absf(delta_err.y) > 2.5:
+			should_snap = true
+
+	if should_snap:
+		pending.clear()
+		csp["visual_error"] = Vector3.ZERO
+		return {
+			"pos": auth_pos,
+			"snapped": true,
+			"corrected": true,
+			"delta": auth_pos - predicted_pos,
+		}
+
+	var deadband := CSP_DEADBAND_MOVING if (is_moving or not pending.is_empty()) else CSP_DEADBAND_IDLE
+	if delta_err.length() <= deadband:
+		return {
+			"pos": predicted_pos,
+			"snapped": false,
+			"corrected": false,
+			"delta": Vector3.ZERO,
+		}
+
+	var nudge := delta_err * CSP_RECONCILE_ALPHA
+	var next_pos := predicted_pos + nudge
+	for entry in pending:
+		var e: Dictionary = entry
+		e["pos"] = (e["pos"] as Vector3) + nudge
+	var prev_vis: Vector3 = csp.get("visual_error", Vector3.ZERO)
+	csp["visual_error"] = (prev_vis - nudge).limit_length(2.0)
+	return {
+		"pos": next_pos,
+		"snapped": false,
+		"corrected": true,
+		"delta": nudge,
+	}
+
+
+## Exponentially decay residual CSP visual smoothing offset each render frame.
+static func decay_csp_error(csp: Dictionary, delta: float) -> Vector3:
+	var err: Vector3 = csp.get("visual_error", Vector3.ZERO)
+	if err.length_squared() <= 0.000001:
+		csp["visual_error"] = Vector3.ZERO
+		return Vector3.ZERO
+	err *= exp(-CSP_ERROR_DECAY * maxf(delta, 0.0))
+	if err.length_squared() < 0.000001:
+		err = Vector3.ZERO
+	csp["visual_error"] = err
+	return err
+
+
+## Return an adaptive interpolation delay that absorbs observed packet jitter
+## without exceeding a tight upper cap.
+static func recommended_delay(buf: Dictionary, base_delay: float = REMOTE_DELAY) -> float:
+	var jitter := float(buf.get("jitter_ema", 0.0))
+	return clampf(base_delay + jitter * 1.5, base_delay, base_delay + 0.065)
 
 
 ## Slew the client's local-vs-server clock offset smoothly so jitter does not
@@ -83,12 +204,21 @@ static func sample_monotonic_clock(state: Dictionary, local_now: float, fallback
 
 ## Push one authoritative server snapshot into the buffer. Returns true when
 ## the update triggered an immediate snap (first spawn, teleport, or flag).
-static func push(buf: Dictionary, server_t: float, pos: Vector3, yaw: float, vel: Vector3, sprint: bool, force_snap: bool = false) -> bool:
+static func push(buf: Dictionary, server_t: float, pos: Vector3, yaw: float, vel: Vector3, sprint: bool, force_snap: bool = false, local_now: float = -1.0) -> bool:
 	var had := bool(buf.get("has", false))
 	var latest_t := float(buf.get("latest_t", -1.0))
 	var latest_pos: Vector3 = buf.get("latest_pos", Vector3.ZERO)
 	if had and not force_snap and server_t < latest_t - 0.001:
 		return false
+	if local_now >= 0.0:
+		var prev_arr := float(buf.get("last_arrival_t", -1.0))
+		if had and prev_arr >= 0.0 and server_t > latest_t:
+			var expected_dt := server_t - latest_t
+			var actual_dt := maxf(0.0, local_now - prev_arr)
+			var inst_jitter := minf(absf(actual_dt - expected_dt), 0.12)
+			var prev_j := float(buf.get("jitter_ema", 0.0))
+			buf["jitter_ema"] = lerpf(prev_j, inst_jitter, 0.18 if inst_jitter > prev_j else 0.06)
+		buf["last_arrival_t"] = local_now
 	var should_snap := (not had) or force_snap or pos.distance_to(latest_pos) > SNAP_DIST
 	var entry := {
 		"t": server_t,
@@ -124,7 +254,7 @@ static func push(buf: Dictionary, server_t: float, pos: Vector3, yaw: float, vel
 
 ## Evaluate the smoothed visual pose at `render_t` (estimated server clock minus
 ## the interpolation delay). Advances residual error decay by `delta`.
-static func sample(buf: Dictionary, render_t: float, delta: float = 0.016) -> Dictionary:
+static func sample(buf: Dictionary, render_t: float, delta: float = 0.016, floor_y: float = FLOOR_Y, arena_half: float = ARENA_HALF) -> Dictionary:
 	if not bool(buf.get("has", false)):
 		return {"pos": Vector3.ZERO, "yaw": 0.0, "sprint": false, "moving": false, "snapped": false}
 	var samples: Array = buf["samples"]
@@ -166,10 +296,10 @@ static func sample(buf: Dictionary, render_t: float, delta: float = 0.016) -> Di
 		var lpos: Vector3 = last["pos"]
 		var lvel: Vector3 = last["vel"]
 		target_pos = lpos + lvel * (extra * damp)
-		target_pos.x = clampf(target_pos.x, -ARENA_HALF, ARENA_HALF)
-		target_pos.z = clampf(target_pos.z, -ARENA_HALF, ARENA_HALF)
-		if lpos.y >= FLOOR_Y - 0.02:
-			target_pos.y = maxf(target_pos.y, FLOOR_Y)
+		target_pos.x = clampf(target_pos.x, -arena_half, arena_half)
+		target_pos.z = clampf(target_pos.z, -arena_half, arena_half)
+		if lpos.y >= floor_y - 0.02:
+			target_pos.y = maxf(target_pos.y, floor_y)
 		target_yaw = float(last["yaw"])
 		sprint = bool(last["sprint"])
 		moving = lvel.length() > 0.15

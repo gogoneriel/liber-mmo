@@ -405,3 +405,41 @@ void fragment() {
 	mat.set_shader_parameter("pulse_speed", pulse_speed)
 	mat.set_shader_parameter("alpha_scale", 1.0)
 	return mat
+
+
+## Pre-compile all combat VFX shaders on world entry (while loading screen is up)
+## so the first cast of any class skill never triggers a Vulkan pipeline hitch.
+static func prewarm_all(parent: Node) -> void:
+	if parent == null or DisplayServer.get_name() == "headless":
+		return
+	var holder := Node3D.new()
+	holder.name = "_FxShaderPrewarm"
+	var quad := QuadMesh.new()
+	quad.size = Vector2(0.02, 0.02)
+	var mats: Array[Material] = [
+		slash_material(Color.WHITE, Color.GOLD, Color.RED),
+		rune_ring_material(Color.WHITE, Color.GOLD, Color.RED),
+		energy_dome_material(Color.WHITE, Color.CYAN, Color.BLUE),
+		beam_material(Color.WHITE, Color.CYAN, Color.BLUE),
+		dissolve_material(Color.WHITE, Color.ORANGE, Color.RED, 2.0, 0.5, true),
+		dissolve_material(Color.WHITE, Color.ORANGE, Color.RED, 2.0, 0.5, false),
+		ribbon_material(Color.WHITE, Color.GOLD),
+		spectral_clone_material(Color.WHITE, Color.MAGENTA, Color.PURPLE),
+		aim_reticle_material(Color.GOLD),
+	]
+	for i in mats.size():
+		var mi := MeshInstance3D.new()
+		mi.mesh = quad
+		mi.material_override = mats[i]
+		mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+		mi.extra_cull_margin = 16384.0
+		mi.position = Vector3(float(i) * 0.05, -500.0, 0.0)
+		holder.add_child(mi)
+	parent.add_child(holder)
+	var tree := parent.get_tree()
+	if tree != null:
+		var timer := tree.create_timer(0.25)
+		timer.timeout.connect(func() -> void:
+			if is_instance_valid(holder):
+				holder.queue_free()
+		)

@@ -89,4 +89,43 @@ static func run() -> Dictionary:
 	if float(jitter["clock"]) < t_after_stale - 0.0001:
 		failures.append("jittered packet rewound monotonic clock from %.3f to %.3f" % [t_after_stale, float(jitter["clock"])])
 
+	# 9. Multi-zone floor clamp: War zone (Y=-800) and Tower floor (Y=+400) never pull toward Y=0.9.
+	var war_floor := -800.0 + 0.9
+	var war_buf := NetInterp.new_state()
+	NetInterp.push(war_buf, 5.0, Vector3(0.0, war_floor, 0.0), 0.0, Vector3(0.0, -4.0, 0.0), false)
+	NetInterp.sample(war_buf, 5.0, 0.016, war_floor)
+	var war_ext := NetInterp.sample(war_buf, 5.2, 0.016, war_floor)
+	if absf((war_ext["pos"] as Vector3).y - war_floor) > 0.01:
+		failures.append("war zone floor extrapolation expected %.2f got %.2f" % [war_floor, (war_ext["pos"] as Vector3).y])
+
+	var tower_floor := 400.0 + 0.9
+	var tower_buf := NetInterp.new_state()
+	NetInterp.push(tower_buf, 6.0, Vector3(0.0, tower_floor, 0.0), 0.0, Vector3(0.0, -4.0, 0.0), false)
+	NetInterp.sample(tower_buf, 6.0, 0.016, tower_floor)
+	var tower_ext := NetInterp.sample(tower_buf, 6.2, 0.016, tower_floor)
+	if absf((tower_ext["pos"] as Vector3).y - tower_floor) > 0.01:
+		failures.append("tower floor extrapolation expected %.2f got %.2f" % [tower_floor, (tower_ext["pos"] as Vector3).y])
+
+	# 10. CSP reconciliation: ignores small phase jitter while moving, converges on real drift, snaps on teleports.
+	var csp := NetInterp.new_csp_state()
+	var r0 := NetInterp.reconcile_csp(csp, Vector3.ZERO, Vector3(5.0, 0.9, 5.0), 0, false, false)
+	if not bool(r0["snapped"]) or (r0["pos"] as Vector3).distance_to(Vector3(5.0, 0.9, 5.0)) > 0.001:
+		failures.append("first CSP reconcile must snap to auth pos")
+	NetInterp.record_csp_sample(csp, 10, Vector3(6.0, 0.9, 5.0), true)
+	NetInterp.record_csp_sample(csp, 11, Vector3(6.4, 0.9, 5.0), true)
+	# Small 0.15m phase jitter at seq=10 while moving stays inside deadband (zero rubberband).
+	var r1 := NetInterp.reconcile_csp(csp, Vector3(6.4, 0.9, 5.0), Vector3(5.85, 0.9, 5.0), 10, false, true)
+	if bool(r1["corrected"]):
+		failures.append("CSP moving phase jitter 0.15m should stay inside deadband")
+	# Real 1.2m drift at seq=11 nudges smoothly without hard snap.
+	var r2 := NetInterp.reconcile_csp(csp, Vector3(6.8, 0.9, 5.0), Vector3(5.2, 0.9, 5.0), 11, false, true)
+	if bool(r2["snapped"]) or not bool(r2["corrected"]):
+		failures.append("CSP moderate drift 1.2m should soft-correct without snap")
+	if (r2["pos"] as Vector3).x >= 6.8 or (r2["pos"] as Vector3).x <= 5.2:
+		failures.append("CSP soft-correct should step partway toward auth pos, got %.3f" % (r2["pos"] as Vector3).x)
+	# Hard teleport (> CSP_HARD_SNAP_DIST) snaps immediately and clears visual error.
+	var r3 := NetInterp.reconcile_csp(csp, Vector3(6.5, 0.9, 5.0), Vector3(30.0, 0.9, 5.0), 12, false, false)
+	if not bool(r3["snapped"]) or (r3["pos"] as Vector3).distance_to(Vector3(30.0, 0.9, 5.0)) > 0.001:
+		failures.append("CSP teleport > 4.5m must hard-snap")
+
 	return {"pass": failures.is_empty(), "failures": failures}
