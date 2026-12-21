@@ -67,6 +67,9 @@ static func run() -> Dictionary:
 		var s4 := Locale.line(code, "lore_s4_sub") + " " + Locale.line(code, "lore_s4_body")
 		if not s4.contains("Mythallar") or not s4.contains("Ether"):
 			failures.append("%s spread 4 drops pre-Mythallar origin or Ether" % code)
+		var s4_lower := s4.to_lower()
+		if not (s4_lower.contains("mine") or s4_lower.contains("mina") or s4_lower.contains("minen")):
+			failures.append("%s spread 4 drops the Lower Mines opening of the Infinity Tower" % code)
 
 		var s5 := Locale.line(code, "lore_s5_title") + " " + Locale.line(code, "lore_s5_body")
 		for cls in ["Paladin", "Warrior", "Assassin", "Archer", "White Mage", "Black Mage"]:
@@ -90,20 +93,26 @@ static func run() -> Dictionary:
 	var wallet_b := "0x2222222222222222222222222222222222222222"
 	if SettingsStore.has_seen_intro(def, "") or SettingsStore.has_seen_intro(def, wallet_a):
 		failures.append("fresh defaults should report intro unseen")
+	if IntroLoreData.CHRONICLE_REV.is_empty():
+		failures.append("CHRONICLE_REV must name the current opening story")
 
-	var patch_global := SettingsStore.mark_intro_seen_patch(def, "")
+	var patch_global := SettingsStore.mark_intro_seen_patch(def, "", IntroLoreData.CHRONICLE_REV)
 	var after_global := SettingsStore.sanitize(patch_global)
-	if not SettingsStore.has_seen_intro(after_global, ""):
+	if not SettingsStore.has_seen_intro(after_global, "", IntroLoreData.CHRONICLE_REV):
 		failures.append("global intro_seen patch did not mark offline intro seen")
-	if SettingsStore.has_seen_intro(after_global, wallet_a):
+	if SettingsStore.has_seen_intro(after_global, wallet_a, IntroLoreData.CHRONICLE_REV):
 		failures.append("global intro_seen alone should not mark an unseen LiberWallet seen")
+	if SettingsStore.has_seen_intro(after_global, "", "older-chronicle"):
+		failures.append("a new chronicle rev must replay the opening for returning players")
 
-	var patch_a := SettingsStore.mark_intro_seen_patch(after_global, wallet_a.to_upper())
+	var patch_a := SettingsStore.mark_intro_seen_patch(after_global, wallet_a.to_upper(), IntroLoreData.CHRONICLE_REV)
 	var after_a := SettingsStore.sanitize(patch_a)
-	if not SettingsStore.has_seen_intro(after_a, wallet_a):
+	if not SettingsStore.has_seen_intro(after_a, wallet_a, IntroLoreData.CHRONICLE_REV):
 		failures.append("wallet_a should be marked seen after mark_intro_seen_patch")
-	if SettingsStore.has_seen_intro(after_a, wallet_b):
+	if SettingsStore.has_seen_intro(after_a, wallet_b, IntroLoreData.CHRONICLE_REV):
 		failures.append("wallet_b should still be unseen when only wallet_a saw intro")
+	if SettingsStore.has_seen_intro(after_a, wallet_a, "older-chronicle"):
+		failures.append("wallet_a must see a new chronicle rev even after the previous opening")
 
 	var dirty := SettingsStore.sanitize({
 		"intro_seen": true,

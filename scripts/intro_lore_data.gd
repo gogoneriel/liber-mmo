@@ -5,6 +5,9 @@ extends RefCounted
 ## Canon names come from docs/design/vision.md: three factions (Rocket, Arbone,
 ## Uni), Castle Magnolia, the Infinity Tower, and the six weapon-channeled
 ## classes (Paladin, Warrior, Assassin, Archer, White Mage, Black Mage).
+## Bump CHRONICLE_REV when the opening story changes so returning players
+## see "LIBERETHER presents" and the six-chapter book again.
+const CHRONICLE_REV := "34"
 
 const DISPLAY_FONT_PATHS := [
 	"res://assets/fonts/cinzel_bold.ttf",

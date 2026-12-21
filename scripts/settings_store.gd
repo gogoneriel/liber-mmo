@@ -42,6 +42,7 @@ static func defaults() -> Dictionary:
 		"voice_open_mic": true,
 		"intro_seen": false,
 		"intro_seen_wallets": [],
+		"intro_seen_build": "",
 	}
 
 
@@ -83,6 +84,7 @@ static func sanitize(raw: Variant) -> Dictionary:
 	out["voice_open_mic"] = bool(d.get("voice_open_mic", out["voice_open_mic"]))
 	out["intro_seen"] = bool(d.get("intro_seen", out["intro_seen"]))
 	out["intro_seen_wallets"] = _sanitize_wallets(d.get("intro_seen_wallets", []))
+	out["intro_seen_build"] = str(d.get("intro_seen_build", out["intro_seen_build"])).strip_edges().substr(0, 32)
 	return out
 
 
@@ -104,8 +106,11 @@ static func _sanitize_wallets(raw: Variant) -> Array:
 	return clean
 
 
-static func has_seen_intro(data: Dictionary, wallet: String = "") -> bool:
+static func has_seen_intro(data: Dictionary, wallet: String = "", chronicle_rev: String = "") -> bool:
 	var clean := sanitize(data)
+	var rev := chronicle_rev.strip_edges()
+	if not rev.is_empty() and str(clean["intro_seen_build"]) != rev:
+		return false
 	var addr := wallet.strip_edges().to_lower()
 	if AuthTicket.is_valid_wallet(addr):
 		var wallets: Array = clean["intro_seen_wallets"]
@@ -113,7 +118,7 @@ static func has_seen_intro(data: Dictionary, wallet: String = "") -> bool:
 	return bool(clean["intro_seen"])
 
 
-static func mark_intro_seen_patch(data: Dictionary, wallet: String = "") -> Dictionary:
+static func mark_intro_seen_patch(data: Dictionary, wallet: String = "", chronicle_rev: String = "") -> Dictionary:
 	var clean := sanitize(data)
 	var wallets: Array = (clean["intro_seen_wallets"] as Array).duplicate()
 	var addr := wallet.strip_edges().to_lower()
@@ -121,9 +126,13 @@ static func mark_intro_seen_patch(data: Dictionary, wallet: String = "") -> Dict
 		wallets.append(addr)
 		while wallets.size() > INTRO_WALLETS_CAP:
 			wallets.remove_at(0)
+	var rev := chronicle_rev.strip_edges()
+	if rev.is_empty():
+		rev = str(clean["intro_seen_build"])
 	return {
 		"intro_seen": true,
 		"intro_seen_wallets": wallets,
+		"intro_seen_build": rev,
 	}
 
 
