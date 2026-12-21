@@ -2,8 +2,8 @@ class_name HeroUI
 extends Control
 ## Herói (Hero Sheet) modal: Identity (Name, Nation Rocket/Arbone/Uni, Class,
 ## Guild [TAG], Level/EXP, Duel W/L, Best Tower Floor), computed combat stats,
-## equipped ETH Relic, live Hide Helmet toggle, and peacetime Praça Skill
-## Evolution switching.
+## equipped ETH Relic, live Hide Helmet toggle, skill unlock levels, the
+## pick-once evolution choice, and the paid respec in the peacetime Castle.
 
 signal closed
 
@@ -21,6 +21,9 @@ var _tab_skills_btn: Button
 var _tab_activity_btn: Button
 var _helmet_check: CheckButton
 var _evo_hint_lbl: Label
+var _respec_btn: Button
+## "skill=branch" waiting for the second click that makes the pick final.
+var _confirm_pick := ""
 
 
 func _ready() -> void:
@@ -28,7 +31,7 @@ func _ready() -> void:
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
 	_build_ui()
-	for sig in [Game.wallet_changed, Game.players_changed, Game.guild_changed, Game.quests_changed]:
+	for sig in [Game.wallet_changed, Game.players_changed, Game.guild_changed, Game.quests_changed, Game.progression_changed]:
 		if not sig.is_connected(refresh):
 			sig.connect(refresh)
 	if not Game.appearance_changed.is_connected(_on_appearance_changed):
@@ -39,7 +42,7 @@ func _ready() -> void:
 
 
 func _exit_tree() -> void:
-	for sig in [Game.wallet_changed, Game.players_changed, Game.guild_changed, Game.quests_changed]:
+	for sig in [Game.wallet_changed, Game.players_changed, Game.guild_changed, Game.quests_changed, Game.progression_changed]:
 		if sig.is_connected(refresh):
 			sig.disconnect(refresh)
 	if Game.appearance_changed.is_connected(_on_appearance_changed):
@@ -82,6 +85,7 @@ func close_panel() -> void:
 		return
 	_open = false
 	visible = false
+	_confirm_pick = ""
 	closed.emit()
 
 
@@ -155,6 +159,14 @@ func _build_ui() -> void:
 	_evo_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	ctrl_row.add_child(_evo_hint_lbl)
 
+	_respec_btn = Button.new()
+	_respec_btn.focus_mode = Control.FOCUS_NONE
+	_respec_btn.custom_minimum_size = Vector2(0, 30)
+	_respec_btn.add_theme_font_size_override("font_size", 11)
+	MenuTheme.apply_button(_respec_btn)
+	_respec_btn.pressed.connect(_on_respec_pressed)
+	ctrl_row.add_child(_respec_btn)
+
 	var tab_row := HBoxContainer.new()
 	tab_row.add_theme_constant_override("separation", 8)
 	col.add_child(tab_row)
@@ -220,9 +232,20 @@ func refresh() -> void:
 	_helmet_check.button_pressed = bool(CharacterAppearance.sanitize(Game.my_appearance).get("hide_helmet", false))
 	_helmet_check.set_block_signals(false)
 
-	var can_evo := Game.can_switch_evolutions_live()
-	_evo_hint_lbl.text = Locale.line(lang, "hero_evo_peacetime" if can_evo else "hero_evo_locked")
-	_evo_hint_lbl.add_theme_color_override("font_color", Color(0.45, 0.92, 0.62) if can_evo else MenuTheme.TEXT_MUTED)
+	var skill_lv := Game.my_skill_level()
+	var pending := SkillProgressionRules.pending_evolution_count(Game.my_class, Game.my_evolutions, skill_lv)
+	if pending > 0:
+		_evo_hint_lbl.text = Locale.line(lang, "hero_evo_pick_hint") % pending
+		_evo_hint_lbl.add_theme_color_override("font_color", Color(0.45, 0.92, 0.62))
+	else:
+		_evo_hint_lbl.text = Locale.line(lang, "hero_evo_locked")
+		_evo_hint_lbl.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
+	var respec_err := SkillProgressionRules.respec_error(Game.my_evolutions, Game.gold, Game.can_respec_evolutions())
+	_respec_btn.text = Locale.line(lang, "hero_respec_confirm" if _confirm_pick == "respec" else "hero_respec_btn") % SkillProgressionRules.RESPEC_GOLD_COST
+	_respec_btn.disabled = not respec_err.is_empty()
+	_respec_btn.tooltip_text = Locale.line(lang, respec_err) if not respec_err.is_empty() else Locale.line(lang, "hero_respec_tip")
+	if not respec_err.is_empty() and _confirm_pick == "respec":
+		_confirm_pick = ""
 
 	for c in _identity_box.get_children():
 		c.queue_free()
@@ -305,14 +328,18 @@ func refresh() -> void:
 
 	for c in _skills_box.get_children():
 		c.queue_free()
-	var parsed_evos := SkillData.parse_evolutions(Game.my_evolutions)
-	for slot in range(1, 7):
-		var sk := SkillData.get_class_slot(Game.my_class, slot, Game.my_evolutions)
+	var live_evos := SkillProgressionRules.filter_evolutions_for_level(Game.my_class, Game.my_evolutions, skill_lv)
+	var parsed_evos := SkillData.parse_evolutions(live_evos)
+	for slot in range(1, SkillData.ULTIMATE_SLOT + 1):
+		var sk := SkillData.get_class_slot(Game.my_class, slot, live_evos)
 		if sk.is_empty():
 			continue
 		var sk_key := str(sk.get("key", ""))
+		var unlocked := SkillProgressionRules.is_skill_unlocked(slot, skill_lv)
+		var evo_open := SkillProgressionRules.is_evolution_unlocked(slot, skill_lv)
 		var card := PanelContainer.new()
 		card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, MenuTheme.BORDER_SUBTLE, 8, 1, 10, 6))
+		card.modulate = Color(1, 1, 1, 1) if unlocked else Color(1, 1, 1, 0.55)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -327,10 +354,18 @@ func refresh() -> void:
 		var desc := str(sk.get("desc", ""))
 		if not desc.is_empty():
 			sk_info.add_child(MenuTheme.make_label(desc, 11, MenuTheme.TEXT_MUTED))
+		var evos: Variant = sk.get("evolutions", {})
+		var has_evos := typeof(evos) == TYPE_DICTIONARY and not (evos as Dictionary).is_empty()
+		var gate_text := ""
+		if not unlocked:
+			gate_text = Locale.line(lang, "skill_locked_hint") % SkillProgressionRules.skill_unlock_level(slot)
+		elif has_evos and not evo_open:
+			gate_text = Locale.line(lang, "hero_evo_at") % SkillProgressionRules.evolution_unlock_level(slot)
+		if not gate_text.is_empty():
+			sk_info.add_child(MenuTheme.make_label(gate_text, 11, Color(1.0, 0.70, 0.45)))
 		row.add_child(sk_info)
 
-		var evos: Variant = sk.get("evolutions", {})
-		if typeof(evos) == TYPE_DICTIONARY and not (evos as Dictionary).is_empty():
+		if has_evos:
 			var cur_branch := str(parsed_evos.get(sk_key, ""))
 			for bkey in (evos as Dictionary).keys():
 				var bcode := str(bkey)
@@ -338,14 +373,20 @@ func refresh() -> void:
 				var blabel := bcode.to_upper()
 				if typeof(patch) == TYPE_DICTIONARY and not str((patch as Dictionary).get("label", "")).is_empty():
 					blabel = str((patch as Dictionary).get("label", bcode))
+				var pick_id := "%s=%s" % [sk_key, bcode]
 				var bbtn := Button.new()
 				bbtn.text = blabel
+				if cur_branch == bcode:
+					bbtn.text = blabel + "  ✓"
+				elif _confirm_pick == pick_id:
+					bbtn.text = Locale.line(lang, "hero_evo_confirm")
 				bbtn.custom_minimum_size = Vector2(118, 28)
 				bbtn.add_theme_font_size_override("font_size", 11)
 				bbtn.focus_mode = Control.FOCUS_NONE
-				bbtn.disabled = not can_evo
-				MenuTheme.apply_pill(bbtn, cur_branch == bcode, MenuTheme.GOLD)
-				bbtn.pressed.connect(_toggle_evo.bind(sk_key, bcode))
+				bbtn.disabled = not evo_open or not cur_branch.is_empty()
+				bbtn.tooltip_text = Locale.line(lang, "hero_evo_pick_tip")
+				MenuTheme.apply_pill(bbtn, cur_branch == bcode or _confirm_pick == pick_id, MenuTheme.GOLD)
+				bbtn.pressed.connect(_on_evo_pressed.bind(sk_key, bcode))
 				row.add_child(bbtn)
 		_skills_box.add_child(card)
 
@@ -397,17 +438,25 @@ func _refresh_activity_box(lang: String) -> void:
 		_activity_box.add_child(card)
 
 
-func _toggle_evo(skill_key: String, branch: String) -> void:
-	if not Game.can_switch_evolutions_live():
-		return
+## First click arms the branch, the second click makes the pick final.
+func _on_evo_pressed(skill_key: String, branch: String) -> void:
 	AudioDirector.play_ui("ui_click")
-	var parsed := SkillData.parse_evolutions(Game.my_evolutions)
-	if str(parsed.get(skill_key, "")) == branch:
-		parsed.erase(skill_key)
-	else:
-		parsed[skill_key] = branch
-	var parts: Array[String] = []
-	for k in parsed.keys():
-		parts.append("%s=%s" % [str(k), str(parsed[k])])
-	Game.set_my_evolutions(",".join(parts))
+	var pick_id := "%s=%s" % [skill_key, branch]
+	if _confirm_pick != pick_id:
+		_confirm_pick = pick_id
+		refresh()
+		return
+	_confirm_pick = ""
+	Game.pick_my_evolution(skill_key, branch)
+	refresh()
+
+
+func _on_respec_pressed() -> void:
+	AudioDirector.play_ui("ui_click")
+	if _confirm_pick != "respec":
+		_confirm_pick = "respec"
+		refresh()
+		return
+	_confirm_pick = ""
+	Game.respec_my_evolutions()
 	refresh()

@@ -256,6 +256,8 @@ static func run() -> Dictionary:
 		if xp_b <= xp_a:
 			failures.append("floor %d did not pay more XP than floor %d" % [fl + 1, fl])
 			break
+		if fl + 1 > LevelRules.MAX_LEVEL:
+			continue
 		var clears_a := float(LevelRules.xp_to_next(fl)) / xp_a
 		var clears_b := float(LevelRules.xp_to_next(fl + 1)) / xp_b
 		if clears_b <= clears_a:

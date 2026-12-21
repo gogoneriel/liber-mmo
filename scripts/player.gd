@@ -2250,7 +2250,7 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 	var skill := _skill(slot)
 	if skill.is_empty() or not bool(skill.get("active", false)):
 		return
-	var reason := SkillEngine.can_cast(state, skill, slot, now, phase_running)
+	var reason := SkillEngine.can_cast(_gated_caster(state), skill, slot, now, phase_running)
 	if not reason.is_empty():
 		return
 	var delivery := str(skill.get("delivery", "instant"))
@@ -4689,6 +4689,8 @@ func engage_skill(slot: int) -> void:
 	if not block.is_empty():
 		if block == "shards":
 			_hint_no_shard()
+		if block == "level":
+			_hint_skill_locked(slot)
 		if block == "cooldown" or block == "cc":
 			_buffered_slot = slot
 			_buffered_until = Game.clock() + BattleMotion.INPUT_BUFFER_WINDOW
@@ -4927,7 +4929,7 @@ func _skill_block_reason(slot: int, skill: Dictionary) -> String:
 		"next_cast": next_cast,
 		"shards": Game.eth_shards,
 	}
-	return SkillEngine.can_cast(caster, skill, slot, Game.clock(), Game.c_phase != "encerrada")
+	return SkillEngine.can_cast(_gated_caster(caster), skill, slot, Game.clock(), Game.c_phase != "encerrada")
 
 
 ## Smooth yaw toward the locked enemy. The camera rig runs after this and
@@ -5089,7 +5091,28 @@ func _key_to_slot(key: int) -> int:
 
 
 func _skill(slot: int) -> Dictionary:
-	return SkillData.get_class_slot(class_code, slot, evolutions)
+	var lv := _progression_level()
+	if lv < 0:
+		return SkillData.get_class_slot(class_code, slot, evolutions)
+	return SkillData.get_class_slot(class_code, slot, SkillProgressionRules.filter_evolutions_for_level(class_code, evolutions, lv))
+
+
+## The level that gates this pawn's skills, or -1 when nothing is gated
+## (mobs, clones, bystanders, the War demo and the autotest rows).
+func _progression_level() -> int:
+	if is_mob or is_clone or _is_bystander() or not Game.skill_progression_enforced():
+		return -1
+	return LevelRules.clamp_level(Game.pawn_level(owner_id))
+
+
+## The caster view `SkillEngine.can_cast` reads, with the level gate when it applies.
+func _gated_caster(caster: Dictionary) -> Dictionary:
+	var lv := _progression_level()
+	if lv < 0:
+		return caster
+	var view := caster.duplicate()
+	view["level"] = lv
+	return view
 
 
 ## How long the ground circle stays. A rider (silence, stun, blind, sleep)
@@ -5360,6 +5383,12 @@ func _hint_no_shard() -> void:
 	var hud := get_tree().get_first_node_in_group("hud")
 	if hud != null and hud.has_method("hint"):
 		hud.hint(Locale.line(Game.lang, "ult_need_shard"))
+
+
+func _hint_skill_locked(slot: int) -> void:
+	var hud := get_tree().get_first_node_in_group("hud")
+	if hud != null and hud.has_method("hint"):
+		hud.hint(Locale.line(Game.lang, "skill_locked_hint") % SkillProgressionRules.skill_unlock_level(slot))
 
 
 func _hint_no_target() -> void:

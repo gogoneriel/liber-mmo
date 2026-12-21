@@ -117,6 +117,8 @@ var chat_block: Control
 var chat_panel: PanelContainer
 var skill_block: Control
 var _bar_class := ""
+var _bar_evos := ""
+var slot_lock_marks: Array = []
 var score_center: CenterContainer
 var score_root: VBoxContainer
 var peacetime_war_center: CenterContainer
@@ -191,6 +193,7 @@ var _quest_tracker_collapsed := false
 var _player_menu: PlayerContextMenu
 var _social_toasts: SocialToastUI
 var _social_badge_lbl: Label
+var _hero_badge_lbl: Label
 var _demo_lobby_panel: PanelContainer
 var _demo_lobby_status: Label
 var _demo_lobby_roster: VBoxContainer
@@ -256,6 +259,8 @@ func _ready() -> void:
 		Game.settings_changed.connect(_on_settings_changed)
 	if not Game.players_changed.is_connected(_reskin_skill_bar):
 		Game.players_changed.connect(_reskin_skill_bar)
+	if not Game.progression_changed.is_connected(_reskin_skill_bar):
+		Game.progression_changed.connect(_reskin_skill_bar)
 	_build_portrait()
 	_build_status_row()
 	_build_target_frame()
@@ -311,6 +316,7 @@ func _ready() -> void:
 	_mouse_only_buttons(self)
 	_refresh_menu_buttons()
 	_refresh_social_badge()
+	_refresh_hero_badge()
 	_refresh_quest_tracker()
 	resized.connect(_layout_all)
 	call_deferred("_layout_all")
@@ -369,6 +375,8 @@ func _exit_tree() -> void:
 		Game.settings_changed.disconnect(_on_settings_changed)
 	if Game.players_changed.is_connected(_reskin_skill_bar):
 		Game.players_changed.disconnect(_reskin_skill_bar)
+	if Game.progression_changed.is_connected(_reskin_skill_bar):
+		Game.progression_changed.disconnect(_reskin_skill_bar)
 
 
 func _process(_delta: float) -> void:
@@ -1985,7 +1993,7 @@ func _build_skill_bar() -> void:
 		style.border_color = PANEL_LINE
 		slot.add_theme_stylebox_override("panel", style)
 
-		var skill := SkillData.get_class_slot(Game.my_class, i, Game.my_evolutions)
+		var skill := SkillData.get_class_slot(Game.my_class, i, _bar_evolutions())
 		var active := bool(skill.get("active", false))
 
 		if active:
@@ -2083,6 +2091,24 @@ func _build_skill_bar() -> void:
 		remain_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		remain_label.visible = false
 		slot.add_child(remain_label)
+
+		var lock_mark := ColorRect.new()
+		lock_mark.color = Color(0.03, 0.03, 0.05, 0.72)
+		lock_mark.position = Vector2.ZERO
+		lock_mark.size = Vector2(SLOT_SIZE, SLOT_SIZE)
+		lock_mark.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		var lock_label := _label(Locale.line(Game.lang, "skill_unlock_at") % SkillProgressionRules.skill_unlock_level(i), 12, Color(1.0, 0.82, 0.45))
+		lock_label.position = Vector2.ZERO
+		lock_label.size = Vector2(SLOT_SIZE, SLOT_SIZE)
+		lock_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		lock_label.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+		lock_label.add_theme_constant_override("outline_size", 3)
+		lock_label.add_theme_color_override("font_outline_color", Color(0.0, 0.0, 0.0, 0.95))
+		lock_label.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		lock_mark.add_child(lock_label)
+		lock_mark.visible = false
+		slot.add_child(lock_mark)
+		slot_lock_marks.append(lock_mark)
 		if i == 0:
 			auto_button = Button.new()
 			auto_button.name = "Auto"
@@ -2137,6 +2163,8 @@ func _build_skill_bar() -> void:
 	skill_block.add_child(bar)
 	add_child(skill_block)
 	_bar_class = Game.my_class
+	_bar_evos = _bar_evolutions()
+	_refresh_skill_locks()
 	_bind_block(skill_block, _place_skill, Vector2(0, (SLOT_SIZE - GRIP_SIZE) * 0.5))
 	_build_tooltip()
 
@@ -2145,13 +2173,26 @@ func _build_skill_bar() -> void:
 ## than the bar was built for, swap the slots in place so the shortcuts match
 ## the pawn that is on screen.
 func _reskin_skill_bar() -> void:
-	if _bar_class == Game.my_class or slot_panels.is_empty():
+	if slot_panels.is_empty():
+		return
+	_refresh_skill_locks()
+	_refresh_hero_badge()
+	var evos := _bar_evolutions()
+	if _bar_class == Game.my_class and _bar_evos == evos:
 		return
 	_bar_class = Game.my_class
+	_bar_evos = evos
 	for i in slot_panels.size():
-		var skill := SkillData.get_class_slot(Game.my_class, i, Game.my_evolutions)
+		var skill := SkillData.get_class_slot(Game.my_class, i, evos)
 		slot_skills[i] = skill
 		slot_cooldowns[i] = float(skill.get("cooldown", 0.0))
+		var active := bool(skill.get("active", false))
+		if i < slot_name_labels.size():
+			(slot_name_labels[i] as Label).text = str(skill.get("name", ""))
+			(slot_name_labels[i] as Label).visible = active
+		if i < slot_cost_labels.size():
+			(slot_cost_labels[i] as Label).text = _cost_text(skill) if active else ""
+			(slot_cost_labels[i] as Label).visible = active
 		var panel := slot_panels[i] as Control
 		var icon: SkillIcon = null
 		for child in panel.get_children():
@@ -2170,6 +2211,23 @@ func _reskin_skill_bar() -> void:
 			icon.queue_redraw()
 		elif icon != null:
 			icon.queue_free()
+
+
+## The evolutions the bar shows: only the ones the character's level opened.
+func _bar_evolutions() -> String:
+	return SkillProgressionRules.filter_evolutions_for_level(Game.my_class, Game.my_evolutions, Game.my_skill_level())
+
+
+## Dim the class slots the character's level has not opened yet.
+func _refresh_skill_locks() -> void:
+	var level := Game.my_skill_level()
+	for i in slot_lock_marks.size():
+		var mark := slot_lock_marks[i] as Control
+		if mark == null:
+			continue
+		var skill: Dictionary = slot_skills[i] if i < slot_skills.size() else {}
+		mark.visible = i > 0 and bool(skill.get("active", false)) \
+				and not SkillProgressionRules.is_skill_unlocked(i, level)
 
 
 ## The hover card: what the skill does, from the SkillData fields.
@@ -2195,8 +2253,16 @@ func _show_tooltip(index: int) -> void:
 	var box := VBoxContainer.new()
 	box.add_theme_constant_override("separation", 2)
 	box.add_child(_label(str(skill.get("name", "")), 15, GOLD))
+	var level := Game.my_skill_level()
+	if index > 0 and not SkillProgressionRules.is_skill_unlocked(index, level):
+		box.add_child(_label(Locale.line(Game.lang, "skill_locked_hint") % SkillProgressionRules.skill_unlock_level(index), 11, Color(1.0, 0.55, 0.45)))
 	for line in _tooltip_lines(skill):
 		box.add_child(_label(line, 11, Color(0.88, 0.9, 0.96)))
+	var evo_variants: Variant = skill.get("evolutions", {})
+	if index > 0 and index <= SkillData.ULTIMATE_SLOT and evo_variants is Dictionary and not (evo_variants as Dictionary).is_empty():
+		var evo_level := SkillProgressionRules.evolution_unlock_level(index)
+		var evo_text := Locale.line(Game.lang, "evo_tag") + " · " + Locale.line(Game.lang, "skill_unlock_at") % evo_level
+		box.add_child(_label(evo_text, 10, GOLD if level >= evo_level else Color(0.62, 0.65, 0.74)))
 	tooltip.add_child(box)
 	tooltip.visible = true
 	tooltip.reset_size()
@@ -2566,7 +2632,7 @@ func _show_potion_tooltip(index: int, potion_id: String) -> void:
 func _slot_active(index: int) -> bool:
 	if index == 0:
 		return true
-	var skill := SkillData.get_class_slot(Game.my_class, index, Game.my_evolutions)
+	var skill := SkillData.get_class_slot(Game.my_class, index, _bar_evolutions())
 	return bool(skill.get("active", false))
 
 
@@ -2843,30 +2909,52 @@ func _build_menu_icons() -> void:
 			toggle_hud_panel(pid)
 		)
 		if pid == "social":
-			_social_badge_lbl = Label.new()
-			_social_badge_lbl.visible = false
-			_social_badge_lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
-			_social_badge_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-			_social_badge_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-			_social_badge_lbl.add_theme_font_size_override("font_size", 10)
-			_social_badge_lbl.add_theme_color_override("font_color", Color(0.06, 0.06, 0.09, 1.0))
-			var badge_bg := StyleBoxFlat.new()
-			badge_bg.bg_color = GOLD
-			badge_bg.set_corner_radius_all(8)
-			badge_bg.content_margin_left = 5
-			badge_bg.content_margin_right = 5
-			badge_bg.content_margin_top = 0
-			badge_bg.content_margin_bottom = 0
-			_social_badge_lbl.add_theme_stylebox_override("normal", badge_bg)
-			_social_badge_lbl.set_anchors_preset(Control.PRESET_TOP_RIGHT)
-			_social_badge_lbl.offset_left = -16
-			_social_badge_lbl.offset_top = -8
-			_social_badge_lbl.offset_right = 6
-			_social_badge_lbl.offset_bottom = 10
+			_social_badge_lbl = _menu_badge()
 			button.add_child(_social_badge_lbl)
+		elif pid == "hero":
+			_hero_badge_lbl = _menu_badge()
+			button.add_child(_hero_badge_lbl)
 		menu_row.add_child(button)
 		_menu_buttons[pid] = {"btn": button, "key": spec[1], "hotkey": spec[2]}
 	add_child(menu_row)
+
+
+## A small gold count pill on the top-right corner of a menu button.
+func _menu_badge() -> Label:
+	var badge := Label.new()
+	badge.visible = false
+	badge.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	badge.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	badge.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	badge.add_theme_font_size_override("font_size", 10)
+	badge.add_theme_color_override("font_color", Color(0.06, 0.06, 0.09, 1.0))
+	var badge_bg := StyleBoxFlat.new()
+	badge_bg.bg_color = GOLD
+	badge_bg.set_corner_radius_all(8)
+	badge_bg.content_margin_left = 5
+	badge_bg.content_margin_right = 5
+	badge_bg.content_margin_top = 0
+	badge_bg.content_margin_bottom = 0
+	badge.add_theme_stylebox_override("normal", badge_bg)
+	badge.set_anchors_preset(Control.PRESET_TOP_RIGHT)
+	badge.offset_left = -16
+	badge.offset_top = -8
+	badge.offset_right = 6
+	badge.offset_bottom = 10
+	return badge
+
+
+## Evolutions the character's level opened that are still unpicked.
+func _refresh_hero_badge() -> void:
+	if _hero_badge_lbl == null:
+		return
+	var pending := 0
+	if Game.skill_progression_enforced():
+		pending = SkillProgressionRules.pending_evolution_count(Game.my_class, Game.my_evolutions, Game.my_skill_level())
+	_hero_badge_lbl.visible = pending > 0
+	if pending > 0:
+		_hero_badge_lbl.text = str(pending)
+		_hero_badge_lbl.tooltip_text = Locale.line(Game.lang, "hero_evo_pending")
 
 
 func _refresh_social_badge() -> void:

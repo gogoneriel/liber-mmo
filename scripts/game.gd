@@ -1243,9 +1243,14 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 	var class_code := SkillData.normalize_class(str(saved_slot.get("class", p_class)) if not saved_slot.is_empty() else p_class)
 	var start_level := clampi(int(saved_slot.get("level", saved_slot.get("tower_level", 1))), 1, LevelRules.MAX_LEVEL)
 	var start_exp := maxi(0, int(saved_slot.get("exp", saved_slot.get("tower_exp", 0))))
-	var raw_evo := str(saved_slot.get("evolutions", p_evolutions)) if not saved_slot.is_empty() else p_evolutions
+	if start_level >= LevelRules.MAX_LEVEL:
+		start_exp = 0
+	# A saved character keeps the picks the server stored, never the client's.
+	var raw_evo := str(saved_slot.get("evolutions", "")) if not saved_slot.is_empty() else p_evolutions
 	var evo_str := SkillData.sanitize_evolutions(class_code, raw_evo)
-	var app_dict := CharacterAppearance.sanitize(saved_slot.get("appearance", p_appearance) if not saved_slot.is_empty() else p_appearance)
+	if skill_progression_enforced():
+		evo_str = SkillProgressionRules.filter_evolutions_for_level(class_code, evo_str, start_level)
+	var app_dict := CharacterRosterRules.merge_locked_appearance(saved_slot.get("appearance", {}), p_appearance) if not saved_slot.is_empty() else CharacterAppearance.sanitize(p_appearance)
 	if require_auth and not auth_wallet_addr.is_empty():
 		_peer_wallets[sender] = auth_wallet_addr
 		_wallet_peers[auth_wallet_addr] = sender
@@ -1433,6 +1438,10 @@ func _adopt_server_character() -> void:
 		changed = true
 	if FACTIONS.has(fac) and fac != my_faction:
 		my_faction = fac
+		changed = true
+	var served_evo := SkillData.sanitize_evolutions(cls, str(served.get("evolutions", my_evolutions)))
+	if served_evo != my_evolutions:
+		my_evolutions = served_evo
 		changed = true
 	if served.has("level"):
 		var slv := clampi(int(served.get("level", my_level)), 1, LevelRules.MAX_LEVEL)
@@ -4269,6 +4278,8 @@ func add_exp_for_peer(peer_id: int, amount: int, buffed: bool = true) -> void:
 		var world := _world_node()
 		if world != null and world.has_method("refresh_tower_player"):
 			world.refresh_tower_player()
+		for line in _unlock_notices(str((players[peer_id] as Dictionary).get("class", "paladin")), int(cur["level"]), new_lv):
+			_send_mmorpg_feedback(peer_id, str(line))
 	_srv_persist_peer_character(peer_id, leveled)
 	push_hero_level(peer_id)
 
@@ -6979,10 +6990,10 @@ func roster_update_request(p_auth_ticket: String, p_fallback_name: String, char_
 	var roster := _srv_load_account_roster(key, true)
 	var idx := CharacterRosterRules.find_index(roster, char_id)
 	if idx >= 0:
+		# Evolutions are picked in game; the look was fixed at creation.
+		# Only Hide Helmet can change from the menu.
 		var slot: Dictionary = (roster[idx] as Dictionary).duplicate(true)
-		var cls := str(slot.get("class", "paladin"))
-		slot["evolutions"] = SkillData.sanitize_evolutions(cls, p_evolutions)
-		slot["appearance"] = CharacterAppearance.sanitize(p_appearance)
+		slot["appearance"] = CharacterRosterRules.merge_locked_appearance(slot.get("appearance", {}), p_appearance)
 		_srv_ensure_store().update_slot(key, char_id, slot, not autotest)
 		roster = _srv_load_account_roster(key, false)
 	roster_op_reply.rpc_id(sender, true, "", roster, char_id)
@@ -7050,39 +7061,130 @@ func server_discard_eth(spare_index: int) -> void:
 	_srv_persist_peer_character(sender)
 
 
-func can_switch_evolutions_live() -> bool:
+## Level gates on skills and evolutions. The War demo and the autotest and
+## scenario runs keep the whole kit so their fixed rows still play.
+func skill_progression_enforced() -> bool:
+	return not autotest and not war_demo
+
+
+## The level the skill bar and the Hero sheet read for the local character.
+func my_skill_level() -> int:
+	if not skill_progression_enforced():
+		return LevelRules.MAX_LEVEL
+	return LevelRules.clamp_level(tower_level if tower else my_level)
+
+
+## A respec clears every pick. It runs only in the peacetime Castle or the solo field.
+func can_respec_evolutions() -> bool:
 	return preview or is_peacetime_castle()
 
 
-func set_my_evolutions(evo_str: String) -> bool:
-	if not can_switch_evolutions_live():
+## Pick one evolution branch. It stays until a paid respec.
+func pick_my_evolution(skill_key: String, branch: String) -> bool:
+	var lv := my_skill_level()
+	var err := SkillProgressionRules.pick_error(my_class, my_evolutions, skill_key, branch, lv)
+	if not err.is_empty():
+		mmorpg_feedback.emit(Locale.line(lang, err))
 		return false
-	var clean := SkillData.sanitize_evolutions(my_class, evo_str)
-	my_evolutions = clean
 	if preview:
+		my_evolutions = SkillProgressionRules.apply_pick(my_class, my_evolutions, skill_key, branch, lv)
 		if players.has(1):
-			players[1]["evolutions"] = clean
+			players[1]["evolutions"] = my_evolutions
 		_save_active_to_local_roster()
 		players_changed.emit()
 		return true
 	if is_client_connected():
-		server_set_evolutions.rpc_id(1, clean)
+		server_pick_evolution.rpc_id(1, skill_key, branch)
 		return true
 	return false
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func server_set_evolutions(evo_str: String) -> void:
-	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
+func server_pick_evolution(skill_key: String, branch: String) -> void:
+	if not (is_server and multiplayer.is_server()):
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if not players.has(sender):
 		return
-	var cls := str((players[sender] as Dictionary).get("class", "paladin"))
-	var clean := SkillData.sanitize_evolutions(cls, evo_str)
-	players[sender]["evolutions"] = clean
+	var pinfo: Dictionary = players[sender]
+	var cls := str(pinfo.get("class", "paladin"))
+	var cur := str(pinfo.get("evolutions", ""))
+	var lv := LevelRules.MAX_LEVEL if not skill_progression_enforced() else player_level(sender)
+	var err := SkillProgressionRules.pick_error(cls, cur, skill_key, branch, lv)
+	if not err.is_empty():
+		_send_mmorpg_feedback(sender, Locale.line("pt-BR", err))
+		return
+	players[sender]["evolutions"] = SkillProgressionRules.apply_pick(cls, cur, skill_key, branch, lv)
 	_sync_players()
 	_srv_persist_peer_character(sender, true)
+	_srv_emit_audit(
+		str(_peer_account_keys.get(sender, "")), str(_peer_char_ids.get(sender, "")), str(pinfo.get("name", "")),
+		"skill_evolution", "pick", {"skill": skill_key, "branch": branch, "level": lv}, {}, true,
+		"Evolution %s = %s" % [skill_key, branch]
+	)
+
+
+## Clear every evolution pick for RESPEC_GOLD_COST gold (a system spend).
+func respec_my_evolutions() -> bool:
+	var err := SkillProgressionRules.respec_error(my_evolutions, gold, can_respec_evolutions())
+	if not err.is_empty():
+		mmorpg_feedback.emit(Locale.line(lang, err))
+		return false
+	if preview:
+		gold -= SkillProgressionRules.RESPEC_GOLD_COST
+		my_evolutions = ""
+		if players.has(1):
+			players[1]["evolutions"] = ""
+		_save_active_to_local_roster()
+		wallet_changed.emit()
+		players_changed.emit()
+		return true
+	if is_client_connected():
+		server_respec_evolutions.rpc_id(1)
+		return true
+	return false
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_respec_evolutions() -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var w := _server_wallet(sender)
+	var cur := str((players[sender] as Dictionary).get("evolutions", ""))
+	var err := SkillProgressionRules.respec_error(cur, int(w.get("gold", 0)), is_peacetime_castle())
+	if not err.is_empty():
+		_send_mmorpg_feedback(sender, Locale.line("pt-BR", err))
+		return
+	_sink_gold(w, SkillProgressionRules.RESPEC_GOLD_COST)
+	players[sender]["evolutions"] = ""
+	_push_wallet(sender)
+	_sync_players()
+	_srv_persist_peer_character(sender, true)
+	_srv_emit_audit(
+		str(_peer_account_keys.get(sender, "")), str(_peer_char_ids.get(sender, "")), str((players[sender] as Dictionary).get("name", "")),
+		"skill_evolution", "respec", {"cleared": cur, "gold": SkillProgressionRules.RESPEC_GOLD_COST}, {}, true,
+		"Evolutions reset (-%d gold)" % SkillProgressionRules.RESPEC_GOLD_COST
+	)
+
+
+## Feedback lines for the skills and evolutions a level-up opened.
+func _unlock_notices(class_code: String, from_level: int, to_level: int) -> Array:
+	var out: Array = []
+	if not skill_progression_enforced():
+		return out
+	for slot in range(1, SkillData.ULTIMATE_SLOT + 1):
+		var sk := SkillData.get_class_slot(class_code, slot)
+		var nm := str(sk.get("name", ""))
+		var s_lv := SkillProgressionRules.skill_unlock_level(slot)
+		if s_lv > from_level and s_lv <= to_level:
+			out.append(Locale.line("pt-BR", "skill_unlocked_notice") % [nm, slot + 1])
+		var e_lv := SkillProgressionRules.evolution_unlock_level(slot)
+		if e_lv > from_level and e_lv <= to_level:
+			out.append(Locale.line("pt-BR", "evo_unlocked_notice") % nm)
+	return out
 
 
 ## ============================================================================
@@ -9623,6 +9725,8 @@ func grant_character_exp(peer_id: int, amount: int, reason: String = "", buffed:
 		progression_changed.emit()
 		if leveled:
 			mmorpg_feedback.emit("Subiu para o Nivel %d!" % my_level)
+			for line in _unlock_notices(my_class, prev_lv, my_level):
+				mmorpg_feedback.emit(str(line))
 		return
 	if not (is_server and multiplayer.is_server()) or not players.has(peer_id):
 		return
@@ -9641,6 +9745,8 @@ func grant_character_exp(peer_id: int, amount: int, reason: String = "", buffed:
 		_sync_players()
 		_srv_persist_peer_character(peer_id, true)
 		_send_mmorpg_feedback(peer_id, "Subiu para o Nivel %d!" % new_lv)
+		for line in _unlock_notices(str((players[peer_id] as Dictionary).get("class", "paladin")), cur_lv, new_lv):
+			_send_mmorpg_feedback(peer_id, str(line))
 	else:
 		_srv_persist_peer_character(peer_id, false)
 	_push_wallet(peer_id)

@@ -13,7 +13,9 @@ static func run() -> Dictionary:
 		failures.append("level 10 does not cost 176, got %d" % LevelRules.xp_to_next(10))
 	if LevelRules.xp_to_next(20) != 712:
 		failures.append("level 20 does not cost 712, got %d" % LevelRules.xp_to_next(20))
-	for lv in range(1, 98):
+	if LevelRules.MAX_LEVEL != 50:
+		failures.append("the level cap is not 50")
+	for lv in range(1, LevelRules.MAX_LEVEL - 1):
 		if LevelRules.xp_to_next(lv + 1) <= LevelRules.xp_to_next(lv):
 			failures.append("level %d is not harder than %d" % [lv + 1, lv])
 			break
@@ -64,12 +66,14 @@ static func run() -> Dictionary:
 	var jump := LevelRules.grant(1, 0, 200)
 	if int(jump["level"]) != 4 or int(jump["exp"]) != 27:
 		failures.append("200 XP at level 1 does not stop at level 4 with 27, got %s" % str(jump))
-	var capped := LevelRules.grant(98, 0, 99999999)
+	var capped := LevelRules.grant(49, 0, 99999999)
 	if int(capped["level"]) != LevelRules.MAX_LEVEL or int(capped["exp"]) != 0:
 		failures.append("the level cap leaks XP")
-	var at_cap := LevelRules.grant(99, 0, 500)
-	if int(at_cap["level"]) != 99 or int(at_cap["exp"]) != 0:
-		failures.append("level 99 gained XP")
+	var at_cap := LevelRules.grant(50, 0, 500)
+	if int(at_cap["level"]) != 50 or int(at_cap["exp"]) != 0:
+		failures.append("level 50 gained XP")
+	if LevelRules.clamp_level(99) != 50:
+		failures.append("level 99 is not clamped to 50")
 
 	var normal := LevelRules.mob_kill_exp(10, 10)
 	if LevelRules.mob_kill_exp(10, 10, true) <= normal:

@@ -76,6 +76,7 @@ var _nation_badge_lbl: Label
 var _lang := "pt-BR"
 var _last_preview_key := ""
 var _last_preview_skill: Dictionary = {}
+var _identity_locked := false
 
 
 func _init() -> void:
@@ -519,7 +520,19 @@ func _refresh_gender_buttons() -> void:
 		MenuTheme.apply_pill(_gender_female_btn, not is_male, accent)
 
 
+## A saved character's body is fixed. Hide Helmet and the pose replay stay live.
+func set_identity_locked(locked: bool, tip: String = "") -> void:
+	_identity_locked = locked
+	for btn in [_gender_male_btn, _gender_female_btn]:
+		if btn != null:
+			(btn as Button).disabled = locked
+			(btn as Button).tooltip_text = tip if locked else ""
+			(btn as Button).modulate = Color(1, 1, 1, 0.55) if locked else Color.WHITE
+
+
 func _on_gender_btn_pressed(gender: String) -> void:
+	if _identity_locked:
+		return
 	AudioDirector.play_ui("ui_click")
 	var target := "female" if gender == "female" else "male"
 	if str(_appearance.get("gender", "male")) == target:

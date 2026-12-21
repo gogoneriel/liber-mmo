@@ -126,11 +126,13 @@ static func sanitize_slot(raw: Variant, fallback_id: String = "c1") -> Dictionar
 		d.get("appearance", {}) if typeof(d.get("appearance")) == TYPE_DICTIONARY else {},
 		int(d.get("created_at", 0))
 	)
-	base["evolutions"] = str(d.get("evolutions", "")).substr(0, 128)
 	var raw_lvl := int(d.get("level", d.get("tower_level", 1)))
 	var raw_exp := int(d.get("exp", d.get("tower_exp", 0)))
 	var clean_lvl := clampi(raw_lvl, 1, LevelRules.MAX_LEVEL)
-	var clean_exp := maxi(0, raw_exp)
+	var clean_exp := 0 if clean_lvl >= LevelRules.MAX_LEVEL else maxi(0, raw_exp)
+	base["evolutions"] = SkillProgressionRules.filter_evolutions_for_level(
+		str(base["class"]), str(d.get("evolutions", "")).substr(0, 128), clean_lvl
+	)
 	base["level"] = clean_lvl
 	base["exp"] = clean_exp
 	base["tower_level"] = clean_lvl
@@ -227,6 +229,29 @@ static func locked_class(roster: Array, char_id: String, creating: bool = false)
 	if slot.is_empty():
 		return ""
 	return SkillData.normalize_class(str(slot.get("class", "paladin")))
+
+
+## True when `char_id` is a saved character: its name, nation, class and
+## appearance were fixed at creation. The create form is never locked.
+static func is_character_locked(roster: Array, char_id: String, creating: bool = false) -> bool:
+	if creating or char_id.is_empty():
+		return false
+	return not find_slot(roster, char_id).is_empty()
+
+
+## The nation a saved character is bound to, or "" when it is free to pick.
+static func locked_faction(roster: Array, char_id: String, creating: bool = false) -> String:
+	if not is_character_locked(roster, char_id, creating):
+		return ""
+	return normalize_faction(str(find_slot(roster, char_id).get("faction", "aethor")))
+
+
+## The saved look stays. Only Hide Helmet follows the incoming appearance.
+static func merge_locked_appearance(saved_appearance: Variant, incoming_appearance: Variant) -> Dictionary:
+	var merged := CharacterAppearance.sanitize(saved_appearance)
+	if typeof(incoming_appearance) == TYPE_DICTIONARY and (incoming_appearance as Dictionary).has("hide_helmet"):
+		merged["hide_helmet"] = bool((incoming_appearance as Dictionary)["hide_helmet"])
+	return merged
 
 
 static func next_slot_id(roster: Array, now_unix: int = 0) -> String:

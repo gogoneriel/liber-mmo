@@ -546,7 +546,6 @@ func _build_hero_view(parent: Control) -> void:
 	_skill_cards.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_skill_cards.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_skill_cards.skill_preview_requested.connect(_on_skill_preview_requested)
-	_skill_cards.evolutions_changed.connect(_on_evolutions_changed)
 	right_col.add_child(_skill_cards)
 
 	_character_creator = MenuCharacterCreator.new()
@@ -932,9 +931,15 @@ func _on_map_mode_selected(mode_id: String, launch_now: bool) -> void:
 
 
 func _select_faction(faction: String, with_sound: bool = true) -> void:
-	if with_sound:
+	var wanted := faction if Game.FACTIONS.has(faction) else "aethor"
+	var bound := _bound_faction()
+	if not bound.is_empty() and wanted != bound:
+		if with_sound:
+			_set_status(Locale.line(Game.lang, "nation_locked_notice"), true)
+		wanted = bound
+	elif with_sound:
 		AudioDirector.play_ui("ui_click")
-	selected_faction = faction if Game.FACTIONS.has(faction) else "aethor"
+	selected_faction = wanted
 	var col := Game.nation_color(selected_faction)
 	if _backdrop != null:
 		_backdrop.set_nation_color(col)
@@ -962,6 +967,15 @@ func _select_faction(faction: String, with_sound: bool = true) -> void:
 ## free (create form open, or no saved character yet).
 func _bound_class() -> String:
 	return CharacterRosterRules.locked_class(Game.account_roster, Game.my_char_id, _roster_creating)
+
+
+func _bound_faction() -> String:
+	return CharacterRosterRules.locked_faction(Game.account_roster, Game.my_char_id, _roster_creating)
+
+
+## A saved character is active: its nation, class and look are fixed.
+func _identity_locked() -> bool:
+	return CharacterRosterRules.is_character_locked(Game.account_roster, Game.my_char_id, _roster_creating)
 
 
 func _select_class(class_code: String, with_sound: bool = true) -> void:
@@ -1015,6 +1029,28 @@ func _refresh_class_lock() -> void:
 		btn.disabled = other
 		btn.modulate = Color(1, 1, 1, 0.5) if other else Color.WHITE
 		btn.tooltip_text = tip
+	var bound_nation := _bound_faction()
+	if not bound_nation.is_empty() and selected_faction != bound_nation:
+		_select_faction(bound_nation, false)
+	var nation_tip := Locale.line(Game.lang, "nation_locked_tip") if not bound_nation.is_empty() else ""
+	for code in _nation_buttons:
+		var nbtn := _nation_buttons[code] as Button
+		var other_nation := not bound_nation.is_empty() and str(code) != bound_nation
+		nbtn.disabled = other_nation
+		nbtn.modulate = Color(1, 1, 1, 0.5) if other_nation else Color.WHITE
+		nbtn.tooltip_text = nation_tip
+	var locked := _identity_locked()
+	var look_tip := Locale.line(Game.lang, "appearance_locked_tip") if locked else ""
+	if _right_tab_creator != null:
+		_right_tab_creator.disabled = locked
+		_right_tab_creator.tooltip_text = look_tip
+		_right_tab_creator.modulate = Color(1, 1, 1, 0.5) if locked else Color.WHITE
+	if locked and _right_mode == "creator":
+		_set_right_mode("skills", false)
+	if _stage_3d != null:
+		_stage_3d.set_identity_locked(locked, look_tip)
+	if _skill_cards != null:
+		_skill_cards.set_character(Game.my_evolutions if locked else "", Game.my_level if locked else 0)
 
 
 func _on_skill_preview_requested(skill_key: String, skill: Dictionary) -> void:
@@ -1022,17 +1058,12 @@ func _on_skill_preview_requested(skill_key: String, skill: Dictionary) -> void:
 		_stage_3d.preview_skill(skill_key, skill)
 
 
-func _on_evolutions_changed(evo_str: String) -> void:
-	Game.my_evolutions = evo_str
-	if not Game.my_char_id.is_empty():
-		var idx := CharacterRosterRules.find_index(Game.account_roster, Game.my_char_id)
-		if idx >= 0:
-			Game.account_roster[idx]["evolutions"] = evo_str
-			Game.save_local_roster()
-
-
 func _set_right_mode(mode: String, with_sound: bool = true) -> void:
-	if with_sound:
+	if mode == "creator" and _identity_locked():
+		if with_sound:
+			_set_status(Locale.line(Game.lang, "appearance_locked_tip"), true)
+		mode = "skills"
+	elif with_sound:
 		AudioDirector.play_ui("ui_click")
 	_right_mode = "creator" if mode == "creator" else "skills"
 	var show_creator := _right_mode == "creator"
@@ -1051,6 +1082,8 @@ func _set_right_mode(mode: String, with_sound: bool = true) -> void:
 
 
 func _on_appearance_changed(appearance: Dictionary) -> void:
+	if _identity_locked():
+		return
 	Game.my_appearance = CharacterAppearance.sanitize(appearance)
 	if _stage_3d != null:
 		_stage_3d.set_appearance(Game.my_appearance)
@@ -1064,6 +1097,8 @@ func _on_stage_helmet_toggled(hide_helmet: bool) -> void:
 
 
 func _on_stage_gender_toggled(gender: String) -> void:
+	if _identity_locked():
+		return
 	var next := CharacterAppearance.sanitize(Game.my_appearance)
 	next["gender"] = "female" if gender == "female" else "male"
 	if next["gender"] == "female":
@@ -1248,14 +1283,18 @@ func _remember_player() -> void:
 			Game.my_name = typed
 	if Game.my_name.is_empty():
 		Game.my_name = "Ralph"
+	# A saved character plays its own nation and class, whatever was last shown.
+	var bound_nation := _bound_faction()
+	if not bound_nation.is_empty():
+		selected_faction = bound_nation
 	Game.my_faction = selected_faction
-	# A saved character plays its own class, whatever card was last shown.
 	var bound := _bound_class()
 	if not bound.is_empty():
 		selected_class = bound
 	Game.my_class = selected_class
-	var evo := _skill_cards.get_evolution_string() if _skill_cards != null else ""
-	Game.my_evolutions = SkillData.sanitize_evolutions(selected_class, evo)
+	if active_slot.is_empty():
+		# A brand-new character starts with no picks; they are made in game.
+		Game.my_evolutions = ""
 	if Game.my_char_id.is_empty() and Game.account_roster.is_empty():
 		var created := CharacterRosterRules.create_slot(
 			Game.account_roster,
@@ -1272,8 +1311,11 @@ func _remember_player() -> void:
 	elif not Game.my_char_id.is_empty():
 		var idx := CharacterRosterRules.find_index(Game.account_roster, Game.my_char_id)
 		if idx >= 0:
-			Game.account_roster[idx]["evolutions"] = Game.my_evolutions
-			Game.account_roster[idx]["appearance"] = CharacterAppearance.sanitize(Game.my_appearance)
+			# Only Hide Helmet may differ from the saved look.
+			var saved: Dictionary = Game.account_roster[idx]
+			Game.my_evolutions = str(saved.get("evolutions", ""))
+			Game.my_appearance = CharacterRosterRules.merge_locked_appearance(saved.get("appearance", {}), Game.my_appearance)
+			Game.account_roster[idx]["appearance"] = Game.my_appearance
 			Game.save_local_roster()
 
 
@@ -1845,6 +1887,19 @@ func _begin_create_character() -> void:
 func _cancel_create_character() -> void:
 	AudioDirector.play_ui("ui_click")
 	_roster_creating = false
+	# Drop whatever the create form changed and show the saved character again.
+	var slot := CharacterRosterRules.find_slot(Game.account_roster, Game.my_char_id)
+	if not slot.is_empty():
+		Game.apply_character_slot(slot)
+		selected_faction = Game.my_faction
+		selected_class = Game.my_class
+		_select_faction(selected_faction, false)
+		_select_class(selected_class, false)
+		if _stage_3d != null:
+			_stage_3d.set_appearance(Game.my_appearance)
+		if _character_creator != null:
+			_character_creator.set_appearance(Game.my_appearance)
+	_set_right_mode("skills", false)
 	_refresh_roster_bar()
 
 
