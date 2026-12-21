@@ -14,6 +14,14 @@ const MAX_RELICS_PER_OFFER := 6
 const MAX_GEAR_PER_OFFER := 6
 
 
+## PvP areas: same nation may trade anywhere. Different nations may trade
+## only when both stand in a Safe Zone.
+static func pvp_cross_nation_allowed(same_nation: bool, a_in_safe: bool, b_in_safe: bool) -> bool:
+	if same_nation:
+		return true
+	return a_in_safe and b_in_safe
+
+
 static func empty_offer() -> Dictionary:
 	return {
 		"gold": 0,

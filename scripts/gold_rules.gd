@@ -1,7 +1,8 @@
 class_name GoldRules
 extends RefCounted
-## In-game Ouro. Not SLETH, not LETH, no token amount. Mobs pay the last
-## hitter, a cleared tower floor pays a bonus, and the shop sells bundles
+## In-game Ouro. Not SLETH, not LETH, no token amount. War-field mobs pay
+## the last hitter. Tower and hunt kills split gold among eligible party
+## members. A cleared tower floor pays a bonus, and the shop sells bundles
 ## cheaper the larger they are. No scene tree, no state.
 
 

@@ -243,7 +243,7 @@ func _on_feedback(message: String) -> void:
 
 func _refresh_state() -> void:
 	var tr: Dictionary = Game.c_my_trade
-	var should_open := not tr.is_empty() and Game.is_peacetime_castle()
+	var should_open := not tr.is_empty()
 	if not should_open:
 		if _open:
 			_open = false
@@ -453,7 +453,7 @@ func _copy_offer(offer: Dictionary) -> Dictionary:
 
 
 func _process(_delta: float) -> void:
-	if not Game.is_peacetime_castle():
+	if not Game.local_can_trade() and Game.c_my_trade.is_empty():
 		_invite_card.visible = false
 	_layout()
 

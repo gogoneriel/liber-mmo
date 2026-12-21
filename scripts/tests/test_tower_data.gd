@@ -181,6 +181,12 @@ static func run() -> Dictionary:
 	var floor_one := TowerData.pvp_death_penalty(1, 3)
 	if int(floor_one["level"]) != 1 or int(floor_one["lost"]) < 1:
 		failures.append("level 1 never drops below level 1 and still loses EXP")
+	# Dying to a mob: same 1% loss, killer_gain stays 0.
+	var mob_pen := TowerData.mob_death_penalty(10, 0)
+	if int(mob_pen["lost"]) != int(pen["lost"]) or int(mob_pen["killer_gain"]) != 0:
+		failures.append("mob death must lose 1%% and give the mob nothing (%s)" % str(mob_pen))
+	if int(mob_pen["level"]) != int(pen["level"]) or int(mob_pen["exp"]) != int(pen["exp"]):
+		failures.append("mob death must leave the same level and bank as a PvP loss")
 	# Safe Zone: 9 m around the Alquimista on the XZ plane, any floor.
 	var keeper := TowerFloors.ALQUIMISTA_POS
 	if not TowerData.is_in_safe_zone(keeper):

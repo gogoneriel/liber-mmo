@@ -734,6 +734,7 @@ func _build_target_frame() -> void:
 	btn_trade.pressed.connect(_on_target_trade)
 	actions.add_child(btn_trade)
 	var btn_duel := Button.new()
+	btn_duel.name = "DuelBtn"
 	btn_duel.text = "Duelo 1x1"
 	btn_duel.focus_mode = Control.FOCUS_NONE
 	btn_duel.add_theme_font_size_override("font_size", 11)
@@ -811,7 +812,10 @@ func _refresh_target_frame() -> void:
 	target_status_label.visible = not tags.is_empty()
 	var actions := target_panel.find_child("CastleActions", true, false) as Control
 	if actions != null:
-		actions.visible = Game.is_peacetime_castle() and not target.is_mob and not target.is_clone and not target._is_bystander()
+		actions.visible = Game.local_can_trade() and not target.is_mob and not target.is_clone and not target._is_bystander()
+		var duel_btn := actions.find_child("DuelBtn", true, false) as Button
+		if duel_btn != null:
+			duel_btn.visible = Game.is_peacetime_castle()
 
 
 func _locked_target_pawn() -> CharacterBody3D:

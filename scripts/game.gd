@@ -2522,6 +2522,7 @@ func _server_frame(capped: float) -> void:
 			_tower_sync_accum = 0.0
 			_tower_sync_dirty = false
 			push_tower_state()
+		_step_trade_invites()
 		return
 	if match_phase == "aguardando":
 		_step_castle_systems(capped)
@@ -2531,6 +2532,8 @@ func _server_frame(capped: float) -> void:
 			_begin_war_round()
 	else:
 		_step_auction_expiries(capped)
+		if mmorpg:
+			_step_trade_invites()
 	var pawns := _live_pawns()
 	var phase_running := match_phase != "encerrada"
 
@@ -3835,6 +3838,56 @@ func add_tower_exp_for_peer(peer_id: int, amount: int) -> void:
 	add_exp_for_peer(peer_id, amount)
 
 
+## Party members who hit this mob and stand within 40 m. A solo killer with
+## no party is included when they hit and are in range.
+func srv_eligible_kill_party(mob_pawn: CharacterBody3D, killer_id: int) -> Array:
+	if mob_pawn == null or killer_id <= 0:
+		return []
+	var hitters: Dictionary = {}
+	if mob_pawn.get("tower_hitters") != null and typeof(mob_pawn.tower_hitters) == TYPE_DICTIONARY:
+		hitters = (mob_pawn.tower_hitters as Dictionary).duplicate()
+	hitters[killer_id] = true
+	var party: Array = peer_party_members(killer_id)
+	var positions := {}
+	for pid_v in party:
+		var pid := int(pid_v)
+		var pawn := _pawn_by_id(pid)
+		if pawn != null:
+			positions[pid] = pawn.global_position
+	return LootRules.eligible_share_members(hitters, party, positions, mob_pawn.global_position)
+
+
+## Tower trash/boss kill: eligible party members get full kill XP, split gold,
+## and one random member receives the ETH piece stack.
+func grant_tower_mob_kill(mob_pawn: CharacterBody3D, killer_id: int, killer_name: String = "") -> void:
+	if mob_pawn == null or not (is_server and multiplayer.is_server() and tower):
+		return
+	var eligible: Array = srv_eligible_kill_party(mob_pawn, killer_id)
+	if eligible.is_empty():
+		return
+	var is_boss := bool(mob_pawn.info.get("boss", false))
+	var floor_n := int(mob_pawn.info.get("floor", tower_floor))
+	var kill_xp := TowerData.kill_exp(is_boss, floor_n, tower_pvp)
+	var gold_total := GoldRules.kill_gold(is_boss, floor_n)
+	var gold_shares := LootRules.split_gold(gold_total, eligible.size())
+	for i in eligible.size():
+		var pid := int(eligible[i])
+		if kill_xp > 0:
+			add_tower_exp_for_peer(pid, kill_xp)
+		var share := int(gold_shares[i]) if i < gold_shares.size() else 0
+		if share > 0 and players.has(pid):
+			var wallet := _server_wallet(pid)
+			wallet["gold"] = mini(GOLD_CAP, int(wallet["gold"]) + share)
+			_push_wallet(pid)
+			if is_peer_live(pid):
+				sync_gold_drop.rpc_id(pid, mob_pawn.global_position, share, pid)
+	var shard_count := EthRelicRules.roll_shard_drop(_loot_rng, floor_n, is_boss)
+	if shard_count > 0:
+		var owner := LootRules.random_owner(eligible, _loot_rng)
+		if owner > 0:
+			grant_eth_shard(mob_pawn.global_position, shard_count, owner, killer_name)
+
+
 ## Server: death in the Abismo do Olho, the PvP hunting zone. Same rule as the
 ## PvP Tower: the victim loses 1% of total XP (it can cost a level) and the
 ## killer banks half of what was lost. Nothing else drops: no gold, no items.
@@ -3895,9 +3948,47 @@ func apply_tower_pvp_death(victim_id: int, killer_id: int) -> void:
 		sync_tower_pvp_xp.rpc_id(killer_id, "gain", gain, victim_name)
 
 
+## Server: player died to a mob or a hazard. Lose 1% of total XP. Nobody
+## banks the loss. Preview and autotest skip this.
+func apply_mob_death_xp(victim_id: int, killer_name: String) -> void:
+	if preview or autotest:
+		return
+	if not (is_server and multiplayer.is_server()):
+		return
+	if not players.has(victim_id):
+		return
+	var cur: Dictionary = peer_level_state(victim_id)
+	var res := TowerData.mob_death_penalty(int(cur["level"]), int(cur["exp"]))
+	var lost := int(res["lost"])
+	if lost <= 0:
+		return
+	_peer_levels[victim_id] = {"level": int(res["level"]), "exp": int(res["exp"])}
+	players[victim_id]["level"] = int(res["level"])
+	_tower_sync_dirty = true
+	if bool(res["deleveled"]):
+		_refresh_peer_pawn_growth(victim_id, false)
+		_sync_players()
+		var world := _world_node()
+		if world != null and world.has_method("refresh_tower_player"):
+			world.refresh_tower_player()
+	push_hero_level(victim_id)
+	_push_wallet(victim_id)
+	_srv_persist_peer_character(victim_id, bool(res["deleveled"]))
+	var shown := killer_name if not killer_name.is_empty() else "?"
+	if tower:
+		if is_peer_live(victim_id):
+			sync_tower_pvp_xp.rpc_id(victim_id, "mob", lost, shown)
+	else:
+		_send_mmorpg_feedback(victim_id, Locale.line(lang, "tower_mob_xp_lost") % [lost, shown])
+
+
 @rpc("authority", "call_remote", "reliable")
 func sync_tower_pvp_xp(kind: String, amount: int, other_name: String) -> void:
-	var key := "tower_pvp_xp_lost" if kind == "lost" else "tower_pvp_xp_gain"
+	var key := "tower_pvp_xp_lost"
+	if kind == "gain":
+		key = "tower_pvp_xp_gain"
+	elif kind == "mob":
+		key = "tower_mob_xp_lost"
 	var fmt := Locale.line(lang, key)
 	if fmt.is_empty() or not fmt.contains("%"):
 		return
@@ -5834,46 +5925,137 @@ func sync_duel_feedback(msg: String) -> void:
 
 ## --- 2-Step Player Trade (Phase 3) ------------------------------------------
 
-## Trade is allowed in the Castle and in any safe zone of the unified world, never
-## in the War or in the open field. The legacy War server keeps the Castle rule.
+## Trade is open in the Castle, the Infinity Tower, and live hunt zones.
+## The War of Nations still blocks it. PvP cross-nation trade is a pair check.
 func local_can_trade() -> bool:
+	var me := _pawn_by_id(local_peer_id())
+	if me != null and not me.alive:
+		return false
+	if tower:
+		return me != null
 	if is_peacetime_castle() and not c_server_mmorpg and not mmorpg:
 		return true
 	if not (mmorpg or c_server_mmorpg):
 		return false
 	if my_zone_id == ZoneRules.ZONE_WAR:
 		return false
+	return me != null
+
+
+func local_can_trade_with(target_id: int) -> bool:
+	if not local_can_trade() or target_id <= 0 or target_id == local_peer_id():
+		return false
+	var target := _pawn_by_id(target_id)
+	if target == null or target.is_mob or not target.alive:
+		return false
+	if not _pvp_trade_pair_ok_local(target_id):
+		return false
+	if tower:
+		return true
+	if mmorpg or c_server_mmorpg:
+		return player_zone(local_peer_id()) == my_zone_id
+	return is_peacetime_castle()
+
+
+func _pvp_trade_area_local() -> bool:
+	if tower and tower_pvp:
+		return true
+	if (mmorpg or c_server_mmorpg) and my_zone_id == ZoneRules.ZONE_HUNT_ABYSS:
+		return true
+	return false
+
+
+func _pawn_in_trade_safe_local(pawn: Node) -> bool:
+	if pawn == null:
+		return false
+	if tower:
+		return TowerData.is_in_safe_zone(pawn.position)
+	if mmorpg or c_server_mmorpg:
+		return ZoneRules.in_safe_zone(my_zone_id, pawn.position)
+	return true
+
+
+func _pvp_trade_pair_ok_local(target_id: int) -> bool:
+	if not _pvp_trade_area_local():
+		return true
+	var target := _pawn_by_id(target_id)
 	var me := _pawn_by_id(local_peer_id())
-	return me != null and ZoneRules.in_safe_zone(my_zone_id, me.position)
+	var their_nation := ""
+	if players.has(target_id):
+		their_nation = str((players[target_id] as Dictionary).get("faction", ""))
+	elif target != null:
+		their_nation = str(target.get("faction"))
+	var same := their_nation == my_faction or their_nation.is_empty()
+	return TradeRules.pvp_cross_nation_allowed(same, _pawn_in_trade_safe_local(me), _pawn_in_trade_safe_local(target))
+
+
+func _srv_trade_session_ok() -> bool:
+	if not (is_server and multiplayer.is_server()):
+		return false
+	if tower or mmorpg:
+		return true
+	return is_peacetime_castle()
 
 
 func _srv_peer_can_trade(peer_id: int) -> bool:
-	if not mmorpg:
-		return is_peacetime_castle()
-	var z := player_zone(peer_id)
-	if z == ZoneRules.ZONE_WAR:
-		return false
 	var pawn := _pawn_by_id(peer_id)
-	return pawn != null and pawn.alive and ZoneRules.in_safe_zone(z, pawn.position)
+	if pawn == null or not pawn.alive:
+		return false
+	if tower:
+		return true
+	if mmorpg:
+		return player_zone(peer_id) != ZoneRules.ZONE_WAR
+	return is_peacetime_castle()
+
+
+func _srv_peer_in_trade_safe(peer_id: int) -> bool:
+	var pawn := _pawn_by_id(peer_id)
+	if pawn == null:
+		return false
+	if tower:
+		return TowerData.is_in_safe_zone(pawn.position)
+	if mmorpg:
+		return ZoneRules.in_safe_zone(player_zone(peer_id), pawn.position)
+	return true
+
+
+func _srv_pair_can_trade(a: int, b: int) -> Dictionary:
+	if not (_srv_peer_can_trade(a) and _srv_peer_can_trade(b)):
+		return {"ok": false, "reason": "closed"}
+	if tower and player_tower_floor(a) != player_tower_floor(b):
+		return {"ok": false, "reason": "zone"}
+	if mmorpg and player_zone(a) != player_zone(b):
+		return {"ok": false, "reason": "zone"}
+	var pvp_area := (tower and tower_pvp) or (mmorpg and player_zone(a) == ZoneRules.ZONE_HUNT_ABYSS)
+	if pvp_area:
+		var fa := str((players.get(a, {}) as Dictionary).get("faction", ""))
+		var fb := str((players.get(b, {}) as Dictionary).get("faction", ""))
+		if not TradeRules.pvp_cross_nation_allowed(fa == fb, _srv_peer_in_trade_safe(a), _srv_peer_in_trade_safe(b)):
+			return {"ok": false, "reason": "nation"}
+	return {"ok": true, "reason": ""}
 
 
 func send_trade_request(target_id: int) -> void:
-	if is_client_connected() and local_can_trade():
+	if is_client_connected() and local_can_trade_with(target_id):
 		server_request_trade.rpc_id(1, target_id)
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func server_request_trade(target_id: int) -> void:
-	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
+	if not _srv_trade_session_ok():
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if sender == target_id or not players.has(sender) or not players.has(target_id):
 		return
-	if not (_srv_peer_can_trade(sender) and _srv_peer_can_trade(target_id)):
-		_send_trade_feedback(sender, "Troca só em Zona Segura e fora da Guerra.")
-		return
-	if mmorpg and player_zone(sender) != player_zone(target_id):
-		_send_trade_feedback(sender, "O jogador está em outra zona.")
+	var pair := _srv_pair_can_trade(sender, target_id)
+	if not bool(pair["ok"]):
+		var why := str(pair.get("reason", "closed"))
+		if why == "nation":
+			_send_trade_feedback(sender, Locale.line(lang, "trade_pvp_nation"))
+		elif why == "zone":
+			_send_trade_feedback(sender, "O jogador está em outra zona.")
+		else:
+			_send_trade_feedback(sender, Locale.line(lang, "trade_closed"))
 		return
 	if FriendRules.either_blocked(_friend_books, _guild_member_key(sender), _guild_member_key(target_id)):
 		_send_trade_feedback(sender, Locale.line(lang, "friend_blocked"))
@@ -5894,7 +6076,7 @@ func sync_trade_invite(from_id: int, from_name: String) -> void:
 
 
 func send_trade_response(from_id: int, accept: bool) -> void:
-	if is_client_connected() and (local_can_trade() or is_peacetime_castle()):
+	if is_client_connected() and local_can_trade():
 		server_respond_trade.rpc_id(1, from_id, accept)
 
 
@@ -5912,10 +6094,11 @@ func server_respond_trade(from_id: int, accept: bool) -> void:
 	if not accept:
 		_send_trade_feedback(from_id, "Pedido de troca recusado.")
 		return
-	if not is_peacetime_castle() or not players.has(from_id) or not players.has(target):
+	if not _srv_trade_session_ok() or not players.has(from_id) or not players.has(target):
 		return
-	if not (_srv_peer_can_trade(from_id) and _srv_peer_can_trade(target)) or (mmorpg and player_zone(from_id) != player_zone(target)):
-		_send_trade_feedback(from_id, "Troca cancelada: os dois precisam estar na mesma Zona Segura.")
+	var pair := _srv_pair_can_trade(from_id, target)
+	if not bool(pair["ok"]):
+		_send_trade_feedback(from_id, Locale.line(lang, "trade_pair_cancel"))
 		return
 	if _peer_trade.has(from_id) or _peer_trade.has(target) or _peer_duel.has(from_id) or _peer_duel.has(target):
 		return
@@ -5934,13 +6117,13 @@ func server_respond_trade(from_id: int, accept: bool) -> void:
 
 
 func send_trade_offer(offer: Dictionary) -> void:
-	if is_client_connected() and (local_can_trade() or is_peacetime_castle()):
+	if is_client_connected() and local_can_trade():
 		server_trade_set_offer.rpc_id(1, offer)
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func server_trade_set_offer(raw_offer: Dictionary) -> void:
-	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
+	if not _srv_trade_session_ok():
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if not _peer_trade.has(sender):
@@ -5962,13 +6145,13 @@ func server_trade_set_offer(raw_offer: Dictionary) -> void:
 
 
 func send_trade_lock(locked: bool) -> void:
-	if is_client_connected() and is_peacetime_castle():
+	if is_client_connected() and local_can_trade():
 		server_trade_lock.rpc_id(1, locked)
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func server_trade_lock(locked: bool) -> void:
-	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
+	if not _srv_trade_session_ok():
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if not _peer_trade.has(sender):
@@ -5987,13 +6170,13 @@ func server_trade_lock(locked: bool) -> void:
 
 
 func send_trade_confirm() -> void:
-	if is_client_connected() and is_peacetime_castle():
+	if is_client_connected() and local_can_trade():
 		server_trade_confirm.rpc_id(1)
 
 
 @rpc("any_peer", "call_remote", "reliable")
 func server_trade_confirm() -> void:
-	if not (is_server and multiplayer.is_server() and is_peacetime_castle()):
+	if not _srv_trade_session_ok():
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if not _peer_trade.has(sender):
@@ -6011,6 +6194,9 @@ func server_trade_confirm() -> void:
 		return
 	var id_a := int(tr["a"])
 	var id_b := int(tr["b"])
+	if not bool(_srv_pair_can_trade(id_a, id_b)["ok"]):
+		_cancel_trade(tid, Locale.line(lang, "trade_pair_cancel"))
+		return
 	var res := TradeRules.execute_swap(_server_wallet(id_a), tr["offer_a"], _server_wallet(id_b), tr["offer_b"])
 	_active_trades.erase(tid)
 	_peer_trade.erase(id_a)
@@ -6048,13 +6234,13 @@ func _step_trade_invites() -> void:
 	for tid in _trade_invites.keys():
 		if float((_trade_invites[tid] as Dictionary).get("expires_at", 0.0)) <= sim_clock:
 			_trade_invites.erase(tid)
-	if not mmorpg:
+	if not mmorpg and not tower:
 		return
-	# A trade ends the moment a side leaves the safe zone, dies or enters the War.
+	# A trade ends when a side dies, enters the War, or a PvP pair leaves the Safe Zone.
 	for tid in _active_trades.keys():
 		var tr: Dictionary = _active_trades[tid]
-		if not (_srv_peer_can_trade(int(tr["a"])) and _srv_peer_can_trade(int(tr["b"]))) or player_zone(int(tr["a"])) != player_zone(int(tr["b"])):
-			_cancel_trade(int(tid), "Troca cancelada: saiu da Zona Segura.")
+		if not bool(_srv_pair_can_trade(int(tr["a"]), int(tr["b"]))["ok"]):
+			_cancel_trade(int(tid), Locale.line(lang, "trade_pair_cancel"))
 
 
 func _cancel_trade(trade_id: int, msg: String) -> void:
@@ -9643,17 +9829,11 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 	if not (is_server and multiplayer.is_server()):
 		return
 
-	# Credit killer + party members in the same zone for XP and NPC quest kills.
-	var recipients: Array[int] = []
-	if killer_id > 0 and players.has(killer_id):
-		recipients.append(killer_id)
-		var p_members := peer_party_members(killer_id)
-		for mid in p_members:
-			var pid := int(mid)
-			if pid != killer_id and players.has(pid) and player_zone(pid) == zone_id:
-				recipients.append(pid)
+	# Eligible party members: hit the mob and stand within 40 m.
+	var recipients: Array = srv_eligible_kill_party(mob_pawn, killer_id)
 	var psize := maxi(1, recipients.size())
-	for pid in recipients:
+	for pid_v in recipients:
+		var pid := int(pid_v)
 		var xp := LevelRules.mob_kill_exp(mob_level, player_level(pid), is_boss, psize)
 		if zone_id == ZoneRules.ZONE_HUNT_ABYSS:
 			xp *= TowerData.PVP_XP_MULT  # The PvP zone pays double, like the PvP Tower.
@@ -9667,28 +9847,21 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 			for ready_qid in qres.get("newly_ready", []):
 				_send_mmorpg_feedback(pid, "Missao pronta para entrega: %s" % str((QuestRules.NPC_CATALOG[str(ready_qid)] as Dictionary)["title"]))
 
-	# Spawn authoritative ground loot drop for killer.
+	# Spawn authoritative ground loot. Gold splits; items go to one random eligible member.
 	var loot := LootRules.roll_mob_loot(creature_code, mob_level, is_boss, _loot_rng, "drop_%d" % _next_drop_id, zone_id)
-	# Party: members near the mob split the gold and take turns on the rest.
-	var near: Array = []
-	for pid in recipients:
-		var pw := _pawn_by_id(int(pid))
-		if pw != null and pw.global_position.distance_to(mob_pawn.global_position) <= LootRules.PARTY_SHARE_RADIUS:
-			near.append(int(pid))
 	var drop_owner := killer_id
-	if near.size() > 1:
-		var gold_shares := LootRules.split_gold(int(loot.get("gold", 0)), near.size())
-		for i in near.size():
-			var gw := _server_wallet(int(near[i]))
+	if recipients.size() > 1:
+		var gold_shares := LootRules.split_gold(int(loot.get("gold", 0)), recipients.size())
+		for i in recipients.size():
+			var gw := _server_wallet(int(recipients[i]))
 			gw["gold"] = mini(GOLD_CAP, int(gw.get("gold", 0)) + int(gold_shares[i]))
-			_push_wallet(int(near[i]))
-			_send_mmorpg_feedback(int(near[i]), "+%d Ouro (grupo)" % int(gold_shares[i]))
+			_push_wallet(int(recipients[i]))
+			_send_mmorpg_feedback(int(recipients[i]), "+%d Ouro (grupo)" % int(gold_shares[i]))
 		loot["gold"] = 0
-		var cursor_key := int(near.min())
-		var turn := LootRules.next_owner(near, int(_party_loot_cursor.get(cursor_key, 0)))
-		_party_loot_cursor[cursor_key] = int(turn["cursor"])
-		drop_owner = int(turn["owner"])
-	if not LootRules.is_loot_empty(loot):
+		drop_owner = LootRules.random_owner(recipients, _loot_rng)
+	elif recipients.size() == 1:
+		drop_owner = int(recipients[0])
+	if drop_owner > 0 and not LootRules.is_loot_empty(loot):
 		_srv_spawn_ground_drop(zone_id, mob_pawn.global_position, drop_owner, loot)
 
 

@@ -61,4 +61,13 @@ static func run() -> Dictionary:
 	if w_give["eth_spares"].size() != 1:
 		failures.append("failed swap must not mutate giver wallet")
 
+	if not TradeRules.pvp_cross_nation_allowed(true, false, false):
+		failures.append("same nation must trade outside the Safe Zone")
+	if TradeRules.pvp_cross_nation_allowed(false, false, false):
+		failures.append("different nations must not trade outside the Safe Zone")
+	if TradeRules.pvp_cross_nation_allowed(false, true, false) or TradeRules.pvp_cross_nation_allowed(false, false, true):
+		failures.append("different nations need both players in the Safe Zone")
+	if not TradeRules.pvp_cross_nation_allowed(false, true, true):
+		failures.append("different nations may trade when both are in the Safe Zone")
+
 	return {"pass": failures.is_empty(), "failures": failures}

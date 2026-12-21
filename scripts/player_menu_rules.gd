@@ -84,12 +84,14 @@ static func build_actions(ctx: Dictionary) -> Array:
 		castle_reason = "menu_reason_castle_only"
 	elif not in_world:
 		castle_reason = "menu_reason_not_nearby"
-	# Trade also works in any safe zone (hunting camps), never during the War.
-	var trade_ok := (peacetime_castle or bool(ctx.get("safe_zone", false))) and in_world and not either_blocked
+	# Trade is open in Castle, Tower, and hunts. War stays shut. PvP
+	# cross-nation trade needs both players in a Safe Zone (`trade_open`).
+	var trade_open := bool(ctx.get("trade_open", peacetime_castle or bool(ctx.get("safe_zone", false))))
+	var trade_ok := trade_open and in_world and not either_blocked
 	var trade_reason := ""
 	if either_blocked:
 		trade_reason = "friend_blocked"
-	elif not (peacetime_castle or bool(ctx.get("safe_zone", false))):
+	elif not trade_open:
 		trade_reason = "menu_reason_castle_only"
 	elif not in_world:
 		trade_reason = "menu_reason_not_nearby"

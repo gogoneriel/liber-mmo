@@ -97,7 +97,8 @@ static func run() -> Dictionary:
 				"tower_mode_pve", "tower_mode_pvp", "tower_badge_pve", "tower_badge_pvp", "rank_pvp_badge", "tower_safe_zone",
 				"tower_guardian_title", "tower_guardian_sub", "tower_guardian_intro", "tower_pve_rules", "tower_pvp_rules",
 				"tower_enter_pve", "tower_enter_pvp", "tower_enter_solo", "tower_back_menu", "tower_pvp_xp_lost", "tower_pvp_xp_gain",
-				"party_pvp_same_nation", "tower_pvp_mixed_party", "party_enter_tower_pvp"]:
+				"party_pvp_same_nation", "tower_pvp_mixed_party", "party_enter_tower_pvp",
+				"tower_mob_xp_lost", "trade_pvp_nation", "trade_closed", "trade_pair_cancel"]:
 			if Locale.line(code, mp_key).is_empty():
 				failures.append("%s is missing %s" % [code, mp_key])
 		# The XP lines take (amount, other player name) in that order.

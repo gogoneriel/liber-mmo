@@ -108,8 +108,9 @@ var clone_ratio := CloneRules.DEFAULT_RATIO
 var clone_until := 0.0
 var clone_slot_index := 0
 var _clone_echo_key := ""
-## Peer id of the last pawn whose hit actually landed. Gold pays this id.
+## Peer id of the last pawn whose hit actually landed. War gold pays this id.
 var last_hitter_id := 0
+## Peer ids that dealt damage to this mob. Tower and hunt share uses this set.
 var tower_hitters := {}
 var spawn_override := Vector3.ZERO
 var has_spawn_override := false
@@ -3854,7 +3855,7 @@ func _server_status_step(capped: float, now: float) -> void:
 			dot_amount, str(dot["dtype"]), now, false)
 		_emit_hit_event(dot_by, _hit_payload(result, dot_by, position, false))
 		if bool(result.get("killed", false)):
-			_server_die(str(dot.get("by_name", "O veneno")), _pvp_killer_for(dot_by))
+			_server_die(str(dot.get("by_name", "O veneno")), _pvp_killer_for(dot_by), dot_by)
 	if alive:
 		for pulse_event in events["pulse"]:
 			_blade_storm_pulse(pulse_event, now)
@@ -3894,7 +3895,7 @@ func _passive_hp_tick(now: float) -> void:
 
 
 ## Server: register the death and its chat line, then sync.
-func _server_die(killer_name: String, killer_player_id: int = 0) -> void:
+func _server_die(killer_name: String, killer_player_id: int = 0, attacker_id: int = 0) -> void:
 	if _is_bystander():
 		state["alive"] = true
 		state["hp"] = int(state.get("max_hp", 1))
@@ -3930,6 +3931,8 @@ func _server_die(killer_name: String, killer_player_id: int = 0) -> void:
 		var is_boss := bool(info.get("boss", false))
 		if Game.mmorpg and Game.is_server and multiplayer.is_server():
 			Game.on_mmorpg_mob_killed(self, killer_id, killer_name)
+		elif Game.tower and Game.is_server and multiplayer.is_server():
+			Game.grant_tower_mob_kill(self, killer_id, killer_name)
 		else:
 			Game.grant_drop(global_position, GoldRules.kill_gold(is_boss, int(info.get("floor", 1)) if Game.tower else 1), killer_id)
 			if Game.tower and killer_id > 0:
@@ -3940,9 +3943,7 @@ func _server_die(killer_name: String, killer_player_id: int = 0) -> void:
 		last_hitter_id = 0
 	if Game.tower and is_mob:
 		var kill_xp := TowerData.kill_exp(bool(info.get("boss", false)), int(info.get("floor", Game.tower_floor)), Game.tower_pvp)
-		if kill_xp > 0 and killer_id > 0 and Game.is_server and multiplayer.is_server():
-			Game.add_tower_exp_for_peer(killer_id, kill_xp)
-		elif kill_xp > 0 and (Game.preview or not Game.is_server):
+		if kill_xp > 0 and (Game.preview or not Game.is_server):
 			Game.add_tower_exp(kill_xp)
 	elif Game.tower and not is_mob and killer_player_id > 0 and Game.is_server and multiplayer.is_server():
 		# PvP Tower: the victim loses 1% of total XP, the killer banks half of it.
@@ -3950,6 +3951,10 @@ func _server_die(killer_name: String, killer_player_id: int = 0) -> void:
 	elif Game.mmorpg and not is_mob and killer_player_id > 0 and Game.is_server and multiplayer.is_server() and Game.player_zone(owner_id) == ZoneRules.ZONE_HUNT_ABYSS:
 		# Abismo do Olho plays like the PvP Tower: 1% of total XP lost, half to the killer.
 		Game.apply_abyss_pvp_death(owner_id, killer_player_id)
+	elif not is_mob and Game.is_server and multiplayer.is_server() and not Game.preview and not Game.autotest:
+		# Mob or hazard: lose 1% of total XP. The mob never banks it.
+		if not _attacker_is_player_pawn(attacker_id) and killer_player_id <= 0:
+			Game.apply_mob_death_xp(owner_id, killer_name)
 	elif Game.tower and Game.preview:
 		# Shared Tower: players respawn at the floor entrance; preview no longer soft-locks.
 		pass
@@ -3966,7 +3971,7 @@ func after_damage(attacker_name: String, result: Dictionary, attacker_id: int = 
 	if is_mob and attacker_id > 0 and int(result.get("dealt", 0)) > 0:
 		var attacker_pawn := _pawn_by_id(attacker_id)
 		last_hitter_id = attacker_pawn.clone_owner_id if (attacker_pawn != null and attacker_pawn.is_clone and attacker_pawn.clone_owner_id > 0) else attacker_id
-		if Game.tower and last_hitter_id > 0:
+		if last_hitter_id > 0:
 			tower_hitters[last_hitter_id] = true
 	if is_mob and attacker_id > 0:
 		MobAI.on_damaged(_mob_ai, attacker_id)
@@ -3985,7 +3990,7 @@ func after_damage(attacker_name: String, result: Dictionary, attacker_id: int = 
 			_sync_vitals(Game.sim_clock)
 			Game.finish_duel_by_ko(owner_id)
 			return
-		_server_die(attacker_name, _pvp_killer_for(attacker_id))
+		_server_die(attacker_name, _pvp_killer_for(attacker_id), attacker_id)
 	_sync_vitals(Game.sim_clock)
 
 
@@ -4005,6 +4010,18 @@ func _pvp_killer_for(attacker_id: int) -> int:
 	if credit == owner_id or not Game.players.has(credit):
 		return 0
 	return credit
+
+
+## True when the killing blow came from a player pawn or that player's clone.
+func _attacker_is_player_pawn(attacker_id: int) -> bool:
+	if attacker_id <= 0:
+		return false
+	var attacker := _pawn_by_id(attacker_id)
+	if attacker == null or attacker.is_mob:
+		return false
+	if attacker.is_clone:
+		return attacker.clone_owner_id > 0
+	return true
 
 
 func _broadcast_blood(attacker_pos: Vector3, crit: bool, killed: bool) -> void:
