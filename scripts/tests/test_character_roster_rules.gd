@@ -86,4 +86,36 @@ static func run() -> Dictionary:
 	if CharacterRosterRules.locked_class(bound_roster, "nope") != "":
 		failures.append("locked_class should be free for an unknown id")
 
+	# Nation and look are fixed on a saved character; Hide Helmet stays free.
+	if not CharacterRosterRules.is_character_locked(bound_roster, bound_id):
+		failures.append("a saved character should be locked")
+	if CharacterRosterRules.is_character_locked(bound_roster, bound_id, true):
+		failures.append("the create form should never be locked")
+	if CharacterRosterRules.locked_faction(bound_roster, bound_id) != "aethor":
+		failures.append("locked_faction should return the slot nation")
+	if CharacterRosterRules.locked_faction(bound_roster, bound_id, true) != "":
+		failures.append("locked_faction should be free while creating")
+	var merged := CharacterRosterRules.merge_locked_appearance(
+		{"gender": "female", "hide_helmet": false},
+		{"gender": "male", "hide_helmet": true}
+	)
+	if str(merged.get("gender", "")) != "female":
+		failures.append("merge_locked_appearance let the gender change")
+	if not bool(merged.get("hide_helmet", false)):
+		failures.append("merge_locked_appearance dropped the Hide Helmet toggle")
+
+	# Levels above the cap clamp to 50, and picks above the level are dropped.
+	var old := CharacterRosterRules.sanitize_slot({
+		"id": "c9", "name": "Veteran", "faction": "drakhar", "class": "warrior",
+		"level": 87, "exp": 4000, "evolutions": "charge=range,unbreakable=cooldown",
+	})
+	if int(old["level"]) != 50 or int(old["exp"]) != 0:
+		failures.append("level 87 should clamp to 50 with 0 EXP, got %s/%s" % [str(old["level"]), str(old["exp"])])
+	var young := CharacterRosterRules.sanitize_slot({
+		"id": "c8", "name": "Rookie", "faction": "uni", "class": "warrior",
+		"level": 10, "evolutions": "charge=range,unbreakable=cooldown",
+	})
+	if str(young["evolutions"]) != "charge=range":
+		failures.append("level 10 should keep only the slot 1 evolution, got %s" % str(young["evolutions"]))
+
 	return {"pass": failures.is_empty(), "failures": failures}

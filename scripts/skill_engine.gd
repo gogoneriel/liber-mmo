@@ -28,6 +28,10 @@ static func can_cast(caster: Dictionary, skill: Dictionary, slot: int, now: floa
 		return "phase"
 	if not bool(caster.get("alive", false)):
 		return "dead"
+	# Level gates apply only when the caller knows the level (player pawns
+	# under the Lv 1..50 progression). Mobs, clones and old rows skip it.
+	if caster.has("level") and not SkillProgressionRules.is_skill_unlocked(slot, int(caster["level"])):
+		return "level"
 	var statuses: Dictionary = caster.get("statuses", {})
 	var ignore_cc := bool(skill.get("cast_under_cc", false))
 	if not ignore_cc and not StatusEffects.can_act(statuses, now):

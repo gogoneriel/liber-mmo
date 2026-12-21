@@ -15,7 +15,8 @@ chat. Nations, colors and classes stay exactly as in `vision.md`.
 ## 1. Level and attributes
 
 - One global character level for the Tower, the War of Nations and the solo
-  field. Level 1 start, cap 99.
+  field. Level 1 start, cap 50 (owner decision, 2026-12-21). Saved characters
+  above 50 are clamped to 50 on load.
 - XP needed from level L to L+1: `round(50 * 1.15^(L-1))`. Level 1 = 50,
   level 10 = 176, level 20 = 712.
 - Attributes: HP, MP, ATK, Crit chance, Crit damage.
@@ -32,6 +33,23 @@ chat. Nations, colors and classes stay exactly as in `vision.md`.
 - Level 1 ATK is 25 (today's Golpe). Golpe and skill damage scale by
   `ATK / 25`.
 - All XP sources feed the same level: tower kills and clears, daily quest.
+
+## 1b. Skill unlocks and evolutions (owner decision, 2026-12-21)
+
+- Skills open by level, by bar key. The Golpe (key 1) and the first class
+  skill (key 2) are open at level 1.
+
+| Key | 1 | 2 | 3 | 4 | 5 | 6 | 7 (ultimate) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Skill opens | 1 | 1 | 5 | 12 | 22 | 34 | 50 |
+| Evolution opens | - | 8 | 16 | 26 | 36 | 44 | 50 |
+
+- Evolutions are picked in game (Hero sheet, key C), one branch per skill.
+  A pick stays.
+- A respec clears every pick. It runs only in the peacetime Castle (or the
+  solo preview) and costs 100 gold, a system spend (section 6).
+- The main menu only previews skills. Name, nation, class and appearance are
+  fixed when the character is created; only Hide Helmet can change later.
 
 ## 2. Infinity Tower
 

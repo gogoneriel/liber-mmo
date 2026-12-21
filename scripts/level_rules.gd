@@ -6,7 +6,7 @@ extends RefCounted
 ## named tower_level and tower_exp in the roster.
 
 
-const MAX_LEVEL := 99
+const MAX_LEVEL := 50
 const BASE_XP := 50
 const XP_GROWTH := 1.15
 ## Level 1 ATK is today's Golpe. Damage scales by atk(level) / BASE_ATK.
