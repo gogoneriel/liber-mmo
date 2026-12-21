@@ -9,6 +9,8 @@ extends SceneTree
 ## Optional flags:
 ##   --tier=<1..6>        Load the predefined roster for that floor tier.
 ##   --glbs=a.glb,b.glb   Comma-separated res:// paths to inspect directly.
+##   --clip=<name>        Play a clip (e.g. strike, idle) on every model that has it.
+##   --seek=<float>       Pause the clip at this second (negative = live playback).
 ##   --seconds=<float>    Auto-quit after N seconds (default 0 = stay open until killed).
 
 const TIERS := {
@@ -60,12 +62,18 @@ func _run() -> void:
 	var tier := "1"
 	var custom_glbs: Array = []
 	var max_seconds := 0.0
+	var clip_name := ""
+	var seek_sec := -1.0
 	for arg in OS.get_cmdline_user_args():
 		if arg.begins_with("--tier="):
 			tier = arg.substr(7)
 		elif arg.begins_with("--glbs="):
 			for p in arg.substr(7).split(",", false):
 				custom_glbs.append({"code": p.get_file().get_basename(), "label": p.get_file().get_basename(), "path": p, "scale": 2.2})
+		elif arg.begins_with("--clip="):
+			clip_name = arg.substr(7)
+		elif arg.begins_with("--seek="):
+			seek_sec = float(arg.substr(7))
 		elif arg.begins_with("--seconds="):
 			max_seconds = float(arg.substr(10))
 
@@ -91,7 +99,7 @@ func _run() -> void:
 	for i in range(all_entries.size()):
 		var item: Dictionary = all_entries[i]
 		var x_pos := start_x + float(i) * spacing
-		_place_model(root, item, x_pos)
+		_place_model(root, item, x_pos, clip_name, seek_sec)
 
 	var cam := Camera3D.new()
 	var dist := maxf(7.5, total_width * 0.78 + 3.2)
@@ -101,7 +109,7 @@ func _run() -> void:
 	cam.look_at(Vector3(0.0, 1.35, 0.0), Vector3.UP)
 	cam.make_current()
 
-	_add_banner(tier, entries.size())
+	_add_banner(tier, entries.size(), clip_name, seek_sec)
 
 	print("PREVIEW_READY tier=%s count=%d" % [tier, entries.size()])
 	if max_seconds > 0.0:
@@ -152,7 +160,9 @@ func _build_stage(parent: Node3D, count: int) -> void:
 	parent.add_child(floor_node)
 
 
-func _place_model(parent: Node3D, item: Dictionary, x_pos: float) -> void:
+func _place_model(
+	parent: Node3D, item: Dictionary, x_pos: float, clip_name: String, seek_sec: float
+) -> void:
 	var path: String = str(item.get("path", ""))
 	var code: String = str(item.get("code", ""))
 	var label_text: String = str(item.get("label", code))
@@ -182,14 +192,56 @@ func _place_model(parent: Node3D, item: Dictionary, x_pos: float) -> void:
 	# Ground feet at Y=0.
 	inst.position.y = -bounds_raw.position.y * norm_scale
 
+	var active_clip := ""
+	if not clip_name.is_empty():
+		active_clip = _apply_clip(inst, path, clip_name, seek_sec)
+
 	var stats := _inspect_node(inst)
 	print(
-		"MOB code=%s raw_h=%.3f min_y=%.3f scaled_h=%.2f bones=%d meshes=%d"
-		% [code, raw_h, bounds_raw.position.y, raw_h * norm_scale, stats["bones"], stats["meshes"]]
+		"MOB code=%s raw_h=%.3f min_y=%.3f scaled_h=%.2f bones=%d meshes=%d clip=%s"
+		% [
+			code,
+			raw_h,
+			bounds_raw.position.y,
+			raw_h * norm_scale,
+			stats["bones"],
+			stats["meshes"],
+			active_clip if not active_clip.is_empty() else "rest",
+		]
 	)
 
 	var caption := "%s\nbones:%d | raw:%.2fu" % [label_text, stats["bones"], raw_h]
+	if not active_clip.is_empty():
+		caption += " | %s" % active_clip
 	_add_label(holder, caption, raw_h * norm_scale + 0.35, Color(0.95, 0.92, 0.82))
+
+
+func _apply_clip(inst: Node3D, glb_path: String, clip_name: String, seek_sec: float) -> String:
+	var player := inst.find_child("AnimationPlayer", true, false) as AnimationPlayer
+	if player == null:
+		return ""
+	var sidecar := "%s_clips.tres" % glb_path.get_basename()
+	if ResourceLoader.exists(sidecar):
+		var lib := ResourceLoader.load(sidecar) as AnimationLibrary
+		if lib != null:
+			if player.has_animation_library(""):
+				player.remove_animation_library("")
+			player.add_animation_library("", lib.duplicate(true))
+	var chosen := ""
+	for candidate in player.get_animation_list():
+		var name_s := str(candidate)
+		if name_s == clip_name or name_s.to_lower().ends_with(clip_name.to_lower()):
+			chosen = name_s
+			break
+	if chosen.is_empty():
+		return ""
+	player.play(chosen)
+	if seek_sec >= 0.0:
+		var anim := player.get_animation(chosen)
+		var t := clampf(seek_sec, 0.0, anim.length if anim != null else seek_sec)
+		player.seek(t, true)
+		player.pause()
+	return chosen
 
 
 func _add_label(parent: Node3D, text: String, y: float, color: Color) -> void:
@@ -204,11 +256,19 @@ func _add_label(parent: Node3D, text: String, y: float, color: Color) -> void:
 	parent.add_child(lbl)
 
 
-func _add_banner(tier: String, mob_count: int) -> void:
+func _add_banner(tier: String, mob_count: int, clip_name: String, seek_sec: float) -> void:
 	var layer := CanvasLayer.new()
 	get_root().add_child(layer)
 	var lbl := Label.new()
-	lbl.text = "LiberEther MMO — -1500 Netheriel Tower Mob Preview | Tier %s (%d meshes + Warrior 2.2m ref)" % [tier, mob_count]
+	var suffix := ""
+	if not clip_name.is_empty():
+		suffix = " | clip=%s" % clip_name
+		if seek_sec >= 0.0:
+			suffix += " @%.2fs" % seek_sec
+	lbl.text = (
+		"LiberEther MMO — -1500 Netheriel Tower Mob Preview | Tier %s (%d meshes + Warrior 2.2m ref)%s"
+		% [tier, mob_count, suffix]
+	)
 	lbl.position = Vector2(20, 16)
 	lbl.add_theme_font_size_override("font_size", 22)
 	lbl.add_theme_color_override("font_color", Color(0.96, 0.92, 0.80))
