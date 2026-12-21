@@ -478,6 +478,8 @@ func _ready() -> void:
 ## per connection; a late class notice only rebuilds the placeholder gear.
 ## NPC identities (custom_info or the npc registry) never change.
 func _refresh_info() -> void:
+	if Game.preview and custom_info.is_empty() and owner_id == 1:
+		evolutions = Game.my_evolutions
 	if Game.preview or not custom_info.is_empty():
 		return
 	var fresh: Variant = Game.players.get(owner_id, Game.npcs.get(owner_id, {}))

@@ -1,5 +1,35 @@
 [
   {
+    "build": "32",
+    "date": "2026-12-21",
+    "title": {
+      "pt-BR": "Nível Máximo 50, Habilidades por Nível e Evoluções Escolhidas",
+      "en": "Level Cap 50, Level-Unlocked Skills & Chosen Evolutions"
+    },
+    "summary": {
+      "pt-BR": "Seu herói agora cresce até o Nível 50: cada habilidade abre num nível, a Ultimate abre no 50 e cada evolução é escolhida no jogo, uma vez. Nação, classe e aparência ficam fixas depois de criar o personagem.",
+      "en": "Your hero now grows to Level 50: each skill opens at its own level, the Ultimate opens at 50, and each evolution is picked once in game. Nation, class, and look are fixed once the character is created."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Nível máximo agora é 50; personagens acima de 50 ficam no 50",
+        "Habilidades abrem nos níveis 1, 5, 12, 22 e 34; a Ultimate (tecla 7) abre no Nível 50. Teclas bloqueadas mostram o nível na barra",
+        "Evoluções abrem nos níveis 8, 16, 26, 36, 44 e 50 e são escolhidas no Herói [C] com dois cliques; a escolha fica fixa",
+        "Resetar Evoluções por 100 de Ouro no Herói [C], só no Castelo em paz",
+        "Nome, nação, classe e aparência ficam fixos depois de criar o personagem; Ocultar Elmo continua livre",
+        "Aviso ao subir de nível com cada habilidade e evolução nova, e selo no botão Herói quando há evolução para escolher"
+      ],
+      "en": [
+        "The level cap is now 50; characters above 50 stay at 50",
+        "Skills open at levels 1, 5, 12, 22, and 34; the Ultimate (key 7) opens at Level 50. Locked keys show their level on the bar",
+        "Evolutions open at levels 8, 16, 26, 36, 44, and 50 and are picked in Hero [C] with two clicks; the pick stays",
+        "Reset Evolutions for 100 Gold in Hero [C], only in the peacetime Castle",
+        "Name, nation, class, and look are fixed once the character is created; Hide Helmet stays free",
+        "A level-up names each new skill and evolution, and the Hero button shows a badge when an evolution is waiting"
+      ]
+    }
+  },
+  {
     "build": "31",
     "date": "2026-12-21",
     "title": {

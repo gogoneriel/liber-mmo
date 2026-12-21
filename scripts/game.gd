@@ -16,7 +16,7 @@ const TOWER_PORT_COUNT := 1
 const WAR_DEMO_PORT := 7780
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "31"
+const BUILD_ID := "32"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
@@ -7062,9 +7062,13 @@ func server_discard_eth(spare_index: int) -> void:
 
 
 ## Level gates on skills and evolutions. The War demo and the autotest and
-## scenario runs keep the whole kit so their fixed rows still play.
+## scenario runs keep the whole kit so their fixed rows still play. A client
+## that skips the gate gains nothing: the server gates every cast again.
 func skill_progression_enforced() -> bool:
-	return not autotest and not war_demo
+	return not autotest and not war_demo and not _scenario_run
+
+
+var _scenario_run := " --scenario=" in " " + " ".join(OS.get_cmdline_user_args())
 
 
 ## The level the skill bar and the Hero sheet read for the local character.
