@@ -17,6 +17,7 @@ compatibility/default_parent_skeleton_in_mesh_instance_3d=true
 config/name="LiberEther MMO"
 config/description="Open-source web3 MMORPG built by LiberEther agents."
 run/main_scene="res://scenes/main.tscn"
+config/icon="res://assets/ui/liberether_logo.png"
 config/features=PackedStringArray("4.6", "Forward Plus")
 
 [audio]

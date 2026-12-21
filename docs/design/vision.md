@@ -3,10 +3,14 @@
 Este arquivo é a única imagem do jogo. Se um brief, um chat ou outro doc
 discordar daqui, este arquivo ganha. Não invente facção, cor ou classe.
 
-Ambientação canônica: **-1500 Netheriel** — uma cidade arcana flutuante
-sustentada por correntes de Ether (adaptação de fantasia épica inspirada na era
-de -1500 Netheril), dividida entre três facções que disputam **Castelo Magnolia**
-na Guerra de Facções e desafiam a Torre Infinita além da borda da cidade.
+Ambientação canônica: **-1500 Netheriel** — um século após a Libertação dos
+Gnomos, uma cidade arcana flutuante erguida sobre picos invertidos e sustentada
+por **Mythallars** que canalizam a Trama de Ether. Suas armas são mágicas
+(quasimágicas), energizadas pela aura dos Mythallars em todas as seis classes.
+Três facções humanas (abertas a qualquer classe) disputam o **Mythallar
+Primordial** (Relíquia Central) em **Castelo Magnolia** na Guerra de Facções e
+desafiam a antiga **Torre Infinita** de obsidiana, anterior aos próprios
+Mythallars, além da borda da cidade.
 
 Os códigos internos `aethor`, `drakhar` e `uni` são ids do código e dos
 logs. Não são os nomes que o jogador lê. O placar de duas pontas do marco 2
@@ -34,4 +38,4 @@ São três facções fixas. O menu, o placar e a tag mostram Rocket, Arbone e Un
 
 ## English
 
-Canonical setting: **-1500 Netheriel** — a grand floating arcane city sustained by Ether, contested by three fixed factions fighting for **Castle Magnolia** and ascending the Infinity Tower beyond its rim. Three fixed factions: Rocket (orange, code `drakhar`), Arbone (blue, code `aethor`), Uni (pink, code `uni`). Left click locks a pawn. Empty ground clears the lock and walks the pawn to that point; a movement key cancels the walk. Esc clears the lock. Tab locks the closest enemy on screen within 30 m (Shift+Tab locks an ally). Hold the right button to orbit the camera, the wheel zooms, and movement follows the camera. Golpe is key 1 and the Auto toggle on the first slot. A double left click on an enemy turns Auto on. With an enemy already locked, the Golpe key or slot click also turns Auto on. While Auto is on and no movement key is held, the pawn walks to the locked enemy and Golpe repeats once that enemy is in reach. A ready skill that needs range walks to just inside its own range, hits that lock once, and stops. The body keeps turning smoothly toward that enemy. Right click uses a shortcut, and holding right while sliding across the bar uses each one. Class silhouettes, scenarios and meshes are in [`classes.md`](classes.md); all six classes have their own meshes today. This file wins over every other brief. Do not invent factions, colors, class names, token amounts, or revenue shares. Node briefs promise points only.
+Canonical setting: **-1500 Netheriel** — a century after the Freedom of the Gnomes, a grand floating arcane city sustained by blazing **Mythallars** tapping the **Ether-Weave**, whose aura charges the quasimagical weapons of all six classes. Three fixed human factions (open to every class) clash for the **Prime Mythallar** (Central Relic) inside **Castle Magnolia** and ascend the pre-Mythallar obsidian **Infinity Tower** beyond the city's rim. Three fixed factions: Rocket (orange, code `drakhar`), Arbone (blue, code `aethor`), Uni (pink, code `uni`). Left click locks a pawn. Empty ground clears the lock and walks the pawn to that point; a movement key cancels the walk. Esc clears the lock. Tab locks the closest enemy on screen within 30 m (Shift+Tab locks an ally). Hold the right button to orbit the camera, the wheel zooms, and movement follows the camera. Golpe is key 1 and the Auto toggle on the first slot. A double left click on an enemy turns Auto on. With an enemy already locked, the Golpe key or slot click also turns Auto on. While Auto is on and no movement key is held, the pawn walks to the locked enemy and Golpe repeats once that enemy is in reach. A ready skill that needs range walks to just inside its own range, hits that lock once, and stops. The body keeps turning smoothly toward that enemy. Right click uses a shortcut, and holding right while sliding across the bar uses each one. Class silhouettes, scenarios and meshes are in [`classes.md`](classes.md); all six classes have their own meshes today. This file wins over every other brief. Do not invent factions, colors, class names, token amounts, or revenue shares. Node briefs promise points only.

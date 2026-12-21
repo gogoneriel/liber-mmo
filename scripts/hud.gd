@@ -2924,18 +2924,23 @@ func _build_hud_modals() -> void:
 func _open_intro_replay() -> void:
 	if DisplayServer.get_name() == "headless" or Game.autotest:
 		return
-	var existing := get_node_or_null("HudIntroOverlay") as IntroCinematicUI
-	if existing != null:
-		existing.play_intro(false)
-		return
+	var existing_layer := get_node_or_null("HudIntroLayer") as CanvasLayer
+	if existing_layer != null:
+		var existing := existing_layer.get_node_or_null("HudIntroOverlay") as IntroCinematicUI
+		if existing != null:
+			existing.play_intro(false)
+			return
+	var intro_layer := CanvasLayer.new()
+	intro_layer.name = "HudIntroLayer"
+	intro_layer.layer = 100
+	add_child(intro_layer)
 	var overlay := IntroCinematicUI.new()
 	overlay.name = "HudIntroOverlay"
-	overlay.z_index = 250
-	add_child(overlay)
+	intro_layer.add_child(overlay)
 	Game.ui_modal_open = true
 	overlay.finished.connect(func(_completed: bool) -> void:
 		Game.ui_modal_open = not _active_panel_id.is_empty()
-		overlay.queue_free()
+		intro_layer.queue_free()
 	)
 	overlay.play_intro(false)
 

@@ -46,8 +46,10 @@ static func run() -> Dictionary:
 			failures.append("%s intro_page_counter does not format roman + page/total" % code)
 
 		var s1 := Locale.line(code, "lore_s1_title") + " " + Locale.line(code, "lore_s1_sub") + " " + Locale.line(code, "lore_s1_body")
-		if not s1.contains("-1500") or not s1.contains("Netheriel") or not s1.contains("Ether"):
-			failures.append("%s spread 1 drops -1500, Netheriel, or Ether" % code)
+		if not s1.contains("-1500") or not s1.contains("Netheriel") or not s1.contains("Ether") or not s1.contains("Mythallar"):
+			failures.append("%s spread 1 drops -1500, Netheriel, Ether, or Mythallar" % code)
+		if not s1.to_lower().contains("gnom"):
+			failures.append("%s spread 1 drops post-gnome-freedom era nod" % code)
 
 		var s2 := Locale.line(code, "lore_s2_sub") + " " + Locale.line(code, "lore_s2_body")
 		for faction in ["Arbone", "Uni", "Rocket"]:
@@ -56,16 +58,22 @@ static func run() -> Dictionary:
 		if s2.contains("Arbor ") or s2.contains("Arbor,") or s2.contains("Arbor.") or s2.contains("Arbor("):
 			failures.append("%s spread 2 uses non-canon name Arbor instead of Arbone" % code)
 
-		var s3 := Locale.line(code, "lore_s3_title") + " " + Locale.line(code, "lore_s3_body")
-		if not s3.contains("Magnolia"):
-			failures.append("%s spread 3 drops Castle Magnolia" % code)
+		var s3 := Locale.line(code, "lore_s3_title") + " " + Locale.line(code, "lore_s3_sub") + " " + Locale.line(code, "lore_s3_body") + " " + Locale.line(code, "lore_s3_b3")
+		if not s3.contains("Magnolia") or not s3.contains("Mythallar"):
+			failures.append("%s spread 3 drops Castle Magnolia or Prime Mythallar" % code)
+		if s3.contains("48h") or s3.contains("48 "):
+			failures.append("%s spread 3 still references 48h instead of weekly Sunday war" % code)
 
-		var s5 := Locale.line(code, "lore_s5_body")
+		var s4 := Locale.line(code, "lore_s4_sub") + " " + Locale.line(code, "lore_s4_body")
+		if not s4.contains("Mythallar") or not s4.contains("Ether"):
+			failures.append("%s spread 4 drops pre-Mythallar origin or Ether" % code)
+
+		var s5 := Locale.line(code, "lore_s5_title") + " " + Locale.line(code, "lore_s5_body")
 		for cls in ["Paladin", "Warrior", "Assassin", "Archer", "White Mage", "Black Mage"]:
 			if not s5.contains(cls):
 				failures.append("%s spread 5 missing canon class %s" % [code, cls])
-		if not s5.contains("Ether"):
-			failures.append("%s spread 5 drops Ether" % code)
+		if not s5.contains("Ether") or not s5.contains("Mythallar"):
+			failures.append("%s spread 5 drops Ether or Mythallar" % code)
 
 		var s6 := Locale.line(code, "lore_s6_title") + " " + Locale.line(code, "lore_s6_body")
 		if not s6.contains("Netheriel") or not s6.contains("Magnolia"):
@@ -114,5 +122,11 @@ static func run() -> Dictionary:
 		failures.append("page_turn cue path mismatch: %s" % AudioCues.path_for("page_turn"))
 	if not ResourceLoader.exists(AudioCues.path_for("menu")):
 		failures.append("menu soundtrack missing at %s" % AudioCues.path_for("menu"))
+
+	# 5. Official LiberEther logo (red Ethereum diamond) must ship and load.
+	if not ResourceLoader.exists(MenuTheme.LOGO_PATH):
+		failures.append("official logo missing at %s" % MenuTheme.LOGO_PATH)
+	elif MenuTheme.logo_texture() == null:
+		failures.append("official logo failed to load")
 
 	return {"pass": failures.is_empty(), "failures": failures}

@@ -65,8 +65,13 @@ var _mute_btn: Button
 var _skip_btn: Button
 
 
+func _init() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+
+
 func _ready() -> void:
-	set_anchors_preset(Control.PRESET_FULL_RECT)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	mouse_filter = Control.MOUSE_FILTER_STOP
 	visible = false
 	_display_font = IntroLoreData.resolve_display_font()
@@ -232,11 +237,20 @@ func _input(event: InputEvent) -> void:
 
 
 func _build_ui() -> void:
+	# Solid opaque full-screen base so zero pixels of MainMenu or 3D world bleed through
+	var solid_bg := ColorRect.new()
+	solid_bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	solid_bg.color = Color(0.022, 0.024, 0.044, 1.0)
+	solid_bg.mouse_filter = Control.MOUSE_FILTER_STOP
+	add_child(solid_bg)
+
 	_backdrop = MenuTheme.EtherBackdrop.new()
+	_backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_backdrop.set_nation_color(MenuTheme.GOLD)
 	add_child(_backdrop)
 
 	var vignette := _VignetteOverlay.new()
+	vignette.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(vignette)
 
 	_build_splash_layer()
@@ -245,6 +259,7 @@ func _build_ui() -> void:
 
 	# Subtle floating golden dust motes drifting across the chronicle
 	var dust := _GoldenDustOverlay.new()
+	dust.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	add_child(dust)
 
 	_build_persistent_controls()
@@ -252,18 +267,18 @@ func _build_ui() -> void:
 
 func _build_web_gate_layer() -> void:
 	_web_gate = Control.new()
-	_web_gate.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_web_gate.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_web_gate.visible = false
 	add_child(_web_gate)
 
 	var shade := ColorRect.new()
-	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.color = Color(0.02, 0.024, 0.045, 0.88)
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_web_gate.add_child(shade)
 
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_web_gate.add_child(center)
 
@@ -278,6 +293,10 @@ func _build_web_gate_layer() -> void:
 	box.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.add_child(box)
 
+	var gate_logo := MenuTheme.make_logo(72)
+	gate_logo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
+	box.add_child(gate_logo)
+
 	var brand := MenuTheme.make_label("LIBERETHER", 32, MenuTheme.GOLD_BRIGHT, HORIZONTAL_ALIGNMENT_CENTER)
 	_apply_display_font(brand)
 	box.add_child(brand)
@@ -288,13 +307,13 @@ func _build_web_gate_layer() -> void:
 
 func _build_splash_layer() -> void:
 	_splash_root = Control.new()
-	_splash_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_splash_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_splash_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_splash_root.visible = false
 	add_child(_splash_root)
 
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_splash_root.add_child(center)
 
@@ -330,7 +349,7 @@ func _build_splash_layer() -> void:
 
 func _build_book_layer() -> void:
 	_book_root = Control.new()
-	_book_root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_book_root.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_book_root.visible = false
 	add_child(_book_root)
 
@@ -358,7 +377,7 @@ func _build_book_layer() -> void:
 	_book_root.add_child(right_hot)
 
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_PASS
 	_book_root.add_child(center)
 
@@ -382,7 +401,7 @@ func _build_book_layer() -> void:
 	_tome_panel.add_child(tome_stack)
 
 	var tome_vbox := VBoxContainer.new()
-	tome_vbox.set_anchors_preset(Control.PRESET_FULL_RECT)
+	tome_vbox.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	tome_vbox.add_theme_constant_override("separation", 12)
 	tome_stack.add_child(tome_vbox)
 
@@ -394,7 +413,7 @@ func _build_book_layer() -> void:
 	tome_vbox.add_child(_pages_shell)
 
 	var pages_row := HBoxContainer.new()
-	pages_row.set_anchors_preset(Control.PRESET_FULL_RECT)
+	pages_row.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	pages_row.add_theme_constant_override("separation", 0)
 	_pages_shell.add_child(pages_row)
 
@@ -424,14 +443,14 @@ func _build_book_layer() -> void:
 	_art_frame.add_child(_art_clip)
 
 	_art_tex_rect = TextureRect.new()
-	_art_tex_rect.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_art_tex_rect.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_art_tex_rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
 	_art_tex_rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_COVERED
 	_art_tex_rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_art_clip.add_child(_art_tex_rect)
 
 	_art_proc_host = Control.new()
-	_art_proc_host.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_art_proc_host.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_art_proc_host.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_art_clip.add_child(_art_proc_host)
 
@@ -521,7 +540,7 @@ func _build_book_layer() -> void:
 
 	# Spine sweep shadow used during the 2D fold animation
 	_spine_sweep = ColorRect.new()
-	_spine_sweep.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_spine_sweep.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	_spine_sweep.color = Color(0.02, 0.02, 0.04, 0.0)
 	_spine_sweep.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_pages_shell.add_child(_spine_sweep)
@@ -611,13 +630,14 @@ func _build_persistent_controls() -> void:
 
 
 func _update_responsive_layout() -> void:
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	if _tome_panel == null:
 		return
 	var vp_size := get_viewport_rect().size
 	if vp_size.x <= 1.0 or vp_size.y <= 1.0:
 		vp_size = Vector2(1280.0, 720.0)
-	var target_w := clampf(vp_size.x * 0.85, 780.0, 1200.0)
-	var target_h := clampf(vp_size.y * 0.78, 460.0, 690.0)
+	var target_w := clampf(vp_size.x * 0.88, 860.0, 1480.0)
+	var target_h := clampf(vp_size.y * 0.82, 500.0, 860.0)
 	_tome_panel.custom_minimum_size = Vector2(target_w, target_h)
 
 
@@ -810,13 +830,13 @@ func _start_ken_burns(spread: Dictionary) -> void:
 
 func _add_art_overlay_badge(kind: String, _lang: String) -> void:
 	var shade := ColorRect.new()
-	shade.set_anchors_preset(Control.PRESET_FULL_RECT)
+	shade.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	shade.color = Color(0.03, 0.035, 0.06, 0.30)
 	shade.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_art_proc_host.add_child(shade)
 
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_art_proc_host.add_child(center)
 
@@ -849,13 +869,13 @@ func _add_art_overlay_badge(kind: String, _lang: String) -> void:
 
 func _build_nations_showcase(lang: String) -> void:
 	var bg := ColorRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.color = Color(0.042, 0.048, 0.08, 1.0)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_art_proc_host.add_child(bg)
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	margin.add_theme_constant_override("margin_left", 16)
 	margin.add_theme_constant_override("margin_right", 16)
 	margin.add_theme_constant_override("margin_top", 22)
@@ -905,13 +925,13 @@ func _build_nations_showcase(lang: String) -> void:
 
 func _build_classes_showcase(lang: String) -> void:
 	var bg := ColorRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.color = Color(0.042, 0.046, 0.078, 1.0)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_art_proc_host.add_child(bg)
 
 	var margin := MarginContainer.new()
-	margin.set_anchors_preset(Control.PRESET_FULL_RECT)
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	margin.add_theme_constant_override("margin_left", 16)
 	margin.add_theme_constant_override("margin_right", 16)
 	margin.add_theme_constant_override("margin_top", 18)
@@ -964,13 +984,13 @@ func _build_classes_showcase(lang: String) -> void:
 
 func _build_emblem_placeholder(spread: Dictionary) -> void:
 	var bg := ColorRect.new()
-	bg.set_anchors_preset(Control.PRESET_FULL_RECT)
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	bg.color = Color(0.045, 0.05, 0.085, 1.0)
 	bg.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_art_proc_host.add_child(bg)
 
 	var center := CenterContainer.new()
-	center.set_anchors_preset(Control.PRESET_FULL_RECT)
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_art_proc_host.add_child(center)
 
@@ -1029,7 +1049,7 @@ class _VignetteOverlay:
 	extends Control
 
 	func _init() -> void:
-		set_anchors_preset(Control.PRESET_FULL_RECT)
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	func _draw() -> void:
@@ -1058,7 +1078,7 @@ class _GoldenDustOverlay:
 	var _motes: Array[Dictionary] = []
 
 	func _init() -> void:
-		set_anchors_preset(Control.PRESET_FULL_RECT)
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 15009
@@ -1099,30 +1119,31 @@ class _GoldenDustOverlay:
 ## Procedural golden compass-star emblem used on the studio splash.
 class _SplashCrest:
 	extends Control
+	## Official LiberEther mark (red Ethereum diamond) over a soft red Ether glow.
+
+	var _tex: Texture2D = MenuTheme.logo_texture()
+	var _t := 0.0
 
 	func _init() -> void:
-		custom_minimum_size = Vector2(84, 84)
+		custom_minimum_size = Vector2(200, 200)
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _process(delta: float) -> void:
+		_t += delta
+		queue_redraw()
 
 	func _draw() -> void:
 		var c := size * 0.5
-		var r := minf(size.x, size.y) * 0.44
-		draw_circle(c, r, Color(0.11, 0.095, 0.06, 0.55))
-		draw_arc(c, r, 0.0, TAU, 48, MenuTheme.GOLD, 1.8, true)
-		draw_arc(c, r * 0.78, 0.0, TAU, 40, Color(MenuTheme.GOLD.r, MenuTheme.GOLD.g, MenuTheme.GOLD.b, 0.40), 1.0, true)
-		var star := PackedVector2Array([
-			c + Vector2(0, -r * 0.88),
-			c + Vector2(r * 0.20, -r * 0.20),
-			c + Vector2(r * 0.88, 0),
-			c + Vector2(r * 0.20, r * 0.20),
-			c + Vector2(0, r * 0.88),
-			c + Vector2(-r * 0.20, r * 0.20),
-			c + Vector2(-r * 0.88, 0),
-			c + Vector2(-r * 0.20, -r * 0.20),
-		])
-		draw_colored_polygon(star, MenuTheme.GOLD_BRIGHT)
-		draw_circle(c, r * 0.14, Color(0.06, 0.055, 0.09, 1.0))
-		draw_circle(c, r * 0.08, MenuTheme.GOLD)
+		var r := minf(size.x, size.y) * 0.5
+		var pulse := 0.5 + 0.5 * sin(_t * 1.6)
+		for i in range(6):
+			var f := float(i) / 5.0
+			var a := (0.05 + 0.05 * pulse) * (1.0 - f)
+			draw_circle(c, r * (1.0 - f * 0.6), Color(MenuTheme.LOGO_RED.r, MenuTheme.LOGO_RED.g, MenuTheme.LOGO_RED.b, a))
+		draw_arc(c, r * 0.97, 0.0, TAU, 64, Color(MenuTheme.GOLD.r, MenuTheme.GOLD.g, MenuTheme.GOLD.b, 0.55), 1.6, true)
+		if _tex != null:
+			var side := r * 1.5
+			draw_texture_rect(_tex, Rect2(c - Vector2(side, side) * 0.5, Vector2(side, side)), false)
 
 
 ## Subtle gold ornamental hairline with central diamond.

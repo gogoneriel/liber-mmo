@@ -301,9 +301,12 @@ func _ensure_buses() -> void:
 		Game.settings_changed.connect(apply_settings)
 
 
-func apply_settings(data: Dictionary) -> void:
+func apply_settings(data: Dictionary = {}) -> void:
 	if DisplayServer.get_name() == "headless":
 		return
+	# Game.settings_changed carries no payload; fall back to the live settings.
+	if data.is_empty():
+		data = Game.settings
 	var clean := SettingsStore.sanitize(data)
 	SettingsStore.apply_audio_to_engine(clean)
 	_music_vol = float(clean["music_volume"])

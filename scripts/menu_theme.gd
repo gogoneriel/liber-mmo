@@ -3,6 +3,10 @@ extends RefCounted
 ## Dark Arcane Fantasy styling, gold filigree overlays, and ambient ether
 ## particle backdrop shared across the LiberEther MMO menu hub.
 
+## Official LiberEther mark (red Ethereum diamond), from the Liberview brand kit.
+const LOGO_PATH := "res://assets/ui/liberether_logo.png"
+const LOGO_RED := Color(0.93, 0.13, 0.15, 1.0)
+
 const BG_DEEP := Color(0.035, 0.042, 0.072, 1.0)
 const BG_MID := Color(0.062, 0.074, 0.118, 1.0)
 const PANEL_BG := Color(0.065, 0.075, 0.115, 0.92)
@@ -196,6 +200,25 @@ static func apply_input(edit: LineEdit) -> void:
 	edit.add_theme_color_override("caret_color", GOLD)
 
 
+## Official logo texture, or null when the asset is missing.
+static func logo_texture() -> Texture2D:
+	if ResourceLoader.exists(LOGO_PATH):
+		return load(LOGO_PATH) as Texture2D
+	return null
+
+
+## A square TextureRect showing the official logo at `px` pixels.
+static func make_logo(px: float) -> TextureRect:
+	var rect := TextureRect.new()
+	rect.texture = logo_texture()
+	rect.expand_mode = TextureRect.EXPAND_IGNORE_SIZE
+	rect.stretch_mode = TextureRect.STRETCH_KEEP_ASPECT_CENTERED
+	rect.texture_filter = CanvasItem.TEXTURE_FILTER_LINEAR_WITH_MIPMAPS
+	rect.custom_minimum_size = Vector2(px, px)
+	rect.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	return rect
+
+
 static func make_label(
 	text: String,
 	font_size: int = 13,
@@ -219,7 +242,7 @@ class FiligreeFrame:
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		set_anchors_preset(Control.PRESET_FULL_RECT)
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 
 	func _draw() -> void:
 		var w := size.x
@@ -262,7 +285,7 @@ class EtherBackdrop:
 
 	func _init() -> void:
 		mouse_filter = Control.MOUSE_FILTER_IGNORE
-		set_anchors_preset(Control.PRESET_FULL_RECT)
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
 		var rng := RandomNumberGenerator.new()
 		rng.seed = 42077
 		for _i in 44:
