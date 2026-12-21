@@ -55,9 +55,9 @@ This document tracks the 23 unique rigged PBR 3D mob and boss meshes across Floo
 
 | Code | File | Role | Topology | Status | Source Model ID | Rigged Model ID | Bones | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `vault_maw_colossus` | `assets/tower/mobs/vault_maw_colossus/VaultMawColossus.glb` | Boss | `biped` | pending | — | — | — | Colossal faceless granite sentinel with toothed belly-maw and rune warhammer |
-| `vault_hammerer` | `assets/tower/mobs/vault_hammerer/VaultHammerer.glb` | Mob | `biped` | pending | — | — | — | Pale-stone vault guard with stone sledgehammer |
-| `vault_automaton` | `assets/tower/mobs/vault_automaton/VaultAutomaton.glb` | Mob | `biped` | pending | — | — | — | Stocky articulated basalt shield-construct |
+| `vault_maw_colossus` | `assets/tower/mobs/vault_maw_colossus/VaultMawColossus.glb` | Boss | `biped` | rigged | `01a29751-afb8-73ed-8451-879871c2272d` | `01a29752-c19f-7b1a-a566-a2d7133e1181` | 78 | Colossal faceless granite sentinel with toothed belly-maw and rune warhammer |
+| `vault_hammerer` | `assets/tower/mobs/vault_hammerer/VaultHammerer.glb` | Mob | `biped` | rigged | `01a29754-bb3a-76a8-b2d1-bac1013e0dd6` | `01a29755-7255-74df-80a9-0c254603da73` | 78 | Pale-stone vault guard with stone sledgehammer |
+| `vault_automaton` | `assets/tower/mobs/vault_automaton/VaultAutomaton.glb` | Mob | `biped` | rigged | `01a29757-d89f-7e7d-b0ab-a81122e726c7` | `01a2975c-02e6-7ea4-92b8-5b9fecbb2fc0` | 78 | Stocky articulated basalt shield-construct |
 
 ### Tier 6 — Floors 26–30: Mythallar Sanctum
 
