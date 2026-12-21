@@ -48,6 +48,68 @@ static func panel_box(
 	return s
 
 
+## Translucent navy-obsidian floating card with burnished gold framing for
+## full-bleed 3D menu stages (Character Select / New Hero / Server Location).
+static func floating_card_box(
+	bg: Color = Color(0.048, 0.062, 0.112, 0.88),
+	border: Color = Color(0.86, 0.72, 0.36, 0.78),
+	radius: int = 10,
+	pad_x: int = 16,
+	pad_y: int = 14
+) -> StyleBoxFlat:
+	var s := StyleBoxFlat.new()
+	s.bg_color = bg
+	s.border_color = border
+	s.set_border_width_all(1)
+	s.set_corner_radius_all(radius)
+	s.content_margin_left = pad_x
+	s.content_margin_right = pad_x
+	s.content_margin_top = pad_y
+	s.content_margin_bottom = pad_y
+	s.shadow_color = Color(0.0, 0.0, 0.0, 0.52)
+	s.shadow_size = 18
+	s.shadow_offset = Vector2(0, 6)
+	return s
+
+
+## Centered ornate gold title flanked by subtle hairlines & diamond tips.
+static func make_ornate_header(title: String, font_size: int = 15, color: Color = GOLD_BRIGHT) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	row.add_theme_constant_override("separation", 10)
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var left_line := _HeaderRule.new()
+	left_line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	left_line.custom_minimum_size = Vector2(24, 12)
+	row.add_child(left_line)
+	var lbl := make_label(title, font_size, color, HORIZONTAL_ALIGNMENT_CENTER)
+	lbl.name = "HeaderLabel"
+	var display_font := IntroLoreData.resolve_display_font()
+	if display_font != null:
+		lbl.add_theme_font_override("font", display_font)
+	row.add_child(lbl)
+	var right_line := _HeaderRule.new()
+	right_line.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_line.custom_minimum_size = Vector2(24, 12)
+	row.add_child(right_line)
+	return row
+
+
+class _HeaderRule:
+	extends Control
+
+	func _init() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var y := size.y * 0.5
+		if size.x < 8.0:
+			return
+		var line_col := Color(MenuTheme.GOLD.r, MenuTheme.GOLD.g, MenuTheme.GOLD.b, 0.45)
+		draw_line(Vector2(2.0, y), Vector2(size.x - 2.0, y), line_col, 1.0, true)
+		draw_circle(Vector2(size.x * 0.5, y), 1.8, Color(MenuTheme.GOLD.r, MenuTheme.GOLD.g, MenuTheme.GOLD.b, 0.65))
+
+
 static func flat_box(
 	bg: Color = PANEL_INNER,
 	border: Color = BORDER_SUBTLE,

@@ -265,10 +265,12 @@ class SkillEmblem:
 
 	func _draw() -> void:
 		var rect := Rect2(Vector2.ZERO, size)
-		var bg := Color(accent.r * 0.24, accent.g * 0.20, accent.b * 0.16, 0.96)
+		# Idle emblems share one neutral look. Per-skill accent borders made
+		# untouched icons read as pre-selected buttons.
+		var bg := Color(0.07, 0.085, 0.13, 0.96)
 		draw_rect(rect, bg)
 		draw_rect(Rect2(2, 2, size.x - 4, size.y * 0.44), Color(1.0, 1.0, 1.0, 0.08))
-		var border_col := MenuTheme.GOLD_BRIGHT if highlighted else Color(accent.r, accent.g, accent.b, 0.72)
+		var border_col := MenuTheme.GOLD_BRIGHT if highlighted else Color(0.75, 0.80, 0.94, 0.30)
 		draw_rect(Rect2(1, 1, size.x - 2, size.y - 2), border_col, false, 2.0 if highlighted else 1.4)
 		var c := size * 0.5
 		var s := minf(size.x, size.y) * 0.30

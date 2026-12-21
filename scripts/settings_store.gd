@@ -43,6 +43,8 @@ static func defaults() -> Dictionary:
 		"intro_seen": false,
 		"intro_seen_wallets": [],
 		"intro_seen_build": "",
+		"server_region": ServerRegionRules.DEFAULT_REGION_ID,
+		"server_region_confirmed": false,
 	}
 
 
@@ -85,6 +87,8 @@ static func sanitize(raw: Variant) -> Dictionary:
 	out["intro_seen"] = bool(d.get("intro_seen", out["intro_seen"]))
 	out["intro_seen_wallets"] = _sanitize_wallets(d.get("intro_seen_wallets", []))
 	out["intro_seen_build"] = str(d.get("intro_seen_build", out["intro_seen_build"])).strip_edges().substr(0, 32)
+	out["server_region"] = ServerRegionRules.sanitize_region_id(d.get("server_region", out["server_region"]))
+	out["server_region_confirmed"] = bool(d.get("server_region_confirmed", out["server_region_confirmed"]))
 	return out
 
 
