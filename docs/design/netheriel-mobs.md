@@ -40,8 +40,8 @@ This document tracks the 23 unique rigged PBR 3D mob and boss meshes across Floo
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
 | `forge_colossus` | `assets/tower/mobs/forge_colossus/ForgeColossus.glb` | Boss | `biped` | rigged | `01a2971f-d50e-75b1-8d75-f05609f7a492` | `01a29720-fe23-72a5-a7e3-86bf25ad4856` | 78 | Gilded bronze plate golem with glowing Mythallar chest core |
 | `forge_stitched` | `assets/tower/mobs/forge_stitched/ForgeStitched.glb` | Mob | `biped` | rigged | `01a29722-af11-7026-9f85-ae57ab7649cf` | `01a29723-6b99-71bd-92d4-951d4b7ef5ec` | 78 | Stitched alchemical flesh construct with iron staples |
-| `forge_artificer` | `assets/tower/mobs/forge_artificer/ForgeArtificer.glb` | Mob | `biped` | pending | — | — | — | Robed -1500 Netherese artificer with brass arcane tools |
-| `forge_clay_golem` | `assets/tower/mobs/forge_clay_golem/ForgeClayGolem.glb` | Mob | `biped` | pending | — | — | — | Broad carved terracotta rune golem |
+| `forge_artificer` | `assets/tower/mobs/forge_artificer/ForgeArtificer.glb` | Mob | `biped` | rigged | `01a29735-fa17-7610-b93b-2b1ecb677c20` | `01a29736-47ec-745c-9820-99d016ef7a9c` | 78 | Robed -1500 Netherese artificer with brass arcane tools |
+| `forge_clay_golem` | `assets/tower/mobs/forge_clay_golem/ForgeClayGolem.glb` | Mob | `biped` | rigged | `01a29738-4d1c-7e67-a0e6-9587f417c017` | `01a29738-dc55-7798-ad06-d9d59e1e7d58` | 78 | Broad carved terracotta rune golem |
 
 ### Tier 4 — Floors 16–20: Underdark Breach
 
