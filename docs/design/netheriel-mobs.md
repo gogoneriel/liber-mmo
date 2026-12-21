@@ -28,11 +28,11 @@ This document tracks the 23 unique rigged PBR 3D mob and boss meshes across Floo
 
 | Code | File | Role | Topology | Status | Source Model ID | Rigged Model ID | Bones | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `ward_treant` | `assets/tower/mobs/ward_treant/WardTreant.glb` | Boss | `biped` | pending | — | — | — | Ancient gnarled moss-crowned tree guardian |
-| `ward_blade` | `assets/tower/mobs/ward_blade/WardBlade.glb` | Mob | `biped` | pending | — | — | — | Silver-and-emerald armored elven warden knight with glowing rune greatsword |
-| `ward_sentinel` | `assets/tower/mobs/ward_sentinel/WardSentinel.glb` | Mob | `biped` | pending | — | — | — | Light-armored elven sword scout |
-| `ward_archer` | `assets/tower/mobs/ward_archer/WardArcher.glb` | Mob | `biped` | pending | — | — | — | Elven ward archer with recurve bow and quiver |
-| `ward_hound` | `assets/tower/mobs/ward_hound/WardHound.glb` | Mob | `quadruped` | pending | — | — | — | Slate-blue fey phase hound |
+| `ward_treant` | `assets/tower/mobs/ward_treant/WardTreant.glb` | Boss | `biped` | rigged | `01a29709-f509-7ddf-a5f5-6b41671ed713` | `01a2970a-91f4-74a8-aee2-b24c77604f30` | 78 | Ancient gnarled moss-crowned tree guardian |
+| `ward_blade` | `assets/tower/mobs/ward_blade/WardBlade.glb` | Mob | `biped` | rigged | `01a2970c-9b97-7bc9-8225-b46717d09162` | `01a2970e-4a59-732e-a6d5-208373e7578e` | 78 | Silver-and-emerald armored elven warden knight with glowing rune greatsword |
+| `ward_sentinel` | `assets/tower/mobs/ward_sentinel/WardSentinel.glb` | Mob | `biped` | rigged | `01a29710-6665-797c-8557-4af426f83c85` | `01a29710-be71-7012-856c-cc998460065d` | 78 | Light-armored elven sword scout |
+| `ward_archer` | `assets/tower/mobs/ward_archer/WardArcher.glb` | Mob | `biped` | rigged | `01a29712-55a0-78f2-8795-51828ce10b6c` | `01a29712-e259-748e-a9ca-0edf616f7feb` | 78 | Elven ward archer with recurve bow and quiver |
+| `ward_hound` | `assets/tower/mobs/ward_hound/WardHound.glb` | Mob | `quadruped` | rigged | `01a29715-66e0-79ed-b295-d21585412fa7` | `01a29716-ffcb-7dc5-a83a-b91c6e0ce889` | 32 | Slate-blue fey phase hound |
 
 ### Tier 3 — Floors 11–15: Construct Forges
 
