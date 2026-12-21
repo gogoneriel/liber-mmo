@@ -1,20 +1,16 @@
 class_name MenuSkillCards
 extends PanelContainer
 ## Class skill showcase. Lists the universal Golpe plus all 6 class skills
-## from SkillData with their unlock levels, live evolved stat summaries, and
-## click-to-preview triggers for the 3D stage. Preview only: evolutions are
-## picked in game, so a branch chip here never changes the character.
+## from SkillData with their unlock levels. Clicking a skill plays its effect
+## on the 3D stage. Evolution branches are labels: the pick is made in game.
 
 signal skill_preview_requested(skill_key: String, skill: Dictionary)
 
 var _class_code := "paladin"
 var _lang := "pt-BR"
-## Branches shown on the cards (a preview; starts at the character's picks).
-var _evolution_picks := {}
 ## The saved character's own picks and level. Level 0: no saved character.
 var _char_picks := {}
 var _char_level := 0
-var _active_skill_key := ""
 
 var _title_lbl: Label
 var _hint_lbl: Label
@@ -73,11 +69,8 @@ func set_language(lang: String) -> void:
 	_rebuild_cards()
 
 
-func set_class(class_code: String, clear_picks: bool = true) -> void:
+func set_class(class_code: String, _clear_picks: bool = true) -> void:
 	_class_code = SkillData.normalize_class(class_code)
-	if clear_picks:
-		_evolution_picks = _char_picks.duplicate()
-		_active_skill_key = ""
 	_rebuild_cards()
 
 
@@ -89,7 +82,6 @@ func set_character(evo_str: String, level: int) -> void:
 		return
 	_char_picks = picks
 	_char_level = lv
-	_evolution_picks = _char_picks.duplicate()
 	_rebuild_cards()
 
 
@@ -111,7 +103,7 @@ func _rebuild_cards() -> void:
 	for i in kit.size():
 		var base_skill: Dictionary = kit[i]
 		var key := str(base_skill.get("key", ""))
-		var picked := str(_evolution_picks.get(key, ""))
+		var picked := str(_char_picks.get(key, ""))
 		var active_skill := SkillData.apply_evolution(base_skill, picked)
 		_cards_box.add_child(_make_skill_card(key, i + 2, active_skill, i == kit.size() - 1))
 
@@ -131,13 +123,12 @@ func _golpe_descriptor() -> Dictionary:
 
 func _make_skill_card(key: String, slot_num: int, skill: Dictionary, is_special: bool) -> PanelContainer:
 	var accent := MenuIcons.skill_accent(_class_code, skill)
-	var is_selected := key == _active_skill_key
 
 	var card := PanelContainer.new()
 	card.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	var bg := Color(accent.r * 0.14 + 0.05, accent.g * 0.14 + 0.055, accent.b * 0.14 + 0.085, 0.96) if is_selected else MenuTheme.PANEL_INNER
-	var border := MenuTheme.GOLD if is_selected else (Color(accent.r, accent.g, accent.b, 0.55) if is_special else Color(0.75, 0.80, 0.94, 0.16))
-	card.add_theme_stylebox_override("panel", MenuTheme.flat_box(bg, border, 9, 2 if is_selected else 1, 9, 5))
+	# Uniform resting border: no per-skill accent, or idle cards read as selected.
+	var border := Color(0.75, 0.80, 0.94, 0.16)
+	card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, border, 9, 1, 9, 5))
 	_card_panels[key] = card
 
 	var outer := VBoxContainer.new()
@@ -171,7 +162,7 @@ func _make_skill_card(key: String, slot_num: int, skill: Dictionary, is_special:
 	icon_wrap.custom_minimum_size = Vector2(38, 38)
 	icon_wrap.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var emblem := MenuIcons.SkillEmblem.new(key, skill, accent, 38.0)
-	emblem.highlighted = is_selected
+	emblem.highlighted = false
 	emblem.set_anchors_preset(Control.PRESET_FULL_RECT)
 	icon_wrap.add_child(emblem)
 	_card_emblems[key] = emblem
@@ -228,56 +219,42 @@ func _make_skill_card(key: String, slot_num: int, skill: Dictionary, is_special:
 	desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	info.add_child(desc_lbl)
 
-	# Inline Evolution branch toggles
+	# Evolution branches are read-only. A click here cannot pick one.
 	var evos: Variant = skill.get("evolutions", {})
 	if evos is Dictionary and not (evos as Dictionary).is_empty():
 		var evo_row := HBoxContainer.new()
+		evo_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		evo_row.add_theme_constant_override("separation", 6)
 		var evo_lv := SkillProgressionRules.evolution_unlock_level(slot_num - 1)
 		var evo_tag := MenuTheme.make_label("%s %s" % [Locale.line(_lang, "evo_tag"), Locale.line(_lang, "skill_unlock_at") % evo_lv], 10, MenuTheme.GOLD)
 		evo_tag.custom_minimum_size = Vector2(54, 0)
+		evo_tag.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		evo_row.add_child(evo_tag)
-		var picked := str(_evolution_picks.get(key, ""))
 		var owned := str(_char_picks.get(key, ""))
 		for branch_id in (evos as Dictionary):
 			var patch: Dictionary = (evos as Dictionary)[branch_id]
 			var b_id := str(branch_id)
-			var is_picked := b_id == picked
-			var pill := Button.new()
-			pill.text = str(patch.get("label", b_id)) + ("  ✓" if b_id == owned else "")
-			pill.tooltip_text = Locale.line(_lang, "skills_preview_hint")
-			pill.toggle_mode = true
-			pill.button_pressed = is_picked
-			pill.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-			pill.add_theme_font_size_override("font_size", 11)
-			MenuTheme.apply_pill(pill, is_picked, accent)
-			pill.pressed.connect(_on_evolution_toggled.bind(key, b_id))
-			evo_row.add_child(pill)
+			var owned_this := not owned.is_empty() and b_id == owned
+			var text := str(patch.get("label", b_id))
+			if owned_this:
+				text += "  ✓"
+			var chip := PanelContainer.new()
+			chip.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+			chip.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			var fill := Color(accent.r * 0.10 + 0.04, accent.g * 0.10 + 0.04, accent.b * 0.10 + 0.07, 0.9) if owned_this else MenuTheme.PANEL_INNER
+			var chip_border := Color(accent.r, accent.g, accent.b, 0.40) if owned_this else Color(0.75, 0.80, 0.94, 0.14)
+			chip.add_theme_stylebox_override("panel", MenuTheme.flat_box(fill, chip_border, 6, 1, 8, 4))
+			var lbl := MenuTheme.make_label(text, 11, MenuTheme.TEXT_PRIMARY if owned_this else MenuTheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
+			lbl.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			chip.add_child(lbl)
+			evo_row.add_child(chip)
 		outer.add_child(evo_row)
 
 	return card
 
 
-func _on_skill_clicked(key: String, skill: Dictionary) -> void:
-	_active_skill_key = key
-	_rebuild_cards()
-	skill_preview_requested.emit(key, skill)
-
-
-## A preview of the branch on the cards and the stage. The character keeps its picks.
-func _on_evolution_toggled(skill_key: String, branch_id: String) -> void:
-	AudioDirector.play_ui("ui_click")
-	if str(_evolution_picks.get(skill_key, "")) == branch_id:
-		_evolution_picks.erase(skill_key)
-	else:
-		_evolution_picks[skill_key] = branch_id
-	_active_skill_key = skill_key
-	_rebuild_cards()
-	for skill in SkillData.get_kit(_class_code):
-		if str(skill.get("key", "")) == skill_key:
-			var evolved := SkillData.apply_evolution(skill, str(_evolution_picks.get(skill_key, "")))
-			skill_preview_requested.emit(skill_key, evolved)
-			break
+func _on_skill_clicked(_key: String, skill: Dictionary) -> void:
+	skill_preview_requested.emit(_key, skill)
 
 
 func _describe_skill(skill: Dictionary) -> String:

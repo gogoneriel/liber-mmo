@@ -9,6 +9,8 @@ extends PanelContainer
 
 signal nation_selected(faction_code: String)
 signal mode_selected(mode_id: String, launch_now: bool)
+## Emitted when the player confirms a paid fast trip on a pin card.
+signal travel_requested(zone_id: String)
 
 const MAP_TEXTURE_PATH := "res://assets/ui/magnolia_map.png"
 const MIN_ZOOM := 1.0
@@ -38,6 +40,40 @@ const LANDMARKS := [
 		"name_key": "title",
 		"lore_key": "map_lore_tower",
 		"subtitle_key": "map_sub_tower",
+	},
+	# Hunting zones (paid fast-travel destinations on the unified server)
+	{
+		"id": "hunt_meadow",
+		"kind": "zone",
+		"tier": "playable",
+		"glyph": "field",
+		"pos": Vector2(0.315, 0.415),
+		"radius": 0.075,
+		"name_key": "map_zone_meadow_name",
+		"subtitle_key": "map_zone_meadow_sub",
+		"lore_key": "map_zone_meadow_lore",
+	},
+	{
+		"id": "hunt_ruins",
+		"kind": "zone",
+		"tier": "playable",
+		"glyph": "field",
+		"pos": Vector2(0.720, 0.155),
+		"radius": 0.075,
+		"name_key": "map_zone_ruins_name",
+		"subtitle_key": "map_zone_ruins_sub",
+		"lore_key": "map_zone_ruins_lore",
+	},
+	{
+		"id": "hunt_abyss",
+		"kind": "zone",
+		"tier": "playable",
+		"glyph": "field",
+		"pos": Vector2(0.860, 0.840),
+		"radius": 0.075,
+		"name_key": "map_zone_abyss_name",
+		"subtitle_key": "map_zone_abyss_sub",
+		"lore_key": "map_zone_abyss_lore",
 	},
 	# Three Faction Enclaves (North: Arbone, Central: Uni, South: Rocket)
 	{
@@ -123,6 +159,9 @@ var _lang := "pt-BR"
 var _selected_faction := "aethor"
 var _focused_id := "war"
 var _castle_ruler_faction := "" # empty = Disputed
+## Online production mode: playable pin cards offer paid fast travel
+## (TravelRules cost) instead of launching modes from the menu.
+var fast_travel := false
 
 var _layer_filters := {
 	"playable": true,
@@ -422,10 +461,19 @@ func _on_card_action() -> void:
 			_canvas.selected_faction = _focused_id
 		nation_selected.emit(_focused_id)
 		_refresh_card()
+	elif fast_travel and (kind == "zone" or _focused_id == "war"):
+		# Paid fast travel (TravelRules cost, charged server-side on arrival).
+		AudioDirector.play_ui("ui_confirm")
+		travel_requested.emit(_travel_zone_for(_focused_id))
 	elif _focused_id == "war":
 		mode_selected.emit("war", true)
 	elif _focused_id == "tower":
 		mode_selected.emit("tower", true)
+
+
+## The unified-server zone a map landmark travels to.
+func _travel_zone_for(landmark_id: String) -> String:
+	return landmark_id # "war" and hunt-zone ids are zone ids themselves.
 
 
 func _on_card_secondary() -> void:
@@ -475,7 +523,7 @@ func _refresh_card() -> void:
 		_card_panel.offset_top = -232
 	else:
 		var glyph := str(lm.get("glyph", id))
-		var accent := MenuTheme.GOLD if id == "war" else Color(0.76, 0.56, 1.0)
+		var accent := MenuTheme.GOLD if id == "war" else (Color(0.45, 0.85, 0.65) if kind == "zone" else Color(0.76, 0.56, 1.0))
 		_card_crest_slot.add_child(MenuIcons.ModeEmblem.new(glyph, accent, 36.0))
 		_card_name_lbl.text = Locale.line(_lang, str(lm.get("name_key", "title")))
 		_card_name_lbl.add_theme_color_override("font_color", MenuTheme.GOLD_BRIGHT)
@@ -490,15 +538,39 @@ func _refresh_card() -> void:
 				_war_ruler_lbl.text = Locale.line(_lang, "map_castle_disputed")
 				_war_ruler_lbl.add_theme_color_override("font_color", MenuTheme.GOLD_BRIGHT)
 			_war_buffs_lbl.text = Locale.line(_lang, "map_castle_buffs")
-			_card_action_btn.text = Locale.line(_lang, "btn_join_war")
-			MenuTheme.apply_cta(_card_action_btn, MenuTheme.GOLD)
-			_card_secondary_btn.text = Locale.line(_lang, "btn_view_field")
-			MenuTheme.apply_button(_card_secondary_btn, MenuTheme.GOLD, 8, 10, 6)
-			_card_secondary_btn.visible = true
+			if fast_travel:
+				_card_action_btn.text = Locale.line(_lang, "map_travel_cta")
+				MenuTheme.apply_cta(_card_action_btn, MenuTheme.GOLD)
+				_card_secondary_btn.visible = false
+			else:
+				_card_action_btn.text = Locale.line(_lang, "btn_join_war")
+				MenuTheme.apply_cta(_card_action_btn, MenuTheme.GOLD)
+				_card_secondary_btn.text = Locale.line(_lang, "btn_view_field")
+				MenuTheme.apply_button(_card_secondary_btn, MenuTheme.GOLD, 8, 10, 6)
+				_card_secondary_btn.visible = true
 			_card_panel.offset_top = -312
+		elif kind == "zone":
+			# Hunting zones: paid fast travel in the online flow, locked teaser
+			# outside it (they are reached in world on foot for free).
+			if fast_travel:
+				_card_action_btn.text = Locale.line(_lang, "map_travel_cta")
+				MenuTheme.apply_cta(_card_action_btn, MenuTheme.GOLD)
+			else:
+				_card_action_btn.text = Locale.line(_lang, "map_zone_walk_only")
+				_card_action_btn.disabled = true
+				MenuTheme.apply_button(_card_action_btn, Color(0.55, 0.55, 0.62), 8, 12, 6)
+			_card_secondary_btn.visible = false
+			_card_panel.offset_top = -236
 		else:
-			_card_action_btn.text = Locale.line(_lang, "map_enter_tower")
-			MenuTheme.apply_cta(_card_action_btn, MenuTheme.GOLD)
+			# The Infinity Tower is never a map destination: it opens through
+			# the Guardião da Torre NPC on the Praça do Castelo.
+			if fast_travel:
+				_card_action_btn.text = Locale.line(_lang, "map_tower_npc_hint")
+				_card_action_btn.disabled = true
+				MenuTheme.apply_button(_card_action_btn, Color(0.55, 0.55, 0.62), 8, 12, 6)
+			else:
+				_card_action_btn.text = Locale.line(_lang, "map_enter_tower")
+				MenuTheme.apply_cta(_card_action_btn, MenuTheme.GOLD)
 			_card_secondary_btn.visible = false
 			_card_panel.offset_top = -236
 
@@ -772,6 +844,8 @@ class _MapCanvas:
 			col = Game.nation_color(id)
 		elif kind == "future":
 			col = Color(0.74, 0.66, 0.54, 0.88)
+		elif kind == "zone":
+			col = Color(0.45, 0.85, 0.65)
 		elif id == "tower":
 			col = Color(0.80, 0.62, 1.0)
 		elif id == "war" and Game.FACTIONS.has(castle_ruler_faction):
@@ -815,6 +889,13 @@ class _MapCanvas:
 			MenuIcons.draw_nation_glyph(self, id, p, pin_r * 0.72, col)
 		elif kind == "future":
 			MenuIcons.draw_lock_glyph(self, p, pin_r * 0.56, col)
+		elif kind == "zone":
+			# Hunting zone: compass-star glyph
+			var zs := pin_r * 0.52
+			draw_arc(p, zs, 0.0, TAU, 24, col, 1.4, true)
+			for k in 4:
+				var za := float(k) * PI * 0.5
+				draw_line(p + Vector2(cos(za), sin(za)) * (zs * 0.25), p + Vector2(cos(za), sin(za)) * zs, Color(1.0, 0.97, 0.88, 0.95), 1.6, true)
 		elif id == "war":
 			MenuIcons.draw_castle_glyph(self, p, pin_r * 0.56, col)
 		else:

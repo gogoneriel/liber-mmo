@@ -271,6 +271,17 @@ func _check_client_entry_ready() -> void:
 		if srv_peer != null:
 			srv_peer.set_timeout(32, 10000, 30000)
 	Game.hide_loading()
+	_maybe_fast_travel_from_menu()
+
+
+## Menu Map fast travel: once the join has landed and the pawn spawned, hop
+## to the paid zone. The server validates and charges TravelRules cost.
+func _maybe_fast_travel_from_menu() -> void:
+	var target := str(Game.pending_fast_travel_zone)
+	if target.is_empty() or Game.tower or Game.preview:
+		return
+	Game.pending_fast_travel_zone = ""
+	get_tree().create_timer(2.0).timeout.connect(func() -> void: Game.request_zone_travel(target, 1, true))
 
 
 func _exit_tree() -> void:

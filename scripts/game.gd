@@ -16,7 +16,7 @@ const TOWER_PORT_COUNT := 1
 const WAR_DEMO_PORT := 7780
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "34"
+const BUILD_ID := "35"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
@@ -223,6 +223,8 @@ var my_evolutions := ""
 ## Customized character appearance (gender, face, hair, palettes, height, weight, hide_helmet).
 var my_appearance: Dictionary = CharacterAppearance.defaults()
 var server_address := DEFAULT_SERVER_HOST
+var server_region := ServerRegionRules.DEFAULT_REGION_ID
+var _env_server_host_override := false
 var server_port := PORT
 ## LiberWallet + LiberPass HMAC ticket injected by the Launcher via env var.
 const WALLET_FORGE_URL := "https://wallet.liberether.com/dashboard/game-items"
@@ -408,6 +410,9 @@ var my_inventory: Array = []
 var my_materials: Dictionary = {}
 var my_npc_quests: Dictionary = QuestRules.default_npc_state()
 var my_zone_id := ZoneRules.ZONE_CASTLE
+## Zone the menu Map wants after the next join (paid fast travel). Cleared
+## by the world once the request fires.
+var pending_fast_travel_zone := ""
 var auto_loot := true
 var c_ground_drops := {}       # drop_id -> drop dict visible in my current zone
 ## Server-side per-peer MMORPG state
@@ -440,6 +445,9 @@ func _ready() -> void:
 	_eth_rng.randomize()
 	_load_client_auth_from_env()
 	settings = SettingsStore.load_settings()
+	server_region = ServerRegionRules.sanitize_region_id(settings.get("server_region", ServerRegionRules.DEFAULT_REGION_ID))
+	if not _env_server_host_override:
+		server_address = ServerRegionRules.host_for_region(server_region, DEFAULT_SERVER_HOST)
 	_voice_setup()
 	if not ("--lang=" in " ".join(OS.get_cmdline_user_args())):
 		lang = str(settings.get("lang", Locale.DEFAULT))
@@ -485,6 +493,23 @@ func mark_intro_seen() -> void:
 	update_settings(SettingsStore.mark_intro_seen_patch(settings, auth_wallet, IntroLoreData.CHRONICLE_REV), true)
 
 
+func has_confirmed_server_region() -> bool:
+	return bool(settings.get("server_region_confirmed", false))
+
+
+func select_server_region(region_id: String, custom_host: String = "") -> void:
+	server_region = ServerRegionRules.sanitize_region_id(region_id)
+	var clean_custom := custom_host.strip_edges()
+	if not clean_custom.is_empty() and not is_strict_online_build():
+		server_address = clean_custom
+	elif not _env_server_host_override:
+		server_address = ServerRegionRules.host_for_region(server_region, DEFAULT_SERVER_HOST)
+	update_settings({
+		"server_region": server_region,
+		"server_region_confirmed": true,
+	}, true)
+
+
 func show_loading(message: String) -> void:
 	if _loading_screen != null:
 		_loading_screen.show_loading(message)
@@ -525,6 +550,7 @@ func _load_client_auth_from_env() -> void:
 	var host_override := OS.get_environment("LIBER_MMO_SERVER_HOST").strip_edges()
 	if not host_override.is_empty():
 		server_address = host_override
+		_env_server_host_override = true
 	var launcher_flag := OS.get_environment("LIBER_LAUNCHER_ACTIVE").strip_edges()
 	if launcher_flag == "1" or launcher_flag.to_lower() == "true":
 		launched_via_launcher = true
@@ -10128,7 +10154,7 @@ func sync_ground_drop_removed(drop_id: int) -> void:
 
 ## --- Unified Zone Travel & Sync ---------------------------------------------
 
-func request_zone_travel(target_zone: String, tower_floor_n: int = 1) -> void:
+func request_zone_travel(target_zone: String, tower_floor_n: int = 1, paid: bool = false) -> void:
 	var z := ZoneRules.playable_zone(target_zone)
 	if preview:
 		my_zone_id = z
@@ -10144,17 +10170,20 @@ func request_zone_travel(target_zone: String, tower_floor_n: int = 1) -> void:
 		zone_changed.emit(z)
 		return
 	if is_client_connected():
-		server_travel_zone.rpc_id(1, z, maxi(1, tower_floor_n))
+		server_travel_zone.rpc_id(1, z, maxi(1, tower_floor_n), paid)
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func server_travel_zone(target_zone: String, tower_floor_n: int = 1) -> void:
+func server_travel_zone(target_zone: String, tower_floor_n: int = 1, paid: bool = false) -> void:
 	if not (is_server and multiplayer.is_server() and mmorpg):
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	if not players.has(sender):
 		return
 	var z := ZoneRules.normalize_zone(target_zone)
+	if z == player_zone(sender):
+		_send_mmorpg_feedback(sender, "Você já está nesta zona.")
+		return
 	if ZoneRules.is_hunt_zone(z) and not ZoneRules.hunt_enabled:
 		_send_mmorpg_feedback(sender, "As zonas de caça ainda estão fechadas.")
 		return
@@ -10187,6 +10216,22 @@ func server_travel_zone(target_zone: String, tower_floor_n: int = 1) -> void:
 						gmsg = "Nenhuma guilda foi inscrita para a Guerra do Castelo desta semana."
 				_send_mmorpg_feedback(sender, gmsg)
 				return
+	if paid:
+		# Fast travel from the menu Map costs ETH shards (TravelRules). NPC
+		# paths and walking between zones stay free.
+		var shards := shards_of(sender)
+		var terr := TravelRules.travel_error(shards, player_zone(sender), z)
+		if not terr.is_empty():
+			match terr:
+				"travel_same_zone":
+					_send_mmorpg_feedback(sender, "Você já está nesta zona.")
+				"travel_npc_only":
+					_send_mmorpg_feedback(sender, "A Torre Infinita abre pelo Guardiao da Torre, na Praça do Castelo.")
+				_:
+					_send_mmorpg_feedback(sender, "A viagem rápida custa %d ETH e você tem %d." % [TravelRules.FAST_TRAVEL_COST, shards])
+			return
+		var tw := _server_wallet(sender)
+		tw["eth_shards"] = TravelRules.charged_shards(int(tw.get("eth_shards", 0)))
 	_srv_travel_peer(sender, z, maxi(1, tower_floor_n))
 
 

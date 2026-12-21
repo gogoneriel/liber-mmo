@@ -64,6 +64,17 @@ func _init() -> void:
 	_build_ui()
 
 
+func set_embedded(embedded: bool) -> void:
+	if embedded:
+		add_theme_stylebox_override("panel", StyleBoxEmpty.new())
+		if _lbl_title != null:
+			_lbl_title.visible = false
+	else:
+		add_theme_stylebox_override("panel", MenuTheme.panel_box(MenuTheme.PANEL_BG, MenuTheme.GOLD_DIM, 14, 1, 14, 12))
+		if _lbl_title != null:
+			_lbl_title.visible = true
+
+
 func _build_ui() -> void:
 	var root := VBoxContainer.new()
 	root.add_theme_constant_override("separation", 8)
@@ -109,14 +120,10 @@ func _build_ui() -> void:
 	body.add_theme_constant_override("separation", 10)
 	scroll.add_child(body)
 
-	# 1. Gender + Helmet Preview side-by-side cards
-	var top_split := HBoxContainer.new()
-	top_split.add_theme_constant_override("separation", 8)
-	body.add_child(top_split)
-
-	var gender_box := _section_box(top_split, true)
+	# 1. Gender + Helmet Preview stacked cleanly (fits narrow floating cards with zero clipping)
+	var helm_box := _section_box(body, false)
 	_lbl_gender = MenuTheme.make_label("Gênero", 11, MenuTheme.GOLD)
-	gender_box.add_child(_lbl_gender)
+	helm_box.add_child(_lbl_gender)
 	var gender_row := HBoxContainer.new()
 	gender_row.add_theme_constant_override("separation", 6)
 	_btn_male = _pill_button()
@@ -125,9 +132,8 @@ func _build_ui() -> void:
 	_btn_female.pressed.connect(_set_gender.bind("female"))
 	gender_row.add_child(_btn_male)
 	gender_row.add_child(_btn_female)
-	gender_box.add_child(gender_row)
+	helm_box.add_child(gender_row)
 
-	var helm_box := _section_box(top_split, true)
 	_lbl_headgear = MenuTheme.make_label("Elmo / Capuz", 11, MenuTheme.GOLD)
 	helm_box.add_child(_lbl_headgear)
 	var helm_row := HBoxContainer.new()
@@ -274,12 +280,13 @@ func _pill_button() -> Button:
 
 func _build_swatch_row(parent: VBoxContainer, palette: Array[Color], handler: Callable) -> Array[Button]:
 	var row := HBoxContainer.new()
-	row.add_theme_constant_override("separation", 6)
+	row.add_theme_constant_override("separation", 4)
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	parent.add_child(row)
 	var out: Array[Button] = []
 	for i in range(palette.size()):
 		var btn := Button.new()
-		btn.custom_minimum_size = Vector2(28, 24)
+		btn.custom_minimum_size = Vector2(18, 22)
 		btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		btn.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
 		btn.pressed.connect(handler.bind(i))
