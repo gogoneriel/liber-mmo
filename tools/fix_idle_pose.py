@@ -46,12 +46,21 @@ TIME_SCALE = 3.0  # divide every idle key time by this (15.3 s -> ~5.1 s)
 
 # Mixamo node names in the model GLB use the "mixamorig:" prefix; Godot's
 # importer turns the colon into an underscore for the skeleton bone names.
+# Tripo's default 78-bone biped rig uses BoneRoot/Hip/L_Upperarm/R_Upperarm.
 BONE_PREFIX = "mixamorig:"
-ARM_CHAIN = {f"{BONE_PREFIX}{side}{bone}"
-             for side in ("Left", "Right")
-             for bone in ("Shoulder", "Arm", "ForeArm", "Hand")}
-TORSO = {f"{BONE_PREFIX}{bone}"
-         for bone in ("Hips", "Spine", "Spine1", "Spine2", "Neck", "Head")}
+ARM_CHAIN = (
+    {f"{BONE_PREFIX}{side}{bone}"
+     for side in ("Left", "Right")
+     for bone in ("Shoulder", "Arm", "ForeArm", "Hand")}
+    | {f"{side}_{bone}"
+       for side in ("L", "R")
+       for bone in ("Clavicle", "Upperarm", "Forearm", "Hand")}
+)
+TORSO = (
+    {f"{BONE_PREFIX}{bone}"
+     for bone in ("Hips", "Spine", "Spine1", "Spine2", "Neck", "Head")}
+    | {"Hip", "Pelvis", "Waist", "Spine01", "Spine02", "NeckTwist01", "NeckTwist02", "Head"}
+)
 
 
 def read_glb(path):
