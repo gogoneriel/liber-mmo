@@ -3136,7 +3136,10 @@ func _build_projectiles_root() -> void:
 	add_child(projectiles_root)
 
 
-func _on_world_settings_changed(data: Dictionary) -> void:
+func _on_world_settings_changed(data: Dictionary = {}) -> void:
+	# Game.settings_changed carries no payload; fall back to the live settings.
+	if data.is_empty():
+		data = Game.settings
 	var sun := get_node_or_null("WorldSun") as DirectionalLight3D
 	if sun != null:
 		_apply_sun_shadow_quality(sun, data)

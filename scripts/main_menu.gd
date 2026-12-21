@@ -272,9 +272,14 @@ func _build_menu() -> void:
 	_bug_report_modal = BugReportUI.new()
 	root.add_child(_bug_report_modal)
 
+	var intro_layer := CanvasLayer.new()
+	intro_layer.name = "IntroCanvasLayer"
+	intro_layer.layer = 100
+	add_child(intro_layer)
+
 	_intro_overlay = IntroCinematicUI.new()
 	_intro_overlay.finished.connect(_on_intro_finished)
-	root.add_child(_intro_overlay)
+	intro_layer.add_child(_intro_overlay)
 
 	if not Game.tower_join_error.is_empty():
 		_set_status(Locale.line(Game.lang, Game.tower_join_error))
@@ -343,6 +348,9 @@ func _build_top_bar(parent: VBoxContainer) -> void:
 	bar_panel.add_child(row)
 
 	# Brand crest
+	var brand_logo := MenuTheme.make_logo(40)
+	brand_logo.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	row.add_child(brand_logo)
 	var brand_col := VBoxContainer.new()
 	brand_col.add_theme_constant_override("separation", 0)
 	var title := MenuTheme.make_label("LIBERETHER MMO", 20, MenuTheme.GOLD_BRIGHT)

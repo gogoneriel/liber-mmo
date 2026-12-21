@@ -1,5 +1,33 @@
 [
   {
+    "build": "31",
+    "date": "2026-12-21",
+    "title": {
+      "pt-BR": "Crônica de Netheriel (-1500), Mythallars e Mapa Flutuante",
+      "en": "Chronicle of Netheriel (-1500), Mythallars & Floating Map"
+    },
+    "summary": {
+      "pt-BR": "Nova abertura cinematográfica em tela cheia com a Crônica de Netheriel em 6 capítulos ilustrados, lore de -1500 com Mythallars e armas quasimágicas, Guerra de Facções semanal todo domingo e novo mapa de cidades flutuantes.",
+      "en": "New full-screen cinematic opening with the 6-chapter illustrated Chronicle of Netheriel, -1500 lore with Mythallars and quasimagical weapons, the weekly Sunday Faction War, and a new floating-city map."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Abertura cinematográfica em tela cheia no primeiro acesso: vinheta LIBERETHER apresenta e Livro de Lore com 6 capítulos ilustrados, animação lenta nas ilustrações, capitulares douradas e partículas de Ether",
+        "Música do menu toca durante toda a abertura e continua sem cortes no menu principal; botão de silenciar fica destacado quando o som está mudo",
+        "Lore de -1500 Netheriel: Mythallars sustentam a cidade flutuante, armas quasimágicas das seis classes, Mythallar Primordial no Castelo Magnolia e a Torre Infinita anterior aos Mythallars",
+        "Guerra de Facções semanal: todo domingo (antes descrita como 48h) em todos os idiomas, com Arbone, Uni e Rocket como facções",
+        "Novo mapa de Netheriel com ilhas flutuantes; botão Crônica no menu principal e Rever Crônica de Intro nas configurações (ou --replay-intro)"
+      ],
+      "en": [
+        "Full-screen cinematic opening on first launch: LIBERETHER presents splash and a 6-chapter illustrated Lore Book with slow art animation, golden drop-caps, and drifting Ether dust",
+        "Menu music plays through the whole opening and carries into the main menu without a restart; the mute button is highlighted when sound is off",
+        "-1500 Netheriel lore: Mythallars hold the floating city aloft, quasimagical weapons for all six classes, the Prime Mythallar inside Castle Magnolia, and the Infinity Tower that predates the Mythallars",
+        "Weekly Faction War every Sunday (previously described as 48h) in every language, with Arbone, Uni, and Rocket as the factions",
+        "New floating-island Netheriel map; Chronicle button in the main menu and Replay Intro Chronicle in settings (or --replay-intro)"
+      ]
+    }
+  },
+  {
     "build": "30",
     "date": "2026-12-19",
     "title": {

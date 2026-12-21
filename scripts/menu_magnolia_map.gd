@@ -1,10 +1,10 @@
 class_name MenuMagnoliaMap
 extends PanelContainer
-## Interactive continent map of Magnolia: displays the Americas-inspired
+## Interactive continent map of Magnolia: displays the floating sky-continent
 ## illustrated cartography (assets/ui/magnolia_map.png) with zoom-to-cursor
 ## up to 3x, smooth focus-pan, curved bridge & sea routes, 3-tier clickable
 ## pins (Playable Now, Nation Capitals, Future Open-World teasers), layer
-## filter pills, ambient clouds & sea shimmer, 48h Castle War buffs card,
+## filter pills, ambient clouds & sea shimmer, weekly Sunday Castle War buffs card,
 ## and ornate compass rose.
 
 signal nation_selected(faction_code: String)
@@ -21,7 +21,7 @@ const LANDMARKS := [
 		"kind": "mode",
 		"tier": "playable",
 		"glyph": "castle",
-		"pos": Vector2(0.506, 0.565),
+		"pos": Vector2(0.465, 0.525),
 		"radius": 0.095,
 		"name_key": "map_relic_name",
 		"lore_key": "map_lore_relic",
@@ -33,19 +33,19 @@ const LANDMARKS := [
 		"kind": "mode",
 		"tier": "playable",
 		"glyph": "tower",
-		"pos": Vector2(0.880, 0.375),
+		"pos": Vector2(0.895, 0.345),
 		"radius": 0.085,
 		"name_key": "title",
 		"lore_key": "map_lore_tower",
 		"subtitle_key": "map_sub_tower",
 	},
-	# Three Nation Capitals (North: Arbone, Central: Uni, South: Rocket)
+	# Three Faction Enclaves (North: Arbone, Central: Uni, South: Rocket)
 	{
 		"id": "aethor",
 		"kind": "nation",
 		"tier": "nation",
-		"pos": Vector2(0.285, 0.305),
-		"radius": 0.125,
+		"pos": Vector2(0.235, 0.275),
+		"radius": 0.115,
 		"lore_key": "map_lore_arbone",
 		"subtitle_key": "map_sub_arbone",
 	},
@@ -53,7 +53,7 @@ const LANDMARKS := [
 		"id": "uni",
 		"kind": "nation",
 		"tier": "nation",
-		"pos": Vector2(0.500, 0.310),
+		"pos": Vector2(0.560, 0.265),
 		"radius": 0.115,
 		"lore_key": "map_lore_uni",
 		"subtitle_key": "map_sub_uni",
@@ -62,17 +62,17 @@ const LANDMARKS := [
 		"id": "drakhar",
 		"kind": "nation",
 		"tier": "nation",
-		"pos": Vector2(0.695, 0.725),
-		"radius": 0.125,
+		"pos": Vector2(0.695, 0.675),
+		"radius": 0.120,
 		"lore_key": "map_lore_rocket",
 		"subtitle_key": "map_sub_rocket",
 	},
-	# Future Open-World Regions (locked teaser landmarks painted on the continent)
+	# Future Open-World Regions (locked teaser landmarks painted on the floating continent)
 	{
 		"id": "future_north_harbor",
 		"kind": "future",
 		"tier": "future",
-		"pos": Vector2(0.415, 0.155),
+		"pos": Vector2(0.385, 0.165),
 		"radius": 0.055,
 		"name_key": "map_future_north_name",
 		"subtitle_key": "map_future_north_sub",
@@ -82,7 +82,7 @@ const LANDMARKS := [
 		"id": "future_blossom_port",
 		"kind": "future",
 		"tier": "future",
-		"pos": Vector2(0.675, 0.375),
+		"pos": Vector2(0.665, 0.345),
 		"radius": 0.055,
 		"name_key": "map_future_east_name",
 		"subtitle_key": "map_future_east_sub",
@@ -92,7 +92,7 @@ const LANDMARKS := [
 		"id": "future_west_keep",
 		"kind": "future",
 		"tier": "future",
-		"pos": Vector2(0.335, 0.515),
+		"pos": Vector2(0.245, 0.505),
 		"radius": 0.055,
 		"name_key": "map_future_west_name",
 		"subtitle_key": "map_future_west_sub",
@@ -102,7 +102,7 @@ const LANDMARKS := [
 		"id": "future_south_port",
 		"kind": "future",
 		"tier": "future",
-		"pos": Vector2(0.575, 0.825),
+		"pos": Vector2(0.455, 0.755),
 		"radius": 0.055,
 		"name_key": "map_future_south_name",
 		"subtitle_key": "map_future_south_sub",
@@ -112,10 +112,10 @@ const LANDMARKS := [
 
 # Curved quadratic Bezier routes: [start, control, end, route_kind]
 const CURVED_ROUTES := [
-	[Vector2(0.285, 0.305), Vector2(0.415, 0.425), Vector2(0.506, 0.565), "bridge_north"],
-	[Vector2(0.500, 0.310), Vector2(0.538, 0.435), Vector2(0.506, 0.565), "bridge_central"],
-	[Vector2(0.695, 0.725), Vector2(0.605, 0.640), Vector2(0.506, 0.565), "bridge_south"],
-	[Vector2(0.506, 0.565), Vector2(0.715, 0.510), Vector2(0.880, 0.375), "sea"],
+	[Vector2(0.235, 0.275), Vector2(0.365, 0.420), Vector2(0.465, 0.525), "bridge_north"],
+	[Vector2(0.560, 0.265), Vector2(0.530, 0.400), Vector2(0.465, 0.525), "bridge_central"],
+	[Vector2(0.695, 0.675), Vector2(0.580, 0.605), Vector2(0.465, 0.525), "bridge_south"],
+	[Vector2(0.465, 0.525), Vector2(0.730, 0.465), Vector2(0.895, 0.345), "sea"],
 ]
 
 var _canvas: _MapCanvas
@@ -279,7 +279,7 @@ func _build_ui() -> void:
 	div.custom_minimum_size = Vector2(0, 1)
 	card_box.add_child(div)
 
-	# 48h Castle War Cycle & Winner Buffs strip (shown when Castle Island is focused)
+	# Weekly Sunday Castle War Cycle & Winner Buffs strip (shown when Castle Island is focused)
 	_war_info_box = PanelContainer.new()
 	_war_info_box.add_theme_stylebox_override("panel", MenuTheme.flat_box(Color(0.088, 0.075, 0.048, 0.88), Color(MenuTheme.GOLD.r, MenuTheme.GOLD.g, MenuTheme.GOLD.b, 0.45), 8, 1, 10, 6))
 	var wbox := VBoxContainer.new()
@@ -820,7 +820,7 @@ class _MapCanvas:
 		else:
 			MenuIcons.draw_tower_glyph(self, p, pin_r * 0.58, col)
 
-		# Compact "48h" badge perched on the War Castle medallion
+		# Compact weekly ("Domingos") badge perched on the War Castle medallion
 		if lm.has("badge_key"):
 			var badge_txt := Locale.line(lang, str(lm["badge_key"]))
 			var bsz := font.get_string_size(badge_txt, HORIZONTAL_ALIGNMENT_CENTER, -1, 10)
