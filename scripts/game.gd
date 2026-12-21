@@ -477,6 +477,14 @@ func reset_settings() -> void:
 	update_settings(SettingsStore.defaults(), true)
 
 
+func has_seen_intro() -> bool:
+	return SettingsStore.has_seen_intro(settings, auth_wallet)
+
+
+func mark_intro_seen() -> void:
+	update_settings(SettingsStore.mark_intro_seen_patch(settings, auth_wallet), true)
+
+
 func show_loading(message: String) -> void:
 	if _loading_screen != null:
 		_loading_screen.show_loading(message)

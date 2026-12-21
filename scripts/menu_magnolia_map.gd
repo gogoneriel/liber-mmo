@@ -178,7 +178,7 @@ func _build_ui() -> void:
 	var cbox := VBoxContainer.new()
 	cbox.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	cbox.add_theme_constant_override("separation", 2)
-	_title_lbl = MenuTheme.make_label("MAGNOLIA", 20, MenuTheme.GOLD_BRIGHT)
+	_title_lbl = MenuTheme.make_label("NETHERIEL · -1500", 20, MenuTheme.GOLD_BRIGHT)
 	_sub_lbl = MenuTheme.make_label("", 11, MenuTheme.TEXT_MUTED)
 	cbox.add_child(_title_lbl)
 	cbox.add_child(_sub_lbl)

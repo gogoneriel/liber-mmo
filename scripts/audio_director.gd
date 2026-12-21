@@ -10,6 +10,7 @@ const REMOTE_STEP_DEBOUNCE_MS := 180
 var _streams := {}
 var _music_on: AudioStreamPlayer
 var _music_off: AudioStreamPlayer
+var _intro_active := false
 var _ambience: AudioStreamPlayer
 var _ui: AudioStreamPlayer
 var _sfx: Array[AudioStreamPlayer] = []
@@ -46,6 +47,36 @@ func audible() -> bool:
 
 func open_menu() -> void:
 	_menu_open = true
+
+
+func start_intro_music() -> void:
+	if not audible() or not _built:
+		return
+	_intro_active = true
+	# Play dedicated intro_epic.ogg if shipped, otherwise our real menu.ogg score
+	# at normal menu loudness so it flows seamlessly into MainMenu with zero restart.
+	if _stream("intro_epic") != null:
+		_set_bed("intro_epic")
+	else:
+		_set_bed("menu")
+
+
+func end_intro_music(crossfade_to_menu: bool = true) -> void:
+	_intro_active = false
+	if crossfade_to_menu and audible() and _built:
+		_menu_open = true
+		_set_bed("menu")
+	elif not _in_world() and _bed == "intro_epic":
+		_fade_out_current_bed()
+
+
+func play_page_turn() -> void:
+	if not audible() or not _built:
+		return
+	if _stream("page_turn") != null:
+		play_ui("page_turn")
+		return
+	_play("ui_click", true, Vector3.ZERO, true, 0.84, -4.0)
 
 
 func play_ui(cue: String) -> void:
@@ -111,6 +142,10 @@ func _process(delta: float) -> void:
 	if not audible() or not _built:
 		return
 	_apply_buses(delta)
+	if _intro_active:
+		if _ambience != null and _ambience.playing:
+			_ambience.stop()
+		return
 	if _in_world():
 		_menu_open = false
 		_tick_field()
@@ -312,6 +347,15 @@ func _build_players() -> void:
 		voice.max_polyphony = 2
 		add_child(voice)
 		_world.append(voice)
+
+
+func _fade_out_current_bed() -> void:
+	_bed = ""
+	if _music_on != null and _music_on.playing:
+		var target := _music_on
+		var tween := create_tween()
+		tween.tween_property(target, "volume_db", -36.0, 0.5)
+		tween.chain().tween_callback(target.stop)
 
 
 func _flat(bus: String) -> AudioStreamPlayer:

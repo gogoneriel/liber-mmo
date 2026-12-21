@@ -5,6 +5,7 @@ extends RefCounted
 
 const CUES := {
 	"menu": "res://assets/audio/menu.ogg",
+	"intro_epic": "res://assets/audio/intro_epic.ogg",
 	"field": "res://assets/audio/field.ogg",
 	"relic": "res://assets/audio/relic.ogg",
 	"ambience": "res://assets/audio/ambience.ogg",
@@ -26,6 +27,7 @@ const CUES := {
 	"ui_click": "res://assets/audio/ui_click.ogg",
 	"ui_confirm": "res://assets/audio/ui_confirm.ogg",
 	"ui_fail": "res://assets/audio/ui_fail.ogg",
+	"page_turn": "res://assets/audio/page_turn.ogg",
 	"floor_reward": "res://assets/audio/floor_reward.ogg",
 	"coin_pickup": "res://assets/audio/coin_pickup.wav",
 	"potion_drink": "res://assets/audio/potion_drink.wav",
@@ -33,7 +35,7 @@ const CUES := {
 	"shop_open": "res://assets/audio/shop_open.wav",
 }
 
-const LOOP_CUES := ["menu", "field", "relic", "ambience"]
+const LOOP_CUES := ["menu", "intro_epic", "field", "relic", "ambience"]
 
 ## Warrior and Paladin share steel. Assassin and Archer share the light
 ## Golpe. White Mage and Black Mage are split so one sample is not both.
