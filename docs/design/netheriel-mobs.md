@@ -47,9 +47,9 @@ This document tracks the 23 unique rigged PBR 3D mob and boss meshes across Floo
 
 | Code | File | Role | Topology | Status | Source Model ID | Rigged Model ID | Bones | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `breach_maw` | `assets/tower/mobs/breach_maw/BreachMaw.glb` | Boss | `others` | pending | — | — | — | Four-armed floating toothed-maw ether parasite with armored tail |
-| `breach_flayer` | `assets/tower/mobs/breach_flayer/BreachFlayer.glb` | Mob | `biped` | pending | — | — | — | Violet-robed psionic tentacle-faced deep-mage |
-| `breach_hulk` | `assets/tower/mobs/breach_hulk/BreachHulk.glb` | Mob | `biped` | pending | — | — | — | Armored subterranean beetle-brute with mandibles and clawed forearms |
+| `breach_maw` | `assets/tower/mobs/breach_maw/BreachMaw.glb` | Boss | `others` | rigged | `01a29740-9690-75e7-8df1-1de68f89a17c` | `01a29742-945f-79ba-a2fc-9595e2ce414a` | 45 | Four-armed floating toothed-maw ether parasite with armored tail |
+| `breach_flayer` | `assets/tower/mobs/breach_flayer/BreachFlayer.glb` | Mob | `biped` | rigged | `01a29744-19b8-7037-b395-01ab1d9d3fd4` | `01a29744-de0b-7928-98a5-e302195a5c86` | 78 | Violet-robed psionic tentacle-faced deep-mage |
+| `breach_hulk` | `assets/tower/mobs/breach_hulk/BreachHulk.glb` | Mob | `biped` | rigged | `01a29747-2fbd-7acf-b76c-df68b8bd3f66` | `01a29747-cc29-7901-b68c-e62687277b07` | 78 | Armored subterranean beetle-brute with mandibles and clawed forearms |
 
 ### Tier 5 — Floors 21–25: Scroll Vaults
 
