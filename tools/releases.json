@@ -1,5 +1,31 @@
 [
   {
+    "build": "33",
+    "date": "2026-12-21",
+    "title": {
+      "pt-BR": "Minas Inferiores (Andares 1–5): Cavernas, Criaturas e Combate Marcial",
+      "en": "Lower Mines (Floors 1–5): Timber Caverns, Creatures & Martial Kits"
+    },
+    "summary": {
+      "pt-BR": "Os Andares 1 a 5 da Torre Infinita foram reconstruídos como as Minas Inferiores de Netheriel (-1500): túneis com vigas de madeira, quatro novas criaturas animadas com posturas de combate e habilidades marciais físicas próprias.",
+      "en": "Infinity Tower Floors 1–5 have been rebuilt as the Lower Mines of Netheriel (-1500): timber-braced caverns, four newly animated creatures with combat-ready stances, and dedicated physical martial combat kits."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Novo ambiente 3D nas Minas Inferiores (Andares 1–5): solo úmido de mineração, paredes de caverna escoradas com vigas de madeira, carrinhos de minério, picaretas, tochas e iluminação quente de mina; Andares 6+ mantêm a Torre de pedra original",
+        "Quatro novas criaturas das Minas Inferiores com animações próprias e postura de combate pronta: Goblin Minerador, Orc Saqueador da Mina, Ogro das Cavernas e o chefe Chefe de Guerra Orc",
+        "Kits marciais de Netheriel (-1500) sem magia arcana nos Andares 1–5: estocadas de picareta, pó explosivo que cega, investidas de machado, arremesso de pedregulho, golpe sísmico de clava, Grito de Guerra que buffa aliados e Salto do Senhor da Guerra",
+        "Novos efeitos visuais físicos e terrosos (arcos de ferro forjado, poeira ocre, estilhaços de pedra, fumaça de pólvora negra e ondas de grito de guerra) com áudio marcial dedicado"
+      ],
+      "en": [
+        "Rebuilt Lower Mines 3D environment on Floors 1–5: damp cavern floor, timber-braced mine walls, ore carts, mining props, and warm torchlight; Floors 6+ preserve the original stone Tower",
+        "Four animated Lower Mines creatures with combat-ready melee stances: Goblin Sapper, Orc Mine Raider, Cave Ogre Brute, and the Orc Warchief boss",
+        "Dedicated -1500 Netheril physical martial kits on Floors 1–5: pickaxe lunges, blinding blasting powder, aggressive axe rushes, boulder hurls, greatclub smashes, ally-buffing Battle Cry, and Warlord's Leap",
+        "Earthy physical VFX (hammered-iron slash arcs, ochre cavern dust, flying slate rocks, black-powder soot, and bronze-crimson war-cry shockwaves) with dedicated steel audio cues"
+      ]
+    }
+  },
+  {
     "build": "32",
     "date": "2026-12-21",
     "title": {
