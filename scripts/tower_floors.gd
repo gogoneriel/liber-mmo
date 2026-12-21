@@ -13,7 +13,7 @@ const STAIRS_POS := Vector3(-46.0, 0.0, 0.0)
 const STAIRS_REACH := 4.2
 const ALQUIMISTA_POS := Vector3(13.5, 1.5, 2.5)
 
-const VALID_PIECES := [
+const STONE_HALL_PIECES := [
 	"tower_env_floor",
 	"tower_env_wall",
 	"tower_env_pillar",
@@ -22,6 +22,49 @@ const VALID_PIECES := [
 	"tower_env_brazier",
 	"tower_env_statue",
 ]
+
+const LOWER_MINES_PIECES := [
+	"lower_mines/mine_wall",
+	"lower_mines/mine_timber_support",
+	"lower_mines/mine_stairs",
+	"lower_mines/mine_ore_cart",
+	"lower_mines/mine_rail",
+	"lower_mines/mine_lantern_post",
+	"lower_mines/mine_camp_rack",
+	"lower_mines/mine_rubble",
+]
+
+const VALID_PIECES := [
+	"tower_env_floor",
+	"tower_env_wall",
+	"tower_env_pillar",
+	"tower_env_stairs",
+	"tower_env_altar",
+	"tower_env_brazier",
+	"tower_env_statue",
+	"lower_mines/mine_wall",
+	"lower_mines/mine_timber_support",
+	"lower_mines/mine_stairs",
+	"lower_mines/mine_ore_cart",
+	"lower_mines/mine_rail",
+	"lower_mines/mine_lantern_post",
+	"lower_mines/mine_camp_rack",
+	"lower_mines/mine_rubble",
+]
+
+## Warm subterranean torchlit palette for Floors 1-5 (Lower Mines).
+const LOWER_MINES_THEME := {
+	"tier_key": "tower_tier_lower_mines",
+	"ambient": Color(0.38, 0.30, 0.24),
+	"ambient_energy": 0.62,
+	"fog": Color(0.08, 0.06, 0.05),
+	"fog_density": 0.0145,
+	"moon_color": Color(0.96, 0.74, 0.48),
+	"moon_energy": 0.46,
+	"brazier_color": Color(1.0, 0.64, 0.24),
+	"altar_color": Color(0.42, 0.90, 0.80),
+	"sky_energy": 0.35,
+}
 
 const TIER_THEMES := {
 	1: {
@@ -533,6 +576,11 @@ static func spec(floor_n: int) -> Dictionary:
 	var is_lower_mines := clamped <= TowerData.LOWER_MINES_MAX_FLOOR
 	if is_lower_mines:
 		enemies = _apply_lower_mines_roster(enemies, clamped)
+		pieces = _dress_lower_mines(pieces, clamped)
+		base_theme = LOWER_MINES_THEME.duplicate(true)
+		var lm_shift := float(clamped - 1) * 0.04
+		base_theme["ambient"] = (base_theme["ambient"] as Color).lerp(Color(0.32, 0.22, 0.16), lm_shift)
+		base_theme["fog_density"] = float(base_theme["fog_density"]) + float(clamped - 1) * 0.0005
 	var loop := loop_count(clamped)
 	if loop >= 1:
 		if weakness.is_empty():
@@ -587,6 +635,93 @@ static func _apply_lower_mines_roster(enemies: Array, floor_n: int) -> Array:
 			trash_idx += 1
 		out.append(d)
 	return out
+
+
+## Swap Floors 1-5 visual props to the Lower Mines modular kit and add
+## collision-free mine rail lines, camp racks, and wall rubble without
+## touching any obstacle collider, spawn, camp post, boss post, or stairs.
+static func _dress_lower_mines(pieces: Array, floor_n: int) -> Array:
+	var out: Array = []
+	for p in pieces:
+		var d: Dictionary = p
+		var code := str(d.get("code", ""))
+		var pos: Vector3 = d.get("pos", Vector3.ZERO)
+		var yaw := float(d.get("yaw", 0.0))
+		var size := float(d.get("size", 1.0))
+		match code:
+			"tower_env_floor":
+				continue
+			"tower_env_stairs":
+				_add_piece(out, "lower_mines/mine_stairs", pos, yaw, 10.6, "width")
+			"tower_env_pillar":
+				_add_piece(out, "lower_mines/mine_timber_support", pos, yaw, 7.4, "height")
+			"tower_env_altar":
+				_add_piece(out, "lower_mines/mine_ore_cart", pos, yaw, 2.3, "height")
+			"tower_env_statue":
+				_add_piece(out, "lower_mines/mine_rubble", pos, yaw, 3.9, "width")
+			"tower_env_wall":
+				_add_piece(out, "lower_mines/mine_wall", pos, yaw, size, "width")
+			"tower_env_brazier":
+				_add_piece(out, "lower_mines/mine_lantern_post", pos, yaw, 2.8, "height")
+			_:
+				out.append(d.duplicate())
+
+	# Collision-free mine rails tailored to each floor's obstacle layout.
+	match floor_n:
+		1:
+			_add_rail_line(out, Vector3(4.0, 0.0, 0.0), Vector3(-40.0, 0.0, 0.0), 0.0)
+			_add_rail_line(out, Vector3(-14.0, 0.0, -10.0), Vector3(-36.0, 0.0, -10.0), 0.0)
+		2:
+			_add_rail_line(out, Vector3(2.0, 0.0, -4.5), Vector3(-38.0, 0.0, -4.5), 0.0)
+			_add_rail_line(out, Vector3(2.0, 0.0, 4.5), Vector3(-38.0, 0.0, 4.5), 0.0)
+		3:
+			_add_rail_line(out, Vector3(-2.0, 0.0, -11.0), Vector3(-38.0, 0.0, -11.0), 0.0)
+			_add_rail_line(out, Vector3(-2.0, 0.0, 11.0), Vector3(-38.0, 0.0, 11.0), 0.0)
+		4:
+			_add_rail_line(out, Vector3(3.0, 0.0, -5.0), Vector3(-39.0, 0.0, -5.0), 0.0)
+			_add_rail_line(out, Vector3(-26.0, 0.0, -9.0), Vector3(-26.0, 0.0, 9.0), 90.0)
+		5:
+			_add_rail_line(out, Vector3(4.0, 0.0, 0.0), Vector3(-41.0, 0.0, 0.0), 0.0)
+			_add_rail_line(out, Vector3(-26.0, 0.0, -21.0), Vector3(-26.0, 0.0, -7.0), 90.0)
+			_add_rail_line(out, Vector3(-26.0, 0.0, 7.0), Vector3(-26.0, 0.0, 21.0), 90.0)
+
+	# Collision-free goblin camp racks near camp flanks.
+	var camp_sets := {
+		1: [[Vector3(-18.0, 0.0, -24.0), 18.0], [Vector3(-18.0, 0.0, 24.0), 162.0], [Vector3(-34.0, 0.0, -26.0), 35.0], [Vector3(-34.0, 0.0, 26.0), 145.0]],
+		2: [[Vector3(-16.0, 0.0, -22.0), 12.0], [Vector3(-16.0, 0.0, 22.0), 168.0], [Vector3(-32.0, 0.0, -24.0), 42.0]],
+		3: [[Vector3(-10.0, 0.0, -22.0), 25.0], [Vector3(-10.0, 0.0, 22.0), 155.0], [Vector3(-34.0, 0.0, -23.0), 15.0], [Vector3(-34.0, 0.0, 23.0), 165.0]],
+		4: [[Vector3(-22.0, 0.0, -24.0), 10.0], [Vector3(-22.0, 0.0, 24.0), 170.0], [Vector3(-39.0, 0.0, -20.0), 55.0], [Vector3(-39.0, 0.0, 20.0), 125.0]],
+		5: [[Vector3(-16.0, 0.0, -26.0), 20.0], [Vector3(-16.0, 0.0, 26.0), 160.0], [Vector3(-36.0, 0.0, -24.0), 40.0], [Vector3(-36.0, 0.0, 24.0), 140.0]],
+	}
+	for entry in camp_sets.get(floor_n, camp_sets[1]):
+		var arr: Array = entry
+		_add_piece(out, "lower_mines/mine_camp_rack", arr[0] as Vector3, float(arr[1]), 1.9, "height")
+
+	# Collision-free cavern rockfall piles grounding the perimeter walls.
+	for rb in [
+		[Vector3(-43.5, 0.0, -34.0), 28.0, 5.2],
+		[Vector3(-43.5, 0.0, 34.0), 142.0, 5.2],
+		[Vector3(-24.0, 0.0, -44.0), 12.0, 5.6],
+		[Vector3(-24.0, 0.0, 44.0), 192.0, 5.6],
+		[Vector3(6.0, 0.0, -44.0), -18.0, 4.8],
+		[Vector3(6.0, 0.0, 44.0), 168.0, 4.8],
+		[Vector3(42.5, 0.0, -22.0), -75.0, 5.0],
+		[Vector3(42.5, 0.0, 22.0), -105.0, 5.0],
+	]:
+		var ra: Array = rb
+		_add_piece(out, "lower_mines/mine_rubble", ra[0] as Vector3, float(ra[1]), float(ra[2]), "width")
+
+	return out
+
+
+static func _add_rail_line(pieces: Array, start_pos: Vector3, end_pos: Vector3, yaw_deg: float) -> void:
+	var span := start_pos.distance_to(end_pos)
+	var step := 2.5
+	var count := maxi(1, int(round(span / step)))
+	for i in count + 1:
+		var t := float(i) / float(maxi(count, 1))
+		var pos := start_pos.lerp(end_pos, t)
+		_add_piece(pieces, "lower_mines/mine_rail", pos, yaw_deg, 2.65, "width")
 
 
 ## Ensure every floor has at least `want` non-boss posts far from the entrance.

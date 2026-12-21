@@ -61,6 +61,12 @@ static func run() -> Dictionary:
 			var code := str((p as Dictionary).get("code", ""))
 			if not TowerFloors.VALID_PIECES.has(code):
 				failures.append("floor %d uses unknown piece '%s'" % [floor_n, code])
+			if floor_n <= TowerData.LOWER_MINES_MAX_FLOOR:
+				if not TowerFloors.LOWER_MINES_PIECES.has(code):
+					failures.append("floor %d Lower Mines leaked non-mine piece '%s'" % [floor_n, code])
+			else:
+				if not TowerFloors.STONE_HALL_PIECES.has(code):
+					failures.append("floor %d stone hall leaked Lower Mines piece '%s'" % [floor_n, code])
 
 		var sig_parts: PackedStringArray = []
 		for ob in obstacles:
@@ -165,6 +171,10 @@ static func run() -> Dictionary:
 			var c := str((e as Dictionary).get("creature", ""))
 			if lm_all_set.has(c):
 				failures.append("endless floor %d leaked Lower Mines creature '%s'" % [deep_f, c])
+		for p in loop_spec.get("pieces", []):
+			var pc := str((p as Dictionary).get("code", ""))
+			if not TowerFloors.STONE_HALL_PIECES.has(pc):
+				failures.append("endless floor %d leaked Lower Mines piece '%s'" % [deep_f, pc])
 	for lang in Locale.CODES:
 		if Locale.line(lang, "tower_cycle").is_empty():
 			failures.append("missing tower_cycle locale key in %s" % lang)
