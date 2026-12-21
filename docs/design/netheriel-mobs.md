@@ -19,10 +19,10 @@ This document tracks the 23 unique rigged PBR 3D mob and boss meshes across Floo
 
 | Code | File | Role | Topology | Status | Source Model ID | Rigged Model ID | Bones | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `mine_warchief` | `assets/tower/mobs/mine_warchief/MineWarchief.glb` | Boss | `biped` | animated (6 clips + `MineWarchief_clips.tres`) | `01a296f7-2d77-7096-ae5a-ffb924b14ec4` | `01a296f8-007f-7f00-8191-2fffe7542abc` | 78 | Hulking tusked orc warlord with jagged greataxe and bone belt; `idle`/`walk`/`run`/`strike`/`hit`/`death` |
-| `mine_raider` | `assets/tower/mobs/mine_raider/MineRaider.glb` | Mob | `biped` | animated (6 clips + `MineRaider_clips.tres`) | `01a296fa-a9f6-7104-a912-242e878d2d21` | `01a296fb-7cb1-7464-b15a-882fa98e5488` | 78 | Armored mine orc warrior with iron battleaxe; `idle`/`walk`/`run`/`strike`/`hit`/`death` |
-| `mine_goblin` | `assets/tower/mobs/mine_goblin/MineGoblin.glb` | Mob | `biped` | animated (6 clips + `MineGoblin_clips.tres`) | `01a296fd-b9ee-7f1b-adcd-f6b0510e8609` | `01a296fe-6f13-73ba-8c83-b1dfa849330f` | 78 | Wiry goblin sapper with iron pickaxe and mining harness; `idle`/`walk`/`run`/`strike`/`hit`/`death` |
-| `mine_ogre` | `assets/tower/mobs/mine_ogre/MineOgre.glb` | Mob | `biped` | animated (6 clips + `MineOgre_clips.tres`) | `01a29700-6641-70c8-8f06-8f6798a64f14` | `01a29701-34ce-79a0-a984-a6a7422146cb` | 78 | Heavy cave ogre brute with spiked timber club; `idle`/`walk`/`run`/`strike`/`hit`/`death` |
+| `mine_warchief` | `assets/tower/mobs/mine_warchief/MineWarchief.glb` | Boss | `biped` | animated (8 clips + `MineWarchief_clips.tres`) | `01a296f7-2d77-7096-ae5a-ffb924b14ec4` | `01a296f8-007f-7f00-8191-2fffe7542abc` | 78 | Hulking tusked orc warlord with jagged greataxe and bone belt; combat-ready `idle`, `walk`/`run`/`strike`/`strike_b`/`war_cry`/`hit`/`death` |
+| `mine_raider` | `assets/tower/mobs/mine_raider/MineRaider.glb` | Mob | `biped` | animated (7 clips + `MineRaider_clips.tres`) | `01a296fa-a9f6-7104-a912-242e878d2d21` | `01a296fb-7cb1-7464-b15a-882fa98e5488` | 78 | Armored mine orc warrior with iron battleaxe; combat-ready `idle`, `walk`/`run`/`strike`/`strike_b`/`hit`/`death` |
+| `mine_goblin` | `assets/tower/mobs/mine_goblin/MineGoblin.glb` | Mob | `biped` | animated (7 clips + `MineGoblin_clips.tres`) | `01a296fd-b9ee-7f1b-adcd-f6b0510e8609` | `01a296fe-6f13-73ba-8c83-b1dfa849330f` | 78 | Wiry goblin sapper with iron pickaxe and mining harness; combat-ready `idle`, `walk`/`run`/`strike`/`strike_b`/`hit`/`death` |
+| `mine_ogre` | `assets/tower/mobs/mine_ogre/MineOgre.glb` | Mob | `biped` | animated (7 clips + `MineOgre_clips.tres`) | `01a29700-6641-70c8-8f06-8f6798a64f14` | `01a29701-34ce-79a0-a984-a6a7422146cb` | 78 | Heavy cave ogre brute with spiked timber club; combat-ready `idle`, `walk`/`run`/`strike`/`strike_b`/`hit`/`death` |
 
 ### Tier 2 — Floors 6–10: Elven Containment Ward
 
