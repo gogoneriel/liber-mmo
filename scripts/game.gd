@@ -3879,8 +3879,8 @@ func grant_tower_mob_kill(mob_pawn: CharacterBody3D, killer_id: int, killer_name
 			var wallet := _server_wallet(pid)
 			wallet["gold"] = mini(GOLD_CAP, int(wallet["gold"]) + share)
 			_push_wallet(pid)
-			if is_peer_live(pid):
-				sync_gold_drop.rpc_id(pid, mob_pawn.global_position, share, pid)
+			for peer_id in live_peers():
+				sync_gold_drop.rpc_id(peer_id, mob_pawn.global_position, share, pid)
 	var shard_count := EthRelicRules.roll_shard_drop(_loot_rng, floor_n, is_boss)
 	if shard_count > 0:
 		var owner := LootRules.random_owner(eligible, _loot_rng)
@@ -5985,7 +5985,7 @@ func _pvp_trade_pair_ok_local(target_id: int) -> bool:
 		their_nation = str((players[target_id] as Dictionary).get("faction", ""))
 	elif target != null:
 		their_nation = str(target.get("faction"))
-	var same := their_nation == my_faction or their_nation.is_empty()
+	var same := not their_nation.is_empty() and their_nation == my_faction
 	return TradeRules.pvp_cross_nation_allowed(same, _pawn_in_trade_safe_local(me), _pawn_in_trade_safe_local(target))
 
 
@@ -6030,7 +6030,8 @@ func _srv_pair_can_trade(a: int, b: int) -> Dictionary:
 	if pvp_area:
 		var fa := str((players.get(a, {}) as Dictionary).get("faction", ""))
 		var fb := str((players.get(b, {}) as Dictionary).get("faction", ""))
-		if not TradeRules.pvp_cross_nation_allowed(fa == fb, _srv_peer_in_trade_safe(a), _srv_peer_in_trade_safe(b)):
+		var same_nation := not fa.is_empty() and fa == fb
+		if not TradeRules.pvp_cross_nation_allowed(same_nation, _srv_peer_in_trade_safe(a), _srv_peer_in_trade_safe(b)):
 			return {"ok": false, "reason": "nation"}
 	return {"ok": true, "reason": ""}
 
@@ -9849,7 +9850,7 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 
 	# Spawn authoritative ground loot. Gold splits; items go to one random eligible member.
 	var loot := LootRules.roll_mob_loot(creature_code, mob_level, is_boss, _loot_rng, "drop_%d" % _next_drop_id, zone_id)
-	var drop_owner := killer_id
+	var drop_owner := 0
 	if recipients.size() > 1:
 		var gold_shares := LootRules.split_gold(int(loot.get("gold", 0)), recipients.size())
 		for i in recipients.size():
@@ -9861,7 +9862,7 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 		drop_owner = LootRules.random_owner(recipients, _loot_rng)
 	elif recipients.size() == 1:
 		drop_owner = int(recipients[0])
-	if drop_owner > 0 and not LootRules.is_loot_empty(loot):
+	if not LootRules.is_loot_empty(loot):
 		_srv_spawn_ground_drop(zone_id, mob_pawn.global_position, drop_owner, loot)
 
 

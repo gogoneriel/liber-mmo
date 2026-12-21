@@ -128,7 +128,12 @@ static func tick(statuses: Dictionary, now: float) -> Dictionary:
 			continue
 		if now >= next_tick:
 			if key == "dot":
-				(events["dot"] as Array).append({"dps": float(e.get("dps", 0.0)), "dtype": str(e.get("dtype", "physical"))})
+				(events["dot"] as Array).append({
+					"dps": float(e.get("dps", 0.0)),
+					"dtype": str(e.get("dtype", "physical")),
+					"by": int(e.get("by", -1)),
+					"by_name": str(e.get("by_name", "")),
+				})
 			elif key == "blade_storm" or key == "ground_pool":
 				var pulse := {
 					"radius": float(e.get("radius", 0.0)),
