@@ -8,6 +8,7 @@ const SHADOW_QUALITIES := ["low", "medium", "high"]
 const RECORD_DURATIONS := [60, 180, 300, 600]
 const WEBCAM_SHAPES := ["rect", "circle"]
 const WEBCAM_SIZES := ["small", "medium", "large"]
+const INTRO_WALLETS_CAP := 64
 
 
 static func defaults() -> Dictionary:
@@ -39,6 +40,8 @@ static func defaults() -> Dictionary:
 		"voice_sensitivity": 1.0,
 		"voice_input": "",
 		"voice_open_mic": true,
+		"intro_seen": false,
+		"intro_seen_wallets": [],
 	}
 
 
@@ -78,7 +81,50 @@ static func sanitize(raw: Variant) -> Dictionary:
 	out["voice_sensitivity"] = clampf(float(d.get("voice_sensitivity", out["voice_sensitivity"])), 0.25, 4.0)
 	out["voice_input"] = str(d.get("voice_input", out["voice_input"])).substr(0, 120)
 	out["voice_open_mic"] = bool(d.get("voice_open_mic", out["voice_open_mic"]))
+	out["intro_seen"] = bool(d.get("intro_seen", out["intro_seen"]))
+	out["intro_seen_wallets"] = _sanitize_wallets(d.get("intro_seen_wallets", []))
 	return out
+
+
+static func _sanitize_wallets(raw: Variant) -> Array:
+	var clean: Array = []
+	if typeof(raw) != TYPE_ARRAY:
+		return clean
+	var seen := {}
+	for entry in raw:
+		var addr := str(entry).strip_edges().to_lower()
+		if not AuthTicket.is_valid_wallet(addr):
+			continue
+		if seen.has(addr):
+			continue
+		seen[addr] = true
+		clean.append(addr)
+		if clean.size() >= INTRO_WALLETS_CAP:
+			break
+	return clean
+
+
+static func has_seen_intro(data: Dictionary, wallet: String = "") -> bool:
+	var clean := sanitize(data)
+	var addr := wallet.strip_edges().to_lower()
+	if AuthTicket.is_valid_wallet(addr):
+		var wallets: Array = clean["intro_seen_wallets"]
+		return wallets.has(addr)
+	return bool(clean["intro_seen"])
+
+
+static func mark_intro_seen_patch(data: Dictionary, wallet: String = "") -> Dictionary:
+	var clean := sanitize(data)
+	var wallets: Array = (clean["intro_seen_wallets"] as Array).duplicate()
+	var addr := wallet.strip_edges().to_lower()
+	if AuthTicket.is_valid_wallet(addr) and not wallets.has(addr):
+		wallets.append(addr)
+		while wallets.size() > INTRO_WALLETS_CAP:
+			wallets.remove_at(0)
+	return {
+		"intro_seen": true,
+		"intro_seen_wallets": wallets,
+	}
 
 
 static func load_settings(path: String = PATH) -> Dictionary:

@@ -58,11 +58,14 @@ var _castle_launch_btn: Button
 var _update_btn: Button
 var _updates_top_btn: Button
 var _bug_top_btn: Button
+var _lore_top_btn: Button
 var _war_choice_modal: Control
 var _war_choice_addr_edit: LineEdit
 var _exit_top_btn: Button
 var _updates_modal: UpdatesModalUI
 var _bug_report_modal: BugReportUI
+var _intro_overlay: IntroCinematicUI
+var _replay_intro_flag := false
 var _update_pending := false
 var _server_box: HBoxContainer
 var _join_attempt_id := 0
@@ -125,6 +128,7 @@ func _ready() -> void:
 			Game.eth_shards = clampi(int(arg.substr(9)), 0, EthRelicRules.SHARDS_CAP)
 	# Hunting zones stay closed unless a dev/test process opts in.
 	ZoneRules.hunt_enabled = "--hunt-zones" in args
+	_replay_intro_flag = "--replay-intro" in args
 	if "--server" in args:
 		_start_server("--tower" in args, "--tower-pvp" in args, "--mmorpg" in args, "--war-demo" in args)
 		return
@@ -268,6 +272,10 @@ func _build_menu() -> void:
 	_bug_report_modal = BugReportUI.new()
 	root.add_child(_bug_report_modal)
 
+	_intro_overlay = IntroCinematicUI.new()
+	_intro_overlay.finished.connect(_on_intro_finished)
+	root.add_child(_intro_overlay)
+
 	if not Game.tower_join_error.is_empty():
 		_set_status(Locale.line(Game.lang, Game.tower_join_error))
 		Game.tower_join_error = ""
@@ -298,7 +306,12 @@ func _build_menu() -> void:
 		_set_status(Game.last_disconnect_error, true)
 		Game.last_disconnect_error = ""
 	_mouse_only_focus(self)
-	AudioDirector.open_menu()
+	var should_play_intro := DisplayServer.get_name() != "headless" and not Game.autotest and (_replay_intro_flag or not Game.has_seen_intro())
+	if should_play_intro:
+		_replay_intro_flag = false
+		_open_intro()
+	else:
+		AudioDirector.open_menu()
 	if not Game.autotest and (Game.has_client_auth() or Game.is_strict_online_build()):
 		call_deferred("_sync_online_roster")
 
@@ -333,7 +346,7 @@ func _build_top_bar(parent: VBoxContainer) -> void:
 	var brand_col := VBoxContainer.new()
 	brand_col.add_theme_constant_override("separation", 0)
 	var title := MenuTheme.make_label("LIBERETHER MMO", 20, MenuTheme.GOLD_BRIGHT)
-	var sub := MenuTheme.make_label("MAGNOLIA", 10, MenuTheme.TEXT_MUTED)
+	var sub := MenuTheme.make_label("NETHERIEL · -1500", 10, MenuTheme.TEXT_MUTED)
 	brand_col.add_child(title)
 	brand_col.add_child(sub)
 	row.add_child(brand_col)
@@ -393,6 +406,13 @@ func _build_top_bar(parent: VBoxContainer) -> void:
 	_bug_top_btn.add_theme_font_size_override("font_size", 11)
 	_bug_top_btn.pressed.connect(_open_bug_report_modal)
 	row.add_child(_bug_top_btn)
+
+	# Magnolia Chronicle (Lore Book & Intro replay) button
+	_lore_top_btn = Button.new()
+	_lore_top_btn.custom_minimum_size = Vector2(96, 32)
+	_lore_top_btn.add_theme_font_size_override("font_size", 11)
+	_lore_top_btn.pressed.connect(_on_lore_top_pressed)
+	row.add_child(_lore_top_btn)
 
 	# Language pills (5 languages)
 	var langs := HBoxContainer.new()
@@ -1125,6 +1145,9 @@ func _apply_language() -> void:
 	if _bug_top_btn != null:
 		_bug_top_btn.text = Locale.line(lang, "bug_top_btn")
 		MenuTheme.apply_button(_bug_top_btn, MenuTheme.GOLD, 8, 10, 4)
+	if _lore_top_btn != null:
+		_lore_top_btn.text = Locale.line(lang, "intro_chronicle_btn")
+		MenuTheme.apply_button(_lore_top_btn, MenuTheme.GOLD, 8, 10, 4)
 	if _exit_top_btn != null:
 		_exit_top_btn.text = Locale.line(lang, "btn_exit_short")
 		_exit_top_btn.tooltip_text = Locale.line(lang, "esc_exit")
@@ -1515,6 +1538,24 @@ func _open_bug_report_modal() -> void:
 		if host.is_empty():
 			host = Game.server_address if not Game.server_address.is_empty() else Game.DEFAULT_SERVER_HOST
 		_bug_report_modal.open_panel(host)
+
+
+func _on_lore_top_pressed() -> void:
+	AudioDirector.play_ui("ui_click")
+	_open_intro()
+
+
+func _open_intro() -> void:
+	if _intro_overlay != null:
+		_intro_overlay.play_intro(true)
+
+
+func _on_intro_finished(completed: bool) -> void:
+	if completed:
+		_switch_tab("map", false)
+	else:
+		_switch_tab("hero", false)
+	_mouse_only_focus(self)
 
 
 func _on_check_updates_requested() -> void:

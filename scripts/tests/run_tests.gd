@@ -81,6 +81,7 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_war_castle_layout.gd",
 	"res://scripts/tests/test_relic_carry_rules.gd",
 	"res://scripts/tests/test_war_demo_room_rules.gd",
+	"res://scripts/tests/test_intro_lore.gd",
 ]
 
 

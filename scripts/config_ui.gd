@@ -4,6 +4,7 @@ extends Control
 ## Tabs: Audio, Video, Language (5 languages live), and Controls + Keybinds.
 
 signal closed
+signal replay_intro_requested
 
 var _open := false
 var _active_tab := "audio"
@@ -212,6 +213,30 @@ func _build_audio_tab() -> void:
 	dev_row.add_child(picker)
 	dev_card.add_child(dev_row)
 	_body_box.add_child(dev_card)
+
+	_body_box.add_child(MenuTheme.make_label(Locale.line(lang, "intro_replay_section"), 14, MenuTheme.GOLD))
+	var intro_card := PanelContainer.new()
+	intro_card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, MenuTheme.BORDER_SUBTLE, 8, 1, 12, 10))
+	var intro_row := HBoxContainer.new()
+	intro_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	intro_row.add_theme_constant_override("separation", 12)
+	var intro_desc := MenuTheme.make_label(Locale.line(lang, "intro_replay_desc"), 12, MenuTheme.TEXT_MUTED)
+	intro_desc.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	intro_desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	intro_row.add_child(intro_desc)
+	var replay_btn := Button.new()
+	replay_btn.text = Locale.line(lang, "intro_replay_btn")
+	replay_btn.custom_minimum_size = Vector2(180, 34)
+	replay_btn.focus_mode = Control.FOCUS_NONE
+	MenuTheme.apply_button(replay_btn, MenuTheme.GOLD, 8, 12, 6)
+	replay_btn.pressed.connect(func() -> void:
+		AudioDirector.play_ui("ui_click")
+		close_panel()
+		replay_intro_requested.emit()
+	)
+	intro_row.add_child(replay_btn)
+	intro_card.add_child(intro_row)
+	_body_box.add_child(intro_card)
 
 
 func _build_video_tab() -> void:

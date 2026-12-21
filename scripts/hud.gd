@@ -2917,6 +2917,27 @@ func _build_hud_modals() -> void:
 	esc.open_bug_report_requested.connect(func() -> void:
 		open_hud_panel("bug")
 	)
+	var cfg := _hud_panels["config"] as ConfigUI
+	cfg.replay_intro_requested.connect(_open_intro_replay)
+
+
+func _open_intro_replay() -> void:
+	if DisplayServer.get_name() == "headless" or Game.autotest:
+		return
+	var existing := get_node_or_null("HudIntroOverlay") as IntroCinematicUI
+	if existing != null:
+		existing.play_intro(false)
+		return
+	var overlay := IntroCinematicUI.new()
+	overlay.name = "HudIntroOverlay"
+	overlay.z_index = 250
+	add_child(overlay)
+	Game.ui_modal_open = true
+	overlay.finished.connect(func(_completed: bool) -> void:
+		Game.ui_modal_open = not _active_panel_id.is_empty()
+		overlay.queue_free()
+	)
+	overlay.play_intro(false)
 
 
 func has_open_panel() -> bool:
