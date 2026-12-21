@@ -167,10 +167,17 @@ static func palette_for(key: String, evolution := "", hostile := false) -> Dicti
 
 
 static func spawn_cast(tree: SceneTree, key: String, at: Vector3, yaw: float, ctx: Dictionary = {}) -> void:
-	if not _live(tree) or family_for(key) == "":
+	if not _live(tree):
 		return
 	var world := _world(tree)
 	if world == null:
+		return
+	if FxMobKits.has_skill(key):
+		FxMobKits.play_cast(tree, world, key, at, yaw, ctx)
+		var heavy := key in ["ogre_greatclub_smash", "warchief_leap", "orc_battle_cry", "warchief_sundering_cleave"]
+		punch(tree, 0.14 if heavy else 0.055)
+		return
+	if family_for(key) == "":
 		return
 	var evo := str(ctx.get("evolution", ""))
 	var hostile := bool(ctx.get("hostile", false))
@@ -424,6 +431,9 @@ static func spawn_zone(tree: SceneTree, key: String, at: Vector3, radius: float,
 		return
 	var world := _world(tree)
 	if world == null:
+		return
+	if FxMobKits.has_skill(key):
+		FxMobKits.play_zone(tree, world, key, at, radius, ctx)
 		return
 	var evo := str(ctx.get("evolution", ""))
 	var hostile := bool(ctx.get("hostile", false))

@@ -194,4 +194,67 @@ static func run() -> Dictionary:
 			if int(inside.get("slot", 0)) != i + 1:
 				failures.append("%s %s was not cast inside its %.0f m reach" % [class_code, reach_key, reach])
 
+	# 14. Lower Mines creatures (MobKits): never kite like mages/archers even when
+	# placed on legacy black_mage/white_mage/archer floor posts, and pick only their
+	# own D&D creature skills (zero legacy spell fallback).
+	for legacy_cls in ["black_mage", "white_mage", "archer"]:
+		var lm_ai := MobAI.new_state(post)
+		MobAI.on_damaged(lm_ai, 21)
+		var lm_close := [{"id": 21, "pos": post + Vector3(3.0, 0.0, 0.0), "alive": true, "stealthed": false, "same_faction": false}]
+		var cmd_lm := MobAI.step(lm_ai, post, post, 1.0, 10.0, true, lm_close, rng, TowerData.RANGED_HOLD_DIST, {
+			"tower_mode": true, "class_code": legacy_cls, "creature": "mine_raider", "is_boss": false,
+			"allies": [], "ready_slots": {}, "next_skill_at": 99.0, "self_hp_ratio": 1.0,
+		})
+		if (cmd_lm["intent"] as Vector2).x <= 0.0:
+			failures.append("mine_raider on %s post kited instead of closing to melee" % legacy_cls)
+
+	# 15. Lower Mines creature skill selection: each creature picks its own skills
+	# and ignores any legacy class keys even if placed on a black_mage/white_mage slot.
+	var bm_kit := SkillData.get_kit("black_mage")
+	var fake_legacy_ready := {
+		"black_rain": {"slot": 5, "skill": bm_kit[5]},
+		"dark_bolt": {"slot": 4, "skill": bm_kit[4]},
+	}
+	var no_legacy := MobAI._pick_tower_skill(reach_origin, Vector3(7.0, 0.0, 0.0), 5, 7.0, 0.0, {
+		"class_code": "black_mage", "creature": "mine_warchief", "is_boss": true,
+		"allies": [], "self_hp_ratio": 1.0, "ready_slots": fake_legacy_ready,
+	})
+	if not no_legacy.is_empty():
+		failures.append("mine_warchief picked legacy black_mage spell instead of returning empty")
+
+	# Verify every Lower Mines creature picks its authored skills at tactical distances.
+	var lm_checks := [
+		{"creature": "mine_goblin", "key": "goblin_lunge", "slot": 1, "dist": 6.0, "kind": "lane"},
+		{"creature": "mine_goblin", "key": "goblin_hamstring", "slot": 2, "dist": 2.4, "kind": "ring"},
+		{"creature": "mine_goblin", "key": "goblin_powder_toss", "slot": 3, "dist": 7.0, "kind": "ring"},
+		{"creature": "mine_raider", "key": "orc_aggressive_rush", "slot": 1, "dist": 7.0, "kind": "lane"},
+		{"creature": "mine_raider", "key": "orc_reckless_cleave", "slot": 2, "dist": 2.6, "kind": "ring"},
+		{"creature": "mine_ogre", "key": "ogre_greatclub_smash", "slot": 1, "dist": 3.2, "kind": "ring"},
+		{"creature": "mine_ogre", "key": "ogre_boulder_hurl", "slot": 2, "dist": 9.0, "kind": "ring"},
+		{"creature": "mine_warchief", "key": "orc_battle_cry", "slot": 1, "dist": 8.0, "kind": "ring"},
+		{"creature": "mine_warchief", "key": "warchief_sundering_cleave", "slot": 2, "dist": 3.2, "kind": "ring"},
+		{"creature": "mine_warchief", "key": "warchief_leap", "slot": 3, "dist": 8.5, "kind": "ring"},
+	]
+	for chk in lm_checks:
+		var ccode := str(chk["creature"])
+		var ckey := str(chk["key"])
+		var cslot := int(chk["slot"])
+		var cdist := float(chk["dist"])
+		var cskill := MobKits.get_slot(ccode, cslot)
+		var cpick := MobAI._pick_tower_skill(reach_origin, Vector3(cdist, 0.0, 0.0), 5, cdist, 0.0, {
+			"class_code": "black_mage", "creature": ccode, "is_boss": ccode == "mine_warchief",
+			"allies": [], "self_hp_ratio": 1.0,
+			"ready_slots": {ckey: {"slot": cslot, "skill": cskill}},
+		})
+		if int(cpick.get("slot", 0)) != cslot or str(cpick.get("kind", "")) != str(chk["kind"]):
+			failures.append("%s did not pick %s (got %s)" % [ccode, ckey, str(cpick)])
+
+	# 16. Floors 6+ original creatures (e.g. tower_eye) retain original class-echo behavior.
+	var eye_pick := MobAI._pick_tower_skill(reach_origin, Vector3(9.0, 0.0, 0.0), 5, 9.0, 0.0, {
+		"class_code": "black_mage", "creature": "tower_eye", "is_boss": true,
+		"allies": [], "self_hp_ratio": 1.0, "ready_slots": fake_legacy_ready,
+	})
+	if int(eye_pick.get("slot", 0)) != 5:
+		failures.append("Floors 6+ tower_eye lost its original black_rain class-echo pick")
+
 	return {"pass": failures.is_empty(), "failures": failures}
