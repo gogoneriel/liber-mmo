@@ -75,6 +75,12 @@ static func run() -> Dictionary:
 	events = StatusEffects.tick(s, 1.0)
 	if (events["dot"] as Array).size() != 1 or not is_equal_approx(float((events["dot"][0] as Dictionary)["dps"]), 25.0):
 		failures.append("dot did not tick once at 1.0 s")
+	var credited_dot := {}
+	StatusEffects.apply(credited_dot, "dot", 0.0, 3.0, {"dps": 8.0, "dtype": "physical", "interval": 1.0, "by": 11, "by_name": "Ana"})
+	var credited_events := StatusEffects.tick(credited_dot, 1.0)
+	var credited: Dictionary = (credited_events["dot"] as Array)[0] if not (credited_events["dot"] as Array).is_empty() else {}
+	if int(credited.get("by", -1)) != 11 or str(credited.get("by_name", "")) != "Ana":
+		failures.append("dot tick must keep the attacker id and name")
 	var ticks := 0
 	var now := 1.1
 	while now <= 6.2:

@@ -3844,8 +3844,7 @@ func _server_status_step(capped: float, now: float) -> void:
 	for dot_event in events["dot"]:
 		var dot: Dictionary = dot_event
 		var dot_by := int(dot.get("by", -1))
-		if is_mob and dot_by > 0:
-			last_hitter_id = dot_by
+		var dot_credit := _credit_attacker_id(dot_by)
 		var dot_amount := int(round(float(dot["dps"])))
 		var dot_attacker := _pawn_by_id(dot_by)
 		if dot_attacker != null:
@@ -3853,9 +3852,15 @@ func _server_status_step(capped: float, now: float) -> void:
 		var result: Dictionary = SkillEngine.damage(
 			rng, {}, dot_by, state,
 			dot_amount, str(dot["dtype"]), now, false)
+		if is_mob and dot_credit > 0 and int(result.get("dealt", 0)) > 0:
+			last_hitter_id = dot_credit
+			tower_hitters[dot_credit] = true
 		_emit_hit_event(dot_by, _hit_payload(result, dot_by, position, false))
 		if bool(result.get("killed", false)):
-			_server_die(str(dot.get("by_name", "O veneno")), _pvp_killer_for(dot_by), dot_by)
+			var dot_name := str(dot.get("by_name", ""))
+			if dot_name.is_empty():
+				dot_name = "O veneno"
+			_server_die(dot_name, _pvp_killer_for(dot_by), dot_by)
 	if alive:
 		for pulse_event in events["pulse"]:
 			_blade_storm_pulse(pulse_event, now)
@@ -3994,34 +3999,47 @@ func after_damage(attacker_name: String, result: Dictionary, attacker_id: int = 
 	_sync_vitals(Game.sim_clock)
 
 
-## PvP Tower: the player behind a killing blow, or 0. A clone credits its owner;
-## mobs, NPCs and the victim itself never count.
+## Player behind a killing blow on the PvP Tower or in the Abyss, or 0.
+## A clone credits its owner; mobs, NPCs and the victim itself never count.
 func _pvp_killer_for(attacker_id: int) -> int:
 	if is_mob or is_clone or attacker_id <= 0:
 		return 0
-	if not (Game.tower and Game.tower_pvp and Game.is_server):
+	var pvp_tower := Game.tower and Game.tower_pvp and Game.is_server
+	var abyss := Game.mmorpg and Game.is_server and Game.player_zone(owner_id) == ZoneRules.ZONE_HUNT_ABYSS
+	if not (pvp_tower or abyss):
+		return 0
+	var credit := _credit_attacker_id(attacker_id)
+	if credit <= 0 or credit == owner_id or not Game.players.has(credit):
 		return 0
 	var attacker := _pawn_by_id(attacker_id)
-	if attacker == null or attacker.is_mob:
-		return 0
-	var credit: int = attacker_id
-	if attacker.is_clone and attacker.clone_owner_id > 0:
-		credit = attacker.clone_owner_id
-	if credit == owner_id or not Game.players.has(credit):
+	if attacker != null and attacker.is_mob:
 		return 0
 	return credit
+
+
+## Player id behind a hit or DoT. A clone credits its owner.
+func _credit_attacker_id(attacker_id: int) -> int:
+	if attacker_id <= 0:
+		return 0
+	var attacker := _pawn_by_id(attacker_id)
+	if attacker != null and attacker.is_clone and attacker.clone_owner_id > 0:
+		return attacker.clone_owner_id
+	return attacker_id
 
 
 ## True when the killing blow came from a player pawn or that player's clone.
 func _attacker_is_player_pawn(attacker_id: int) -> bool:
 	if attacker_id <= 0:
 		return false
+	var credit := _credit_attacker_id(attacker_id)
+	if Game.players.has(credit):
+		return true
 	var attacker := _pawn_by_id(attacker_id)
 	if attacker == null or attacker.is_mob:
 		return false
 	if attacker.is_clone:
-		return attacker.clone_owner_id > 0
-	return true
+		return attacker.clone_owner_id > 0 and Game.players.has(attacker.clone_owner_id)
+	return false
 
 
 func _broadcast_blood(attacker_pos: Vector3, crit: bool, killed: bool) -> void:
