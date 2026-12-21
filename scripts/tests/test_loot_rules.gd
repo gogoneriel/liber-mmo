@@ -76,16 +76,37 @@ static func run() -> Dictionary:
 		var boss_shards := int(LootRules.roll_mob_loot("floor_warden", 10, true, rng, "b", "hunt_meadow")["eth_shards"])
 		if boss_shards < 1 or boss_shards > 3:
 			failures.append("hunting-zone boss drops 1-3 shards, got %d" % boss_shards)
-	# Party loot: gold is split exactly, the rest goes round robin.
+	# Party loot: gold is split exactly, items go to one random eligible member.
 	var shares := LootRules.split_gold(10, 3)
 	if shares != [4, 3, 3] or LootRules.split_gold(0, 2) != [0, 0] or not LootRules.split_gold(5, 0).is_empty():
 		failures.append("split_gold must add up and give the leftover to the first members: %s" % str(shares))
-	var order: Array = []
-	var cursor := 0
-	for i in 5:
-		var turn := LootRules.next_owner([11, 12, 13], cursor)
-		order.append(int(turn["owner"]))
-		cursor = int(turn["cursor"])
-	if order != [11, 12, 13, 11, 12]:
-		failures.append("party loot must rotate through the members: %s" % str(order))
+	var hitters := {11: true, 12: true, 13: true, 14: true}
+	var party := [11, 12, 13]
+	var positions := {
+		11: Vector3(0, 0, 0),
+		12: Vector3(10, 0, 0),
+		13: Vector3(50, 0, 0),
+		14: Vector3(5, 0, 0),
+	}
+	var eligible := LootRules.eligible_share_members(hitters, party, positions, Vector3.ZERO)
+	if eligible != [11, 12]:
+		failures.append("eligible share must keep party hitters within 40 m: %s" % str(eligible))
+	var no_hit := LootRules.eligible_share_members({11: true}, [11, 12], positions, Vector3.ZERO)
+	if no_hit != [11]:
+		failures.append("a party member who did not hit must stay out: %s" % str(no_hit))
+	var solo := LootRules.eligible_share_members({11: true}, [11], positions, Vector3.ZERO)
+	if solo != [11]:
+		failures.append("a solo hitter in range must stay eligible: %s" % str(solo))
+	rng.seed = 42
+	var seen := {}
+	for i in 40:
+		var owner := LootRules.random_owner(eligible, rng)
+		if owner != 11 and owner != 12:
+			failures.append("random owner must stay inside the eligible set: %d" % owner)
+			break
+		seen[owner] = true
+	if seen.size() < 2:
+		failures.append("random owner must be able to pick either eligible member")
+	if LootRules.random_owner([], rng) != 0:
+		failures.append("random owner of an empty list must be 0")
 	return {"pass": failures.is_empty(), "failures": failures}

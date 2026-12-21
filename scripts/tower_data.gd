@@ -193,6 +193,14 @@ static func from_total_xp(total: int) -> Dictionary:
 	return LevelRules.grant(1, 0, maxi(total, 0))
 
 
+## Mob or hazard death: same 1% total-XP loss as a PvP kill, but nobody
+## banks the loss. The mob never receives XP.
+static func mob_death_penalty(level: int, exp: int) -> Dictionary:
+	var res := pvp_death_penalty(level, exp)
+	res["killer_gain"] = 0
+	return res
+
+
 ## PvP Tower death penalty: the victim loses 1% of total XP (this can cost a
 ## level) and the killer gets 50% of the XP actually lost.
 static func pvp_death_penalty(level: int, exp: int) -> Dictionary:

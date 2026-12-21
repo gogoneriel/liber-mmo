@@ -35,7 +35,15 @@ Open shared rules (owner, 2026-12-11):
   Predator clear aggro immediately. No PvP on the PvE server (every nation
   fights as one side). Player death respawns at that floor’s entrance.
   Ranking stays personal best floor; PvP entries carry a `[PvP]` badge.
+- Kill EXP/gold/drops: party members who hit that mob and stand within 40 m.
+  Each eligible member gets the full kill EXP. Gold is split equally. ETH
+  pieces go to one random eligible member. A solo climber with no party is
+  eligible when they hit and are within 40 m. The War of Nations field stays
+  last-hit.
 - Clear EXP/gold: damagers and their party members on that floor.
+- Trade is open on every floor. On the PvP server, different nations may
+  trade only when both stand in that floor's Safe Zone. Same-nation trade
+  is open in combat. The War of Nations still blocks trade.
 - Tower level and EXP are per player (server tables, saved to the character
   slot), not one pool for the whole room.
 
@@ -51,8 +59,10 @@ PvP server rules (owner, 2026-12-13):
   stays 1x.
 - Dying to a player costs **1% of that player’s total cumulative XP** (can
   lose a level, never below level 1). **50% of the loss goes to the
-  killer.** Dying to a mob or a hazard costs nothing. The victim respawns
-  at the current floor’s entrance, invulnerable for a moment.
+  killer.** Dying to a mob or a hazard also costs **1% of total cumulative
+  XP**; the mob gains nothing. The same mob-death loss applies on the PvE
+  Tower and in hunting zones. The victim respawns at the current floor’s
+  entrance, invulnerable for a moment.
 
 Never changes:
 

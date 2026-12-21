@@ -9,8 +9,8 @@ const AUTO_LOOT_REACH := 3.2
 const OWNER_LOCK_SECONDS := 25.0
 const DESPAWN_SECONDS := 90.0
 const MAX_DROPS_PER_ZONE := 80
-## Party members within this many metres of the mob share its gold and take
-## turns on the rest of the loot.
+## Party members who hit the mob and stand within this many metres share
+## kill XP, split gold, and roll for the rest of the loot.
 const PARTY_SHARE_RADIUS := 40.0
 
 ## ETH Piece drop chance of a regular mob, in percent, from the weakest to the
@@ -71,6 +71,45 @@ static func next_owner(members: Array, cursor: int) -> Dictionary:
 		return {"owner": 0, "cursor": 0}
 	var idx := posmod(cursor, members.size())
 	return {"owner": int(members[idx]), "cursor": idx + 1}
+
+
+## One random eligible member owns the item drop. Empty list yields 0.
+static func random_owner(members: Array, rng: RandomNumberGenerator) -> int:
+	if members.is_empty():
+		return 0
+	if members.size() == 1 or rng == null:
+		return int(members[0])
+	return int(members[rng.randi_range(0, members.size() - 1)])
+
+
+## Party members who dealt damage to the mob and stand within `radius`.
+## `hitters` maps peer id to true. `party_ids` is the killer's party, or
+## `[killer]` when the killer has no party. A solo climber still needs the
+## hit and the range. Returns sorted peer ids.
+static func eligible_share_members(
+	hitters: Dictionary,
+	party_ids: Array,
+	positions: Dictionary,
+	mob_pos: Vector3,
+	radius: float = PARTY_SHARE_RADIUS
+) -> Array:
+	var out: Array = []
+	var seen := {}
+	for pid_v in party_ids:
+		var pid := int(pid_v)
+		if pid <= 0 or seen.has(pid):
+			continue
+		if not hitters.has(pid) and not hitters.has(str(pid)):
+			continue
+		if not positions.has(pid) and not positions.has(str(pid)):
+			continue
+		var pos: Vector3 = positions[pid] if positions.has(pid) else positions[str(pid)]
+		if pos.distance_to(mob_pos) > radius:
+			continue
+		seen[pid] = true
+		out.append(pid)
+	out.sort()
+	return out
 
 
 static func tier_for_level(mob_level: int) -> int:
