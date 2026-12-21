@@ -1,5 +1,29 @@
 [
   {
+    "build": "34",
+    "date": "2026-12-21",
+    "title": {
+      "pt-BR": "Crônica de Netheriel de Volta na Abertura",
+      "en": "Netheriel Chronicle Returns at Launch"
+    },
+    "summary": {
+      "pt-BR": "A abertura cinematográfica volta a tocar: LIBERETHER apresenta e a Crônica de Netheriel em 6 capítulos, agora com as Minas Inferiores e um chamado às armas para quem vive campanhas de fantasia.",
+      "en": "The cinematic opening plays again: LIBERETHER presents and the 6-chapter Chronicle of Netheriel, now with the Lower Mines and a call to arms for players who live for fantasy campaigns."
+    },
+    "highlights": {
+      "pt-BR": [
+        "LIBERETHER apresenta e o Livro de Lore de -1500 Netheriel voltam a abrir no lançamento desta versão",
+        "Capítulo da Torre Infinita agora conta as Minas Inferiores (Andares 1–5): goblins, orcs, ogros e o Chefe de Guerra",
+        "O botão Crônica no menu principal e Rever Crônica de Intro nas configurações continuam disponíveis"
+      ],
+      "en": [
+        "LIBERETHER presents and the -1500 Netheriel Lore Book open again on this version's launch",
+        "The Infinity Tower chapter now tells the Lower Mines (Floors 1–5): goblins, orcs, ogres, and the Warchief",
+        "The Chronicle button on the main menu and Replay Intro Chronicle in settings remain available"
+      ]
+    }
+  },
+  {
     "build": "33",
     "date": "2026-12-21",
     "title": {

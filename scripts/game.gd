@@ -16,7 +16,7 @@ const TOWER_PORT_COUNT := 1
 const WAR_DEMO_PORT := 7780
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "33"
+const BUILD_ID := "34"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
@@ -478,11 +478,11 @@ func reset_settings() -> void:
 
 
 func has_seen_intro() -> bool:
-	return SettingsStore.has_seen_intro(settings, auth_wallet)
+	return SettingsStore.has_seen_intro(settings, auth_wallet, IntroLoreData.CHRONICLE_REV)
 
 
 func mark_intro_seen() -> void:
-	update_settings(SettingsStore.mark_intro_seen_patch(settings, auth_wallet), true)
+	update_settings(SettingsStore.mark_intro_seen_patch(settings, auth_wallet, IntroLoreData.CHRONICLE_REV), true)
 
 
 func show_loading(message: String) -> void:
