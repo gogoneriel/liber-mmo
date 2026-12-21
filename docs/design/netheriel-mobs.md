@@ -38,8 +38,8 @@ This document tracks the 23 unique rigged PBR 3D mob and boss meshes across Floo
 
 | Code | File | Role | Topology | Status | Source Model ID | Rigged Model ID | Bones | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `forge_colossus` | `assets/tower/mobs/forge_colossus/ForgeColossus.glb` | Boss | `biped` | pending | — | — | — | Gilded bronze plate golem with glowing Mythallar chest core |
-| `forge_stitched` | `assets/tower/mobs/forge_stitched/ForgeStitched.glb` | Mob | `biped` | pending | — | — | — | Stitched alchemical flesh construct with iron staples |
+| `forge_colossus` | `assets/tower/mobs/forge_colossus/ForgeColossus.glb` | Boss | `biped` | rigged | `01a2971f-d50e-75b1-8d75-f05609f7a492` | `01a29720-fe23-72a5-a7e3-86bf25ad4856` | 78 | Gilded bronze plate golem with glowing Mythallar chest core |
+| `forge_stitched` | `assets/tower/mobs/forge_stitched/ForgeStitched.glb` | Mob | `biped` | rigged | `01a29722-af11-7026-9f85-ae57ab7649cf` | `01a29723-6b99-71bd-92d4-951d4b7ef5ec` | 78 | Stitched alchemical flesh construct with iron staples |
 | `forge_artificer` | `assets/tower/mobs/forge_artificer/ForgeArtificer.glb` | Mob | `biped` | pending | — | — | — | Robed -1500 Netherese artificer with brass arcane tools |
 | `forge_clay_golem` | `assets/tower/mobs/forge_clay_golem/ForgeClayGolem.glb` | Mob | `biped` | pending | — | — | — | Broad carved terracotta rune golem |
 
@@ -67,3 +67,97 @@ This document tracks the 23 unique rigged PBR 3D mob and boss meshes across Floo
 | `sanctum_arcanist` | `assets/tower/mobs/sanctum_arcanist/SanctumArcanist.glb` | Mob | `biped` | pending | — | — | — | Purple-and-gold Netherese high arcanist with unfurled golden Ether Scroll |
 | `sanctum_fiend` | `assets/tower/mobs/sanctum_fiend/SanctumFiend.glb` | Mob | `biped` | pending | — | — | — | Horned bat-winged obsidian ether fiend |
 | `sanctum_shade` | `assets/tower/mobs/sanctum_shade/SanctumShade.glb` | Mob | `biped` | pending | — | — | — | Hooded pale-cyan spectral ether wraith |
+
+## Prompt pack (owner-generated concepts)
+
+The owner generates these and saves each one under the path in its heading, as JPEG or PNG. One image per prompt and one character per image, tall portrait (3:4) when the tool allows. The whole body stays in frame with margin. The plain gray background and the bare feet on empty ground matter: these are modeling references, and a tabletop base or floor disc fuses into the mesh. Never ask for a lineup sheet. Every weapon or prop must touch the body or a hand; anything floating is cut by `tools/prune_mesh_clusters.py`.
+
+Every prompt ends with the same closing line:
+
+```
+Centered facing the camera in a neutral A-pose, entire body visible head to toe with margin, standing directly on empty ground with no circular base, no pedestal and no disc under the feet. Weathered realistic materials, soft even studio lighting, plain flat neutral medium-gray background, highly detailed, no text, no watermark, no other characters, no scenery.
+```
+
+### Tier 3 — Construct Forges
+
+#### `docs/design/images/netheriel_forge_artificer.jpg` — Forge Artificer (redraw)
+
+```
+Full-body single-character concept art for 3D modeling of a Netherese Artificer for a dark fantasy video game: middle-aged human arcane engineer with short grey hair and a trimmed beard, long layered dark slate-blue and brown robes with brass trim, a leather tool apron and belt hung with small brass instruments, brass goggles pushed up on the forehead. His right hand grips a short brass rod held downward and clear of his leg, with a small glowing amber crystal fixed firmly into the rod's tip; the crystal touches the rod, nothing floats. Left arm relaxed slightly away from the torso, leather boots.
+```
+
+#### `docs/design/images/netheriel_forge_clay_golem.jpg` — Forge Clay Golem
+
+```
+Full-body single-character concept art for 3D modeling of a Terracotta Rune Golem for a dark fantasy video game: broad stocky humanoid golem of fired reddish-brown terracotta clay with smooth rounded limbs, carved spiral and circle rune engravings across the chest, shoulders and thighs, a small round faceless head with two shallow eye hollows, thick arms hanging slightly away from the torso, heavy column legs and flat feet, small cracks and chipped edges.
+```
+
+### Tier 4 — Underdark Breach
+
+#### `docs/design/images/netheriel_breach_maw.jpg` — Breach Maw (boss)
+
+The creature floats, so for this one replace "standing directly on empty ground" in the closing line with "hovering just above empty ground".
+
+```
+Full-body single-creature concept art for 3D modeling of a Breach Maw ether parasite boss for a dark fantasy video game: a large floating aberration with a bulbous ridged violet-grey body, one huge vertical toothed mouth splitting the front of the body, four long spindly clawed arms spread out to the sides, and a thick segmented armored tail curling down beneath it with its tip just above the ground. Faint purple glow inside the mouth, no eyes, slick chitin and wet hide.
+```
+
+#### `docs/design/images/netheriel_breach_flayer.jpg` — Breach Flayer
+
+```
+Full-body single-character concept art for 3D modeling of a Breach Flayer psionic deep-mage for a dark fantasy video game: tall gaunt humanoid with smooth pale lavender skin, a bulbous hairless head and a cluster of four short tentacles hanging from the lower face, small blank white eyes, high-collared layered dark violet robes with silver trim, long thin fingers, arms relaxed slightly away from the body, soft boots.
+```
+
+#### `docs/design/images/netheriel_breach_hulk.jpg` — Breach Hulk
+
+```
+Full-body single-character concept art for 3D modeling of a Breach Hulk tunneling brute for a dark fantasy video game: hulking upright beetle-like humanoid with thick rust-brown chitin plates over the back, shoulders and limbs, a broad flat head with two large curved mandibles and a row of small dark eyes, massive forearms ending in three long digging claws held slightly away from the torso, short heavy legs with clawed feet.
+```
+
+### Tier 5 — Scroll Vaults
+
+#### `docs/design/images/netheriel_vault_maw_colossus.jpg` — Vault Maw Colossus (boss)
+
+```
+Full-body single-character concept art for 3D modeling of a Vault Maw Colossus boss for a dark fantasy video game: colossal hunched granite giant with a smooth faceless head, a wide jagged toothed mouth set into its belly, cracked dark-grey stone skin with faint golden rune lines, a ragged stone-cloth loin wrap, and a huge rune-carved stone warhammer gripped in its right hand with the head resting on the ground beside its foot. Left arm hanging slightly away from the torso.
+```
+
+#### `docs/design/images/netheriel_vault_hammerer.jpg` — Vault Hammerer
+
+```
+Full-body single-character concept art for 3D modeling of a Vault Hammerer guard for a dark fantasy video game: tall muscular humanoid carved from pale grey stone with a plain smooth head, chiselled muscle forms and fine cracks, a simple stone belt, holding a long stone sledgehammer downward in the right hand with its head near the ground, left arm relaxed slightly away from the torso, flat stone feet.
+```
+
+#### `docs/design/images/netheriel_vault_automaton.jpg` — Vault Automaton
+
+```
+Full-body single-character concept art for 3D modeling of a Vault Automaton shield construct for a dark fantasy video game: stocky articulated humanoid of dark basalt plates joined by visible ball joints at the shoulders, elbows, knees and hips, a squat helmet-like head with a single narrow glowing gold slit, a thick rectangular basalt tower shield strapped to its left forearm, right fist relaxed slightly away from the torso, broad flat feet.
+```
+
+### Tier 6 — Mythallar Sanctum
+
+#### `docs/design/images/netheriel_sanctum_horror.jpg` — Sanctum Horror (boss)
+
+Shown in a three-quarter side view so the whole length of the body reads; for this one replace "Centered facing the camera in a neutral A-pose" in the closing line with "Shown in a three-quarter side view, coiled on the ground".
+
+```
+Full-body single-creature concept art for 3D modeling of a Sanctum Horror ether-worm boss for a dark fantasy video game: a colossal segmented worm-like aberration with a raised front body, a wide horned head with a mouth full of curved fangs, rows of long spines down its back, six spindly clawed legs along the front half of the body, and a long tapering tail coiled on the ground. Dark plum chitin with faint violet glow between the plates.
+```
+
+#### `docs/design/images/netheriel_sanctum_arcanist.jpg` — Sanctum Arcanist
+
+```
+Full-body single-character concept art for 3D modeling of a Netherese High Arcanist for a dark fantasy video game: tall pale elderly human mage with long white hair, layered deep purple and gold robes with a high collar and gold embroidery, holding a long unrolled golden scroll in both hands in front of the waist, the scroll's ends hanging down and touching the robe, glowing faint gold script on the scroll, soft slippers.
+```
+
+#### `docs/design/images/netheriel_sanctum_fiend.jpg` — Sanctum Fiend
+
+```
+Full-body single-character concept art for 3D modeling of a Sanctum Fiend for a dark fantasy video game: lean muscular humanoid fiend with glossy obsidian-black skin, two curved horns, small glowing violet eyes, large bat-like wings folded half-open behind the shoulders and attached to the back, long clawed fingers, arms relaxed slightly away from the torso, digitigrade legs with clawed feet, a thin tail touching the ground.
+```
+
+#### `docs/design/images/netheriel_sanctum_shade.jpg` — Sanctum Shade
+
+```
+Full-body single-character concept art for 3D modeling of a Sanctum Shade spectral wraith for a dark fantasy video game: tall gaunt hooded humanoid ghost of pale translucent cyan light, a deep hood hiding the face except two faint white eyes, long tattered robe whose hem reaches all the way down to the ground, thin clawed hands relaxed slightly away from the body.
+```
