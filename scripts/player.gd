@@ -727,7 +727,7 @@ func _mount_body_mesh() -> void:
 			"pinning_shot", "arrow_rain", "backstep_volley", "fade", "explosive_trap", "predator",
 			"white_rain", "cure", "bastion", "zeal", "cleanse", "sanctuary",
 			"mana_shield", "shrink", "slumber_mist", "dark_bolt", "black_rain", "meteor",
-			"cast", "strike_b", "strike_c",
+			"cast", "strike_b", "strike_c", "war_cry",
 		]:
 			if not anim.has_animation(clip_name):
 				continue
