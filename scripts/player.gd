@@ -1851,6 +1851,12 @@ func _play_cast_anim(slot: int, fx_ctx: Dictionary = {}) -> void:
 	var clip_key := key
 	if key == "unbreakable" and anim != null and not anim.has_animation(key) and anim.has_animation("crescent_cut"):
 		clip_key = "crescent_cut"
+	var anim_override := str(skill.get("anim", ""))
+	if anim != null and not anim_override.is_empty() and anim.has_animation(anim_override):
+		var ov_len := _clip_length(anim_override)
+		var ov_span := 1.15 if anim_override == "war_cry" else (0.82 if anim_override == "strike_b" else 0.58)
+		_play_action_anim(anim_override, ov_span, ov_len / ov_span if ov_len > 0.05 else 1.0, "skill", BattleMotion.skill_commit(ov_span, is_ult))
+		return
 	if anim != null and not clip_key.is_empty() and anim.has_animation(clip_key):
 		var length := _clip_length(clip_key)
 		var span := maxf(length, 0.28)
@@ -1868,6 +1874,9 @@ func _play_cast_anim(slot: int, fx_ctx: Dictionary = {}) -> void:
 ## string snap instead of a blade arc.
 func _play_swing_fx(variant: int, swing_yaw: float = NAN) -> void:
 	var yaw := rotation.y if is_nan(swing_yaw) else swing_yaw
+	if _has_mob_kit():
+		FxLibrary.slash_arc(get_tree(), global_position, yaw, MobKits.slash_tint(_creature_code()), posmod(variant, 2))
+		return
 	var tint := FxLibrary.color_for_class(class_code)
 	if class_code == "white_mage" or class_code == "black_mage":
 		FxLibrary.staff_flash(get_tree(), global_position, yaw, tint, posmod(variant, AttackVariants.COUNT))
@@ -1882,14 +1891,16 @@ func _play_swing_fx(variant: int, swing_yaw: float = NAN) -> void:
 
 func _play_attack_anim(variant: int = 0, as_skill: bool = false) -> void:
 	# `variant` is the clip index. A class that does not cycle stays on strike.
-	var index := 0 if not AttackVariants.cycles(class_code) else posmod(variant, AttackVariants.COUNT)
+	var has_mob_kit := _has_mob_kit()
+	var index := posmod(variant, maxi(1, _anim_strikes.size())) if has_mob_kit else (0 if not AttackVariants.cycles(class_code) else posmod(variant, AttackVariants.COUNT))
 	if not as_skill:
 		_swing_variant = index
-		AudioDirector.play_pawn(AudioDirector.golpe_cue(class_code, index), self, 0.9 + float(index) * 0.08)
+		var audio_code := _creature_code() if has_mob_kit else class_code
+		AudioDirector.play_pawn(AudioDirector.golpe_cue(audio_code, index), self, 0.9 + float(index) * 0.08)
 	var clip := _anim_strike
 	if index < _anim_strikes.size():
 		clip = _anim_strikes[index]
-	var timing := BattleMotion.attack_timing(class_code, index)
+	var timing := BattleMotion.attack_timing("warrior" if has_mob_kit else class_code, index)
 	var span := float(timing["span"])
 	var commit := float(timing["commit"])
 	var kind := "skill" if as_skill else "attack"
@@ -1907,7 +1918,7 @@ func _play_attack_anim(variant: int = 0, as_skill: bool = false) -> void:
 func _queue_melee_hit_stop(variant: int, hit_ids: Array, crits: Array, killeds: Array) -> void:
 	if hit_ids.is_empty():
 		return
-	if class_code == "archer" or class_code == "white_mage" or class_code == "black_mage":
+	if not _has_mob_kit() and (class_code == "archer" or class_code == "white_mage" or class_code == "black_mage"):
 		return
 	var has_crit := false
 	for c in crits:
@@ -2085,7 +2096,8 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 	# A marked enemy past the shot is not a cast. Drop it before the
 	# cooldown, so Auto can keep walking to the 16 m stop and fire there.
 	# An unlocked swing still leaves on the facing.
-	if class_code == "white_mage" or class_code == "black_mage":
+	var mob_melee := _has_mob_kit()
+	if not mob_melee and (class_code == "white_mage" or class_code == "black_mage"):
 		var marked := _pawn_by_id(swing_target)
 		if marked != null and marked.alive and _is_enemy(marked):
 			var away := Vector2(marked.position.x - position.x, marked.position.z - position.z).length()
@@ -2099,7 +2111,7 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 			return
 		var auto_dist := Vector2(auto_foe.position.x - position.x, auto_foe.position.z - position.z).length()
 		var in_melee := AimRules.in_skill_range(auto_dist, SkillData.ATTACK_RANGE)
-		var in_arrow := AimRules.basic_attack_mode(class_code, auto_dist) == "arrow"
+		var in_arrow := not mob_melee and AimRules.basic_attack_mode(class_code, auto_dist) == "arrow"
 		if not in_melee and not in_arrow:
 			return
 	next_cast[0] = now + swing_cooldown
@@ -2107,12 +2119,12 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 	_note_cast(0, float(next_cast[0]))
 	if not Game.preview:
 		accepted_swings += 1
-	var variant := AttackVariants.variant_for_swing(class_code, swings_before)
+	var variant := AttackVariants.variant_for_swing("warrior" if mob_melee else class_code, swings_before)
 	# A mage's Golpe is a school bolt at every distance, including point
 	# blank. An old ground-cast point must not steal the aim: with a marked
 	# enemy inside the shot the bolt tracks them, otherwise it flies on the
 	# facing and can miss.
-	if class_code == "white_mage" or class_code == "black_mage":
+	if not mob_melee and (class_code == "white_mage" or class_code == "black_mage"):
 		_cast_has_point = false
 		queued_cast_yaw = rotation.y
 		var bolt := SkillData.basic_bolt(class_code)
@@ -2132,7 +2144,7 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 		# leaves the ground: the same 25 physical fly at the marked enemy
 		# instead of the arc (basic-arrow addendum). The flight sweep, the
 		# walls and the plinth are the same as every other arrow.
-		if AimRules.basic_attack_mode(class_code, face.length()) == "arrow":
+		if not mob_melee and AimRules.basic_attack_mode(class_code, face.length()) == "arrow":
 			var arrow := SkillData.basic_arrow()
 			if Game.tower and is_mob:
 				arrow["damage"] = Vector2i(swing_damage, swing_damage)
@@ -2200,7 +2212,7 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 
 func _present_swing(variant: int, hit_ids: Array, hps: Dictionary, bleeds: Array, crits: Array, killeds: Array) -> void:
 	if Game.preview:
-		if class_code != "white_mage" and class_code != "black_mage":
+		if _has_mob_kit() or (class_code != "white_mage" and class_code != "black_mage"):
 			AimIndicator.spawn_swing_flash(get_tree(), position, rotation.y)
 		_play_attack_anim(variant)
 		_play_swing_fx(variant, rotation.y)
@@ -2464,7 +2476,7 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 			StatusEffects.apply(target_pawn.state["statuses"], "root", now, float(skill["root"]))
 			target_pawn._sync_status_flags(now)
 		return
-	if key == "charge":
+	if key == "charge" or kind == "dash":
 		_dash_to(target_pawn, float(skill.get("dash_stop", 2.0)), float(skill["range"]))
 	elif skill.has("teleport_behind"):
 		_step_behind(target_pawn, float(skill.get("teleport_behind", 1.2)))
@@ -2539,6 +2551,34 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 		StatusEffects.apply(statuses, "crit_buff", now, float(skill["buff_time"]),
 			{"chance": float(skill["crit_chance"]), "mult": float(skill.get("crit_mult", 1.5))})
 		return true
+	if kind == "self" and skill.has("ally_rally_radius"):
+		var window := float(skill.get("buff_time", 8.0))
+		var rally_r := float(skill["ally_rally_radius"])
+		var my_faction := str(info.get("faction", ""))
+		var my_floor := int(info.get("floor", info.get("tower_floor", Game.tower_floor))) if Game.tower else 0
+		if skill.has("haste"):
+			StatusEffects.apply(statuses, "haste", now, window, {"value": float(skill["haste"])})
+		if skill.has("damage_bonus"):
+			StatusEffects.apply(statuses, "damage_buff", now, window, {"value": float(skill["damage_bonus"])})
+		for node in get_tree().get_nodes_in_group("players"):
+			var other := node as CharacterBody3D
+			if other == null or other == self or not other.alive or not other.is_mob:
+				continue
+			if not Game.are_allies(str(other.info.get("faction", "")), my_faction):
+				continue
+			if Game.tower:
+				var ofloor := int(other.info.get("floor", other.info.get("tower_floor", Game.tower_floor)))
+				if ofloor != my_floor:
+					continue
+			if Vector2(other.position.x - position.x, other.position.z - position.z).length() > rally_r:
+				continue
+			var ostatuses: Dictionary = other.state["statuses"]
+			if skill.has("haste"):
+				StatusEffects.apply(ostatuses, "haste", now, window, {"value": float(skill["haste"])})
+			if skill.has("damage_bonus"):
+				StatusEffects.apply(ostatuses, "damage_buff", now, window, {"value": float(skill["damage_bonus"])})
+			other._sync_status_flags(now)
+		return true
 	if kind == "self" and (skill.has("haste") or skill.has("damage_bonus")) and not skill.has("damage"):
 		var window := float(skill.get("buff_time", 0.0))
 		if skill.has("haste"):
@@ -2561,6 +2601,8 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 		var stomped := position
 		_hit_enemies_in_radius(skill, float(skill["radius"]), now)
 		_mark_area(stomped, float(skill["radius"]), _area_mark_time(skill), "", str(skill.get("key", "")))
+		if skill.has("self_damage_bonus"):
+			StatusEffects.apply(statuses, "damage_buff", now, float(skill.get("buff_time", 5.0)), {"value": float(skill["self_damage_bonus"])})
 		if skill.has("backstep"):
 			_step_back(float(skill["backstep"]))
 		return true
@@ -3086,6 +3128,8 @@ func _apply_hit_statuses(skill: Dictionary, target_pawn: CharacterBody3D, now: f
 		StatusEffects.apply(target_statuses, "root", now, float(skill["root"]), tag)
 	if skill.has("silence"):
 		StatusEffects.apply(target_statuses, "silence", now, float(skill["silence"]), tag)
+	if skill.has("blind"):
+		StatusEffects.apply(target_statuses, "blind", now, float(skill["blind"]), tag)
 	if skill.has("dot"):
 		var dot_data := {
 			"dps": float(skill["dot"]), "dtype": str(skill.get("dot_type", "physical")), "interval": 1.0,
@@ -3633,15 +3677,17 @@ func _mob_ai_step(now: float, phase_running: bool, floor_peers: Array = []) -> v
 		})
 	var next_swing := float((state["next_cast"] as Dictionary).get(0, 0.0))
 	var can_act := StatusEffects.can_act(state["statuses"], now)
+	var creature := _creature_code()
+	var has_kit := _has_mob_kit()
 	var mage := class_code == "white_mage" or class_code == "black_mage"
-	var ranged := mage or (Game.tower and class_code == "archer")
-	var hold := (TowerData.RANGED_HOLD_DIST if Game.tower else AimRules.CHASE_ARROW_STOP) if ranged else -1.0
+	var ranged := false if has_kit else (mage or (Game.tower and class_code == "archer"))
+	var hold := -1.0 if has_kit else ((TowerData.RANGED_HOLD_DIST if Game.tower else AimRules.CHASE_ARROW_STOP) if ranged else -1.0)
 	var opts := {}
 	if Game.tower:
 		var ready_slots := {}
 		var ai_mode := str(_mob_ai.get("mode", "wander"))
 		if can_act and ai_mode == "chase" and now >= _mob_next_skill and not players.is_empty():
-			var kit := SkillData.get_kit(class_code)
+			var kit := MobKits.get_kit(creature) if has_kit else SkillData.get_kit(class_code)
 			for slot_i in range(1, kit.size()):
 				var skill: Dictionary = kit[slot_i]
 				if not bool(skill.get("active", false)):
@@ -3652,6 +3698,7 @@ func _mob_ai_step(now: float, phase_running: bool, floor_peers: Array = []) -> v
 		opts = {
 			"tower_mode": true,
 			"class_code": class_code,
+			"creature": creature,
 			"is_boss": bool(info.get("boss", false)),
 			"allies": allies,
 			"ready_slots": ready_slots,
@@ -5097,7 +5144,17 @@ func _key_to_slot(key: int) -> int:
 	return -1
 
 
+func _creature_code() -> String:
+	return str(info.get("creature", "")) if is_mob else ""
+
+
+func _has_mob_kit() -> bool:
+	return is_mob and MobKits.has_kit(_creature_code())
+
+
 func _skill(slot: int) -> Dictionary:
+	if _has_mob_kit():
+		return MobKits.get_slot(_creature_code(), slot)
 	var lv := _progression_level()
 	if lv < 0:
 		return SkillData.get_class_slot(class_code, slot, evolutions)
@@ -5702,7 +5759,7 @@ func apply_sync_vitals(hp: float, mp: float, is_alive: bool, invuln_until: float
 
 
 func apply_sync_swing(hit_ids: Array, hps: Dictionary, swing_pos: Vector3 = Vector3.ZERO, swing_yaw: float = 0.0, variant: int = 0, bleeds: Array = [], crits: Array = [], killeds: Array = []) -> void:
-	var mage := class_code == "white_mage" or class_code == "black_mage"
+	var mage := not _has_mob_kit() and (class_code == "white_mage" or class_code == "black_mage")
 	if not mage:
 		AimIndicator.spawn_swing_flash(get_tree(), swing_pos, swing_yaw)
 	if arm == null:

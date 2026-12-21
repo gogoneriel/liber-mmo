@@ -31,6 +31,7 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_aim_rules.gd",
 	"res://scripts/tests/test_aim_shapes.gd",
 	"res://scripts/tests/test_mob_ai.gd",
+	"res://scripts/tests/test_mob_kits.gd",
 	"res://scripts/tests/test_level_rules.gd",
 	"res://scripts/tests/test_skill_progression_rules.gd",
 	"res://scripts/tests/test_daily_rules.gd",

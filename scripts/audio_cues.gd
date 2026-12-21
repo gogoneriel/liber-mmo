@@ -94,6 +94,8 @@ static func path_for(cue: String) -> String:
 
 
 static func golpe_cue(class_code: String, _variant: int = 0) -> String:
+	if MobKits.has_kit(class_code):
+		return MobKits.golpe_cue(class_code)
 	return str(GOLPE_FAMILY.get(SkillData.normalize_class(class_code), "golpe_steel"))
 
 
@@ -103,6 +105,8 @@ static func cast_cue(class_code: String, skill_key: String) -> String:
 		var unique := "res://assets/audio/skills/%s.ogg" % skill_key
 		if ResourceLoader.exists(unique):
 			return unique
+		if MobKits.has_skill_key(skill_key):
+			return MobKits.cast_cue(skill_key)
 	return str(CAST_FAMILY.get(SkillData.normalize_class(class_code), "cast_steel"))
 
 

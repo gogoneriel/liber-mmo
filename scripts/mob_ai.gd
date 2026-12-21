@@ -248,8 +248,10 @@ static func _chase_target(
 			return cmd
 
 	# 3. Ranged vs melee spacing, kiting, flanking, and strike wind-up.
+	var creature := str(opts.get("creature", ""))
+	var has_creature_kit := MobKits.has_kit(creature)
 	var class_code := str(opts.get("class_code", "warrior"))
-	var ranged := hold_dist > 0.0 or TowerData.RANGED_CLASSES.has(class_code)
+	var ranged := false if has_creature_kit else (hold_dist > 0.0 or TowerData.RANGED_CLASSES.has(class_code))
 	var reach := (TowerData.RANGED_HOLD_DIST if hold_dist < 0.0 else hold_dist) if ranged else SkillData.ATTACK_RANGE
 
 	if ranged:
@@ -352,6 +354,9 @@ static func _pick_tower_skill(pos: Vector3, target_pos: Vector3, target_id: int,
 	var ready: Dictionary = opts.get("ready_slots", {})
 	if ready.is_empty():
 		return {}
+	var creature := str(opts.get("creature", ""))
+	if MobKits.has_kit(creature):
+		return _pick_creature_skill(creature, pos, target_pos, target_id, dist, yaw, ready)
 	var class_code := str(opts.get("class_code", "warrior"))
 	var is_boss := bool(opts.get("is_boss", false))
 	var self_hp := float(opts.get("self_hp_ratio", 1.0))
@@ -461,6 +466,109 @@ static func _pick_tower_skill(pos: Vector3, target_pos: Vector3, target_id: int,
 				var r := float((e["skill"] as Dictionary).get("radius", 4.0))
 				return {"slot": int(e["slot"]), "target_id": target_id, "has_point": true, "point": tpt,
 					"kind": "ring", "radius": r, "length": 0.0, "telegraph_pos": target_pos, "yaw": yaw, "duration": 0.82}
+	return {}
+
+
+static func _pick_creature_skill(
+		creature: String,
+		pos: Vector3,
+		target_pos: Vector3,
+		target_id: int,
+		dist: float,
+		yaw: float,
+		ready: Dictionary,
+) -> Dictionary:
+	var tpt := Vector2(target_pos.x, target_pos.z)
+	match creature:
+		"mine_goblin":
+			if ready.has("goblin_lunge"):
+				var e: Dictionary = ready["goblin_lunge"]
+				var sk: Dictionary = e["skill"]
+				var min_r := float(sk.get("min_range", 3.2))
+				var max_r := float(sk.get("range", 9.0))
+				if dist >= min_r and dist <= max_r:
+					return {"slot": int(e["slot"]), "target_id": target_id, "has_point": false, "point": Vector2.ZERO,
+						"kind": "lane", "radius": float(sk.get("telegraph_radius", 1.3)),
+						"length": minf(dist + 0.6, max_r + 0.5), "telegraph_pos": pos, "yaw": yaw,
+						"duration": float(sk.get("windup", 0.58))}
+			if ready.has("goblin_hamstring"):
+				var e: Dictionary = ready["goblin_hamstring"]
+				var sk: Dictionary = e["skill"]
+				var r := float(sk.get("radius", 3.0))
+				if dist <= r:
+					return {"slot": int(e["slot"]), "target_id": 0, "has_point": false, "point": Vector2.ZERO,
+						"kind": "ring", "radius": r, "length": 0.0, "telegraph_pos": pos, "yaw": yaw,
+						"duration": float(sk.get("windup", 0.62))}
+			if ready.has("goblin_powder_toss"):
+				var e: Dictionary = ready["goblin_powder_toss"]
+				var sk: Dictionary = e["skill"]
+				var min_r := float(sk.get("min_range", 4.0))
+				var max_r := float(sk.get("range", 10.0))
+				if dist >= min_r and dist <= max_r:
+					return {"slot": int(e["slot"]), "target_id": target_id, "has_point": true, "point": tpt,
+						"kind": "ring", "radius": float(sk.get("radius", 3.2)), "length": 0.0,
+						"telegraph_pos": target_pos, "yaw": yaw, "duration": float(sk.get("windup", 0.78))}
+		"mine_raider":
+			if ready.has("orc_aggressive_rush"):
+				var e: Dictionary = ready["orc_aggressive_rush"]
+				var sk: Dictionary = e["skill"]
+				var min_r := float(sk.get("min_range", 3.6))
+				var max_r := float(sk.get("range", 11.0))
+				if dist >= min_r and dist <= max_r:
+					return {"slot": int(e["slot"]), "target_id": target_id, "has_point": false, "point": Vector2.ZERO,
+						"kind": "lane", "radius": float(sk.get("telegraph_radius", 1.6)),
+						"length": minf(dist + 0.8, max_r + 0.5), "telegraph_pos": pos, "yaw": yaw,
+						"duration": float(sk.get("windup", 0.68))}
+			if ready.has("orc_reckless_cleave"):
+				var e: Dictionary = ready["orc_reckless_cleave"]
+				var sk: Dictionary = e["skill"]
+				var r := float(sk.get("radius", 3.6))
+				if dist <= r:
+					return {"slot": int(e["slot"]), "target_id": 0, "has_point": false, "point": Vector2.ZERO,
+						"kind": "ring", "radius": r, "length": 0.0, "telegraph_pos": pos, "yaw": yaw,
+						"duration": float(sk.get("windup", 0.70))}
+		"mine_ogre":
+			if ready.has("ogre_greatclub_smash"):
+				var e: Dictionary = ready["ogre_greatclub_smash"]
+				var sk: Dictionary = e["skill"]
+				var r := float(sk.get("radius", 4.2))
+				if dist <= r:
+					return {"slot": int(e["slot"]), "target_id": 0, "has_point": false, "point": Vector2.ZERO,
+						"kind": "ring", "radius": r, "length": 0.0, "telegraph_pos": pos, "yaw": yaw,
+						"duration": float(sk.get("windup", 0.85))}
+			if ready.has("ogre_boulder_hurl"):
+				var e: Dictionary = ready["ogre_boulder_hurl"]
+				var sk: Dictionary = e["skill"]
+				var min_r := float(sk.get("min_range", 5.5))
+				var max_r := float(sk.get("range", 13.0))
+				if dist >= min_r and dist <= max_r:
+					return {"slot": int(e["slot"]), "target_id": target_id, "has_point": true, "point": tpt,
+						"kind": "ring", "radius": float(sk.get("radius", 2.8)), "length": 0.0,
+						"telegraph_pos": target_pos, "yaw": yaw, "duration": float(sk.get("windup", 0.88))}
+		"mine_warchief":
+			if ready.has("orc_battle_cry") and dist <= 14.0:
+				var e: Dictionary = ready["orc_battle_cry"]
+				var sk: Dictionary = e["skill"]
+				return {"slot": int(e["slot"]), "target_id": 0, "has_point": false, "point": Vector2.ZERO,
+					"kind": "ring", "radius": float(sk.get("telegraph_radius", 4.5)), "length": 0.0,
+					"telegraph_pos": pos, "yaw": yaw, "duration": float(sk.get("windup", 0.72))}
+			if ready.has("warchief_leap"):
+				var e: Dictionary = ready["warchief_leap"]
+				var sk: Dictionary = e["skill"]
+				var min_r := float(sk.get("min_range", 4.5))
+				var max_r := float(sk.get("range", 12.5))
+				if dist >= min_r and dist <= max_r:
+					return {"slot": int(e["slot"]), "target_id": target_id, "has_point": true, "point": tpt,
+						"kind": "ring", "radius": float(sk.get("radius", 4.2)), "length": 0.0,
+						"telegraph_pos": target_pos, "yaw": yaw, "duration": float(sk.get("windup", 0.88))}
+			if ready.has("warchief_sundering_cleave"):
+				var e: Dictionary = ready["warchief_sundering_cleave"]
+				var sk: Dictionary = e["skill"]
+				var r := float(sk.get("radius", 4.6))
+				if dist <= r:
+					return {"slot": int(e["slot"]), "target_id": 0, "has_point": false, "point": Vector2.ZERO,
+						"kind": "ring", "radius": r, "length": 0.0, "telegraph_pos": pos, "yaw": yaw,
+						"duration": float(sk.get("windup", 0.78))}
 	return {}
 
 
