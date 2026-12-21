@@ -85,6 +85,11 @@ const CREATURES := {
 const MELEE_BOSS := "floor_warden"
 const RANGED_BOSS := "tower_eye"
 const RANGED_CLASSES := ["archer", "white_mage", "black_mage"]
+## Floors 1-5 host the -1500 Netheriel Lower Mines tier; Floors 6+ (including
+## endless loop Floors 21-25) stay on the original class-echo roster.
+const LOWER_MINES_MAX_FLOOR := 5
+const LOWER_MINES_BOSS := "mine_warchief"
+const LOWER_MINES_TRASH := ["mine_goblin", "mine_raider", "mine_ogre"]
 ## Visual size on top of the 2.2 m class body. Capsules never change.
 const CREATURE_SCALE := {
 	"crypt_brute": 1.15,
@@ -95,6 +100,10 @@ const CREATURE_SCALE := {
 	"lumen_monk": 1.0,
 	"floor_warden": 1.0,
 	"tower_eye": 1.0,
+	"mine_goblin": 0.85,
+	"mine_raider": 1.0,
+	"mine_ogre": 1.2,
+	"mine_warchief": 1.15,
 }
 
 ## Index (floor - 1) % 6. The boss is the first class of the trio.

@@ -58,6 +58,11 @@ const MESH_BODIES := {
 	"tripo_lumen_monk": {"scene": "res://assets/tower/mobs/lumen_monk/LumenMonk.glb", "clips": "res://assets/tower/mobs/lumen_monk/LumenMonk_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 	"tripo_floor_warden": {"scene": "res://assets/tower/mobs/floor_warden/FloorWarden.glb", "clips": "res://assets/tower/mobs/floor_warden/FloorWarden_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 	"tripo_tower_eye": {"scene": "res://assets/tower/mobs/tower_eye/TowerEye.glb", "clips": "res://assets/tower/mobs/tower_eye/TowerEye_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	# -1500 Netheriel Lower Mines creatures (Floors 1-5, docs/design/netheriel-mobs.md).
+	"tripo_mine_goblin": {"scene": "res://assets/tower/mobs/mine_goblin/MineGoblin.glb", "clips": "res://assets/tower/mobs/mine_goblin/MineGoblin_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_mine_raider": {"scene": "res://assets/tower/mobs/mine_raider/MineRaider.glb", "clips": "res://assets/tower/mobs/mine_raider/MineRaider_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_mine_ogre": {"scene": "res://assets/tower/mobs/mine_ogre/MineOgre.glb", "clips": "res://assets/tower/mobs/mine_ogre/MineOgre_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_mine_warchief": {"scene": "res://assets/tower/mobs/mine_warchief/MineWarchief.glb", "clips": "res://assets/tower/mobs/mine_warchief/MineWarchief_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 }
 const PLINTH_RADIUS := 3.0
 const TARGET_RANGE := 30.0

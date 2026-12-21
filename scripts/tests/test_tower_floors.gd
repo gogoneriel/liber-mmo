@@ -12,8 +12,11 @@ static func run() -> Dictionary:
 
 	var seen_layouts := {}
 	var seen_creatures := {}
+	var seen_original_creatures := {}
 	var seen_weaknesses := {}
 	var safe_reach := 11.0
+	var lm_trash_set := {"mine_goblin": true, "mine_raider": true, "mine_ogre": true}
+	var lm_all_set := {"mine_goblin": true, "mine_raider": true, "mine_ogre": true, "mine_warchief": true}
 
 	for floor_n in range(1, TowerFloors.FLOOR_COUNT + 1):
 		var spec := TowerFloors.spec(floor_n)
@@ -25,6 +28,9 @@ static func run() -> Dictionary:
 		# Localization completeness for floor name, tier, and optional modifier
 		var name_key := str(spec.get("name_key", ""))
 		var tier_key := str(spec.get("tier_key", ""))
+		if floor_n <= TowerData.LOWER_MINES_MAX_FLOOR:
+			if tier_key != "tower_tier_lower_mines" or name_key != "tower_lm_f%d" % floor_n:
+				failures.append("floor %d missing Lower Mines locale keys (%s / %s)" % [floor_n, tier_key, name_key])
 		var mod_key := str(spec.get("modifier", ""))
 		for lang in Locale.CODES:
 			if Locale.line(lang, name_key).is_empty():
@@ -83,6 +89,7 @@ static func run() -> Dictionary:
 		var enemies: Array = spec.get("enemies", [])
 		var boss_count := 0
 		var trash_count := 0
+		var lm_counts := {"mine_goblin": 0, "mine_raider": 0, "mine_ogre": 0}
 		for e in enemies:
 			var md := e as Dictionary
 			var cls := str(md.get("class", ""))
@@ -93,15 +100,35 @@ static func run() -> Dictionary:
 				failures.append("floor %d enemy has unknown creature '%s'" % [floor_n, creature])
 			else:
 				seen_creatures[creature] = true
+				if floor_n >= 6 and not lm_all_set.has(creature):
+					seen_original_creatures[creature] = true
 			var mpos: Vector3 = md.get("pos", Vector3.ZERO)
 			if Vector2(mpos.x - TowerData.PLAYER_SPAWN.x, mpos.z - TowerData.PLAYER_SPAWN.z).length() < safe_reach:
 				failures.append("floor %d enemy at %s is too close to player spawn" % [floor_n, str(mpos)])
-			if bool(md.get("boss", false)):
+			var is_boss := bool(md.get("boss", false))
+			if floor_n <= TowerData.LOWER_MINES_MAX_FLOOR:
+				if is_boss:
+					if creature != TowerData.LOWER_MINES_BOSS:
+						failures.append("floor %d boss '%s' is not %s" % [floor_n, creature, TowerData.LOWER_MINES_BOSS])
+				else:
+					if not lm_trash_set.has(creature):
+						failures.append("floor %d trash '%s' is not a Lower Mines creature" % [floor_n, creature])
+					else:
+						lm_counts[creature] = int(lm_counts[creature]) + 1
+			elif lm_all_set.has(creature):
+				failures.append("floor %d should not spawn Lower Mines creature '%s'" % [floor_n, creature])
+			if is_boss:
 				boss_count += 1
 			else:
 				trash_count += 1
 		if trash_count < TowerData.TRASH_PER_FLOOR:
 			failures.append("floor %d has %d trash, need %d" % [floor_n, trash_count, TowerData.TRASH_PER_FLOOR])
+		if floor_n <= TowerData.LOWER_MINES_MAX_FLOOR:
+			var goblins := int(lm_counts["mine_goblin"])
+			if goblins <= int(lm_counts["mine_raider"]) or goblins <= int(lm_counts["mine_ogre"]):
+				failures.append("floor %d mine_goblin (%d) is not strictly the majority (%s)" % [floor_n, goblins, str(lm_counts)])
+			if boss_count != 1:
+				failures.append("floor %d Lower Mines should have 1 boss, got %d" % [floor_n, boss_count])
 		if floor_n in [5, 10, 15] and boss_count < 1:
 			failures.append("milestone floor %d has no boss" % floor_n)
 		if floor_n == 20 and boss_count < 2:
@@ -113,12 +140,15 @@ static func run() -> Dictionary:
 
 	if seen_layouts.size() < 15:
 		failures.append("20 floors do not have distinct enough obstacle layouts (got %d)" % seen_layouts.size())
-	if seen_creatures.size() < 8:
-		failures.append("20 floors do not use all 8 tower creatures (got %d)" % seen_creatures.size())
+	if seen_original_creatures.size() < 8:
+		failures.append("floors 6..20 do not cover all 8 original tower creatures (got %d)" % seen_original_creatures.size())
+	if seen_creatures.size() < 12:
+		failures.append("floors 1..20 do not cover all 12 tower creatures (got %d)" % seen_creatures.size())
 	if seen_weaknesses.size() < 4:
 		failures.append("floors 6..20 do not cover all 4 elemental weaknesses")
 
-	# Looping past floor 20 works cleanly and keeps elemental weaknesses active
+	# Looping past floor 20 works cleanly, keeps elemental weaknesses active,
+	# and Floors 21..25 keep the original roster/tier (Lower Mines is Floors 1..5 only).
 	for deep_f in [21, 22, 23, 24, 25, 45]:
 		var loop_spec := TowerFloors.spec(deep_f)
 		if int(loop_spec.get("floor", 0)) != deep_f or (loop_spec.get("enemies", []) as Array).is_empty():
@@ -128,6 +158,13 @@ static func run() -> Dictionary:
 		var deep_weak := str(loop_spec.get("weakness", ""))
 		if not (deep_weak in EthRelicRules.ELEMENTS):
 			failures.append("endless cycle floor %d missing valid elemental weakness '%s'" % [deep_f, deep_weak])
+		if deep_f <= 25:
+			if str(loop_spec.get("tier_key", "")) != "tower_tier_1" or str(loop_spec.get("name_key", "")) != "tower_f%d" % (deep_f - 20):
+				failures.append("endless floor %d lost original tier/name keys" % deep_f)
+		for e in loop_spec.get("enemies", []):
+			var c := str((e as Dictionary).get("creature", ""))
+			if lm_all_set.has(c):
+				failures.append("endless floor %d leaked Lower Mines creature '%s'" % [deep_f, c])
 	for lang in Locale.CODES:
 		if Locale.line(lang, "tower_cycle").is_empty():
 			failures.append("missing tower_cycle locale key in %s" % lang)

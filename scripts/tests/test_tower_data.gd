@@ -141,8 +141,14 @@ static func run() -> Dictionary:
 			if Locale.line(lang, "mob_" + creature).is_empty():
 				failures.append("%s has no %s name" % [creature, lang])
 		var grow := float(TowerData.CREATURE_SCALE[creature])
-		if grow < 1.0 or grow > 1.2:
-			failures.append("%s visual scale %.2f is outside 1.0..1.2" % [creature, grow])
+		var min_scale := 0.75 if creature == "mine_goblin" else 1.0
+		if grow < min_scale or grow > 1.2:
+			failures.append("%s visual scale %.2f is outside %.2f..1.2" % [creature, grow, min_scale])
+	for lm_creature in ["mine_goblin", "mine_raider", "mine_ogre", "mine_warchief"]:
+		if not TowerData.CREATURE_SCALE.has(lm_creature):
+			failures.append("Lower Mines creature %s missing from CREATURE_SCALE" % lm_creature)
+	if not is_equal_approx(float(TowerData.CREATURE_SCALE.get("mine_goblin", 0.0)), 0.85):
+		failures.append("mine_goblin visual scale is not 0.85")
 
 	if MobData.NAME != "Boneco" or MobData.CLASS != "warrior" or MobData.POSTS.size() != 3:
 		failures.append("tower data changed the war mob contract")

@@ -530,6 +530,9 @@ static func spec(floor_n: int) -> Dictionary:
 			]
 
 	enemies = _pad_trash(enemies, TowerData.TRASH_PER_FLOOR)
+	var is_lower_mines := clamped <= TowerData.LOWER_MINES_MAX_FLOOR
+	if is_lower_mines:
+		enemies = _apply_lower_mines_roster(enemies, clamped)
 	var loop := loop_count(clamped)
 	if loop >= 1:
 		if weakness.is_empty():
@@ -537,14 +540,16 @@ static func spec(floor_n: int) -> Dictionary:
 		var tint_t := minf(0.32, float(loop) * 0.11)
 		base_theme["ambient"] = (base_theme["ambient"] as Color).lerp(Color(0.36, 0.14, 0.42), tint_t)
 		base_theme["fog"] = (base_theme["fog"] as Color).lerp(Color(0.08, 0.02, 0.10), tint_t)
+	var tier_key := "tower_tier_lower_mines" if is_lower_mines else str(base_theme["tier_key"])
+	var name_key := ("tower_lm_f%d" % clamped) if is_lower_mines else ("tower_f%d" % number)
 	return {
 		"floor": clamped,
 		"number": number,
 		"blueprint_index": idx,
 		"loop": loop,
 		"tier": tier,
-		"tier_key": str(base_theme["tier_key"]),
-		"name_key": "tower_f%d" % number,
+		"tier_key": tier_key,
+		"name_key": name_key,
 		"modifier": modifier,
 		"weakness": weakness,
 		"milestone": is_milestone(clamped),
@@ -555,6 +560,33 @@ static func spec(floor_n: int) -> Dictionary:
 		"altar_lights": altar_lights,
 		"enemies": enemies,
 	}
+
+
+## Progressive Lower Mines trash mix on Floors 1-5 (clamped <= 5 only).
+## Preserves every enemy's underlying class code, boss flag, and camp post so
+## HP, skills, and MobAI behavior remain unchanged.
+const LOWER_MINES_TRASH_MIX := {
+	1: ["mine_goblin", "mine_raider", "mine_ogre", "mine_goblin", "mine_goblin", "mine_goblin", "mine_goblin", "mine_goblin"],
+	2: ["mine_goblin", "mine_raider", "mine_ogre", "mine_goblin", "mine_goblin", "mine_goblin", "mine_goblin", "mine_goblin"],
+	3: ["mine_goblin", "mine_raider", "mine_ogre", "mine_raider", "mine_goblin", "mine_goblin", "mine_goblin", "mine_goblin"],
+	4: ["mine_goblin", "mine_raider", "mine_ogre", "mine_ogre", "mine_goblin", "mine_goblin", "mine_goblin", "mine_goblin"],
+	5: ["mine_goblin", "mine_raider", "mine_ogre", "mine_raider", "mine_ogre", "mine_goblin", "mine_goblin", "mine_goblin"],
+}
+
+
+static func _apply_lower_mines_roster(enemies: Array, floor_n: int) -> Array:
+	var mix: Array = LOWER_MINES_TRASH_MIX.get(floor_n, LOWER_MINES_TRASH_MIX[1])
+	var out: Array = []
+	var trash_idx := 0
+	for e in enemies:
+		var d: Dictionary = (e as Dictionary).duplicate()
+		if bool(d.get("boss", false)):
+			d["creature"] = TowerData.LOWER_MINES_BOSS
+		else:
+			d["creature"] = str(mix[trash_idx % mix.size()])
+			trash_idx += 1
+		out.append(d)
+	return out
 
 
 ## Ensure every floor has at least `want` non-boss posts far from the entrance.

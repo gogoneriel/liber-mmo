@@ -746,7 +746,7 @@ func _spawn_tower_floor(floor_n: int = -1, return_players: bool = true) -> void:
 	for index in enemies.size():
 		var e: Dictionary = enemies[index]
 		var post: Vector3 = e["pos"] + offset
-		_add_tower_body(str(e["class"]), post, bool(e["boss"]), n, index, party_n)
+		_add_tower_body(str(e["class"]), post, bool(e["boss"]), n, index, party_n, str(e.get("creature", "")))
 	_spawned_floors[n] = true
 	_floor_start_levels[n] = Game.tower_level
 	_floor_start_level = Game.tower_level
@@ -918,12 +918,20 @@ func _clear_tower_mobs_on_floor(floor_n: int) -> void:
 			child.free()
 
 
-func _add_tower_body(class_code: String, post: Vector3, boss: bool, floor_n: int, index: int, party_n: int = 1) -> void:
+func _add_tower_body(
+	class_code: String,
+	post: Vector3,
+	boss: bool,
+	floor_n: int,
+	index: int,
+	party_n: int = 1,
+	creature_override: String = "",
+) -> void:
 	var id := TowerData.tower_mob_id(floor_n, index)
 	var old := players_root.get_node_or_null(str(id))
 	if old != null:
 		_remove_pawn_now(old, id)
-	var creature := TowerData.creature(class_code, boss)
+	var creature := creature_override if not creature_override.is_empty() else TowerData.creature(class_code, boss)
 	var body := PLAYER_SCENE.instantiate()
 	body.name = str(id)
 	var shown := Locale.line(Game.lang, "mob_" + creature)
