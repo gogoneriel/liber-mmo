@@ -63,10 +63,10 @@ This document tracks the 23 unique rigged PBR 3D mob and boss meshes across Floo
 
 | Code | File | Role | Topology | Status | Source Model ID | Rigged Model ID | Bones | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `sanctum_horror` | `assets/tower/mobs/sanctum_horror/SanctumHorror.glb` | Boss | `serpentine` | pending | — | — | — | Colossal spined multi-limbed horned ether-worm horror |
-| `sanctum_arcanist` | `assets/tower/mobs/sanctum_arcanist/SanctumArcanist.glb` | Mob | `biped` | pending | — | — | — | Purple-and-gold Netherese high arcanist with unfurled golden Ether Scroll |
-| `sanctum_fiend` | `assets/tower/mobs/sanctum_fiend/SanctumFiend.glb` | Mob | `biped` | pending | — | — | — | Horned bat-winged obsidian ether fiend |
-| `sanctum_shade` | `assets/tower/mobs/sanctum_shade/SanctumShade.glb` | Mob | `biped` | pending | — | — | — | Hooded pale-cyan spectral ether wraith |
+| `sanctum_horror` | `assets/tower/mobs/sanctum_horror/SanctumHorror.glb` | Boss | `serpentine` | rigged | `01a29763-5c76-7e44-b270-975c14f2ea0f` | `01a29764-7779-75ec-89dc-cfff3f0adde2` | 74 | Colossal spined multi-limbed horned ether-worm horror |
+| `sanctum_arcanist` | `assets/tower/mobs/sanctum_arcanist/SanctumArcanist.glb` | Mob | `biped` | rigged | `01a29766-49b0-7a5f-b30b-c7a061ee269e` | `01a29767-3208-7d31-8a6c-45a7d849de54` | 78 | Purple-and-gold Netherese high arcanist with unfurled golden Ether Scroll |
+| `sanctum_fiend` | `assets/tower/mobs/sanctum_fiend/SanctumFiend.glb` | Mob | `biped` | rigged | `01a29769-00cd-7012-a607-d67a52213561` | `01a29769-db4a-7f41-ab74-610c20b700af` | 78 | Horned bat-winged obsidian ether fiend |
+| `sanctum_shade` | `assets/tower/mobs/sanctum_shade/SanctumShade.glb` | Mob | `biped` | rigged | `01a2976c-0ff5-7a3b-8668-3c33d99aeba9` | `01a2976c-b734-7603-af61-89abe825b786` | 78 | Hooded pale-cyan spectral ether wraith |
 
 ## Prompt pack (owner-generated concepts)
 
