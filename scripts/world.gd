@@ -22,6 +22,9 @@ const TOWER_SKY := "res://assets/tower/environment/tower_sky_panorama.jpg"
 const TOWER_GROUND_ALBEDO := "res://assets/tower/environment/tower_ground_albedo.jpg"
 const TOWER_GROUND_NORMAL := "res://assets/tower/environment/tower_ground_normal.png"
 const TOWER_GROUND_ROUGHNESS := "res://assets/tower/environment/tower_ground_roughness.jpg"
+const MINE_GROUND_ALBEDO := "res://assets/tower/environment/lower_mines/mine_ground_albedo.jpg"
+const MINE_GROUND_NORMAL := "res://assets/tower/environment/lower_mines/mine_ground_normal.png"
+const MINE_GROUND_ROUGHNESS := "res://assets/tower/environment/lower_mines/mine_ground_roughness.jpg"
 ## The floor slab's rim stands this share of its width above the surface.
 const TOWER_SLAB_RIM := 0.022
 ## Degrees that turn each piece's modeled front onto +Z.
@@ -30,6 +33,8 @@ const TOWER_PIECE_TURN := {
 	"tower_env_pillar": -90.0,
 	"tower_env_stairs": -90.0,
 	"tower_env_statue": -90.0,
+	"lower_mines/mine_wall": -90.0,
+	"lower_mines/mine_stairs": -90.0,
 }
 ## Braziers flank the fight line; each one carries a warm light.
 const TOWER_BRAZIERS := [
@@ -81,8 +86,11 @@ var _server_card_mode := ""
 var _server_card_left := 0.0
 var _leaving := false
 var _tower_env: Environment
+var _tower_sky: Sky
 var _tower_moon: DirectionalLight3D
 var _tower_shell: Node3D
+var _tower_stone_shell: Node3D
+var _tower_mine_shell: Node3D
 var _tower_floor_root: Node3D
 var _tower_rendered_floor := 0
 var _tower_obstacles: Array = []
@@ -2762,10 +2770,12 @@ func _build_tower_hall(sliced: bool = false) -> void:
 		sky_mat.panorama = load(TOWER_SKY)
 		var sky := Sky.new()
 		sky.sky_material = sky_mat
+		_tower_sky = sky
 		environment.background_mode = Environment.BG_SKY
 		environment.background_sky = sky
 		environment.background_energy_multiplier = 0.85
 	else:
+		_tower_sky = null
 		environment.background_mode = Environment.BG_COLOR
 		environment.background_color = Color(0.02, 0.025, 0.04)
 	environment.ambient_light_source = Environment.AMBIENT_SOURCE_COLOR
@@ -2805,6 +2815,10 @@ func _build_tower_hall(sliced: bool = false) -> void:
 	_tower_shell.name = "TowerHallShell"
 	add_child(_tower_shell)
 
+	_tower_stone_shell = Node3D.new()
+	_tower_stone_shell.name = "TowerStoneShell"
+	_tower_shell.add_child(_tower_stone_shell)
+
 	var stone := StandardMaterial3D.new()
 	if ResourceLoader.exists(TOWER_GROUND_ALBEDO):
 		stone.albedo_texture = load(TOWER_GROUND_ALBEDO)
@@ -2824,25 +2838,25 @@ func _build_tower_hall(sliced: bool = false) -> void:
 	else:
 		stone.albedo_color = Color(0.17, 0.16, 0.15)
 		stone.roughness = 0.95
-	# The stone mesh rides the shell. Collision is per floor in _ensure_floor_physics.
-	_static_box(_tower_shell, Vector3(100.0, 1.0, 100.0), Vector3(0.0, -0.5, 0.0), stone, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	# The ground meshes ride the visual sub-shells. Collision is per floor in _ensure_floor_physics.
+	_static_box(_tower_stone_shell, Vector3(100.0, 1.0, 100.0), Vector3(0.0, -0.5, 0.0), stone, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 
-	# Permanent perimeter cloister walls (west wall leaves doorway for exit stairs).
+	# Permanent perimeter cloister walls for Floors 6+ (west wall leaves doorway for exit stairs).
 	for z in [-45.0, -35.0, -25.0, -15.0, -8.5, 8.5, 15.0, 25.0, 35.0, 45.0]:
-		_place_tower_piece("tower_env_wall", Vector3(-48.6, 0.0, z), 90.0, 10.4, "width", _tower_shell)
+		_place_tower_piece("tower_env_wall", Vector3(-48.6, 0.0, z), 90.0, 10.4, "width", _tower_stone_shell)
 	if sliced:
 		await get_tree().process_frame
 		if not is_inside_tree():
 			return
 	for z in range(-45, 46, 10):
-		_place_tower_piece("tower_env_wall", Vector3(48.6, 0.0, float(z)), -90.0, 10.4, "width", _tower_shell)
+		_place_tower_piece("tower_env_wall", Vector3(48.6, 0.0, float(z)), -90.0, 10.4, "width", _tower_stone_shell)
 	if sliced:
 		await get_tree().process_frame
 		if not is_inside_tree():
 			return
 	for x in range(-45, 46, 10):
-		_place_tower_piece("tower_env_wall", Vector3(float(x), 0.0, -48.6), 0.0, 10.4, "width", _tower_shell)
-		_place_tower_piece("tower_env_wall", Vector3(float(x), 0.0, 48.6), 180.0, 10.4, "width", _tower_shell)
+		_place_tower_piece("tower_env_wall", Vector3(float(x), 0.0, -48.6), 0.0, 10.4, "width", _tower_stone_shell)
+		_place_tower_piece("tower_env_wall", Vector3(float(x), 0.0, 48.6), 180.0, 10.4, "width", _tower_stone_shell)
 	if sliced:
 		await get_tree().process_frame
 		if not is_inside_tree():
@@ -2853,7 +2867,60 @@ func _build_tower_hall(sliced: bool = false) -> void:
 		sconce.light_color = Color(1.0, 0.74, 0.42)
 		sconce.omni_range = 24.0
 		sconce.light_energy = 1.45
-		_tower_shell.add_child(sconce)
+		_tower_stone_shell.add_child(sconce)
+
+	# Lower Mines visual sub-shell (Floors 1-5 only): damp mine ground, timber-braced cavern walls, warm torch sconces.
+	_tower_mine_shell = Node3D.new()
+	_tower_mine_shell.name = "TowerMineShell"
+	_tower_shell.add_child(_tower_mine_shell)
+
+	var mine_ground := StandardMaterial3D.new()
+	if ResourceLoader.exists(MINE_GROUND_ALBEDO):
+		mine_ground.albedo_texture = load(MINE_GROUND_ALBEDO)
+		mine_ground.albedo_color = Color(1.04, 1.0, 0.96)
+		mine_ground.uv1_triplanar = true
+		mine_ground.uv1_world_triplanar = true
+		mine_ground.uv1_scale = Vector3(0.20, 0.20, 0.20)
+		if ResourceLoader.exists(MINE_GROUND_NORMAL):
+			mine_ground.normal_enabled = true
+			mine_ground.normal_texture = load(MINE_GROUND_NORMAL)
+			mine_ground.normal_scale = 1.5
+		if ResourceLoader.exists(MINE_GROUND_ROUGHNESS):
+			mine_ground.roughness_texture = load(MINE_GROUND_ROUGHNESS)
+			mine_ground.roughness = 1.0
+		else:
+			mine_ground.roughness = 0.85
+	else:
+		mine_ground.albedo_color = Color(0.18, 0.14, 0.11)
+		mine_ground.roughness = 0.92
+	_static_box(_tower_mine_shell, Vector3(100.0, 1.0, 100.0), Vector3(0.0, -0.5, 0.0), mine_ground, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
+	for z in [-45.0, -35.0, -25.0, -15.0, -8.5, 8.5, 15.0, 25.0, 35.0, 45.0]:
+		_place_tower_piece("lower_mines/mine_wall", Vector3(-48.6, 0.0, z), 90.0, 10.6, "width", _tower_mine_shell)
+	if sliced:
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
+	for z in range(-45, 46, 10):
+		_place_tower_piece("lower_mines/mine_wall", Vector3(48.6, 0.0, float(z)), -90.0, 10.6, "width", _tower_mine_shell)
+	if sliced:
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
+	for x in range(-45, 46, 10):
+		_place_tower_piece("lower_mines/mine_wall", Vector3(float(x), 0.0, -48.6), 0.0, 10.6, "width", _tower_mine_shell)
+		_place_tower_piece("lower_mines/mine_wall", Vector3(float(x), 0.0, 48.6), 180.0, 10.6, "width", _tower_mine_shell)
+	if sliced:
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
+	for at in TOWER_WALL_LIGHTS:
+		var mine_sconce := OmniLight3D.new()
+		mine_sconce.position = at
+		mine_sconce.light_color = Color(1.0, 0.62, 0.26)
+		mine_sconce.omni_range = 25.0
+		mine_sconce.light_energy = 1.65
+		_tower_mine_shell.add_child(mine_sconce)
 
 	_tower_floor_root = Node3D.new()
 	_tower_floor_root.name = "TowerFloorArena"
@@ -2883,7 +2950,12 @@ func _rebuild_tower_floor_arena(floor_n: int) -> void:
 	_tower_rendered_floor = int(floor_spec["floor"])
 	_tower_obstacles = (floor_spec["obstacles"] as Array).duplicate(true)
 
-	# Apply per-tier/per-floor lighting and fog atmosphere.
+	# Apply per-tier/per-floor lighting, dual visual shell, and fog atmosphere.
+	var is_lower_mines := n <= TowerData.LOWER_MINES_MAX_FLOOR
+	if _tower_mine_shell != null:
+		_tower_mine_shell.visible = is_lower_mines
+	if _tower_stone_shell != null:
+		_tower_stone_shell.visible = not is_lower_mines
 	var theme: Dictionary = floor_spec["theme"]
 	if _tower_env != null:
 		_tower_env.ambient_light_color = theme["ambient"]
@@ -2891,6 +2963,15 @@ func _rebuild_tower_floor_arena(floor_n: int) -> void:
 		_tower_env.fog_light_color = theme["fog"]
 		_tower_env.fog_density = float(theme["fog_density"])
 		_tower_env.background_energy_multiplier = float(theme["sky_energy"])
+		if is_lower_mines:
+			_tower_env.background_mode = Environment.BG_COLOR
+			_tower_env.background_color = Color(0.04, 0.03, 0.025)
+		elif _tower_sky != null:
+			_tower_env.background_mode = Environment.BG_SKY
+			_tower_env.background_sky = _tower_sky
+		else:
+			_tower_env.background_mode = Environment.BG_COLOR
+			_tower_env.background_color = Color(0.02, 0.025, 0.04)
 	if _tower_moon != null:
 		_tower_moon.light_color = theme["moon_color"]
 		_tower_moon.light_energy = float(theme["moon_energy"])
