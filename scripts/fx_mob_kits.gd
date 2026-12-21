@@ -62,7 +62,8 @@ static func play_cast(_tree: SceneTree, world: Node, key: String, at: Vector3, y
 		"warchief_sundering_cleave":
 			_cast_iron_sweep(world, at, yaw, maxf(radius, 4.4), WARCRY_CORE, WARCRY_MID, WARCRY_RIM, 1.15, true)
 		"warchief_leap":
-			_cast_earth_slam(world, at, maxf(radius, 4.2), 14)
+			var land_pos: Vector3 = target_pos if bool(ctx.get("has_target", false)) else at
+			_cast_earth_slam(world, land_pos, maxf(radius, 4.2), 14)
 
 
 static func play_zone(_tree: SceneTree, world: Node, key: String, at: Vector3, radius: float, ctx: Dictionary) -> void:
