@@ -38,6 +38,7 @@ var _splash_root: Control
 var _splash_card: Control
 var _splash_title_lbl: Label
 var _splash_presents_lbl: Label
+var _splash_game_lbl: Label
 var _splash_sub_lbl: Label
 
 var _book_root: Control
@@ -343,6 +344,10 @@ func _build_splash_layer() -> void:
 	_apply_display_font(_splash_presents_lbl)
 	_splash_card.add_child(_splash_presents_lbl)
 
+	_splash_game_lbl = MenuTheme.make_label("Dungeons and Wars", 28, MenuTheme.GOLD_BRIGHT, HORIZONTAL_ALIGNMENT_CENTER)
+	_apply_display_font(_splash_game_lbl)
+	_splash_card.add_child(_splash_game_lbl)
+
 	_splash_sub_lbl = MenuTheme.make_label("CHRONICLE OF NETHERIEL · -1500", 12, MenuTheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER)
 	_splash_card.add_child(_splash_sub_lbl)
 
@@ -645,6 +650,8 @@ func _refresh_language() -> void:
 	var lang := Game.lang
 	if _splash_presents_lbl != null:
 		_splash_presents_lbl.text = Locale.line(lang, "intro_presents")
+	if _splash_game_lbl != null:
+		_splash_game_lbl.text = Locale.line(lang, "intro_game_title")
 	if _splash_sub_lbl != null:
 		_splash_sub_lbl.text = Locale.line(lang, "intro_splash_sub")
 	if _web_gate_lbl != null:

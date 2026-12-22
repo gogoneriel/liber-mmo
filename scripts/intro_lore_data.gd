@@ -7,7 +7,7 @@ extends RefCounted
 ## classes (Paladin, Warrior, Assassin, Archer, White Mage, Black Mage).
 ## Bump CHRONICLE_REV when the opening story changes so returning players
 ## see "LIBERETHER presents" and the six-chapter book again.
-const CHRONICLE_REV := "34"
+const CHRONICLE_REV := "35"
 
 const DISPLAY_FONT_PATHS := [
 	"res://assets/fonts/cinzel_bold.ttf",
@@ -17,6 +17,7 @@ const DISPLAY_FONT_PATHS := [
 
 const UI_LOCALE_KEYS := [
 	"intro_presents",
+	"intro_game_title",
 	"intro_splash_sub",
 	"intro_click_begin",
 	"intro_skip",

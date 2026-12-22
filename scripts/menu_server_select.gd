@@ -14,9 +14,6 @@ var _allow_back := false
 var _title_lbl: Label
 var _sub_lbl: Label
 var _region_cards := {}
-var _custom_host_box: HBoxContainer
-var _custom_host_lbl: Label
-var _custom_host_edit: LineEdit
 var _continue_btn: Button
 var _back_btn: Button
 
@@ -65,6 +62,12 @@ func _build_ui() -> void:
 	logo.size_flags_horizontal = Control.SIZE_SHRINK_CENTER
 	brand_col.add_child(logo)
 
+	var game_title := MenuTheme.make_label("Dungeons and Wars", 22, MenuTheme.GOLD_BRIGHT, HORIZONTAL_ALIGNMENT_CENTER)
+	var display_font := IntroLoreData.resolve_display_font()
+	if display_font != null:
+		game_title.add_theme_font_override("font", display_font)
+	brand_col.add_child(game_title)
+
 	var hdr := MenuTheme.make_ornate_header("SERVER LOCATION", 18, MenuTheme.GOLD_BRIGHT)
 	_title_lbl = hdr.get_node("HeaderLabel") as Label
 	brand_col.add_child(hdr)
@@ -106,26 +109,11 @@ func _build_ui() -> void:
 		row.add_theme_constant_override("separation", 12)
 		pad.add_child(row)
 
-		var code_pill := PanelContainer.new()
-		code_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
-		code_pill.custom_minimum_size = Vector2(66, 36)
-		code_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
-			Color(0.11, 0.14, 0.22, 0.95) if online else Color(0.06, 0.07, 0.11, 0.8),
-			MenuTheme.GOLD if online else Color(0.55, 0.60, 0.72, 0.22),
-			8,
-			1,
-			8,
-			4
-		))
-		var code_lbl := MenuTheme.make_label(
-			str(entry.get("code_tag", rid.to_upper())),
-			12,
-			MenuTheme.GOLD_BRIGHT if online else MenuTheme.TEXT_SUBTLE,
-			HORIZONTAL_ALIGNMENT_CENTER
-		)
-		code_lbl.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
-		code_pill.add_child(code_lbl)
-		row.add_child(code_pill)
+		var flag := RegionFlag.new()
+		flag.region_id = rid
+		flag.custom_minimum_size = Vector2(48, 32)
+		flag.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(flag)
 
 		var txt_col := VBoxContainer.new()
 		txt_col.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -162,21 +150,6 @@ func _build_ui() -> void:
 			"entry": entry,
 		}
 
-	# Dev-only custom host override (hidden in strict online builds)
-	_custom_host_box = HBoxContainer.new()
-	_custom_host_box.add_theme_constant_override("separation", 8)
-	_custom_host_box.alignment = BoxContainer.ALIGNMENT_CENTER
-	_custom_host_box.visible = not Game.is_strict_online_build()
-	_custom_host_lbl = MenuTheme.make_label("", 11, MenuTheme.TEXT_MUTED)
-	_custom_host_box.add_child(_custom_host_lbl)
-	_custom_host_edit = LineEdit.new()
-	_custom_host_edit.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	_custom_host_edit.custom_minimum_size = Vector2(0, 32)
-	_custom_host_edit.placeholder_text = ServerRegionRules.DEFAULT_HOST
-	MenuTheme.apply_input(_custom_host_edit)
-	_custom_host_box.add_child(_custom_host_edit)
-	col.add_child(_custom_host_box)
-
 	# Action row
 	var actions := HBoxContainer.new()
 	actions.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -208,16 +181,11 @@ func _build_ui() -> void:
 	_select_region(_selected_region, false)
 
 
-func open(current_region: String, current_host: String, allow_back: bool) -> void:
+func open(current_region: String, _current_host: String, allow_back: bool) -> void:
 	_selected_region = ServerRegionRules.sanitize_region_id(current_region)
 	_allow_back = allow_back
 	if _back_btn != null:
 		_back_btn.visible = allow_back
-	if _custom_host_edit != null:
-		var region_host := ServerRegionRules.host_for_region(_selected_region)
-		_custom_host_edit.text = current_host if (not current_host.is_empty() and current_host != region_host) else ""
-	if _custom_host_box != null:
-		_custom_host_box.visible = not Game.is_strict_online_build()
 	_select_region(_selected_region, false)
 	visible = true
 
@@ -228,8 +196,6 @@ func set_language(lang: String) -> void:
 		_title_lbl.text = Locale.line(_lang, "server_select_title")
 	if _sub_lbl != null:
 		_sub_lbl.text = Locale.line(_lang, "server_select_sub")
-	if _custom_host_lbl != null:
-		_custom_host_lbl.text = Locale.line(_lang, "server_select_custom_host")
 	if _continue_btn != null:
 		_continue_btn.text = Locale.line(_lang, "server_select_continue")
 	if _back_btn != null:
@@ -276,12 +242,71 @@ func _select_region(region_id: String, with_sound: bool) -> void:
 
 func _on_continue_pressed() -> void:
 	AudioDirector.play_ui("ui_confirm")
-	var custom := ""
-	if _custom_host_edit != null and not Game.is_strict_online_build():
-		custom = _custom_host_edit.text.strip_edges()
-	region_confirmed.emit(_selected_region, custom)
+	region_confirmed.emit(_selected_region, "")
 
 
 func _on_back_pressed() -> void:
 	AudioDirector.play_ui("ui_click")
 	back_requested.emit()
+
+
+class RegionFlag extends Control:
+	## Painted flag for a server region. Brazil, the United States, and Europe.
+	var region_id := "br"
+
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	func _draw() -> void:
+		var rect := Rect2(Vector2.ZERO, size)
+		match region_id:
+			"na":
+				_draw_usa(rect)
+			"eu":
+				_draw_europe(rect)
+			_:
+				_draw_brazil(rect)
+		draw_rect(rect, Color(0.02, 0.03, 0.05, 0.85), false, 1.0)
+
+	func _draw_brazil(rect: Rect2) -> void:
+		draw_rect(rect, Color(0.0, 0.55, 0.24))
+		var mid := rect.size * 0.5
+		var diamond := PackedVector2Array([
+			Vector2(mid.x, rect.size.y * 0.14),
+			Vector2(rect.size.x * 0.9, mid.y),
+			Vector2(mid.x, rect.size.y * 0.86),
+			Vector2(rect.size.x * 0.1, mid.y),
+		])
+		draw_colored_polygon(diamond, Color(1.0, 0.84, 0.08))
+		draw_circle(mid, min(rect.size.x, rect.size.y) * 0.18, Color(0.04, 0.16, 0.52))
+
+	func _draw_usa(rect: Rect2) -> void:
+		var stripes := 13
+		var stripe_h := rect.size.y / float(stripes)
+		for i in stripes:
+			var stripe_color := Color(0.73, 0.08, 0.16) if i % 2 == 0 else Color(0.96, 0.96, 0.96)
+			draw_rect(Rect2(0.0, i * stripe_h, rect.size.x, stripe_h + 0.4), stripe_color)
+		var canton := Rect2(0.0, 0.0, rect.size.x * 0.44, stripe_h * 7.0)
+		draw_rect(canton, Color(0.12, 0.2, 0.46))
+		for row in 3:
+			for col in 4:
+				var cx := canton.position.x + canton.size.x * (0.16 + col * 0.22)
+				var cy := canton.position.y + canton.size.y * (0.22 + row * 0.28)
+				draw_circle(Vector2(cx, cy), 0.9, Color(0.96, 0.96, 0.96))
+
+	func _draw_europe(rect: Rect2) -> void:
+		draw_rect(rect, Color(0.0, 0.2, 0.55))
+		var center := rect.size * 0.5
+		var orbit: float = minf(rect.size.x, rect.size.y) * 0.32
+		for i in 12:
+			var angle := -PI * 0.5 + float(i) * TAU / 12.0
+			_draw_star(center + Vector2(cos(angle), sin(angle)) * orbit, 2.1, Color(1.0, 0.82, 0.1))
+
+	func _draw_star(center: Vector2, outer: float, color: Color) -> void:
+		var points := PackedVector2Array()
+		var inner := outer * 0.42
+		for i in 10:
+			var angle := -PI * 0.5 + float(i) * PI / 5.0
+			var radius := outer if i % 2 == 0 else inner
+			points.append(center + Vector2(cos(angle), sin(angle)) * radius)
+		draw_colored_polygon(points, color)
