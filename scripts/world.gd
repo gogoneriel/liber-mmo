@@ -3997,6 +3997,7 @@ func _step_dungeon_walk_portals(delta: float) -> void:
 			Game.request_dungeon_travel(str(hit_portal["dungeon_id"]), 1, Game.my_dungeon_pvp)
 		return
 	if DungeonRules.is_dungeon_zone(Game.my_zone_id):
+		refresh_mmorpg_dungeon_portal_visual()
 		# Entrance Return Portal back to Castle Square (always open).
 		var ret := DungeonRules.RETURN_PORTAL_LOCAL
 		if Vector2(me.position.x - ret.x, me.position.z - ret.z).length() <= DungeonRules.RETURN_PORTAL_RADIUS:

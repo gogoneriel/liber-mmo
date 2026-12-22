@@ -1,5 +1,31 @@
 [
   {
+    "build": "36",
+    "date": "2026-12-22",
+    "title": {
+      "pt-BR": "Sete Masmorras, Portais da Praça e Pedra de Guerra PvP",
+      "en": "Seven Dungeons, Plaza Portals & PvP Warstone"
+    },
+    "summary": {
+      "pt-BR": "A antiga Torre Infinita deu lugar a 7 masmorras distintas de 5 andares com entrada direta pelos portais da Praça do Castelo, biomas próprios, criaturas inéditas e a Pedra de Guerra PvP (2x EXP).",
+      "en": "The old Infinity Tower has evolved into 7 distinct 5-floor dungeons entered directly through portals in the Castle Main Square, featuring unique biomes, new creatures, and the PvP Warstone toggle (2x EXP)."
+    },
+    "highlights": {
+      "pt-BR": [
+        "7 masmorras de 5 andares acessíveis andando pelos portais na Praça do Castelo: Minas Inferiores, Ala de Contenção Élfica, Forjas de Construtos, Fenda do Subterrâneo, Cofres dos Pergaminhos, Santuário do Mythallar e Torre de Obsidiana",
+        "Pedra de Guerra PvP na Praça: ative PvP (2x EXP, risco de -1% EXP em morte PvP) ou explore em PvE (1x EXP) antes de cruzar qualquer portal",
+        "Novos ambientes modulares 3D e bestiários completos para cada bioma (construtos, aberrações do Subterrâneo, sentinelas dos Cofres e arcanistas do Mythallar)",
+        "Alquimista ativo em todos os andares das masmorras, minimapa de masmorra com obstáculos e portais, e isolamento completo entre andares e modos PvE/PvP"
+      ],
+      "en": [
+        "7 five-floor dungeons entered by walking through portals in Castle Main Square: Lower Mines, Elven Containment Ward, Construct Forges, Underdark Breach, Scroll Vaults, Mythallar Sanctum, and Obsidian Spire",
+        "PvP Warstone in the Plaza: toggle PvP (2x EXP, 1% EXP PvP death penalty) or explore in PvE (1x EXP) before stepping through any portal",
+        "New 3D modular biome kits and full bestiaries per dungeon (constructs, Underdark aberrations, Scroll Vault sentinels, and Mythallar Sanctum arcanists)",
+        "Active Alchemist shop on every dungeon floor, dungeon floor minimap with cover & portals, and strict isolation across floors and PvE/PvP bands"
+      ]
+    }
+  },
+  {
     "build": "35",
     "date": "2026-12-21",
     "title": {

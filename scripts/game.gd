@@ -16,7 +16,7 @@ const TOWER_PORT_COUNT := 1
 const WAR_DEMO_PORT := 7780
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "35"
+const BUILD_ID := "36"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
@@ -1308,7 +1308,7 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 	var gid := GuildRules.find_member_guild_id(_guilds, mkey)
 	var gtag := str((_guilds.get(gid, {}) as Dictionary).get("tag", "")) if not gid.is_empty() else ""
 	var start_zone := ZoneRules.playable_zone(str(saved_slot.get("zone_id", ZoneRules.ZONE_CASTLE))) if mmorpg else ZoneRules.ZONE_CASTLE
-	if start_zone == ZoneRules.ZONE_WAR or start_zone == ZoneRules.ZONE_TOWER:
+	if start_zone == ZoneRules.ZONE_WAR or start_zone == ZoneRules.ZONE_TOWER or DungeonRules.is_dungeon_zone(start_zone):
 		start_zone = ZoneRules.ZONE_CASTLE
 	players[sender] = {
 		"name": clean_name,
@@ -3911,7 +3911,7 @@ func srv_eligible_kill_party(mob_pawn: CharacterBody3D, killer_id: int) -> Array
 	for pid_v in party:
 		var pid := int(pid_v)
 		var pawn := _pawn_by_id(pid)
-		if pawn != null:
+		if pawn != null and absf(pawn.global_position.y - mob_pawn.global_position.y) <= 50.0:
 			positions[pid] = pawn.global_position
 	return LootRules.eligible_share_members(hitters, party, positions, mob_pawn.global_position)
 
@@ -3969,7 +3969,9 @@ func apply_abyss_pvp_death(victim_id: int, killer_id: int) -> void:
 	_srv_persist_peer_character(victim_id, true)
 	var killer_name := str((players[killer_id] as Dictionary).get("name", "?"))
 	var victim_name := str((players[victim_id] as Dictionary).get("name", "?"))
-	_send_mmorpg_feedback(victim_id, "Derrotado por %s no Abismo: -%d EXP" % [killer_name, lost])
+	var vz := player_zone(victim_id)
+	var vloc := ZoneRules.zone_name(vz)
+	_send_mmorpg_feedback(victim_id, "Derrotado por %s (%s): -%d EXP" % [killer_name, vloc, lost])
 	grant_character_exp(killer_id, int(res["killer_gain"]), "PvP: %s" % victim_name, false)
 
 
@@ -6085,9 +6087,14 @@ func _srv_pair_can_trade(a: int, b: int) -> Dictionary:
 		return {"ok": false, "reason": "closed"}
 	if tower and player_tower_floor(a) != player_tower_floor(b):
 		return {"ok": false, "reason": "zone"}
-	if mmorpg and player_zone(a) != player_zone(b):
+	var za := player_zone(a)
+	var zb := player_zone(b)
+	if mmorpg and za != zb:
 		return {"ok": false, "reason": "zone"}
-	var pvp_area := (tower and tower_pvp) or (mmorpg and player_zone(a) == ZoneRules.ZONE_HUNT_ABYSS)
+	if mmorpg and DungeonRules.is_dungeon_zone(za):
+		if player_dungeon_floor(a) != player_dungeon_floor(b) or player_dungeon_pvp(a) != player_dungeon_pvp(b):
+			return {"ok": false, "reason": "zone"}
+	var pvp_area := (tower and tower_pvp) or (mmorpg and (za == ZoneRules.ZONE_HUNT_ABYSS or (DungeonRules.is_dungeon_zone(za) and player_dungeon_pvp(a))))
 	if pvp_area:
 		var fa := str((players.get(a, {}) as Dictionary).get("faction", ""))
 		var fb := str((players.get(b, {}) as Dictionary).get("faction", ""))
@@ -6806,7 +6813,10 @@ func _srv_persist_peer_character(peer_id: int, flush_now: bool = false) -> void:
 		slot["level"] = slot["tower_level"]
 		slot["exp"] = slot["tower_exp"]
 	if _peer_zones.has(peer_id):
-		slot["zone_id"] = ZoneRules.normalize_zone(str(_peer_zones[peer_id]))
+		var pz := ZoneRules.normalize_zone(str(_peer_zones[peer_id]))
+		if DungeonRules.is_dungeon_zone(pz):
+			pz = ZoneRules.ZONE_CASTLE
+		slot["zone_id"] = pz
 	var ds: Dictionary = _peer_duel_stats.get(peer_id, {})
 	if not ds.is_empty():
 		slot["duel_wins"] = int(ds.get("wins", slot.get("duel_wins", 0)))
@@ -10080,13 +10090,22 @@ func _apply_loot_to_local_preview(loot: Dictionary) -> void:
 	wallet_changed.emit()
 
 
+func _srv_peer_in_drop_band(peer_id: int, zone_id: String, dpos: Vector3) -> bool:
+	if player_zone(peer_id) != zone_id:
+		return false
+	var pawn := _pawn_by_id(peer_id)
+	if pawn == null:
+		return false
+	return absf(pawn.position.y - dpos.y) <= 50.0
+
+
 func _srv_spawn_ground_drop(zone_id: String, pos: Vector3, owner_peer_id: int, loot: Dictionary) -> void:
 	var drop_id := _next_drop_id
 	_next_drop_id += 1
 	var drop := LootRules.create_ground_drop(drop_id, zone_id, pos, owner_peer_id, loot, sim_clock)
 	_ground_drops[drop_id] = drop
 	for pid in live_peers():
-		if player_zone(int(pid)) == zone_id:
+		if _srv_peer_in_drop_band(int(pid), zone_id, pos):
 			sync_ground_drop_added.rpc_id(int(pid), drop_id, zone_id, pos, str(drop["rarity"]), loot)
 
 
@@ -10110,7 +10129,7 @@ func _step_ground_drops(capped: float) -> void:
 			var pawn := _pawn_by_id(owner_id)
 			if pawn != null and pawn.alive:
 				var dpos: Vector3 = drop["pos"]
-				if Vector2(pawn.position.x - dpos.x, pawn.position.z - dpos.z).length() <= LootRules.AUTO_LOOT_REACH:
+				if absf(pawn.position.y - dpos.y) <= 50.0 and Vector2(pawn.position.x - dpos.x, pawn.position.z - dpos.z).length() <= LootRules.AUTO_LOOT_REACH:
 					_srv_pickup_drop_for(owner_id, did)
 	for did in expired:
 		var z := str((_ground_drops[did] as Dictionary).get("zone_id", ""))
@@ -10439,6 +10458,10 @@ func _srv_travel_dungeon_peer(sender: int, did: String, fl: int, pvp: bool) -> v
 		deadline = float(world.mmorpg_dungeon_portal_deadline(did, pvp, fl))
 	if is_peer_live(sender):
 		sync_peer_dungeon.rpc_id(sender, did, fl, pvp, dest, deadline, sim_clock)
+		for did_drop in _ground_drops.keys():
+			var d: Dictionary = _ground_drops[did_drop]
+			if str(d.get("zone_id", "")) == did and absf((d["pos"] as Vector3).y - dest.y) <= 50.0:
+				sync_ground_drop_added.rpc_id(sender, int(did_drop), did, d["pos"], str(d["rarity"]), d["loot"])
 	print("[game] peer %d dungeon_travel zone=%s floor=%d pvp=%s y=%.0f" % [sender, did, fl, str(pvp), dest.y])
 	_push_wallet(sender)
 	_srv_persist_peer_character(sender, false)
