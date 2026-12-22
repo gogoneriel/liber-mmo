@@ -13,7 +13,30 @@ const ZONE_TOWER := "tower"
 const ZONE_WAR := "war"
 
 const HUNT_ZONES := [ZONE_HUNT_MEADOW, ZONE_HUNT_RUINS, ZONE_HUNT_ABYSS]
-const ALL_ZONES := [ZONE_CASTLE, ZONE_HUNT_MEADOW, ZONE_HUNT_RUINS, ZONE_HUNT_ABYSS, ZONE_TOWER, ZONE_WAR]
+const DUNGEON_ZONES := [
+	DungeonRules.DUNGEON_LOWER_MINES,
+	DungeonRules.DUNGEON_ELVEN_WARD,
+	DungeonRules.DUNGEON_CONSTRUCT_FORGES,
+	DungeonRules.DUNGEON_UNDERDARK_BREACH,
+	DungeonRules.DUNGEON_SCROLL_VAULTS,
+	DungeonRules.DUNGEON_MYTHALLAR_SANCTUM,
+	DungeonRules.DUNGEON_OBSIDIAN_SPIRE,
+]
+const ALL_ZONES := [
+	ZONE_CASTLE,
+	ZONE_HUNT_MEADOW,
+	ZONE_HUNT_RUINS,
+	ZONE_HUNT_ABYSS,
+	ZONE_TOWER,
+	ZONE_WAR,
+	DungeonRules.DUNGEON_LOWER_MINES,
+	DungeonRules.DUNGEON_ELVEN_WARD,
+	DungeonRules.DUNGEON_CONSTRUCT_FORGES,
+	DungeonRules.DUNGEON_UNDERDARK_BREACH,
+	DungeonRules.DUNGEON_SCROLL_VAULTS,
+	DungeonRules.DUNGEON_MYTHALLAR_SANCTUM,
+	DungeonRules.DUNGEON_OBSIDIAN_SPIRE,
+]
 
 const PORTAL_INTERACT_REACH := 4.5
 const SAFE_CAMP_RADIUS := 10.0
@@ -97,6 +120,90 @@ const ZONES := {
 		"safe_center": Vector3(0.0, -800.0, 38.0),
 		"safe_radius": 0.0,
 		"theme": "war",
+	},
+	DungeonRules.DUNGEON_LOWER_MINES: {
+		"name": "Lower Mines (Nv. 1-8)",
+		"y": 2000.0,
+		"min_level": 1,
+		"max_level": 8,
+		"safe": false,
+		"pvp": false,
+		"spawn": Vector3(11.0, 2001.5, 0.0),
+		"safe_center": Vector3(13.5, 2000.0, 2.5),
+		"safe_radius": TowerData.SAFE_ZONE_RADIUS,
+		"theme": "lower_mines",
+	},
+	DungeonRules.DUNGEON_ELVEN_WARD: {
+		"name": "Elven Containment Ward (Nv. 9-15)",
+		"y": 4000.0,
+		"min_level": 9,
+		"max_level": 15,
+		"safe": false,
+		"pvp": false,
+		"spawn": Vector3(11.0, 4001.5, 0.0),
+		"safe_center": Vector3(13.5, 4000.0, 2.5),
+		"safe_radius": TowerData.SAFE_ZONE_RADIUS,
+		"theme": "elven_ward",
+	},
+	DungeonRules.DUNGEON_CONSTRUCT_FORGES: {
+		"name": "Construct Forges (Nv. 16-22)",
+		"y": 6000.0,
+		"min_level": 16,
+		"max_level": 22,
+		"safe": false,
+		"pvp": false,
+		"spawn": Vector3(11.0, 6001.5, 0.0),
+		"safe_center": Vector3(13.5, 6000.0, 2.5),
+		"safe_radius": TowerData.SAFE_ZONE_RADIUS,
+		"theme": "construct_forges",
+	},
+	DungeonRules.DUNGEON_UNDERDARK_BREACH: {
+		"name": "Underdark Breach (Nv. 23-28)",
+		"y": 8000.0,
+		"min_level": 23,
+		"max_level": 28,
+		"safe": false,
+		"pvp": false,
+		"spawn": Vector3(11.0, 8001.5, 0.0),
+		"safe_center": Vector3(13.5, 8000.0, 2.5),
+		"safe_radius": TowerData.SAFE_ZONE_RADIUS,
+		"theme": "underdark_breach",
+	},
+	DungeonRules.DUNGEON_SCROLL_VAULTS: {
+		"name": "Scroll Vaults (Nv. 29-35)",
+		"y": 10000.0,
+		"min_level": 29,
+		"max_level": 35,
+		"safe": false,
+		"pvp": false,
+		"spawn": Vector3(11.0, 10001.5, 0.0),
+		"safe_center": Vector3(13.5, 10000.0, 2.5),
+		"safe_radius": TowerData.SAFE_ZONE_RADIUS,
+		"theme": "scroll_vaults",
+	},
+	DungeonRules.DUNGEON_MYTHALLAR_SANCTUM: {
+		"name": "Mythallar Sanctum (Nv. 36-42)",
+		"y": 12000.0,
+		"min_level": 36,
+		"max_level": 42,
+		"safe": false,
+		"pvp": false,
+		"spawn": Vector3(11.0, 12001.5, 0.0),
+		"safe_center": Vector3(13.5, 12000.0, 2.5),
+		"safe_radius": TowerData.SAFE_ZONE_RADIUS,
+		"theme": "mythallar_sanctum",
+	},
+	DungeonRules.DUNGEON_OBSIDIAN_SPIRE: {
+		"name": "Obsidian Spire (Nv. 43+)",
+		"y": 14000.0,
+		"min_level": 43,
+		"max_level": 50,
+		"safe": false,
+		"pvp": false,
+		"spawn": Vector3(11.0, 14001.5, 0.0),
+		"safe_center": Vector3(13.5, 14000.0, 2.5),
+		"safe_radius": TowerData.SAFE_ZONE_RADIUS,
+		"theme": "obsidian_spire",
 	},
 }
 
@@ -261,21 +368,29 @@ static func is_hunt_zone(zone_id: String) -> bool:
 	return HUNT_ZONES.has(zone_id)
 
 
+static func is_dungeon_zone(zone_id: String) -> bool:
+	return DungeonRules.is_dungeon_zone(zone_id)
+
+
 static func zone_spec(zone_id: String) -> Dictionary:
 	return ZONES.get(normalize_zone(zone_id), ZONES[ZONE_CASTLE])
 
 
-static func zone_y(zone_id: String, tower_floor: int = 1) -> float:
+static func zone_y(zone_id: String, tower_floor: int = 1, dungeon_pvp: bool = false) -> float:
 	var z := normalize_zone(zone_id)
+	if is_dungeon_zone(z):
+		return DungeonRules.band_y(z, dungeon_pvp, tower_floor)
 	if z == ZONE_TOWER:
 		return TowerData.FLOOR_Y_GAP * float(maxi(1, tower_floor))
 	return float((ZONES[z] as Dictionary).get("y", 0.0))
 
 
-static func spawn_point(zone_id: String, peer_id: int = 1, faction: String = "aethor", tower_floor: int = 1) -> Vector3:
+static func spawn_point(zone_id: String, peer_id: int = 1, faction: String = "aethor", tower_floor: int = 1, dungeon_pvp: bool = false) -> Vector3:
 	var z := normalize_zone(zone_id)
 	if z == ZONE_CASTLE:
 		return CastleLayout.spawn_point(peer_id, faction)
+	if is_dungeon_zone(z):
+		return DungeonRules.spawn_point(z, dungeon_pvp, tower_floor, absi(peer_id))
 	if z == ZONE_TOWER:
 		var slot := absi(peer_id) % TowerData.ENTRANCE_OFFSETS.size()
 		return TowerData.entrance_on_floor(slot, maxi(1, tower_floor))
@@ -287,7 +402,10 @@ static func spawn_point(zone_id: String, peer_id: int = 1, faction: String = "ae
 
 
 static func in_safe_zone(zone_id: String, pos: Vector3) -> bool:
-	var spec := zone_spec(zone_id)
+	var z := normalize_zone(zone_id)
+	if is_dungeon_zone(z):
+		return TowerData.is_in_safe_zone(pos)
+	var spec := zone_spec(z)
 	if bool(spec.get("safe", false)):
 		return true
 	var radius := float(spec.get("safe_radius", 0.0))
@@ -358,6 +476,10 @@ static func zone_index_for_hunt(zone_id: String) -> int:
 
 
 static func zone_for_y(y: float) -> String:
+	if y >= DungeonRules.Y_BASE - DungeonRules.Y_GAP * 0.5:
+		var d := DungeonRules.dungeon_id_for_y(y)
+		if not d.is_empty():
+			return d
 	if y >= 100.0:
 		return ZONE_TOWER
 	if y <= -700.0:
@@ -375,7 +497,9 @@ static func zone_name(zone_id: String) -> String:
 	return str(zone_spec(zone_id).get("name", zone_id))
 
 
-static func allows_pvp(zone_id: String) -> bool:
+static func allows_pvp(zone_id: String, dungeon_pvp: bool = false) -> bool:
+	if is_dungeon_zone(zone_id):
+		return dungeon_pvp
 	return bool(zone_spec(zone_id).get("pvp", false))
 
 

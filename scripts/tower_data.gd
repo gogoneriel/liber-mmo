@@ -104,6 +104,25 @@ const CREATURE_SCALE := {
 	"mine_raider": 1.0,
 	"mine_ogre": 1.2,
 	"mine_warchief": 1.15,
+	"ward_sentinel": 1.0,
+	"ward_archer": 1.0,
+	"ward_blade": 1.08,
+	"ward_hound": 1.0,
+	"ward_treant": 1.2,
+	"forge_stitched": 1.05,
+	"forge_artificer": 1.0,
+	"forge_clay_golem": 1.15,
+	"forge_colossus": 1.2,
+	"breach_flayer": 1.05,
+	"breach_hulk": 1.18,
+	"breach_maw": 1.2,
+	"vault_hammerer": 1.12,
+	"vault_automaton": 1.1,
+	"vault_maw_colossus": 1.2,
+	"sanctum_shade": 1.0,
+	"sanctum_fiend": 1.1,
+	"sanctum_arcanist": 1.05,
+	"sanctum_horror": 1.2,
 }
 
 ## Index (floor - 1) % 6. The boss is the first class of the trio.
@@ -250,6 +269,8 @@ static func alquimista_id(floor_n: int) -> int:
 
 static func is_alquimista_id(pawn_id: int) -> bool:
 	if pawn_id == ALQUIMISTA_ID_BASE + 1:
+		return true
+	if DungeonRules.is_dungeon_alquimista_id(pawn_id):
 		return true
 	return pawn_id > ALQUIMISTA_FLOOR_ID_BASE and pawn_id < ALQUIMISTA_FLOOR_ID_BASE + 1000000
 

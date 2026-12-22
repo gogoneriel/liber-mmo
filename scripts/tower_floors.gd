@@ -50,7 +50,68 @@ const VALID_PIECES := [
 	"lower_mines/mine_lantern_post",
 	"lower_mines/mine_camp_rack",
 	"lower_mines/mine_rubble",
+	"elven_ward/ward_wall",
+	"elven_ward/ward_pillar",
+	"elven_ward/ward_crystal_altar",
+	"elven_ward/ward_lantern",
+	"construct_forges/forge_wall",
+	"construct_forges/forge_pillar",
+	"construct_forges/forge_crucible_vat",
+	"construct_forges/forge_brazier",
+	"underdark_breach/breach_wall",
+	"underdark_breach/breach_crystal_pillar",
+	"underdark_breach/breach_mushroom_cluster",
+	"underdark_breach/breach_lantern_spore",
+	"scroll_vaults/vault_wall",
+	"scroll_vaults/vault_bookshelf",
+	"scroll_vaults/vault_scroll_pedestal",
+	"scroll_vaults/vault_brazier",
+	"mythallar_sanctum/sanctum_arch_wall",
+	"mythallar_sanctum/sanctum_crystal_pillar",
+	"mythallar_sanctum/sanctum_mythallar_dais",
+	"mythallar_sanctum/sanctum_brazier",
 ]
+
+## Biome modular piece replacements applied by spec_for_dungeon() for each kit.
+## World._place_tower_piece gracefully falls back to stone hall pieces if a kit
+## mesh has not been imported yet.
+const ENV_KIT_PIECE_MAP := {
+	"elven_ward": {
+		"tower_env_wall": "elven_ward/ward_wall",
+		"tower_env_pillar": "elven_ward/ward_pillar",
+		"tower_env_altar": "elven_ward/ward_crystal_altar",
+		"tower_env_statue": "elven_ward/ward_crystal_altar",
+		"tower_env_brazier": "elven_ward/ward_lantern",
+	},
+	"construct_forges": {
+		"tower_env_wall": "construct_forges/forge_wall",
+		"tower_env_pillar": "construct_forges/forge_pillar",
+		"tower_env_altar": "construct_forges/forge_crucible_vat",
+		"tower_env_statue": "construct_forges/forge_crucible_vat",
+		"tower_env_brazier": "construct_forges/forge_brazier",
+	},
+	"underdark_breach": {
+		"tower_env_wall": "underdark_breach/breach_wall",
+		"tower_env_pillar": "underdark_breach/breach_crystal_pillar",
+		"tower_env_altar": "underdark_breach/breach_mushroom_cluster",
+		"tower_env_statue": "underdark_breach/breach_mushroom_cluster",
+		"tower_env_brazier": "underdark_breach/breach_lantern_spore",
+	},
+	"scroll_vaults": {
+		"tower_env_wall": "scroll_vaults/vault_wall",
+		"tower_env_pillar": "scroll_vaults/vault_bookshelf",
+		"tower_env_altar": "scroll_vaults/vault_scroll_pedestal",
+		"tower_env_statue": "scroll_vaults/vault_bookshelf",
+		"tower_env_brazier": "scroll_vaults/vault_brazier",
+	},
+	"mythallar_sanctum": {
+		"tower_env_wall": "mythallar_sanctum/sanctum_arch_wall",
+		"tower_env_pillar": "mythallar_sanctum/sanctum_crystal_pillar",
+		"tower_env_altar": "mythallar_sanctum/sanctum_mythallar_dais",
+		"tower_env_statue": "mythallar_sanctum/sanctum_crystal_pillar",
+		"tower_env_brazier": "mythallar_sanctum/sanctum_brazier",
+	},
+}
 
 ## Warm subterranean torchlit palette for Floors 1-5 (Lower Mines).
 const LOWER_MINES_THEME := {
@@ -835,3 +896,223 @@ static func foe_summary_creatures(floor_n: int) -> Array[String]:
 	out.append_array(regulars)
 	out.append_array(bosses)
 	return out
+
+
+## Per-dungeon atmospheric lighting palettes matching the 6 Chronicle isometric
+## biomes plus the classic Obsidian Spire endgame theme.
+const DUNGEON_THEMES := {
+	DungeonRules.DUNGEON_LOWER_MINES: LOWER_MINES_THEME,
+	DungeonRules.DUNGEON_ELVEN_WARD: {
+		"tier_key": "dungeon_elven_ward",
+		"ambient": Color(0.32, 0.48, 0.46),
+		"ambient_energy": 0.66,
+		"fog": Color(0.05, 0.11, 0.10),
+		"fog_density": 0.011,
+		"moon_color": Color(0.56, 0.94, 0.88),
+		"moon_energy": 0.56,
+		"brazier_color": Color(0.34, 0.92, 0.96),
+		"altar_color": Color(0.40, 0.98, 0.78),
+		"sky_energy": 0.72,
+	},
+	DungeonRules.DUNGEON_CONSTRUCT_FORGES: {
+		"tier_key": "dungeon_construct_forges",
+		"ambient": Color(0.50, 0.36, 0.22),
+		"ambient_energy": 0.62,
+		"fog": Color(0.11, 0.07, 0.04),
+		"fog_density": 0.013,
+		"moon_color": Color(1.0, 0.76, 0.38),
+		"moon_energy": 0.54,
+		"brazier_color": Color(1.0, 0.58, 0.16),
+		"altar_color": Color(1.0, 0.82, 0.30),
+		"sky_energy": 0.55,
+	},
+	DungeonRules.DUNGEON_UNDERDARK_BREACH: {
+		"tier_key": "dungeon_underdark_breach",
+		"ambient": Color(0.24, 0.18, 0.36),
+		"ambient_energy": 0.52,
+		"fog": Color(0.04, 0.03, 0.08),
+		"fog_density": 0.016,
+		"moon_color": Color(0.68, 0.42, 0.98),
+		"moon_energy": 0.48,
+		"brazier_color": Color(0.76, 0.36, 1.0),
+		"altar_color": Color(0.28, 0.88, 0.92),
+		"sky_energy": 0.32,
+	},
+	DungeonRules.DUNGEON_SCROLL_VAULTS: {
+		"tier_key": "dungeon_scroll_vaults",
+		"ambient": Color(0.32, 0.28, 0.24),
+		"ambient_energy": 0.56,
+		"fog": Color(0.06, 0.05, 0.06),
+		"fog_density": 0.0125,
+		"moon_color": Color(0.96, 0.82, 0.46),
+		"moon_energy": 0.52,
+		"brazier_color": Color(1.0, 0.80, 0.34),
+		"altar_color": Color(1.0, 0.88, 0.48),
+		"sky_energy": 0.48,
+	},
+	DungeonRules.DUNGEON_MYTHALLAR_SANCTUM: {
+		"tier_key": "dungeon_mythallar_sanctum",
+		"ambient": Color(0.48, 0.42, 0.32),
+		"ambient_energy": 0.68,
+		"fog": Color(0.09, 0.07, 0.05),
+		"fog_density": 0.010,
+		"moon_color": Color(1.0, 0.90, 0.56),
+		"moon_energy": 0.64,
+		"brazier_color": Color(1.0, 0.86, 0.36),
+		"altar_color": Color(1.0, 0.94, 0.58),
+		"sky_energy": 0.92,
+	},
+	DungeonRules.DUNGEON_OBSIDIAN_SPIRE: {
+		"tier_key": "dungeon_obsidian_spire",
+		"ambient": Color(0.30, 0.26, 0.48),
+		"ambient_energy": 0.58,
+		"fog": Color(0.05, 0.04, 0.11),
+		"fog_density": 0.014,
+		"moon_color": Color(0.68, 0.62, 1.0),
+		"moon_energy": 0.56,
+		"brazier_color": Color(0.42, 0.94, 0.88),
+		"altar_color": Color(0.82, 0.46, 1.0),
+		"sky_energy": 0.78,
+	},
+}
+
+## Base obstacle blueprint floor (1..20) used for each dungeon's 5 floors.
+const DUNGEON_LAYOUT_MAP := {
+	DungeonRules.DUNGEON_LOWER_MINES: [1, 2, 3, 4, 5],
+	DungeonRules.DUNGEON_ELVEN_WARD: [6, 7, 8, 9, 10],
+	DungeonRules.DUNGEON_CONSTRUCT_FORGES: [11, 12, 13, 14, 15],
+	DungeonRules.DUNGEON_UNDERDARK_BREACH: [16, 17, 18, 19, 20],
+	DungeonRules.DUNGEON_SCROLL_VAULTS: [2, 7, 13, 18, 15],
+	DungeonRules.DUNGEON_MYTHALLAR_SANCTUM: [4, 8, 11, 19, 20],
+	DungeonRules.DUNGEON_OBSIDIAN_SPIRE: [16, 17, 18, 19, 20],
+}
+
+## Escalating 8-trash creature compositions across Floors 1..5 per dungeon.
+const DUNGEON_TRASH_MIXES := {
+	DungeonRules.DUNGEON_ELVEN_WARD: {
+		1: ["ward_sentinel", "ward_sentinel", "ward_archer", "ward_hound", "ward_sentinel", "ward_archer", "ward_hound", "ward_blade"],
+		2: ["ward_sentinel", "ward_archer", "ward_blade", "ward_hound", "ward_sentinel", "ward_archer", "ward_hound", "ward_blade"],
+		3: ["ward_blade", "ward_archer", "ward_hound", "ward_sentinel", "ward_blade", "ward_archer", "ward_hound", "ward_sentinel"],
+		4: ["ward_blade", "ward_blade", "ward_archer", "ward_archer", "ward_hound", "ward_hound", "ward_sentinel", "ward_blade"],
+		5: ["ward_blade", "ward_blade", "ward_archer", "ward_archer", "ward_hound", "ward_hound", "ward_blade", "ward_sentinel"],
+	},
+	DungeonRules.DUNGEON_CONSTRUCT_FORGES: {
+		1: ["forge_stitched", "forge_stitched", "forge_artificer", "forge_clay_golem", "forge_stitched", "forge_stitched", "forge_artificer", "forge_clay_golem"],
+		2: ["forge_stitched", "forge_artificer", "forge_clay_golem", "forge_stitched", "forge_artificer", "forge_clay_golem", "forge_stitched", "forge_clay_golem"],
+		3: ["forge_clay_golem", "forge_artificer", "forge_stitched", "forge_clay_golem", "forge_artificer", "forge_stitched", "forge_clay_golem", "forge_artificer"],
+		4: ["forge_clay_golem", "forge_clay_golem", "forge_artificer", "forge_artificer", "forge_stitched", "forge_clay_golem", "forge_artificer", "forge_stitched"],
+		5: ["forge_clay_golem", "forge_clay_golem", "forge_artificer", "forge_artificer", "forge_clay_golem", "forge_stitched", "forge_artificer", "forge_clay_golem"],
+	},
+	DungeonRules.DUNGEON_UNDERDARK_BREACH: {
+		1: ["breach_hulk", "breach_flayer", "breach_hulk", "breach_flayer", "breach_hulk", "breach_hulk", "breach_flayer", "breach_hulk"],
+		2: ["breach_hulk", "breach_flayer", "breach_hulk", "breach_flayer", "breach_hulk", "breach_flayer", "breach_hulk", "breach_flayer"],
+		3: ["breach_flayer", "breach_hulk", "breach_flayer", "breach_hulk", "breach_flayer", "breach_hulk", "breach_flayer", "breach_hulk"],
+		4: ["breach_flayer", "breach_flayer", "breach_hulk", "breach_hulk", "breach_flayer", "breach_hulk", "breach_flayer", "breach_hulk"],
+		5: ["breach_flayer", "breach_flayer", "breach_hulk", "breach_hulk", "breach_flayer", "breach_flayer", "breach_hulk", "breach_hulk"],
+	},
+	DungeonRules.DUNGEON_SCROLL_VAULTS: {
+		1: ["vault_automaton", "vault_hammerer", "vault_automaton", "vault_hammerer", "vault_automaton", "vault_automaton", "vault_hammerer", "vault_automaton"],
+		2: ["vault_automaton", "vault_hammerer", "vault_automaton", "vault_hammerer", "vault_automaton", "vault_hammerer", "vault_automaton", "vault_hammerer"],
+		3: ["vault_hammerer", "vault_automaton", "vault_hammerer", "vault_automaton", "vault_hammerer", "vault_automaton", "vault_hammerer", "vault_automaton"],
+		4: ["vault_hammerer", "vault_hammerer", "vault_automaton", "vault_automaton", "vault_hammerer", "vault_automaton", "vault_hammerer", "vault_automaton"],
+		5: ["vault_hammerer", "vault_hammerer", "vault_automaton", "vault_automaton", "vault_hammerer", "vault_hammerer", "vault_automaton", "vault_automaton"],
+	},
+	DungeonRules.DUNGEON_MYTHALLAR_SANCTUM: {
+		1: ["sanctum_shade", "sanctum_shade", "sanctum_fiend", "sanctum_arcanist", "sanctum_shade", "sanctum_fiend", "sanctum_shade", "sanctum_arcanist"],
+		2: ["sanctum_shade", "sanctum_fiend", "sanctum_arcanist", "sanctum_shade", "sanctum_fiend", "sanctum_arcanist", "sanctum_shade", "sanctum_fiend"],
+		3: ["sanctum_fiend", "sanctum_arcanist", "sanctum_shade", "sanctum_fiend", "sanctum_arcanist", "sanctum_shade", "sanctum_fiend", "sanctum_arcanist"],
+		4: ["sanctum_fiend", "sanctum_arcanist", "sanctum_arcanist", "sanctum_fiend", "sanctum_shade", "sanctum_arcanist", "sanctum_fiend", "sanctum_shade"],
+		5: ["sanctum_arcanist", "sanctum_arcanist", "sanctum_fiend", "sanctum_fiend", "sanctum_arcanist", "sanctum_fiend", "sanctum_shade", "sanctum_shade"],
+	},
+	DungeonRules.DUNGEON_OBSIDIAN_SPIRE: {
+		1: ["crypt_brute", "ether_fletcher", "ash_acolyte", "obsidian_stalker", "seal_warden", "lumen_monk", "crypt_brute", "ether_fletcher"],
+		2: ["seal_warden", "obsidian_stalker", "lumen_monk", "crypt_brute", "ash_acolyte", "ether_fletcher", "seal_warden", "obsidian_stalker"],
+		3: ["crypt_brute", "seal_warden", "obsidian_stalker", "ether_fletcher", "lumen_monk", "ash_acolyte", "obsidian_stalker", "ash_acolyte"],
+		4: ["seal_warden", "crypt_brute", "lumen_monk", "ash_acolyte", "obsidian_stalker", "ether_fletcher", "lumen_monk", "ash_acolyte"],
+		5: ["seal_warden", "crypt_brute", "obsidian_stalker", "ether_fletcher", "lumen_monk", "ash_acolyte", "seal_warden", "ash_acolyte"],
+	},
+}
+
+
+## Full blueprint for one floor (1..5) of any of the 7 named dungeons.
+static func spec_for_dungeon(dungeon_id: String, local_floor: int) -> Dictionary:
+	var did := DungeonRules.normalize_dungeon(dungeon_id)
+	var fl := DungeonRules.clamp_floor(local_floor)
+	var dspec := DungeonRules.dungeon_spec(did)
+	var eff := DungeonRules.effective_floor(did, fl)
+	var layout_list: Array = DUNGEON_LAYOUT_MAP.get(did, [1, 2, 3, 4, 5])
+	var layout_floor := int(layout_list[fl - 1])
+
+	# Lower Mines already uses spec(1..5) directly with its modular mine kit.
+	if did == DungeonRules.DUNGEON_LOWER_MINES:
+		var lm := spec(fl)
+		lm["dungeon_id"] = did
+		lm["local_floor"] = fl
+		lm["effective_floor"] = eff
+		lm["env_kit"] = "lower_mines"
+		lm["is_final_floor"] = (fl >= DungeonRules.FLOORS_PER_DUNGEON)
+		lm["tier"] = int(dspec["tier"])
+		lm["tier_key"] = str(dspec["name_key"])
+		return lm
+
+	# Build base structural arena from the chosen stone blueprint (6..20 or 2..20
+	# forced to stone hall pieces so Lower Mines props never leak into Tiers 2-7).
+	var base := spec(layout_floor if layout_floor >= 6 else (layout_floor + 20))
+	var theme: Dictionary = (DUNGEON_THEMES.get(did, TIER_THEMES[1]) as Dictionary).duplicate(true)
+	var shift := float(fl - 1) * 0.035
+	theme["ambient"] = (theme["ambient"] as Color).lerp(Color(0.55, 0.52, 0.62), shift * 0.45)
+	theme["fog_density"] = float(theme["fog_density"]) + float(fl - 3) * 0.0005
+
+	var trash_mixes: Dictionary = DUNGEON_TRASH_MIXES.get(did, {})
+	var mix: Array = trash_mixes.get(fl, dspec.get("trash", ["crypt_brute"]))
+	var boss_code := str(dspec.get("boss", "floor_warden"))
+	var boss_alt := str(dspec.get("boss_alt", boss_code))
+
+	var enemies: Array = []
+	var trash_idx := 0
+	var boss_idx := 0
+	for raw_e in base["enemies"]:
+		var e: Dictionary = (raw_e as Dictionary).duplicate()
+		var is_boss := bool(e.get("boss", false))
+		if is_boss:
+			# Keep 1 boss on Floors 1-4; Obsidian Spire Floor 5 keeps Twin Sovereigns.
+			if boss_idx >= 1 and not (did == DungeonRules.DUNGEON_OBSIDIAN_SPIRE and fl == DungeonRules.FLOORS_PER_DUNGEON):
+				continue
+			var bcode := boss_alt if (boss_idx >= 1 and not boss_alt.is_empty()) else boss_code
+			e["creature"] = bcode
+			e["class"] = DungeonRules.creature_class(bcode)
+			boss_idx += 1
+		else:
+			var tcode := str(mix[trash_idx % mix.size()])
+			e["creature"] = tcode
+			e["class"] = DungeonRules.creature_class(tcode)
+			trash_idx += 1
+		enemies.append(e)
+
+	var kit_id := str(dspec.get("env_kit", "obsidian_spire"))
+	var kit_map: Dictionary = ENV_KIT_PIECE_MAP.get(kit_id, {})
+	if not kit_map.is_empty():
+		var remapped_pieces: Array = []
+		for raw_p in base["pieces"]:
+			var pd: Dictionary = (raw_p as Dictionary).duplicate()
+			var c := str(pd.get("code", ""))
+			if kit_map.has(c):
+				pd["fallback"] = c
+				pd["code"] = str(kit_map[c])
+			remapped_pieces.append(pd)
+		base["pieces"] = remapped_pieces
+
+	base["floor"] = fl
+	base["local_floor"] = fl
+	base["effective_floor"] = eff
+	base["dungeon_id"] = did
+	base["env_kit"] = kit_id
+	base["is_final_floor"] = (fl >= DungeonRules.FLOORS_PER_DUNGEON)
+	base["tier"] = int(dspec["tier"])
+	base["tier_key"] = str(dspec["name_key"])
+	base["name_key"] = str(dspec["name_key"])
+	base["weakness"] = str(dspec.get("weakness", ""))
+	base["milestone"] = (fl == DungeonRules.FLOORS_PER_DUNGEON)
+	base["theme"] = theme
+	base["enemies"] = enemies
+	return base

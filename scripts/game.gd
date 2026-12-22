@@ -78,6 +78,8 @@ signal party_chat_received(sender_name: String, text: String)
 signal whisper_received(sender_name: String, text: String, outgoing: bool)
 signal progression_changed
 signal zone_changed(zone_id: String)
+signal dungeon_mode_changed(pvp: bool)
+signal dungeon_floor_changed(dungeon_id: String, local_floor: int, pvp: bool, portal_until: float)
 signal ground_drops_changed
 signal mmorpg_feedback(message: String)
 signal bug_report_result(ok: bool, ticket_id: String, error: String)
@@ -410,6 +412,9 @@ var my_inventory: Array = []
 var my_materials: Dictionary = {}
 var my_npc_quests: Dictionary = QuestRules.default_npc_state()
 var my_zone_id := ZoneRules.ZONE_CASTLE
+var my_dungeon_pvp := false
+var my_dungeon_floor := 1
+var my_dungeon_portal_until := 0.0
 ## Zone the menu Map wants after the next join (paid fast travel). Cleared
 ## by the world once the request fires.
 var pending_fast_travel_zone := ""
@@ -418,6 +423,8 @@ var c_ground_drops := {}       # drop_id -> drop dict visible in my current zone
 ## Server-side per-peer MMORPG state
 var _peer_npc_quests := {}     # peer_id -> npc_quests state dict
 var _peer_zones := {}          # peer_id -> zone_id
+var _peer_dungeon_pvp := {}    # peer_id -> bool
+var _peer_dungeon_floor := {}  # peer_id -> int (1..5)
 var _ground_drops := {}        # drop_id -> ground drop dict
 var _next_drop_id := 1
 var _loot_rng := RandomNumberGenerator.new()
@@ -1058,6 +1065,8 @@ func _on_peer_disconnected(id: int) -> void:
 	_peer_levels.erase(id)
 	_peer_npc_quests.erase(id)
 	_peer_zones.erase(id)
+	_peer_dungeon_pvp.erase(id)
+	_peer_dungeon_floor.erase(id)
 	_peer_duel_stats.erase(id)
 	_guild_invites.erase(id)
 	_chat_history.erase(id)
@@ -1086,6 +1095,8 @@ func _on_peer_disconnected(id: int) -> void:
 	var world := _world_node()
 	if world != null and world.has_method("despawn_player"):
 		world.despawn_player(id)
+	if world != null and world.has_method("prune_empty_mmorpg_dungeons"):
+		world.prune_empty_mmorpg_dungeons()
 	if not left_key.is_empty() and not autotest:
 		_srv_drop_presence(left_key)
 	if tower and had:
@@ -2428,7 +2439,12 @@ func can_pawns_harm(attacker_id: int, attacker_faction: String, victim_id: int, 
 			return false
 		if zid == "war":
 			return true
-		if ZoneRules.allows_pvp(zid):
+		var is_dpvp := false
+		if DungeonRules.is_dungeon_zone(zid):
+			var ref_pawn := pa if pa != null else pb
+			if ref_pawn != null:
+				is_dpvp = bool(DungeonRules.decode_y(ref_pawn.position.y).get("pvp", false))
+		if ZoneRules.allows_pvp(zid, is_dpvp):
 			if pa != null and ZoneRules.in_safe_zone(zid, pa.position):
 				return false
 			if pb != null and ZoneRules.in_safe_zone(zid, pb.position):
@@ -6005,7 +6021,7 @@ func local_can_trade_with(target_id: int) -> bool:
 func _pvp_trade_area_local() -> bool:
 	if tower and tower_pvp:
 		return true
-	if (mmorpg or c_server_mmorpg) and my_zone_id == ZoneRules.ZONE_HUNT_ABYSS:
+	if (mmorpg or c_server_mmorpg) and (my_zone_id == ZoneRules.ZONE_HUNT_ABYSS or (DungeonRules.is_dungeon_zone(my_zone_id) and my_dungeon_pvp)):
 		return true
 	return false
 
@@ -6659,7 +6675,7 @@ func _save_active_to_local_roster() -> void:
 	slot["quests"] = my_quests.duplicate(true)
 	slot["npc_quests"] = QuestRules.sanitize_npc_state(my_npc_quests)
 	slot["pinned_quests"] = my_pinned_quests.duplicate()
-	slot["zone_id"] = ZoneRules.normalize_zone(my_zone_id)
+	slot["zone_id"] = ZoneRules.ZONE_CASTLE if DungeonRules.is_dungeon_zone(my_zone_id) else ZoneRules.normalize_zone(my_zone_id)
 	slot["guild_id"] = my_guild_id
 	slot["duel_wins"] = my_duel_wins
 	slot["duel_losses"] = my_duel_losses
@@ -9709,6 +9725,35 @@ func player_zone(peer_id: int) -> String:
 	return ZoneRules.normalize_zone(my_zone_id)
 
 
+func player_dungeon_pvp(peer_id: int) -> bool:
+	if is_server and not preview:
+		return bool(_peer_dungeon_pvp.get(peer_id, false))
+	return my_dungeon_pvp
+
+
+func player_dungeon_floor(peer_id: int) -> int:
+	if is_server and not preview:
+		return DungeonRules.clamp_floor(int(_peer_dungeon_floor.get(peer_id, 1)))
+	return DungeonRules.clamp_floor(my_dungeon_floor)
+
+
+func is_in_dungeon_zone() -> bool:
+	return DungeonRules.is_dungeon_zone(my_zone_id)
+
+
+func active_client_y() -> float:
+	if DungeonRules.is_dungeon_zone(my_zone_id):
+		return DungeonRules.band_y(my_zone_id, my_dungeon_pvp, my_dungeon_floor)
+	return ZoneRules.zone_y(my_zone_id)
+
+
+func toggle_dungeon_pvp_mode() -> void:
+	my_dungeon_pvp = not my_dungeon_pvp
+	dungeon_mode_changed.emit(my_dungeon_pvp)
+	var msg := Locale.line(lang, "dungeon_warstone_pvp" if my_dungeon_pvp else "dungeon_warstone_pve")
+	mmorpg_feedback.emit(msg)
+
+
 func _send_mmorpg_feedback(peer_id: int, message: String) -> void:
 	if message.is_empty():
 		return
@@ -9957,18 +10002,25 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 	var mob_level := maxi(1, int(minfo.get("level", 1)))
 	var is_boss := bool(minfo.get("boss", false))
 	var zone_id := ZoneRules.normalize_zone(str(minfo.get("zone_id", ZoneRules.zone_for_y(mob_pawn.position.y))))
+	var is_dungeon := DungeonRules.is_dungeon_zone(zone_id)
+	var d_band: Dictionary = DungeonRules.decode_y(mob_pawn.position.y) if is_dungeon else {}
+	var d_pvp := bool(d_band.get("pvp", false))
+	var d_floor := DungeonRules.clamp_floor(int(d_band.get("floor", int(minfo.get("tower_floor", 1)))))
+	var d_eff := DungeonRules.effective_floor(zone_id, d_floor) if is_dungeon else mob_level
 
 	if preview:
-		var loot_p := LootRules.roll_mob_loot(creature_code, mob_level, is_boss, _loot_rng, "pdrop", zone_id)
+		var loot_p := LootRules.roll_mob_loot(creature_code, d_eff if is_dungeon else mob_level, is_boss, _loot_rng, "pdrop", zone_id)
 		_apply_loot_to_local_preview(loot_p)
-		var xp_p := LevelRules.mob_kill_exp(mob_level, my_level, is_boss, 1)
-		if zone_id == ZoneRules.ZONE_HUNT_ABYSS:
+		var xp_p := TowerData.kill_exp(is_boss, d_eff, d_pvp) if is_dungeon else LevelRules.mob_kill_exp(mob_level, my_level, is_boss, 1)
+		if not is_dungeon and zone_id == ZoneRules.ZONE_HUNT_ABYSS:
 			xp_p *= TowerData.PVP_XP_MULT
 		grant_character_exp(1, xp_p)
 		var qres_p := QuestRules.record_npc_kill(my_npc_quests, creature_code, zone_id, is_boss)
 		if bool(qres_p["changed"]):
 			my_npc_quests = qres_p["state"]
 			quests_changed.emit()
+		if is_dungeon and is_boss:
+			grant_dungeon_clear_rewards(zone_id, d_pvp, d_floor, [1], mob_pawn.global_position)
 		return
 
 	if not (is_server and multiplayer.is_server()):
@@ -9979,8 +10031,8 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 	var psize := maxi(1, recipients.size())
 	for pid_v in recipients:
 		var pid := int(pid_v)
-		var xp := LevelRules.mob_kill_exp(mob_level, player_level(pid), is_boss, psize)
-		if zone_id == ZoneRules.ZONE_HUNT_ABYSS:
+		var xp := TowerData.kill_exp(is_boss, d_eff, d_pvp) if is_dungeon else LevelRules.mob_kill_exp(mob_level, player_level(pid), is_boss, psize)
+		if not is_dungeon and zone_id == ZoneRules.ZONE_HUNT_ABYSS:
 			xp *= TowerData.PVP_XP_MULT  # The PvP zone pays double, like the PvP Tower.
 		grant_character_exp(pid, xp, str(minfo.get("name", creature_code)))
 		var cur_q: Dictionary = _peer_npc_quests.get(pid, QuestRules.default_npc_state())
@@ -9993,7 +10045,7 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 				_send_mmorpg_feedback(pid, "Missao pronta para entrega: %s" % str((QuestRules.NPC_CATALOG[str(ready_qid)] as Dictionary)["title"]))
 
 	# Spawn authoritative ground loot. Gold splits; items go to one random eligible member.
-	var loot := LootRules.roll_mob_loot(creature_code, mob_level, is_boss, _loot_rng, "drop_%d" % _next_drop_id, zone_id)
+	var loot := LootRules.roll_mob_loot(creature_code, d_eff if is_dungeon else mob_level, is_boss, _loot_rng, "drop_%d" % _next_drop_id, zone_id)
 	var drop_owner := 0
 	if recipients.size() > 1:
 		var gold_shares := LootRules.split_gold(int(loot.get("gold", 0)), recipients.size())
@@ -10008,6 +10060,8 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 		drop_owner = int(recipients[0])
 	if not LootRules.is_loot_empty(loot):
 		_srv_spawn_ground_drop(zone_id, mob_pawn.global_position, drop_owner, loot)
+	if is_dungeon and is_boss:
+		grant_dungeon_clear_rewards(zone_id, d_pvp, d_floor, recipients, mob_pawn.global_position)
 
 
 func _apply_loot_to_local_preview(loot: Dictionary) -> void:
@@ -10227,6 +10281,8 @@ func server_travel_zone(target_zone: String, tower_floor_n: int = 1, paid: bool 
 					_send_mmorpg_feedback(sender, "Você já está nesta zona.")
 				"travel_npc_only":
 					_send_mmorpg_feedback(sender, "A Torre Infinita abre pelo Guardiao da Torre, na Praça do Castelo.")
+				"travel_portal_only":
+					_send_mmorpg_feedback(sender, "Entre nas masmorras pelos 7 portais no Pátio Norte da Praça do Castelo.")
 				_:
 					_send_mmorpg_feedback(sender, "A viagem rápida custa %d ETH e você tem %d." % [TravelRules.FAST_TRAVEL_COST, shards])
 			return
@@ -10245,8 +10301,12 @@ func _srv_travel_peer(sender: int, z: String, fn: int) -> void:
 		world.ensure_mmorpg_zone_server(z, fn)
 	var prev_zone := player_zone(sender)
 	_peer_zones[sender] = z
+	if not DungeonRules.is_dungeon_zone(z):
+		_peer_dungeon_pvp.erase(sender)
+		_peer_dungeon_floor.erase(sender)
 	players[sender]["zone_id"] = z
 	players[sender]["tower_floor"] = fn
+	players[sender]["dungeon_pvp"] = false
 	_voice_members_at = -1000
 	if z == ZoneRules.ZONE_WAR and _mmo_war_active:
 		_srv_ensure_war_participant(sender)
@@ -10283,6 +10343,219 @@ func _srv_travel_peer(sender: int, z: String, fn: int) -> void:
 				sync_ground_drop_added.rpc_id(sender, int(did_v), z, d["pos"], str(d["rarity"]), d["loot"])
 	_push_wallet(sender)
 	_srv_persist_peer_character(sender, false)
+	if DungeonRules.is_dungeon_zone(prev_zone) and world != null and world.has_method("prune_empty_mmorpg_dungeons"):
+		world.prune_empty_mmorpg_dungeons()
+
+
+## --- Unified 7-Dungeon Walk-In Portal Travel & Floor 5 Clear Loop -----------
+
+func request_dungeon_travel(dungeon_id: String, local_floor: int = 1, pvp: bool = false) -> void:
+	var did := DungeonRules.normalize_dungeon(dungeon_id)
+	var fl := DungeonRules.clamp_floor(local_floor)
+	if fl == 1 and DungeonRules.under_level_warning(my_level, did):
+		var dspec := DungeonRules.dungeon_spec(did)
+		var dname := Locale.line(lang, str(dspec.get("name_key", "")))
+		if dname.is_empty():
+			dname = str(dspec.get("name", did))
+		mmorpg_feedback.emit(Locale.line(lang, "dungeon_under_level") % [dname, int(dspec.get("min_rec_level", 1)), my_level])
+	if preview:
+		my_zone_id = did
+		my_dungeon_floor = fl
+		my_dungeon_pvp = pvp
+		my_dungeon_portal_until = 0.0
+		var dest := DungeonRules.spawn_point(did, pvp, fl, 0)
+		var pawn := _pawn_by_id(1)
+		if pawn != null:
+			pawn.position = dest
+			pawn.velocity = Vector3.ZERO
+			if typeof(pawn.info) == TYPE_DICTIONARY:
+				pawn.info["zone_id"] = did
+				pawn.info["tower_floor"] = fl
+				pawn.info["dungeon_pvp"] = pvp
+		var world := _world_node()
+		if world != null:
+			if world.has_method("ensure_mmorpg_dungeon_floor"):
+				world.ensure_mmorpg_dungeon_floor(did, fl, pvp)
+			if world.has_method("enter_mmorpg_dungeon_client"):
+				world.enter_mmorpg_dungeon_client(did, fl, pvp)
+		zone_changed.emit(did)
+		dungeon_floor_changed.emit(did, fl, pvp, my_dungeon_portal_until)
+		return
+	if is_client_connected():
+		server_travel_dungeon.rpc_id(1, did, fl, pvp)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_travel_dungeon(dungeon_id: String, local_floor: int = 1, pvp: bool = false) -> void:
+	if not (is_server and multiplayer.is_server() and mmorpg):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var did := DungeonRules.normalize_dungeon(dungeon_id)
+	var fl := DungeonRules.clamp_floor(local_floor)
+	if fl > 1:
+		var world_chk := _world_node()
+		var prev_zone := player_zone(sender)
+		var prev_fl := player_dungeon_floor(sender)
+		var prev_pvp := player_dungeon_pvp(sender)
+		var can_step := prev_zone == did and prev_pvp == pvp and prev_fl == fl - 1
+		if not can_step or world_chk == null or not world_chk.has_method("mmorpg_dungeon_portal_open") or not world_chk.mmorpg_dungeon_portal_open(did, pvp, prev_fl):
+			_send_mmorpg_feedback(sender, "Derrote o chefe do andar atual para abrir a passagem.")
+			return
+	_srv_travel_dungeon_peer(sender, did, fl, pvp)
+
+
+func _srv_travel_dungeon_peer(sender: int, did: String, fl: int, pvp: bool) -> void:
+	var pawn := _pawn_by_id(sender)
+	if pawn == null:
+		return
+	var prev_zone := player_zone(sender)
+	var world := _world_node()
+	if world != null and world.has_method("ensure_mmorpg_dungeon_floor"):
+		world.ensure_mmorpg_dungeon_floor(did, fl, pvp)
+	_peer_zones[sender] = did
+	_peer_dungeon_floor[sender] = fl
+	_peer_dungeon_pvp[sender] = pvp
+	players[sender]["zone_id"] = did
+	players[sender]["tower_floor"] = fl
+	players[sender]["dungeon_pvp"] = pvp
+	_voice_members_at = -1000
+	var dest := DungeonRules.spawn_point(did, pvp, fl, absi(sender))
+	pawn.info["zone_id"] = did
+	pawn.info["tower_floor"] = fl
+	pawn.info["dungeon_pvp"] = pvp
+	if not pawn.alive:
+		pawn._server_revive(sim_clock + RespawnRules.INVULN_SECONDS)
+	pawn.position = dest
+	pawn.velocity = Vector3.ZERO
+	pawn.intent = Vector2.ZERO
+	if pawn.has_method("_note_position"):
+		pawn._note_position()
+	_sync_players()
+	_pawn_last_sync.clear()
+	var deadline := 0.0
+	if world != null and world.has_method("mmorpg_dungeon_portal_deadline"):
+		deadline = float(world.mmorpg_dungeon_portal_deadline(did, pvp, fl))
+	if is_peer_live(sender):
+		sync_peer_dungeon.rpc_id(sender, did, fl, pvp, dest, deadline, sim_clock)
+	print("[game] peer %d dungeon_travel zone=%s floor=%d pvp=%s y=%.0f" % [sender, did, fl, str(pvp), dest.y])
+	_push_wallet(sender)
+	_srv_persist_peer_character(sender, false)
+	if DungeonRules.is_dungeon_zone(prev_zone) and world != null and world.has_method("prune_empty_mmorpg_dungeons"):
+		world.prune_empty_mmorpg_dungeons()
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_peer_dungeon(dungeon_id: String, local_floor: int, pvp: bool, dest: Vector3, portal_until: float, p_clock: float) -> void:
+	my_zone_id = DungeonRules.normalize_dungeon(dungeon_id)
+	my_dungeon_floor = DungeonRules.clamp_floor(local_floor)
+	my_dungeon_pvp = pvp
+	my_dungeon_portal_until = portal_until
+	if p_clock > sim_clock:
+		sim_clock = p_clock
+	c_ground_drops.clear()
+	ground_drops_changed.emit()
+	var world := _world_node()
+	if world != null and world.has_method("enter_mmorpg_dungeon_client"):
+		world.enter_mmorpg_dungeon_client(my_zone_id, my_dungeon_floor, my_dungeon_pvp)
+	var local_pawn := _pawn_by_id(local_peer_id())
+	if local_pawn != null:
+		local_pawn.info["zone_id"] = my_zone_id
+		local_pawn.info["tower_floor"] = my_dungeon_floor
+		local_pawn.info["dungeon_pvp"] = my_dungeon_pvp
+		local_pawn.position = dest
+		local_pawn.velocity = Vector3.ZERO
+	zone_changed.emit(my_zone_id)
+	dungeon_floor_changed.emit(my_zone_id, my_dungeon_floor, my_dungeon_pvp, my_dungeon_portal_until)
+	var dspec := DungeonRules.dungeon_spec(my_zone_id)
+	var dname := Locale.line(lang, str(dspec.get("name_key", "")))
+	if dname.is_empty():
+		dname = str(dspec.get("name", my_zone_id))
+	var mode_tag := "PvP 2x" if pvp else "PvE"
+	mmorpg_feedback.emit("%s · %s %d/%d (%s)" % [dname, Locale.line(lang, "floor"), my_dungeon_floor, DungeonRules.FLOORS_PER_DUNGEON, mode_tag])
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_dungeon_portal_open(dungeon_id: String, local_floor: int, pvp: bool, portal_until: float) -> void:
+	if my_zone_id == dungeon_id and my_dungeon_floor == local_floor and my_dungeon_pvp == pvp:
+		my_dungeon_portal_until = portal_until
+		dungeon_floor_changed.emit(dungeon_id, local_floor, pvp, portal_until)
+		var world := _world_node()
+		if world != null and world.has_method("refresh_mmorpg_dungeon_portal_visual"):
+			world.refresh_mmorpg_dungeon_portal_visual()
+
+
+func grant_dungeon_clear_rewards(dungeon_id: String, pvp: bool, local_floor: int, recipients: Array, boss_pos: Vector3) -> void:
+	var did := DungeonRules.normalize_dungeon(dungeon_id)
+	var fl := DungeonRules.clamp_floor(local_floor)
+	var eff := DungeonRules.effective_floor(did, fl)
+	var is_final := fl >= DungeonRules.FLOORS_PER_DUNGEON
+	var deadline := sim_clock + TowerData.PORTAL_SECONDS
+	var world := _world_node()
+	if world != null and world.has_method("open_mmorpg_dungeon_portal"):
+		world.open_mmorpg_dungeon_portal(did, pvp, fl, deadline)
+	var dspec := DungeonRules.dungeon_spec(did)
+	var dname := Locale.line(lang, str(dspec.get("name_key", "")))
+	if dname.is_empty():
+		dname = str(dspec.get("name", did))
+	if preview:
+		if is_final:
+			var rw := DungeonRules.clear_bonus_rewards(did, pvp, false)
+			grant_character_exp(1, int(rw["exp"]))
+			gold = mini(GOLD_CAP, gold + int(rw["gold"]))
+			eth_shards = mini(EthRelicRules.SHARDS_CAP, eth_shards + int(rw["eth_shards"]))
+			_save_active_to_local_roster()
+			wallet_changed.emit()
+			mmorpg_feedback.emit(Locale.line(lang, "dungeon_clear_banner") % [dname, int(rw["exp"]), int(rw["gold"]), int(rw["eth_shards"])])
+		else:
+			grant_character_exp(1, TowerData.clear_exp(eff, pvp))
+			gold = mini(GOLD_CAP, gold + GoldRules.clear_gold(eff))
+			wallet_changed.emit()
+			mmorpg_feedback.emit(Locale.line(lang, "dungeon_floor_clear") % fl)
+		my_dungeon_portal_until = deadline
+		dungeon_floor_changed.emit(did, fl, pvp, deadline)
+		if world != null and world.has_method("refresh_mmorpg_dungeon_portal_visual"):
+			world.refresh_mmorpg_dungeon_portal_visual()
+		return
+	if not (is_server and multiplayer.is_server()):
+		return
+	var band_peers: Array[int] = []
+	var classes_seen := {}
+	for pid_v in live_peers():
+		var pid := int(pid_v)
+		if player_zone(pid) == did and player_dungeon_floor(pid) == fl and player_dungeon_pvp(pid) == pvp:
+			band_peers.append(pid)
+			classes_seen[str((players.get(pid, {}) as Dictionary).get("class", "paladin"))] = true
+	var perfect := band_peers.size() >= TowerData.MAX_PLAYERS and classes_seen.size() >= TowerData.MAX_PLAYERS
+	var rank_changed := false
+	for pid in band_peers:
+		if is_final:
+			var rw := DungeonRules.clear_bonus_rewards(did, pvp, perfect)
+			grant_character_exp(pid, int(rw["exp"]), dname)
+			var w := _server_wallet(pid)
+			w["gold"] = mini(GOLD_CAP, int(w.get("gold", 0)) + int(rw["gold"]))
+			w["eth_shards"] = mini(EthRelicRules.SHARDS_CAP, int(w.get("eth_shards", 0)) + int(rw["eth_shards"]))
+			_push_wallet(pid)
+			var p_info: Dictionary = players.get(pid, {})
+			if TowerRank.record(tower_records, str(p_info.get("name", "?")), eff, str(p_info.get("class", "paladin")), band_peers.size(), perfect, pvp):
+				rank_changed = true
+			_send_mmorpg_feedback(pid, Locale.line(lang, "dungeon_clear_banner") % [dname, int(rw["exp"]), int(rw["gold"]), int(rw["eth_shards"])])
+			_srv_persist_peer_character(pid, true)
+		else:
+			grant_character_exp(pid, TowerData.clear_exp(eff, pvp), dname)
+			var w2 := _server_wallet(pid)
+			w2["gold"] = mini(GOLD_CAP, int(w2.get("gold", 0)) + GoldRules.clear_gold(eff))
+			_push_wallet(pid)
+			_send_mmorpg_feedback(pid, Locale.line(lang, "dungeon_floor_clear") % fl)
+			_srv_persist_peer_character(pid, false)
+		sync_dungeon_portal_open.rpc_id(pid, did, fl, pvp, deadline)
+	if is_final and not recipients.is_empty():
+		var bonus_loot := LootRules.roll_mob_loot(str(dspec.get("boss", "mine_warchief")), eff + 2, true, _loot_rng, "clear_%d" % _next_drop_id, did)
+		if not LootRules.is_loot_empty(bonus_loot):
+			_srv_spawn_ground_drop(did, boss_pos + Vector3(1.5, 0.0, 0.0), int(recipients[0]), bonus_loot)
+	if rank_changed:
+		sync_tower_rank.rpc(TowerRank.sorted_entries(tower_records))
 
 
 @rpc("authority", "call_remote", "reliable")

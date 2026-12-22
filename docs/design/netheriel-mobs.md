@@ -28,45 +28,45 @@ This document tracks the 23 unique rigged PBR 3D mob and boss meshes across Floo
 
 | Code | File | Role | Topology | Status | Source Model ID | Rigged Model ID | Bones | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `ward_treant` | `assets/tower/mobs/ward_treant/WardTreant.glb` | Boss | `biped` | rigged | `01a29709-f509-7ddf-a5f5-6b41671ed713` | `01a2970a-91f4-74a8-aee2-b24c77604f30` | 78 | Ancient gnarled moss-crowned tree guardian |
-| `ward_blade` | `assets/tower/mobs/ward_blade/WardBlade.glb` | Mob | `biped` | rigged | `01a2970c-9b97-7bc9-8225-b46717d09162` | `01a2970e-4a59-732e-a6d5-208373e7578e` | 78 | Silver-and-emerald armored elven warden knight with glowing rune greatsword |
-| `ward_sentinel` | `assets/tower/mobs/ward_sentinel/WardSentinel.glb` | Mob | `biped` | rigged | `01a29710-6665-797c-8557-4af426f83c85` | `01a29710-be71-7012-856c-cc998460065d` | 78 | Light-armored elven sword scout |
-| `ward_archer` | `assets/tower/mobs/ward_archer/WardArcher.glb` | Mob | `biped` | rigged | `01a29712-55a0-78f2-8795-51828ce10b6c` | `01a29712-e259-748e-a9ca-0edf616f7feb` | 78 | Elven ward archer with recurve bow and quiver |
-| `ward_hound` | `assets/tower/mobs/ward_hound/WardHound.glb` | Mob | `quadruped` | rigged | `01a29715-66e0-79ed-b295-d21585412fa7` | `01a29716-ffcb-7dc5-a83a-b91c6e0ce889` | 32 | Slate-blue fey phase hound |
+| `ward_treant` | `assets/tower/mobs/ward_treant/WardTreant.glb` | Boss | `biped` | animated (5 clips + `WardTreant_clips.tres`) | `01a29709-f509-7ddf-a5f5-6b41671ed713` | `01a2970a-91f4-74a8-aee2-b24c77604f30` | 78 | Ancient gnarled moss-crowned tree guardian |
+| `ward_blade` | `assets/tower/mobs/ward_blade/WardBlade.glb` | Mob | `biped` | animated (5 clips + `WardBlade_clips.tres`) | `01a2970c-9b97-7bc9-8225-b46717d09162` | `01a2970e-4a59-732e-a6d5-208373e7578e` | 78 | Silver-and-emerald armored elven warden knight with glowing rune greatsword |
+| `ward_sentinel` | `assets/tower/mobs/ward_sentinel/WardSentinel.glb` | Mob | `biped` | animated (5 clips + `WardSentinel_clips.tres`) | `01a29710-6665-797c-8557-4af426f83c85` | `01a29710-be71-7012-856c-cc998460065d` | 78 | Light-armored elven sword scout |
+| `ward_archer` | `assets/tower/mobs/ward_archer/WardArcher.glb` | Mob | `biped` | animated (5 clips + `WardArcher_clips.tres`) | `01a29712-55a0-78f2-8795-51828ce10b6c` | `01a29712-e259-748e-a9ca-0edf616f7feb` | 78 | Elven ward archer with recurve bow and quiver |
+| `ward_hound` | `assets/tower/mobs/ward_hound/WardHound.glb` | Mob | `quadruped` | animated (3 clips + `WardHound_clips.tres`) | `01a29715-66e0-79ed-b295-d21585412fa7` | `01a29716-ffcb-7dc5-a83a-b91c6e0ce889` | 32 | Slate-blue fey phase hound |
 
 ### Tier 3 — Floors 11–15: Construct Forges
 
 | Code | File | Role | Topology | Status | Source Model ID | Rigged Model ID | Bones | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `forge_colossus` | `assets/tower/mobs/forge_colossus/ForgeColossus.glb` | Boss | `biped` | rigged | `01a2971f-d50e-75b1-8d75-f05609f7a492` | `01a29720-fe23-72a5-a7e3-86bf25ad4856` | 78 | Gilded bronze plate golem with glowing Mythallar chest core |
-| `forge_stitched` | `assets/tower/mobs/forge_stitched/ForgeStitched.glb` | Mob | `biped` | rigged | `01a29722-af11-7026-9f85-ae57ab7649cf` | `01a29723-6b99-71bd-92d4-951d4b7ef5ec` | 78 | Stitched alchemical flesh construct with iron staples |
-| `forge_artificer` | `assets/tower/mobs/forge_artificer/ForgeArtificer.glb` | Mob | `biped` | rigged | `01a29735-fa17-7610-b93b-2b1ecb677c20` | `01a29736-47ec-745c-9820-99d016ef7a9c` | 78 | Robed -1500 Netherese artificer with brass arcane tools |
-| `forge_clay_golem` | `assets/tower/mobs/forge_clay_golem/ForgeClayGolem.glb` | Mob | `biped` | rigged | `01a29738-4d1c-7e67-a0e6-9587f417c017` | `01a29738-dc55-7798-ad06-d9d59e1e7d58` | 78 | Broad carved terracotta rune golem |
+| `forge_colossus` | `assets/tower/mobs/forge_colossus/ForgeColossus.glb` | Boss | `biped` | animated (5 clips + `ForgeColossus_clips.tres`) | `01a2971f-d50e-75b1-8d75-f05609f7a492` | `01a29720-fe23-72a5-a7e3-86bf25ad4856` | 78 | Gilded bronze plate golem with glowing Mythallar chest core |
+| `forge_stitched` | `assets/tower/mobs/forge_stitched/ForgeStitched.glb` | Mob | `biped` | animated (5 clips + `ForgeStitched_clips.tres`) | `01a29722-af11-7026-9f85-ae57ab7649cf` | `01a29723-6b99-71bd-92d4-951d4b7ef5ec` | 78 | Stitched alchemical flesh construct with iron staples |
+| `forge_artificer` | `assets/tower/mobs/forge_artificer/ForgeArtificer.glb` | Mob | `biped` | animated (5 clips + `ForgeArtificer_clips.tres`) | `01a29735-fa17-7610-b93b-2b1ecb677c20` | `01a29736-47ec-745c-9820-99d016ef7a9c` | 78 | Robed -1500 Netherese artificer with brass arcane tools |
+| `forge_clay_golem` | `assets/tower/mobs/forge_clay_golem/ForgeClayGolem.glb` | Mob | `biped` | animated (5 clips + `ForgeClayGolem_clips.tres`) | `01a29738-4d1c-7e67-a0e6-9587f417c017` | `01a29738-dc55-7798-ad06-d9d59e1e7d58` | 78 | Broad carved terracotta rune golem |
 
 ### Tier 4 — Floors 16–20: Underdark Breach
 
 | Code | File | Role | Topology | Status | Source Model ID | Rigged Model ID | Bones | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `breach_maw` | `assets/tower/mobs/breach_maw/BreachMaw.glb` | Boss | `others` | rigged | `01a29740-9690-75e7-8df1-1de68f89a17c` | `01a29742-945f-79ba-a2fc-9595e2ce414a` | 45 | Four-armed floating toothed-maw ether parasite with armored tail |
-| `breach_flayer` | `assets/tower/mobs/breach_flayer/BreachFlayer.glb` | Mob | `biped` | rigged | `01a29744-19b8-7037-b395-01ab1d9d3fd4` | `01a29744-de0b-7928-98a5-e302195a5c86` | 78 | Violet-robed psionic tentacle-faced deep-mage |
-| `breach_hulk` | `assets/tower/mobs/breach_hulk/BreachHulk.glb` | Mob | `biped` | rigged | `01a29747-2fbd-7acf-b76c-df68b8bd3f66` | `01a29747-cc29-7901-b68c-e62687277b07` | 78 | Armored subterranean beetle-brute with mandibles and clawed forearms |
+| `breach_maw` | `assets/tower/mobs/breach_maw/BreachMaw.glb` | Boss | `others` | animated (5 procedural clips + `BreachMaw_clips.tres`) | `01a29740-9690-75e7-8df1-1de68f89a17c` | `01a29742-945f-79ba-a2fc-9595e2ce414a` | 45 | Four-armed floating toothed-maw ether parasite with armored tail |
+| `breach_flayer` | `assets/tower/mobs/breach_flayer/BreachFlayer.glb` | Mob | `biped` | animated (5 clips + `BreachFlayer_clips.tres`) | `01a29744-19b8-7037-b395-01ab1d9d3fd4` | `01a29744-de0b-7928-98a5-e302195a5c86` | 78 | Violet-robed psionic tentacle-faced deep-mage |
+| `breach_hulk` | `assets/tower/mobs/breach_hulk/BreachHulk.glb` | Mob | `biped` | animated (5 clips + `BreachHulk_clips.tres`) | `01a29747-2fbd-7acf-b76c-df68b8bd3f66` | `01a29747-cc29-7901-b68c-e62687277b07` | 78 | Armored subterranean beetle-brute with mandibles and clawed forearms |
 
 ### Tier 5 — Floors 21–25: Scroll Vaults
 
 | Code | File | Role | Topology | Status | Source Model ID | Rigged Model ID | Bones | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `vault_maw_colossus` | `assets/tower/mobs/vault_maw_colossus/VaultMawColossus.glb` | Boss | `biped` | rigged | `01a29751-afb8-73ed-8451-879871c2272d` | `01a29752-c19f-7b1a-a566-a2d7133e1181` | 78 | Colossal faceless granite sentinel with toothed belly-maw and rune warhammer |
-| `vault_hammerer` | `assets/tower/mobs/vault_hammerer/VaultHammerer.glb` | Mob | `biped` | rigged | `01a29754-bb3a-76a8-b2d1-bac1013e0dd6` | `01a29755-7255-74df-80a9-0c254603da73` | 78 | Pale-stone vault guard with stone sledgehammer |
-| `vault_automaton` | `assets/tower/mobs/vault_automaton/VaultAutomaton.glb` | Mob | `biped` | rigged | `01a29757-d89f-7e7d-b0ab-a81122e726c7` | `01a2975c-02e6-7ea4-92b8-5b9fecbb2fc0` | 78 | Stocky articulated basalt shield-construct |
+| `vault_maw_colossus` | `assets/tower/mobs/vault_maw_colossus/VaultMawColossus.glb` | Boss | `biped` | animated (5 clips + `VaultMawColossus_clips.tres`) | `01a29751-afb8-73ed-8451-879871c2272d` | `01a29752-c19f-7b1a-a566-a2d7133e1181` | 78 | Colossal faceless granite sentinel with toothed belly-maw and rune warhammer |
+| `vault_hammerer` | `assets/tower/mobs/vault_hammerer/VaultHammerer.glb` | Mob | `biped` | animated (5 clips + `VaultHammerer_clips.tres`) | `01a29754-bb3a-76a8-b2d1-bac1013e0dd6` | `01a29755-7255-74df-80a9-0c254603da73` | 78 | Pale-stone vault guard with stone sledgehammer |
+| `vault_automaton` | `assets/tower/mobs/vault_automaton/VaultAutomaton.glb` | Mob | `biped` | animated (5 clips + `VaultAutomaton_clips.tres`) | `01a29757-d89f-7e7d-b0ab-a81122e726c7` | `01a2975c-02e6-7ea4-92b8-5b9fecbb2fc0` | 78 | Stocky articulated basalt shield-construct |
 
 ### Tier 6 — Floors 26–30: Mythallar Sanctum
 
 | Code | File | Role | Topology | Status | Source Model ID | Rigged Model ID | Bones | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| `sanctum_horror` | `assets/tower/mobs/sanctum_horror/SanctumHorror.glb` | Boss | `serpentine` | rigged | `01a29763-5c76-7e44-b270-975c14f2ea0f` | `01a29764-7779-75ec-89dc-cfff3f0adde2` | 74 | Colossal spined multi-limbed horned ether-worm horror |
-| `sanctum_arcanist` | `assets/tower/mobs/sanctum_arcanist/SanctumArcanist.glb` | Mob | `biped` | rigged | `01a29766-49b0-7a5f-b30b-c7a061ee269e` | `01a29767-3208-7d31-8a6c-45a7d849de54` | 78 | Purple-and-gold Netherese high arcanist with unfurled golden Ether Scroll |
-| `sanctum_fiend` | `assets/tower/mobs/sanctum_fiend/SanctumFiend.glb` | Mob | `biped` | rigged | `01a29769-00cd-7012-a607-d67a52213561` | `01a29769-db4a-7f41-ab74-610c20b700af` | 78 | Horned bat-winged obsidian ether fiend |
-| `sanctum_shade` | `assets/tower/mobs/sanctum_shade/SanctumShade.glb` | Mob | `biped` | rigged | `01a2976c-0ff5-7a3b-8668-3c33d99aeba9` | `01a2976c-b734-7603-af61-89abe825b786` | 78 | Hooded pale-cyan spectral ether wraith |
+| `sanctum_horror` | `assets/tower/mobs/sanctum_horror/SanctumHorror.glb` | Boss | `serpentine` | animated (5 procedural clips + `SanctumHorror_clips.tres`) | `01a29763-5c76-7e44-b270-975c14f2ea0f` | `01a29764-7779-75ec-89dc-cfff3f0adde2` | 74 | Colossal spined multi-limbed horned ether-worm horror |
+| `sanctum_arcanist` | `assets/tower/mobs/sanctum_arcanist/SanctumArcanist.glb` | Mob | `biped` | animated (5 clips + `SanctumArcanist_clips.tres`) | `01a29766-49b0-7a5f-b30b-c7a061ee269e` | `01a29767-3208-7d31-8a6c-45a7d849de54` | 78 | Purple-and-gold Netherese high arcanist with unfurled golden Ether Scroll |
+| `sanctum_fiend` | `assets/tower/mobs/sanctum_fiend/SanctumFiend.glb` | Mob | `biped` | animated (5 clips + `SanctumFiend_clips.tres`) | `01a29769-00cd-7012-a607-d67a52213561` | `01a29769-db4a-7f41-ab74-610c20b700af` | 78 | Horned bat-winged obsidian ether fiend |
+| `sanctum_shade` | `assets/tower/mobs/sanctum_shade/SanctumShade.glb` | Mob | `biped` | animated (5 clips + `SanctumShade_clips.tres`) | `01a2976c-0ff5-7a3b-8668-3c33d99aeba9` | `01a2976c-b734-7603-af61-89abe825b786` | 78 | Hooded pale-cyan spectral ether wraith |
 
 ## Prompt pack (owner-generated concepts)
 

@@ -27,6 +27,64 @@ const MINE_GROUND_NORMAL := "res://assets/tower/environment/lower_mines/mine_gro
 const MINE_GROUND_ROUGHNESS := "res://assets/tower/environment/lower_mines/mine_ground_roughness.jpg"
 ## The floor slab's rim stands this share of its width above the surface.
 const TOWER_SLAB_RIM := 0.022
+const BIOME_ENV_KITS := {
+	"lower_mines": {
+		"wall": "lower_mines/mine_wall",
+		"wall_w": 10.6,
+		"albedo": "res://assets/tower/environment/lower_mines/mine_ground_albedo.jpg",
+		"normal": "res://assets/tower/environment/lower_mines/mine_ground_normal.png",
+		"roughness": "res://assets/tower/environment/lower_mines/mine_ground_roughness.jpg",
+		"uv_scale": 0.20,
+	},
+	"elven_ward": {
+		"wall": "elven_ward/ward_wall",
+		"wall_w": 11.4,
+		"albedo": "res://assets/tower/environment/elven_ward/ward_ground_albedo.jpg",
+		"normal": "res://assets/tower/environment/elven_ward/ward_ground_normal.png",
+		"roughness": "res://assets/tower/environment/elven_ward/ward_ground_roughness.jpg",
+		"uv_scale": 0.18,
+	},
+	"construct_forges": {
+		"wall": "construct_forges/forge_wall",
+		"wall_w": 11.2,
+		"albedo": "res://assets/tower/environment/construct_forges/forge_ground_albedo.jpg",
+		"normal": "res://assets/tower/environment/construct_forges/forge_ground_normal.png",
+		"roughness": "res://assets/tower/environment/construct_forges/forge_ground_roughness.jpg",
+		"uv_scale": 0.18,
+	},
+	"underdark_breach": {
+		"wall": "underdark_breach/breach_wall",
+		"wall_w": 11.2,
+		"albedo": "res://assets/tower/environment/underdark_breach/breach_ground_albedo.jpg",
+		"normal": "res://assets/tower/environment/underdark_breach/breach_ground_normal.png",
+		"roughness": "res://assets/tower/environment/underdark_breach/breach_ground_roughness.jpg",
+		"uv_scale": 0.18,
+	},
+	"scroll_vaults": {
+		"wall": "scroll_vaults/vault_wall",
+		"wall_w": 11.2,
+		"albedo": "res://assets/tower/environment/scroll_vaults/vault_ground_albedo.jpg",
+		"normal": "res://assets/tower/environment/scroll_vaults/vault_ground_normal.png",
+		"roughness": "res://assets/tower/environment/scroll_vaults/vault_ground_roughness.jpg",
+		"uv_scale": 0.18,
+	},
+	"mythallar_sanctum": {
+		"wall": "mythallar_sanctum/sanctum_arch_wall",
+		"wall_w": 11.2,
+		"albedo": "res://assets/tower/environment/mythallar_sanctum/sanctum_ground_albedo.jpg",
+		"normal": "res://assets/tower/environment/mythallar_sanctum/sanctum_ground_normal.png",
+		"roughness": "res://assets/tower/environment/mythallar_sanctum/sanctum_ground_roughness.jpg",
+		"uv_scale": 0.18,
+	},
+	"obsidian_spire": {
+		"wall": "tower_env_wall",
+		"wall_w": 10.4,
+		"albedo": "res://assets/tower/environment/tower_ground_albedo.jpg",
+		"normal": "res://assets/tower/environment/tower_ground_normal.png",
+		"roughness": "res://assets/tower/environment/tower_ground_roughness.jpg",
+		"uv_scale": 0.18,
+	},
+}
 ## Degrees that turn each piece's modeled front onto +Z.
 const TOWER_PIECE_TURN := {
 	"tower_env_wall": -90.0,
@@ -35,6 +93,11 @@ const TOWER_PIECE_TURN := {
 	"tower_env_statue": -90.0,
 	"lower_mines/mine_wall": -90.0,
 	"lower_mines/mine_stairs": -90.0,
+	"elven_ward/ward_wall": -90.0,
+	"construct_forges/forge_wall": -90.0,
+	"underdark_breach/breach_wall": -90.0,
+	"scroll_vaults/vault_wall": 0.0,
+	"mythallar_sanctum/sanctum_arch_wall": -90.0,
 }
 ## Braziers flank the fight line; each one carries a warm light.
 const TOWER_BRAZIERS := [
@@ -133,6 +196,18 @@ var _pending_spawn_specs: Array = []
 var _reconnecting := false
 var _reconnect_attempt := 0
 var _ascend_cooldown := 0.0
+var _dungeon_portal_cooldown := 0.0
+var _start_zone_dispatched := false
+var _castle_dungeon_portals: Array = []
+var _warstone_ring_mat: StandardMaterial3D
+var _warstone_light: OmniLight3D
+var _warstone_label: Label3D
+var _mmorpg_dungeon_physics := {}
+var _mmorpg_dungeon_spawned := {}
+var _mmorpg_dungeon_portals := {}
+var _mmorpg_dungeon_visual_root: Node3D
+var _mmorpg_dungeon_visual_key := ""
+var _mmorpg_dungeon_stairs_root: Node3D
 
 
 func _should_slice_build() -> bool:
@@ -141,12 +216,6 @@ func _should_slice_build() -> bool:
 
 func _ready() -> void:
 	add_to_group("world")
-	# Dev only: `--start-zone=<zone_id>` travels there once the client is in.
-	if not OS.has_feature("template") and not (Game.is_server and multiplayer.is_server()):
-		for dbg_arg in OS.get_cmdline_user_args():
-			if dbg_arg.begins_with("--start-zone="):
-				var dbg_zone := dbg_arg.substr(13)
-				get_tree().create_timer(10.0).timeout.connect(func() -> void: Game.request_zone_travel(dbg_zone))
 	if Game.autotest:
 		for arg in OS.get_cmdline_user_args():
 			if arg.begins_with("--expect-players="):
@@ -157,6 +226,8 @@ func _ready() -> void:
 		Game.castle_state_changed.connect(_on_match_state_changed)
 	if not Game.tower and not Game.progression_changed.is_connected(_on_match_state_changed):
 		Game.progression_changed.connect(_on_match_state_changed)
+	if not Game.dungeon_mode_changed.is_connected(_refresh_castle_portal_mode_visuals):
+		Game.dungeon_mode_changed.connect(_refresh_castle_portal_mode_visuals)
 	# The painting has to be the first frame. Building the camp inside this
 	# function kept the menu frozen, then the card's timer was already spent.
 	if Game.preview and Game.tower:
@@ -222,6 +293,7 @@ func _after_environment_ready() -> void:
 func _process(_delta: float) -> void:
 	_spin_ground_drops(_delta)
 	_update_war_castle_relic_visuals(_delta)
+	_step_dungeon_walk_portals(_delta)
 	if not _pending_spawn_specs.is_empty():
 		var built := 0
 		var budget := 3 if Game.tower else 1
@@ -277,6 +349,16 @@ func _check_client_entry_ready() -> void:
 ## Menu Map fast travel: once the join has landed and the pawn spawned, hop
 ## to the paid zone. The server validates and charges TravelRules cost.
 func _maybe_fast_travel_from_menu() -> void:
+	if not _start_zone_dispatched and not OS.has_feature("template") and not (Game.is_server and multiplayer.is_server()):
+		for dbg_arg in OS.get_cmdline_user_args():
+			if dbg_arg.begins_with("--start-zone="):
+				_start_zone_dispatched = true
+				var dbg_zone := dbg_arg.substr(13)
+				if DungeonRules.is_dungeon_zone(dbg_zone):
+					get_tree().create_timer(0.25).timeout.connect(func() -> void: Game.request_dungeon_travel(dbg_zone, 1, false))
+					return
+				get_tree().create_timer(0.25).timeout.connect(func() -> void: Game.request_zone_travel(dbg_zone))
+				return
 	var target := str(Game.pending_fast_travel_zone)
 	if target.is_empty() or Game.tower or Game.preview:
 		return
@@ -293,6 +375,8 @@ func _exit_tree() -> void:
 		Game.progression_changed.disconnect(_on_match_state_changed)
 	if Game.ground_drops_changed.is_connected(_sync_ground_drop_visuals):
 		Game.ground_drops_changed.disconnect(_sync_ground_drop_visuals)
+	if Game.dungeon_mode_changed.is_connected(_refresh_castle_portal_mode_visuals):
+		Game.dungeon_mode_changed.disconnect(_refresh_castle_portal_mode_visuals)
 
 
 func _on_match_state_changed() -> void:
@@ -2235,6 +2319,7 @@ func _build_castle_courtyard(root: Node3D, sliced: bool = false) -> void:
 		_place_castle_piece("castle_bench_planter", bp_spec["pos"], float(bp_spec["yaw"]), 2.3, "height", root, false, 0.35)
 	for mc_spec in CastleLayout.MARKET_CRATES:
 		_place_castle_piece("castle_market_crates", mc_spec["pos"], float(mc_spec["yaw"]), 2.6, "width", root, false, 0.35)
+	_build_castle_dungeon_portals(root)
 
 
 ## 2-Ring Castle Battle Map (Solo Preview, Demo War Room UDP 7780, and ZONE_WAR):
@@ -3361,6 +3446,10 @@ func ensure_mmorpg_zone_server(_zone_id: String, _floor_n: int = 1) -> void:
 
 func enter_mmorpg_zone_client(zone_id: String, _floor_n: int = 1) -> void:
 	_ensure_mmorpg_scenery()
+	_dungeon_portal_cooldown = DungeonRules.PORTAL_COOLDOWN_SEC
+	if not DungeonRules.is_dungeon_zone(zone_id):
+		if _mmorpg_dungeon_visual_root != null and is_instance_valid(_mmorpg_dungeon_visual_root):
+			_mmorpg_dungeon_visual_root.visible = false
 	_apply_zone_atmosphere(zone_id)
 	_refresh_tower_pawn_visibility()
 	if Game.preview:
@@ -3697,3 +3786,591 @@ func _spin_ground_drops(delta: float) -> void:
 			var gem := node.get_node_or_null("Gem") as Node3D
 			if gem != null:
 				gem.rotate_y(delta * 2.4)
+
+
+## --- Castle Main Square 7 Walk-In Dungeon Portals & PvP Warstone ------------
+
+func _build_castle_dungeon_portals(root: Node3D) -> void:
+	if root == null or DisplayServer.get_name() == "headless":
+		# Still add the Warstone obelisk collider on headless server for parity.
+		if root != null:
+			var ws_col_h := CylinderShape3D.new()
+			ws_col_h.radius = 0.95
+			ws_col_h.height = 3.6
+			_add_tower_collider(ws_col_h, DungeonRules.WARSTONE_POS + Vector3(0.0, 1.8, 0.0), Vector3.ZERO, root)
+		return
+	_castle_dungeon_portals.clear()
+	var portals_root := Node3D.new()
+	portals_root.name = "CastleDungeonPortals"
+	root.add_child(portals_root)
+
+	var has_gate_glb := ResourceLoader.exists(CASTLE_PIECES + "castle_dungeon_portal.glb")
+	for entry in DungeonRules.castle_portals():
+		var did := str(entry["dungeon_id"])
+		var ppos: Vector3 = entry["pos"]
+		var pyaw := float(entry["yaw"])
+		var spec := DungeonRules.dungeon_spec(did)
+		var accent: Color = spec.get("color", Color(0.55, 0.72, 1.0))
+
+		var gate := Node3D.new()
+		gate.name = "Portal_" + did
+		gate.position = ppos
+		gate.rotation_degrees.y = pyaw
+		portals_root.add_child(gate)
+
+		if has_gate_glb:
+			_place_castle_piece("castle_dungeon_portal", Vector3.ZERO, 90.0, 5.2, "height", gate, false, 0.35)
+		else:
+			var stone := Color(0.24, 0.25, 0.30)
+			_zone_box(gate, Vector3(-1.55, 2.2, 0.0), Vector3(0.65, 4.4, 0.75), stone)
+			_zone_box(gate, Vector3(1.55, 2.2, 0.0), Vector3(0.65, 4.4, 0.75), stone)
+			_zone_box(gate, Vector3(0.0, 4.55, 0.0), Vector3(4.0, 0.7, 0.9), stone)
+
+		var vortex := QuadMesh.new()
+		vortex.size = Vector2(1.78, 3.25)
+		var vmat := StandardMaterial3D.new()
+		vmat.albedo_color = Color(accent.r, accent.g, accent.b, 0.44)
+		vmat.emission_enabled = true
+		vmat.emission = accent
+		vmat.emission_energy_multiplier = 2.1
+		vmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		vmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		vmat.cull_mode = BaseMaterial3D.CULL_DISABLED
+		var vmesh := MeshInstance3D.new()
+		vmesh.mesh = vortex
+		vmesh.material_override = vmat
+		vmesh.position = Vector3(0.0, 2.0, 0.0)
+		gate.add_child(vmesh)
+
+		var ring := TorusMesh.new()
+		ring.inner_radius = DungeonRules.WALK_PORTAL_RADIUS - 0.14
+		ring.outer_radius = DungeonRules.WALK_PORTAL_RADIUS
+		ring.rings = 32
+		ring.ring_segments = 6
+		var rmat := StandardMaterial3D.new()
+		rmat.albedo_color = Color(accent.r, accent.g, accent.b, 0.85)
+		rmat.emission_enabled = true
+		rmat.emission = accent
+		rmat.emission_energy_multiplier = 1.9
+		rmat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+		rmat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+		var rmesh := MeshInstance3D.new()
+		rmesh.mesh = ring
+		rmesh.material_override = rmat
+		rmesh.position = Vector3(0.0, 0.06, 0.0)
+		rmesh.scale = Vector3(1.0, 0.08, 1.0)
+		gate.add_child(rmesh)
+
+		var light := OmniLight3D.new()
+		light.position = Vector3(0.0, 2.4, 0.9)
+		light.light_color = accent
+		light.light_energy = 1.75
+		light.omni_range = 8.5
+		gate.add_child(light)
+
+		var lbl := Label3D.new()
+		lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+		lbl.font_size = 44
+		lbl.pixel_size = 0.0085
+		lbl.outline_size = 12
+		lbl.position = Vector3(0.0, 5.75, 0.0)
+		gate.add_child(lbl)
+
+		_castle_dungeon_portals.append({
+			"dungeon_id": did,
+			"accent": accent,
+			"vortex_mat": vmat,
+			"ring_mat": rmat,
+			"light": light,
+			"label": lbl,
+		})
+
+	# Central PvP Warstone Obelisk (toggles PvE 1x XP / PvP 2x XP portal mode).
+	var ws_root := Node3D.new()
+	ws_root.name = "CastlePvpWarstone"
+	ws_root.position = DungeonRules.WARSTONE_POS
+	portals_root.add_child(ws_root)
+
+	var ws_col := CylinderShape3D.new()
+	ws_col.radius = 0.95
+	ws_col.height = 3.6
+	_add_tower_collider(ws_col, DungeonRules.WARSTONE_POS + Vector3(0.0, 1.8, 0.0), Vector3.ZERO, root)
+
+	if ResourceLoader.exists(CASTLE_PIECES + "castle_pvp_warstone.glb"):
+		_place_castle_piece("castle_pvp_warstone", Vector3.ZERO, 0.0, 3.8, "height", ws_root, false, 0.35)
+	else:
+		_zone_cylinder(ws_root, Vector3(0.0, 1.6, 0.0), 0.55, 3.2, Color(0.24, 0.22, 0.28), 0.0, 0.25)
+
+	var ws_ring := TorusMesh.new()
+	ws_ring.inner_radius = DungeonRules.WARSTONE_REACH - 0.14
+	ws_ring.outer_radius = DungeonRules.WARSTONE_REACH
+	ws_ring.rings = 36
+	ws_ring.ring_segments = 6
+	_warstone_ring_mat = StandardMaterial3D.new()
+	_warstone_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_warstone_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_warstone_ring_mat.emission_enabled = true
+	_warstone_ring_mat.emission_energy_multiplier = 2.0
+	var ws_ring_mesh := MeshInstance3D.new()
+	ws_ring_mesh.mesh = ws_ring
+	ws_ring_mesh.material_override = _warstone_ring_mat
+	ws_ring_mesh.position = Vector3(0.0, 0.06, 0.0)
+	ws_ring_mesh.scale = Vector3(1.0, 0.08, 1.0)
+	ws_root.add_child(ws_ring_mesh)
+
+	_warstone_light = OmniLight3D.new()
+	_warstone_light.position = Vector3(0.0, 3.2, 0.0)
+	_warstone_light.light_energy = 2.2
+	_warstone_light.omni_range = 10.0
+	ws_root.add_child(_warstone_light)
+
+	_warstone_label = Label3D.new()
+	_warstone_label.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	_warstone_label.font_size = 46
+	_warstone_label.pixel_size = 0.0085
+	_warstone_label.outline_size = 12
+	_warstone_label.position = Vector3(0.0, 4.5, 0.0)
+	ws_root.add_child(_warstone_label)
+
+	_refresh_castle_portal_mode_visuals(Game.my_dungeon_pvp)
+
+
+func _refresh_castle_portal_mode_visuals(pvp: bool = false) -> void:
+	var mode_pvp := pvp or Game.my_dungeon_pvp
+	var crimson := Color(1.0, 0.24, 0.20)
+	var pve_teal := Color(0.38, 0.88, 1.0)
+	var mode_lbl := Locale.line(Game.lang, "dungeon_pvp_mode" if mode_pvp else "dungeon_pve_mode")
+	for item in _castle_dungeon_portals:
+		var d: Dictionary = item
+		var did := str(d["dungeon_id"])
+		var base_col: Color = d["accent"]
+		var col := base_col.lerp(crimson, 0.58) if mode_pvp else base_col
+		var vmat := d["vortex_mat"] as StandardMaterial3D
+		if vmat != null:
+			vmat.albedo_color = Color(col.r, col.g, col.b, 0.52 if mode_pvp else 0.42)
+			vmat.emission = col
+		var rmat := d["ring_mat"] as StandardMaterial3D
+		if rmat != null:
+			rmat.albedo_color = Color(col.r, col.g, col.b, 0.90)
+			rmat.emission = col
+		var light := d["light"] as OmniLight3D
+		if light != null and is_instance_valid(light):
+			light.light_color = col
+			light.light_energy = 2.15 if mode_pvp else 1.75
+		var lbl := d["label"] as Label3D
+		if lbl != null and is_instance_valid(lbl):
+			var spec := DungeonRules.dungeon_spec(did)
+			var dname := Locale.line(Game.lang, str(spec.get("name_key", "")))
+			if dname.is_empty():
+				dname = str(spec.get("name", did))
+			lbl.text = "%s\n%s · %s" % [dname, DungeonRules.rec_level_label(did), mode_lbl]
+			lbl.modulate = crimson.lightened(0.25) if mode_pvp else base_col.lightened(0.35)
+	if _warstone_ring_mat != null:
+		var wcol := crimson if mode_pvp else pve_teal
+		_warstone_ring_mat.albedo_color = Color(wcol.r, wcol.g, wcol.b, 0.90)
+		_warstone_ring_mat.emission = wcol
+	if _warstone_light != null and is_instance_valid(_warstone_light):
+		_warstone_light.light_color = crimson if mode_pvp else pve_teal
+	if _warstone_label != null and is_instance_valid(_warstone_label):
+		_warstone_label.text = "%s\n[E] %s" % [mode_lbl, Locale.line(Game.lang, "dungeon_warstone_prompt")]
+		_warstone_label.modulate = crimson.lightened(0.25) if mode_pvp else pve_teal.lightened(0.2)
+
+
+func _step_dungeon_walk_portals(delta: float) -> void:
+	if _dungeon_portal_cooldown > 0.0:
+		_dungeon_portal_cooldown = maxf(0.0, _dungeon_portal_cooldown - delta)
+		return
+	if Game.tower or (Game.is_server and not Game.preview):
+		return
+	if not (Game.is_mmorpg_active() or (Game.preview and Game.castle_preview)):
+		return
+	if Game.ui_modal_open:
+		return
+	var me := _local_tower_pawn()
+	if me == null or not me.alive:
+		return
+	if Game.my_zone_id == ZoneRules.ZONE_CASTLE:
+		var hit_portal := DungeonRules.nearest_castle_portal(me.position)
+		if not hit_portal.is_empty():
+			_dungeon_portal_cooldown = DungeonRules.PORTAL_COOLDOWN_SEC
+			AudioDirector.play_ui("ui_confirm")
+			Game.request_dungeon_travel(str(hit_portal["dungeon_id"]), 1, Game.my_dungeon_pvp)
+		return
+	if DungeonRules.is_dungeon_zone(Game.my_zone_id):
+		# Entrance Return Portal back to Castle Square (always open).
+		var ret := DungeonRules.RETURN_PORTAL_LOCAL
+		if Vector2(me.position.x - ret.x, me.position.z - ret.z).length() <= DungeonRules.RETURN_PORTAL_RADIUS:
+			_dungeon_portal_cooldown = DungeonRules.PORTAL_COOLDOWN_SEC
+			AudioDirector.play_ui("ui_confirm")
+			Game.request_zone_travel(ZoneRules.ZONE_CASTLE)
+			return
+		# West Stairs / Floor 5 Golden Return Portal (opens after floor boss dies).
+		if Game.my_dungeon_portal_until > 0.0 and Game.clock() < Game.my_dungeon_portal_until:
+			var st := TowerFloors.STAIRS_POS
+			if Vector2(me.position.x - st.x, me.position.z - st.z).length() <= TowerFloors.STAIRS_REACH:
+				_dungeon_portal_cooldown = DungeonRules.PORTAL_COOLDOWN_SEC
+				AudioDirector.play_ui("ui_confirm")
+				if Game.my_dungeon_floor < DungeonRules.FLOORS_PER_DUNGEON:
+					Game.request_dungeon_travel(Game.my_zone_id, Game.my_dungeon_floor + 1, Game.my_dungeon_pvp)
+				else:
+					Game.request_zone_travel(ZoneRules.ZONE_CASTLE)
+
+
+## --- Unified MMORPG 7-Dungeon Server & Client Arena Lifecycle ---------------
+
+func _ensure_mmorpg_dungeon_physics(dungeon_id: String, pvp: bool, local_floor: int) -> void:
+	var did := DungeonRules.normalize_dungeon(dungeon_id)
+	var fl := DungeonRules.clamp_floor(local_floor)
+	var bkey := DungeonRules.band_key(did, pvp, fl)
+	if _mmorpg_dungeon_physics.has(bkey):
+		return
+	var root := Node3D.new()
+	root.name = "DungeonPhysics_" + bkey
+	root.position = Vector3(0.0, DungeonRules.band_y(did, pvp, fl), 0.0)
+	add_child(root)
+	_mmorpg_dungeon_physics[bkey] = root
+	_add_tower_collider(BoxShape3D.new(), Vector3(0.0, -0.5, 0.0), Vector3(120.0, 1.0, 120.0), root)
+	for pspec in TOWER_PERIMETER:
+		_add_tower_collider(BoxShape3D.new(), pspec[0], pspec[1], root)
+	var fspec := TowerFloors.spec_for_dungeon(did, fl)
+	for obs in fspec["obstacles"]:
+		var d: Dictionary = obs
+		if str(d.get("shape", "cylinder")) == "box":
+			_add_tower_collider(BoxShape3D.new(), d["pos"], d["size"], root)
+		else:
+			var cyl := CylinderShape3D.new()
+			cyl.radius = float(d.get("radius", 1.25))
+			cyl.height = float(d.get("height", 3.0))
+			_add_tower_collider(cyl, d["pos"], Vector3.ZERO, root)
+
+
+func ensure_mmorpg_dungeon_floor(dungeon_id: String, local_floor: int, pvp: bool) -> void:
+	var did := DungeonRules.normalize_dungeon(dungeon_id)
+	var fl := DungeonRules.clamp_floor(local_floor)
+	_ensure_mmorpg_dungeon_physics(did, pvp, fl)
+	if players_root == null:
+		return
+	var bkey := DungeonRules.band_key(did, pvp, fl)
+	var y_off := Vector3(0.0, DungeonRules.band_y(did, pvp, fl), 0.0)
+	var server := Game.is_server and multiplayer.is_server()
+	# Per-floor Safe Zone Alquimista NPC.
+	var alq_id := DungeonRules.alquimista_id(did, pvp, fl)
+	if players_root.get_node_or_null(str(alq_id)) == null:
+		var alq := PLAYER_SCENE.instantiate()
+		alq.name = str(alq_id)
+		var alq_name := Locale.line(Game.lang, "npc_alquimista")
+		if alq_name.is_empty():
+			alq_name = "Alquimista"
+		var alq_info := {
+			"name": alq_name,
+			"faction": "npc",
+			"class": "white_mage",
+			"no_weapon": true,
+			"npc_role": "shop",
+			"npc_key": "alquimista",
+			"zone_id": did,
+			"tower_floor": fl,
+			"dungeon_pvp": pvp,
+			"dungeon_band": bkey,
+		}
+		alq.custom_info = alq_info
+		alq.position = TowerFloors.ALQUIMISTA_POS + y_off
+		alq.rotation.y = atan2(-TowerFloors.ALQUIMISTA_POS.x, -TowerFloors.ALQUIMISTA_POS.z)
+		if server:
+			Game.register_npc(alq_id, alq_name, "npc", "white_mage", alq_info)
+			players_root.add_child(alq, true)
+			Game.broadcast_spawn_pawn(alq.build_spawn_spec())
+		else:
+			players_root.add_child(alq)
+
+	if bool(_mmorpg_dungeon_spawned.get(bkey, false)):
+		return
+	_mmorpg_dungeon_spawned[bkey] = true
+	var fspec := TowerFloors.spec_for_dungeon(did, fl)
+	var eff := DungeonRules.effective_floor(did, fl)
+	var enemies: Array = fspec["enemies"]
+	for idx in enemies.size():
+		var e: Dictionary = enemies[idx]
+		var mid := DungeonRules.mob_id(did, pvp, fl, idx)
+		if players_root.get_node_or_null(str(mid)) != null:
+			continue
+		var code := str(e.get("creature", "mine_goblin"))
+		var class_code := str(e.get("class", DungeonRules.creature_class(code)))
+		var shown := Locale.line(Game.lang, "mob_" + code)
+		if shown.is_empty():
+			shown = code.capitalize().replace("_", " ")
+		var post: Vector3 = (e["pos"] as Vector3) + y_off
+		var is_boss := bool(e.get("boss", false))
+		var minfo := {
+			"name": shown,
+			"faction": MobData.FACTION,
+			"class": class_code,
+			"creature": code,
+			"mesh": TowerData.creature_mesh(code),
+			"boss": is_boss,
+			"dungeon_mob": true,
+			"zone_id": did,
+			"floor": fl,
+			"tower_floor": fl,
+			"eff_floor": eff,
+			"level": eff,
+			"party_size": 1,
+			"dungeon_pvp": pvp,
+			"dungeon_band": bkey,
+		}
+		var body := PLAYER_SCENE.instantiate()
+		body.name = str(mid)
+		body.custom_info = minfo
+		body.is_mob = true
+		body.spawn_override = post
+		body.has_spawn_override = true
+		body.position = post
+		if server:
+			Game.register_npc(mid, shown, MobData.FACTION, class_code, minfo)
+			players_root.add_child(body, true)
+			Game.broadcast_spawn_pawn(body.build_spawn_spec())
+		else:
+			players_root.add_child(body)
+
+
+func enter_mmorpg_dungeon_client(dungeon_id: String, local_floor: int, pvp: bool) -> void:
+	var did := DungeonRules.normalize_dungeon(dungeon_id)
+	var fl := DungeonRules.clamp_floor(local_floor)
+	_ensure_mmorpg_scenery()
+	_ensure_mmorpg_dungeon_physics(did, pvp, fl)
+	_dungeon_portal_cooldown = DungeonRules.PORTAL_COOLDOWN_SEC
+	var bkey := DungeonRules.band_key(did, pvp, fl)
+	var fspec := TowerFloors.spec_for_dungeon(did, fl)
+	_tower_obstacles = (fspec["obstacles"] as Array).duplicate(true)
+	if DisplayServer.get_name() != "headless":
+		_rebuild_mmorpg_dungeon_visual(did, fl, pvp, bkey, fspec)
+		_apply_mmorpg_dungeon_atmosphere(fspec["theme"] as Dictionary)
+	_refresh_tower_pawn_visibility()
+
+
+func _rebuild_mmorpg_dungeon_visual(did: String, fl: int, pvp: bool, bkey: String, fspec: Dictionary) -> void:
+	if _mmorpg_dungeon_visual_root != null and is_instance_valid(_mmorpg_dungeon_visual_root) and _mmorpg_dungeon_visual_key == bkey:
+		_mmorpg_dungeon_visual_root.visible = true
+		refresh_mmorpg_dungeon_portal_visual()
+		return
+	if _mmorpg_dungeon_visual_root != null and is_instance_valid(_mmorpg_dungeon_visual_root):
+		_mmorpg_dungeon_visual_root.queue_free()
+		_mmorpg_dungeon_visual_root = null
+		_mmorpg_dungeon_stairs_root = null
+	_mmorpg_dungeon_visual_key = bkey
+	var root := Node3D.new()
+	root.name = "MmorpgDungeonVisual_" + bkey
+	root.position = Vector3(0.0, DungeonRules.band_y(did, pvp, fl), 0.0)
+	add_child(root)
+	_mmorpg_dungeon_visual_root = root
+
+	var kit_id := str(fspec.get("env_kit", "obsidian_spire"))
+	var kit: Dictionary = BIOME_ENV_KITS.get(kit_id, BIOME_ENV_KITS["obsidian_spire"])
+	var theme: Dictionary = fspec["theme"]
+	var ground_mat := StandardMaterial3D.new()
+	var g_albedo := str(kit.get("albedo", TOWER_GROUND_ALBEDO))
+	var g_normal := str(kit.get("normal", TOWER_GROUND_NORMAL))
+	var g_rough := str(kit.get("roughness", TOWER_GROUND_ROUGHNESS))
+	var uv_s := float(kit.get("uv_scale", 0.18))
+	if not ResourceLoader.exists(g_albedo):
+		g_albedo = TOWER_GROUND_ALBEDO
+		g_normal = TOWER_GROUND_NORMAL
+		g_rough = TOWER_GROUND_ROUGHNESS
+	if ResourceLoader.exists(g_albedo):
+		ground_mat.albedo_texture = load(g_albedo)
+		var amb_tint: Color = theme.get("ambient", Color(0.5, 0.5, 0.55))
+		ground_mat.albedo_color = Color(0.98, 0.98, 0.96) if kit_id != "obsidian_spire" else Color(0.88, 0.88, 0.90).lerp(amb_tint.lightened(0.35), 0.30)
+		ground_mat.uv1_triplanar = true
+		ground_mat.uv1_world_triplanar = true
+		ground_mat.uv1_scale = Vector3(uv_s, uv_s, uv_s)
+		if ResourceLoader.exists(g_normal):
+			ground_mat.normal_enabled = true
+			ground_mat.normal_texture = load(g_normal)
+			ground_mat.normal_scale = 1.5
+		if ResourceLoader.exists(g_rough):
+			ground_mat.roughness_texture = load(g_rough)
+			ground_mat.roughness = 1.0
+	else:
+		ground_mat.albedo_color = Color(0.17, 0.16, 0.15)
+		ground_mat.roughness = 0.92
+	_static_box(root, Vector3(100.0, 1.0, 100.0), Vector3(0.0, -0.5, 0.0), ground_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
+	var wall_piece := str(kit.get("wall", "tower_env_wall"))
+	if not ResourceLoader.exists(TOWER_PIECES + wall_piece + ".glb"):
+		wall_piece = "tower_env_wall"
+	var wall_w := float(kit.get("wall_w", 10.4))
+	for z in [-45.0, -35.0, -25.0, -15.0, -8.5, 8.5, 15.0, 25.0, 35.0, 45.0]:
+		_place_tower_piece(wall_piece, Vector3(-48.6, 0.0, z), 90.0, wall_w, "width", root)
+	for z in range(-45, 46, 10):
+		_place_tower_piece(wall_piece, Vector3(48.6, 0.0, float(z)), -90.0, wall_w, "width", root)
+	for x in range(-45, 46, 10):
+		_place_tower_piece(wall_piece, Vector3(float(x), 0.0, -48.6), 0.0, wall_w, "width", root)
+		_place_tower_piece(wall_piece, Vector3(float(x), 0.0, 48.6), 180.0, wall_w, "width", root)
+
+	var b_color: Color = theme.get("brazier_color", Color(1.0, 0.65, 0.30))
+	for at in TOWER_WALL_LIGHTS:
+		var sconce := OmniLight3D.new()
+		sconce.position = at
+		sconce.light_color = b_color
+		sconce.omni_range = 24.0
+		sconce.light_energy = 1.5
+		root.add_child(sconce)
+
+	for p in fspec["pieces"]:
+		var pd: Dictionary = p
+		var pcode := str(pd["code"])
+		if not ResourceLoader.exists(TOWER_PIECES + pcode + ".glb") and pd.has("fallback"):
+			pcode = str(pd["fallback"])
+		_place_tower_piece(pcode, pd["pos"], float(pd["yaw"]), float(pd["size"]), str(pd["fit"]), root)
+	for at in fspec["braziers"]:
+		var flame := OmniLight3D.new()
+		flame.position = (at as Vector3) + Vector3(0.0, 2.2, 0.0)
+		flame.light_color = b_color
+		flame.omni_range = 14.0
+		flame.light_energy = 2.1
+		root.add_child(flame)
+	var a_color: Color = theme.get("altar_color", Color(0.55, 0.78, 1.0))
+	for at in fspec["altar_lights"]:
+		var glow := OmniLight3D.new()
+		glow.position = at as Vector3
+		glow.light_color = a_color
+		glow.omni_range = 11.0
+		glow.light_energy = 1.65
+		root.add_child(glow)
+
+	if pvp:
+		root.add_child(_make_safe_zone_ring())
+
+	# Entrance Return Portal back to Castle Main Square (always open near Alquimista).
+	var ret_root := Node3D.new()
+	ret_root.name = "DungeonReturnPortal"
+	ret_root.position = DungeonRules.RETURN_PORTAL_LOCAL
+	ret_root.rotation_degrees.y = -45.0
+	root.add_child(ret_root)
+	if ResourceLoader.exists(CASTLE_PIECES + "castle_dungeon_portal.glb"):
+		_place_castle_piece("castle_dungeon_portal", Vector3.ZERO, 90.0, 4.6, "height", ret_root, false, 0.35)
+	var ret_col := Color(0.38, 0.90, 1.0)
+	var ret_quad := QuadMesh.new()
+	ret_quad.size = Vector2(1.58, 2.9)
+	var ret_mat := StandardMaterial3D.new()
+	ret_mat.albedo_color = Color(ret_col.r, ret_col.g, ret_col.b, 0.42)
+	ret_mat.emission_enabled = true
+	ret_mat.emission = ret_col
+	ret_mat.emission_energy_multiplier = 2.0
+	ret_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	ret_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	ret_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var ret_mesh := MeshInstance3D.new()
+	ret_mesh.mesh = ret_quad
+	ret_mesh.material_override = ret_mat
+	ret_mesh.position = Vector3(0.0, 1.8, 0.0)
+	ret_root.add_child(ret_mesh)
+	var ret_lbl := Label3D.new()
+	ret_lbl.text = "← " + Locale.line(Game.lang, "dungeon_return_castle")
+	ret_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	ret_lbl.font_size = 42
+	ret_lbl.pixel_size = 0.0085
+	ret_lbl.modulate = ret_col.lightened(0.2)
+	ret_lbl.outline_size = 12
+	ret_lbl.position = Vector3(0.0, 5.1, 0.0)
+	ret_root.add_child(ret_lbl)
+
+	# West Stairs / Floor 5 Golden Return Portal (shown once the floor boss dies).
+	_mmorpg_dungeon_stairs_root = Node3D.new()
+	_mmorpg_dungeon_stairs_root.name = "DungeonStairsPortal"
+	_mmorpg_dungeon_stairs_root.position = TowerFloors.STAIRS_POS
+	_mmorpg_dungeon_stairs_root.rotation_degrees.y = 90.0
+	root.add_child(_mmorpg_dungeon_stairs_root)
+	var is_final := fl >= DungeonRules.FLOORS_PER_DUNGEON
+	var st_col := Color(1.0, 0.84, 0.28) if is_final else Color(0.42, 0.92, 1.0)
+	if ResourceLoader.exists(CASTLE_PIECES + "castle_dungeon_portal.glb"):
+		_place_castle_piece("castle_dungeon_portal", Vector3.ZERO, 90.0, 5.4, "height", _mmorpg_dungeon_stairs_root, false, 0.35)
+	var st_quad := QuadMesh.new()
+	st_quad.size = Vector2(1.86, 3.35)
+	var st_mat := StandardMaterial3D.new()
+	st_mat.albedo_color = Color(st_col.r, st_col.g, st_col.b, 0.56)
+	st_mat.emission_enabled = true
+	st_mat.emission = st_col
+	st_mat.emission_energy_multiplier = 2.6
+	st_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	st_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	st_mat.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var st_mesh := MeshInstance3D.new()
+	st_mesh.mesh = st_quad
+	st_mesh.material_override = st_mat
+	st_mesh.position = Vector3(0.0, 2.1, 0.0)
+	_mmorpg_dungeon_stairs_root.add_child(st_mesh)
+	var st_light := OmniLight3D.new()
+	st_light.position = Vector3(0.0, 2.6, 1.0)
+	st_light.light_color = st_col
+	st_light.light_energy = 2.6
+	st_light.omni_range = 12.0
+	_mmorpg_dungeon_stairs_root.add_child(st_light)
+	var st_lbl := Label3D.new()
+	st_lbl.text = Locale.line(Game.lang, "dungeon_return_castle") if is_final else ("%s %d/%d →" % [Locale.line(Game.lang, "floor"), fl + 1, DungeonRules.FLOORS_PER_DUNGEON])
+	st_lbl.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+	st_lbl.font_size = 48
+	st_lbl.pixel_size = 0.009
+	st_lbl.modulate = st_col.lightened(0.2)
+	st_lbl.outline_size = 12
+	st_lbl.position = Vector3(0.0, 6.0, 0.0)
+	_mmorpg_dungeon_stairs_root.add_child(st_lbl)
+	refresh_mmorpg_dungeon_portal_visual()
+
+
+func _apply_mmorpg_dungeon_atmosphere(theme: Dictionary) -> void:
+	if _world_env_res == null or _world_sky_mat == null:
+		return
+	var fog_col: Color = theme.get("fog", Color(0.06, 0.05, 0.08))
+	var amb_col: Color = theme.get("ambient", Color(0.45, 0.45, 0.55))
+	_world_sky_mat.sky_top_color = fog_col.darkened(0.5)
+	_world_sky_mat.sky_horizon_color = fog_col.lightened(0.15)
+	_world_env_res.ambient_light_color = amb_col
+	_world_env_res.ambient_light_energy = float(theme.get("ambient_energy", 0.55))
+
+
+func open_mmorpg_dungeon_portal(dungeon_id: String, pvp: bool, local_floor: int, deadline: float) -> void:
+	var bkey := DungeonRules.band_key(dungeon_id, pvp, local_floor)
+	_mmorpg_dungeon_portals[bkey] = deadline
+	refresh_mmorpg_dungeon_portal_visual()
+
+
+func mmorpg_dungeon_portal_deadline(dungeon_id: String, pvp: bool, local_floor: int) -> float:
+	var bkey := DungeonRules.band_key(dungeon_id, pvp, local_floor)
+	return float(_mmorpg_dungeon_portals.get(bkey, 0.0))
+
+
+func mmorpg_dungeon_portal_open(dungeon_id: String, pvp: bool, local_floor: int) -> bool:
+	return Game.sim_clock < mmorpg_dungeon_portal_deadline(dungeon_id, pvp, local_floor)
+
+
+func refresh_mmorpg_dungeon_portal_visual() -> void:
+	if _mmorpg_dungeon_stairs_root == null or not is_instance_valid(_mmorpg_dungeon_stairs_root):
+		return
+	_mmorpg_dungeon_stairs_root.visible = Game.my_dungeon_portal_until > 0.0 and Game.clock() < Game.my_dungeon_portal_until
+
+
+func prune_empty_mmorpg_dungeons() -> void:
+	if not (Game.is_server and multiplayer.is_server()) or players_root == null:
+		return
+	var occupied := {}
+	for pid_v in Game.players.keys():
+		var pid := int(pid_v)
+		var pz := Game.player_zone(pid)
+		if DungeonRules.is_dungeon_zone(pz):
+			var bkey := DungeonRules.band_key(pz, Game.player_dungeon_pvp(pid), Game.player_dungeon_floor(pid))
+			occupied[bkey] = true
+	var to_prune: Array[String] = []
+	for bkey_v in _mmorpg_dungeon_spawned.keys():
+		var bkey := str(bkey_v)
+		if not occupied.has(bkey):
+			to_prune.append(bkey)
+	for bkey in to_prune:
+		_mmorpg_dungeon_spawned.erase(bkey)
+		_mmorpg_dungeon_portals.erase(bkey)
+		for child in players_root.get_children():
+			if child.is_queued_for_deletion():
+				continue
+			if child.get("info") is Dictionary and str((child.info as Dictionary).get("dungeon_band", "")) == bkey:
+				var cid := int(child.owner_id)
+				_remove_pawn_now(child, cid)

@@ -166,11 +166,16 @@ func _process(_delta: float) -> void:
 	_nearest_drop = _find_nearest_drop() if Game.is_mmorpg_active() else {}
 	_nearest_npc = _find_nearest_npc()
 	_nearest_portal = _find_nearest_portal() if Game.is_mmorpg_active() else {}
+	var near_warstone := _is_near_warstone()
 	var any_open := Game.ui_modal_open or not _open_kind.is_empty()
 	if any_open:
 		_prompt_pill.visible = false
 	elif not _nearest_drop.is_empty():
 		_prompt_lbl.text = "E  ·  Pegar %s" % _describe_drop(_nearest_drop)
+		_prompt_pill.visible = true
+	elif near_warstone:
+		var mode_tag := Locale.line(Game.lang, "dungeon_pvp_mode" if Game.my_dungeon_pvp else "dungeon_pve_mode")
+		_prompt_lbl.text = "E  ·  %s (%s)" % [Locale.line(Game.lang, "dungeon_warstone_prompt"), mode_tag]
 		_prompt_pill.visible = true
 	elif not _nearest_npc.is_empty():
 		var marker := ""
@@ -227,6 +232,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				Game.pickup_ground_drop(int(drop.get("id", 0)))
 				get_viewport().set_input_as_handled()
 				return
+		if _is_near_warstone():
+			AudioDirector.play_ui("ui_confirm")
+			Game.toggle_dungeon_pvp_mode()
+			get_viewport().set_input_as_handled()
+			return
 		var npc := _find_nearest_npc()
 		if not npc.is_empty():
 			open_npc_spec(npc)
@@ -811,41 +821,34 @@ func _fill_tower_guardian() -> void:
 	card.add_child(v)
 	_body.add_child(card)
 
-	var server_btns := HBoxContainer.new()
-	server_btns.add_theme_constant_override("separation", 10)
-	for pvp in [false, true]:
-		var enter_btn := Button.new()
-		enter_btn.text = Locale.line(Game.lang, "tower_enter_pvp" if pvp else "tower_enter_pve")
-		enter_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		enter_btn.custom_minimum_size = Vector2(0, 40)
-		enter_btn.focus_mode = Control.FOCUS_NONE
-		enter_btn.disabled = Game.preview or Game.is_server
-		MenuTheme.apply_button(enter_btn, Color(1.0, 0.45, 0.38) if pvp else Color(0.62, 0.90, 1.0), 10, 12, 8)
-		enter_btn.pressed.connect(func() -> void:
-			close_modal()
-			Game.enter_tower_server(pvp)
-		)
-		server_btns.add_child(enter_btn)
-	_body.add_child(server_btns)
+	var guide_card := _info_card()
+	var gv := VBoxContainer.new()
+	gv.add_theme_constant_override("separation", 4)
+	var note := Label.new()
+	note.text = Locale.line(Game.lang, "dungeon_guardian_note")
+	note.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	note.add_theme_font_size_override("font_size", 12)
+	note.add_theme_color_override("font_color", GOLD_BRIGHT)
+	gv.add_child(note)
+	for did in DungeonRules.ORDER:
+		var spec := DungeonRules.dungeon_spec(did)
+		var dname := Locale.line(Game.lang, str(spec.get("name_key", "")))
+		if dname.is_empty():
+			dname = str(spec.get("name", did))
+		var row_lbl := Label.new()
+		row_lbl.text = "Tier %d · %s  (%s)" % [
+			int(spec.get("tier", 1)),
+			dname,
+			DungeonRules.rec_level_label(did),
+		]
+		row_lbl.add_theme_font_size_override("font_size", 12)
+		row_lbl.add_theme_color_override("font_color", (spec.get("color", Color.WHITE) as Color).lightened(0.35))
+		gv.add_child(row_lbl)
+	guide_card.add_child(gv)
+	_body.add_child(guide_card)
 
 	var row_btns := HBoxContainer.new()
 	row_btns.add_theme_constant_override("separation", 10)
-	var solo_btn := Button.new()
-	solo_btn.text = Locale.line(Game.lang, "tower_enter_solo")
-	solo_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	solo_btn.custom_minimum_size = Vector2(0, 40)
-	solo_btn.focus_mode = Control.FOCUS_NONE
-	solo_btn.disabled = Game.is_strict_online_build()
-	MenuTheme.apply_button(solo_btn, Color(0.36, 0.86, 0.92), 10, 12, 8)
-	solo_btn.pressed.connect(func() -> void:
-		close_modal()
-		if not Game.preview and multiplayer.multiplayer_peer != null:
-			Game.close_peer()
-		Game.begin_tower()
-		get_tree().call_deferred("change_scene_to_file", "res://scenes/world.tscn")
-	)
-	row_btns.add_child(solo_btn)
-
 	var menu_btn := Button.new()
 	menu_btn.text = Locale.line(Game.lang, "tower_back_menu")
 	menu_btn.size_flags_horizontal = Control.SIZE_EXPAND_FILL
@@ -861,6 +864,15 @@ func _fill_tower_guardian() -> void:
 	)
 	row_btns.add_child(menu_btn)
 	_body.add_child(row_btns)
+
+
+func _is_near_warstone() -> bool:
+	if Game.my_zone_id != ZoneRules.ZONE_CASTLE:
+		return false
+	var me := _local_pawn()
+	if me == null or not me.alive:
+		return false
+	return DungeonRules.near_warstone(me.position)
 
 
 func _fill_inspect() -> void:
