@@ -3205,8 +3205,14 @@ func _refresh_tower_exp() -> void:
 		exp_bar.max_value = float(need)
 		exp_bar.value = float(Game.my_exp)
 		var zname := ZoneRules.zone_name(Game.my_zone_id)
-		exp_caption.text = "%s   ·   %s %d   ·   EXP %d/%d" % [
-			zname, Locale.line(Game.lang, "level"), Game.my_level, Game.my_exp, need]
+		if Game.is_in_dungeon_zone():
+			var mode_tag := "PvP 2x" if Game.my_dungeon_pvp else "PvE"
+			exp_caption.text = "%s · %s %d/%d (%s)   ·   %s %d   ·   EXP %d/%d" % [
+				zname, Locale.line(Game.lang, "floor"), Game.my_dungeon_floor, DungeonRules.FLOORS_PER_DUNGEON,
+				mode_tag, Locale.line(Game.lang, "level"), Game.my_level, Game.my_exp, need]
+		else:
+			exp_caption.text = "%s   ·   %s %d   ·   EXP %d/%d" % [
+				zname, Locale.line(Game.lang, "level"), Game.my_level, Game.my_exp, need]
 		return
 	if not Game.tower:
 		return
@@ -4117,7 +4123,7 @@ class Minimap:
 	extends Control
 
 	func _draw() -> void:
-		if Game.tower:
+		if Game.tower or Game.is_in_dungeon_zone():
 			_draw_tower()
 			return
 		if Game.uses_war_castle_relic_rules():
@@ -4137,7 +4143,14 @@ class Minimap:
 			relic_color = Game.nation_color("drakhar")
 		draw_circle(center, 4.0, relic_color)
 		var my_faction := str(Game.my_faction)
+		var client_y := Game.active_client_y()
 		for pawn in get_tree().get_nodes_in_group("players"):
+			if not is_instance_valid(pawn):
+				continue
+			if pawn is Node3D and not (pawn as Node3D).visible:
+				continue
+			if Game.is_mmorpg_active() and absf(pawn.position.y - client_y) > 50.0:
+				continue
 			var rel_x := clampf(pawn.position.x / 50.0, -1.0, 1.0)
 			var rel_z := clampf(pawn.position.z / 50.0, -1.0, 1.0)
 			var dot := center + Vector2(rel_x, rel_z) * (radius - 6.0)
@@ -4179,43 +4192,62 @@ class Minimap:
 					var rh := maxf(3.0, sz.z / 100.0 * hall.size.y)
 					draw_rect(Rect2(p.x - rw * 0.5, p.y - rh * 0.5, rw, rh), Color(0.48, 0.54, 0.66, 0.88), true)
 
+		var is_mmorpg_dung := Game.is_in_dungeon_zone()
+		var client_y := Game.active_client_y()
+
 		# West Stairs Portal
 		var stairs_pt := map_pos.call(TowerFloors.STAIRS_POS.x, TowerFloors.STAIRS_POS.z) as Vector2
-		if Game.tower_stairs_open:
+		var stairs_open := (Game.my_dungeon_portal_until > 0.0 and Game.clock() < Game.my_dungeon_portal_until) if is_mmorpg_dung else Game.tower_stairs_open
+		if stairs_open:
 			draw_circle(stairs_pt, 6.5, Color(0.35, 0.98, 0.86, 0.32))
 			draw_arc(stairs_pt, 6.0, 0.0, TAU, 20, Color(0.45, 1.0, 0.88, 0.95), 1.8, true)
 			draw_circle(stairs_pt, 3.0, Color(1.0, 0.92, 0.48, 1.0))
 		else:
 			draw_arc(stairs_pt, 4.5, 0.0, TAU, 16, Color(0.55, 0.58, 0.68, 0.65), 1.2, true)
 
+		# Entrance Return Portal (MMORPG dungeons)
+		if is_mmorpg_dung:
+			var ret_pt := map_pos.call(DungeonRules.RETURN_PORTAL_LOCAL.x, DungeonRules.RETURN_PORTAL_LOCAL.z) as Vector2
+			draw_circle(ret_pt, 4.2, Color(0.40, 0.82, 1.0, 0.35))
+			draw_arc(ret_pt, 4.8, 0.0, TAU, 16, Color(0.55, 0.90, 1.0, 0.92), 1.4, true)
+
 		# PvP Safe Zone around the Alquimista
-		if Game.tower_pvp:
+		var is_pvp_hall := Game.my_dungeon_pvp if is_mmorpg_dung else Game.tower_pvp
+		if is_pvp_hall:
 			var safe_pt := map_pos.call(TowerFloors.ALQUIMISTA_POS.x, TowerFloors.ALQUIMISTA_POS.z) as Vector2
 			var safe_px := TowerData.SAFE_ZONE_RADIUS / 100.0 * hall.size.x
 			draw_circle(safe_pt, safe_px, Color(0.40, 0.95, 0.78, 0.16))
 			draw_arc(safe_pt, safe_px, 0.0, TAU, 32, Color(0.45, 1.0, 0.82, 0.9), 1.4, true)
 
-		# Alquimista NPC
-		var keeper := get_tree().get_first_node_in_group("shopkeeper")
-		if keeper != null:
+		# Alquimista NPC (on local band)
+		for keeper in get_tree().get_nodes_in_group("shopkeeper"):
+			if keeper == null or not is_instance_valid(keeper):
+				continue
+			if is_mmorpg_dung and absf(keeper.position.y - client_y) > 50.0:
+				continue
 			var kp := map_pos.call(keeper.position.x, keeper.position.z) as Vector2
 			draw_circle(kp, 4.0, Color(1.0, 0.82, 0.30, 0.95))
 			draw_arc(kp, 5.5, 0.0, TAU, 16, Color(1.0, 0.95, 0.65, 0.8), 1.0, true)
+			break
 
-		# Players, Mobs, and Floor Boss (strictly on the local player's floor)
+		# Players, Mobs, and Floor Boss (strictly on the local player's floor/band)
 		for pawn in get_tree().get_nodes_in_group("players"):
 			if not is_instance_valid(pawn):
 				continue
 			if pawn is Node3D and not (pawn as Node3D).visible:
 				continue
-			var pinfo_v: Variant = pawn.get("info")
-			if typeof(pinfo_v) == TYPE_DICTIONARY:
-				var pinfo_d: Dictionary = pinfo_v
-				var pfloor := int(pinfo_d.get("tower_floor", pinfo_d.get("floor", 0)))
-				if pfloor <= 0 and pawn is Node3D:
-					pfloor = TowerData.floor_from_y((pawn as Node3D).position.y)
-				if pfloor != Game.tower_floor:
+			if is_mmorpg_dung:
+				if absf(pawn.position.y - client_y) > 50.0:
 					continue
+			else:
+				var pinfo_v: Variant = pawn.get("info")
+				if typeof(pinfo_v) == TYPE_DICTIONARY:
+					var pinfo_d: Dictionary = pinfo_v
+					var pfloor := int(pinfo_d.get("tower_floor", pinfo_d.get("floor", 0)))
+					if pfloor <= 0 and pawn is Node3D:
+						pfloor = TowerData.floor_from_y((pawn as Node3D).position.y)
+					if pfloor != Game.tower_floor:
+						continue
 			var pt := map_pos.call(pawn.position.x, pawn.position.z) as Vector2
 			var is_mob := bool(pawn.get("is_mob"))
 			var is_alive := bool(pawn.get("alive"))

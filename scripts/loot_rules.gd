@@ -249,6 +249,8 @@ static func can_pickup(drop: Dictionary, peer_id: int, peer_pos: Vector3, peer_z
 	if owner_id > 0 and owner_id != peer_id and now < float(drop.get("owner_until", 0.0)):
 		return {"ok": false, "reason": "owner_locked"}
 	var dpos: Vector3 = drop.get("pos", Vector3.ZERO)
+	if absf(peer_pos.y - dpos.y) > 50.0:
+		return {"ok": false, "reason": "wrong_zone"}
 	var dist := Vector2(peer_pos.x - dpos.x, peer_pos.z - dpos.z).length()
 	if dist > PICKUP_REACH:
 		return {"ok": false, "reason": "too_far"}

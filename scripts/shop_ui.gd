@@ -382,7 +382,8 @@ func _divider() -> ColorRect:
 
 func _process(_delta: float) -> void:
 	var in_castle := Game.is_peacetime_castle()
-	var active := (Game.tower and not Game.tower_hold) or in_castle
+	var in_dungeon := Game.is_in_dungeon_zone()
+	var active := (Game.tower and not Game.tower_hold) or in_castle or in_dungeon
 	if not active:
 		_prompt_pill.visible = false
 		if _open:
@@ -419,11 +420,17 @@ func _layout() -> void:
 
 
 func _near_shop() -> bool:
-	var keeper := get_tree().get_first_node_in_group("shopkeeper")
 	var pawn := _local_pawn()
-	if keeper == null or pawn == null:
+	if pawn == null:
 		return false
-	return Vector2(pawn.position.x - keeper.position.x, pawn.position.z - keeper.position.z).length() <= REACH
+	for keeper in get_tree().get_nodes_in_group("shopkeeper"):
+		if keeper == null or not is_instance_valid(keeper):
+			continue
+		if absf(pawn.position.y - keeper.position.y) > 25.0:
+			continue
+		if Vector2(pawn.position.x - keeper.position.x, pawn.position.z - keeper.position.z).length() <= REACH:
+			return true
+	return false
 
 
 func _local_pawn() -> Node:

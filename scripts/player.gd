@@ -2594,6 +2594,8 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 				var ofloor := int(other.info.get("floor", other.info.get("tower_floor", Game.tower_floor)))
 				if ofloor != my_floor:
 					continue
+			elif Game.is_mmorpg_active() and absf(other.position.y - position.y) > 50.0:
+				continue
 			if Vector2(other.position.x - position.x, other.position.z - position.z).length() > rally_r:
 				continue
 			var ostatuses: Dictionary = other.state["statuses"]
@@ -4442,14 +4444,21 @@ func apply_sync_tower_entrance() -> void:
 ## floor-weakness multiplier. Active in every mode.
 func tower_outgoing(amount: int) -> int:
 	if is_mob:
-		if Game.tower and amount > 0:
-			return TowerData.scale_mob_damage(amount, int(info.get("floor", Game.tower_floor)), bool(info.get("boss", false)))
+		if (Game.tower or bool(info.get("dungeon_mob", false))) and amount > 0:
+			var eff_floor := int(info.get("eff_floor", info.get("floor", Game.tower_floor)))
+			return TowerData.scale_mob_damage(amount, eff_floor, bool(info.get("boss", false)))
 		return amount
 	if amount <= 0:
 		return amount
 	var out := LevelRules.scale_damage(amount, _hero_level())
 	if EthRelicRules.has_relic(eth_relic):
-		var weakness := str(TowerFloors.spec(Game.tower_floor).get("weakness", "")) if Game.tower else ""
+		var weakness := ""
+		if Game.tower:
+			weakness = str(TowerFloors.spec(Game.tower_floor).get("weakness", ""))
+		elif Game.is_mmorpg_active():
+			var zid := str(info.get("zone_id", ZoneRules.zone_for_y(position.y)))
+			if DungeonRules.is_dungeon_zone(zid):
+				weakness = str(DungeonRules.dungeon_spec(zid).get("weakness", ""))
 		out = EthRelicRules.scale_damage(out, eth_relic, weakness)
 	var champ_mult := Game.champion_stat_multiplier(str(info.get("faction", "")))
 	if champ_mult > 1.0:
