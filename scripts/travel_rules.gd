@@ -17,6 +17,8 @@ static func travel_error(shards: int, current_zone: String, target_zone: String)
 		return "travel_same_zone"
 	if to == ZoneRules.ZONE_TOWER:
 		return "travel_npc_only"
+	if DungeonRules.is_dungeon_zone(to):
+		return "travel_portal_only"
 	if shards < FAST_TRAVEL_COST:
 		return "travel_shards"
 	return ""

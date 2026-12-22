@@ -63,6 +63,30 @@ const MESH_BODIES := {
 	"tripo_mine_raider": {"scene": "res://assets/tower/mobs/mine_raider/MineRaider.glb", "clips": "res://assets/tower/mobs/mine_raider/MineRaider_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 	"tripo_mine_ogre": {"scene": "res://assets/tower/mobs/mine_ogre/MineOgre.glb", "clips": "res://assets/tower/mobs/mine_ogre/MineOgre_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 	"tripo_mine_warchief": {"scene": "res://assets/tower/mobs/mine_warchief/MineWarchief.glb", "clips": "res://assets/tower/mobs/mine_warchief/MineWarchief_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	# -1500 Netheriel Elven Containment Ward (Tier 2).
+	"tripo_ward_treant": {"scene": "res://assets/tower/mobs/ward_treant/WardTreant.glb", "clips": "", "y": -0.9, "scale": Vector3(2.4, 2.4, 2.4), "height": 2.5, "yaw": -PI / 2.0},
+	"tripo_ward_blade": {"scene": "res://assets/tower/mobs/ward_blade/WardBlade.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_ward_sentinel": {"scene": "res://assets/tower/mobs/ward_sentinel/WardSentinel.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_ward_archer": {"scene": "res://assets/tower/mobs/ward_archer/WardArcher.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_ward_hound": {"scene": "res://assets/tower/mobs/ward_hound/WardHound.glb", "clips": "", "y": -0.9, "scale": Vector3(1.8, 1.8, 1.8), "height": 1.6, "yaw": -PI / 2.0},
+	# -1500 Netheriel Construct Forges (Tier 3).
+	"tripo_forge_colossus": {"scene": "res://assets/tower/mobs/forge_colossus/ForgeColossus.glb", "clips": "", "y": -0.9, "scale": Vector3(2.5, 2.5, 2.5), "height": 2.6, "yaw": -PI / 2.0},
+	"tripo_forge_stitched": {"scene": "res://assets/tower/mobs/forge_stitched/ForgeStitched.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_forge_artificer": {"scene": "res://assets/tower/mobs/forge_artificer/ForgeArtificer.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_forge_clay_golem": {"scene": "res://assets/tower/mobs/forge_clay_golem/ForgeClayGolem.glb", "clips": "", "y": -0.9, "scale": Vector3(2.3, 2.3, 2.3), "height": 2.3, "yaw": -PI / 2.0},
+	# -1500 Netheriel Underdark Breach (Tier 4).
+	"tripo_breach_maw": {"scene": "res://assets/tower/mobs/breach_maw/BreachMaw.glb", "clips": "", "y": -0.9, "scale": Vector3(2.5, 2.5, 2.5), "height": 2.6, "yaw": -PI / 2.0},
+	"tripo_breach_flayer": {"scene": "res://assets/tower/mobs/breach_flayer/BreachFlayer.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_breach_hulk": {"scene": "res://assets/tower/mobs/breach_hulk/BreachHulk.glb", "clips": "", "y": -0.9, "scale": Vector3(2.35, 2.35, 2.35), "height": 2.4, "yaw": -PI / 2.0},
+	# -1500 Netheriel Scroll Vaults (Tier 5).
+	"tripo_vault_maw_colossus": {"scene": "res://assets/tower/mobs/vault_maw_colossus/VaultMawColossus.glb", "clips": "", "y": -0.9, "scale": Vector3(2.5, 2.5, 2.5), "height": 2.6, "yaw": -PI / 2.0},
+	"tripo_vault_hammerer": {"scene": "res://assets/tower/mobs/vault_hammerer/VaultHammerer.glb", "clips": "", "y": -0.9, "scale": Vector3(2.3, 2.3, 2.3), "height": 2.3, "yaw": -PI / 2.0},
+	"tripo_vault_automaton": {"scene": "res://assets/tower/mobs/vault_automaton/VaultAutomaton.glb", "clips": "", "y": -0.9, "scale": Vector3(2.25, 2.25, 2.25), "height": 2.3, "yaw": -PI / 2.0},
+	# -1500 Netheriel Mythallar Sanctum (Tier 6).
+	"tripo_sanctum_horror": {"scene": "res://assets/tower/mobs/sanctum_horror/SanctumHorror.glb", "clips": "", "y": -0.9, "scale": Vector3(2.6, 2.6, 2.6), "height": 2.6, "yaw": -PI / 2.0},
+	"tripo_sanctum_arcanist": {"scene": "res://assets/tower/mobs/sanctum_arcanist/SanctumArcanist.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_sanctum_fiend": {"scene": "res://assets/tower/mobs/sanctum_fiend/SanctumFiend.glb", "clips": "", "y": -0.9, "scale": Vector3(2.3, 2.3, 2.3), "height": 2.3, "yaw": -PI / 2.0},
+	"tripo_sanctum_shade": {"scene": "res://assets/tower/mobs/sanctum_shade/SanctumShade.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 }
 const PLINTH_RADIUS := 3.0
 const TARGET_RANGE := 30.0
@@ -397,8 +421,8 @@ func _ready() -> void:
 		var whp := maxi(40, int(info.get("max_hp", 110)))
 		state["hp"] = whp
 		state["max_hp"] = whp
-	elif Game.tower and is_mob:
-		var floor_n := int(info.get("floor", 1))
+	elif (Game.tower or bool(info.get("dungeon_mob", false))) and is_mob:
+		var floor_n := int(info.get("eff_floor", info.get("floor", 1)))
 		var party_n := int(info.get("party_size", 1))
 		var mob_hp := TowerData.boss_hp(class_code, floor_n, party_n) if bool(info.get("boss", false)) else TowerData.enemy_hp(class_code, floor_n, party_n)
 		state["hp"] = mob_hp
@@ -675,8 +699,8 @@ func _mount_body_mesh() -> void:
 	knight.position.y = _body_y
 	knight.rotation.y = float(body.get("yaw", 0.0))
 	knight.scale = _body_scale
-	if Game.tower and is_mob:
-		var floor_n := int(info.get("floor", info.get("tower_floor", Game.tower_floor)))
+	if (Game.tower or bool(info.get("dungeon_mob", false))) and is_mob:
+		var floor_n := int(info.get("eff_floor", info.get("floor", info.get("tower_floor", Game.tower_floor))))
 		var grow := TowerData.mob_visual_scale(str(info.get("creature", "")), floor_n, bool(info.get("boss", false)))
 		# Mesh only. The capsule above stays radius 0.4 and height 1.8.
 		_body_scale *= grow
@@ -853,8 +877,8 @@ func _build_tags() -> void:
 	var faction: String = str(info.get("faction", "aethor"))
 	var color: Color = Game.nation_color(faction)
 	name_tag = Label3D.new()
-	if bool(info.get("hunt_mob", false)):
-		var mlvl := int(info.get("level", 1))
+	if bool(info.get("hunt_mob", false)) or bool(info.get("dungeon_mob", false)):
+		var mlvl := int(info.get("level", int(info.get("eff_floor", 1))))
 		var btag := " [BOSS]" if bool(info.get("boss", false)) else ""
 		name_tag.text = "Nv.%d %s%s" % [mlvl, str(info.get("name", "Mob")), btag]
 		color = Color(1.0, 0.36, 0.28) if bool(info.get("boss", false)) else Color(1.0, 0.72, 0.42)
@@ -2084,8 +2108,8 @@ func _server_swing_step(now: float, phase_running: bool) -> void:
 			var is_boss_h := bool(info.get("boss", false))
 			swing_damage = maxi(1, int(info.get("strike", MobData.STRIKE_DAMAGE)))
 			swing_cooldown = TowerData.BOSS_STRIKE_COOLDOWN if is_boss_h else MobData.STRIKE_COOLDOWN
-		elif Game.tower:
-			var floor_n := int(info.get("floor", Game.tower_floor))
+		elif Game.tower or bool(info.get("dungeon_mob", false)):
+			var floor_n := int(info.get("eff_floor", info.get("floor", Game.tower_floor)))
 			var is_boss := bool(info.get("boss", false))
 			swing_damage = TowerData.boss_strike(floor_n) if is_boss else TowerData.enemy_strike(floor_n)
 			swing_cooldown = TowerData.boss_strike_cooldown(floor_n) if is_boss else TowerData.STRIKE_COOLDOWN
@@ -3621,7 +3645,8 @@ func _respawn_position() -> Vector3:
 		return WarCastleLayout.spawn_point(owner_id, str(info.get("faction", "aethor")), 0.0)
 	if Game.is_mmorpg_active() and not is_mob:
 		var zid := str(info.get("zone_id", "castle"))
-		return ZoneRules.spawn_point(zid, owner_id, str(info.get("faction", "aethor")), maxi(1, int(info.get("tower_floor", 1))))
+		var dpvp := bool(info.get("dungeon_pvp", false))
+		return ZoneRules.spawn_point(zid, owner_id, str(info.get("faction", "aethor")), maxi(1, int(info.get("tower_floor", 1))), dpvp)
 	return RespawnRules.spawn_point(str(info.get("faction", "aethor")))
 
 
@@ -3654,7 +3679,7 @@ func _mob_ai_step(now: float, phase_running: bool, floor_peers: Array = []) -> v
 			if ofloor != my_floor:
 				continue
 		if other.is_mob:
-			if Game.tower and Game.are_allies(str(other.info.get("faction", "")), my_faction):
+			if (Game.tower or DungeonRules.is_dungeon_zone(my_zone)) and Game.are_allies(str(other.info.get("faction", "")), my_faction):
 				var omax := maxf(1.0, float(other.state.get("max_hp", 100.0)))
 				allies.append({
 					"id": other.owner_id,
@@ -3787,6 +3812,15 @@ func _server_respawn_step(now: float) -> void:
 	if Game.mmorpg and is_mob and bool(info.get("hunt_mob", false)):
 		var hdelay := float(info.get("respawn", 20.0))
 		if now - died_at < hdelay:
+			return
+		_server_revive(now + RespawnRules.INVULN_SECONDS)
+		position = _respawn_position()
+		tower_hitters.clear()
+		rotation.y = 0.0
+		_note_position()
+		return
+	if Game.mmorpg and is_mob and bool(info.get("dungeon_mob", false)):
+		if now - died_at < TowerData.MOB_RESPAWN_SECONDS:
 			return
 		_server_revive(now + RespawnRules.INVULN_SECONDS)
 		position = _respawn_position()
@@ -4007,8 +4041,8 @@ func _server_die(killer_name: String, killer_player_id: int = 0, attacker_id: in
 	elif Game.tower and not is_mob and killer_player_id > 0 and Game.is_server and multiplayer.is_server():
 		# PvP Tower: the victim loses 1% of total XP, the killer banks half of it.
 		Game.apply_tower_pvp_death(owner_id, killer_player_id)
-	elif Game.mmorpg and not is_mob and killer_player_id > 0 and Game.is_server and multiplayer.is_server() and Game.player_zone(owner_id) == ZoneRules.ZONE_HUNT_ABYSS:
-		# Abismo do Olho plays like the PvP Tower: 1% of total XP lost, half to the killer.
+	elif Game.mmorpg and not is_mob and killer_player_id > 0 and Game.is_server and multiplayer.is_server() and (Game.player_zone(owner_id) == ZoneRules.ZONE_HUNT_ABYSS or (DungeonRules.is_dungeon_zone(Game.player_zone(owner_id)) and Game.player_dungeon_pvp(owner_id))):
+		# Abismo do Olho & PvP Dungeons: 1% of total XP lost, half to the killer.
 		Game.apply_abyss_pvp_death(owner_id, killer_player_id)
 	elif not is_mob and Game.is_server and multiplayer.is_server() and not Game.preview and not Game.autotest:
 		# Mob or hazard: lose 1% of total XP. The mob never banks it.
@@ -4059,7 +4093,8 @@ func _pvp_killer_for(attacker_id: int) -> int:
 	if is_mob or is_clone or attacker_id <= 0:
 		return 0
 	var pvp_tower := Game.tower and Game.tower_pvp and Game.is_server
-	var abyss := Game.mmorpg and Game.is_server and Game.player_zone(owner_id) == ZoneRules.ZONE_HUNT_ABYSS
+	var z_owner := Game.player_zone(owner_id) if Game.mmorpg else ""
+	var abyss := Game.mmorpg and Game.is_server and (z_owner == ZoneRules.ZONE_HUNT_ABYSS or (DungeonRules.is_dungeon_zone(z_owner) and Game.player_dungeon_pvp(owner_id)))
 	if not (pvp_tower or abyss):
 		return 0
 	var credit := _credit_attacker_id(attacker_id)
@@ -6076,6 +6111,14 @@ func _apply_visual_state() -> void:
 	if Game.tower and not is_local and not Game.is_server:
 		var my_floor := _resolved_tower_floor()
 		if my_floor != Game.tower_floor:
+			visible = false
+			if anim != null:
+				anim.active = false
+			return
+		visible = true
+	elif Game.is_mmorpg_active() and not is_local and not Game.is_server:
+		var active_y := Game.active_client_y()
+		if absf(position.y - active_y) > 50.0:
 			visible = false
 			if anim != null:
 				anim.active = false
