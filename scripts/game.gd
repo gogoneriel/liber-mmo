@@ -16,7 +16,7 @@ const TOWER_PORT_COUNT := 1
 const WAR_DEMO_PORT := 7780
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "36"
+const BUILD_ID := "37"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
