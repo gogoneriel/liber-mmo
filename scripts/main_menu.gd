@@ -468,7 +468,7 @@ func _build_top_chrome(root: Control) -> void:
 	left_pill.add_child(left_row)
 
 	left_row.add_child(MenuTheme.make_logo(24))
-	var brand_lbl := MenuTheme.make_label("LIBERETHER", 14, MenuTheme.GOLD_BRIGHT)
+	var brand_lbl := MenuTheme.make_label("Dungeons and Wars", 14, MenuTheme.GOLD_BRIGHT)
 	var dfont := IntroLoreData.resolve_display_font()
 	if dfont != null:
 		brand_lbl.add_theme_font_override("font", dfont)

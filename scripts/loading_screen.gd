@@ -43,12 +43,24 @@ func _build_ui() -> void:
 	vbox.alignment = BoxContainer.ALIGNMENT_CENTER
 	center.add_child(vbox)
 
+	var title_box := VBoxContainer.new()
+	title_box.alignment = BoxContainer.ALIGNMENT_CENTER
+	title_box.add_theme_constant_override("separation", 4)
+	vbox.add_child(title_box)
+
 	_title = Label.new()
-	_title.text = "LIBERETHER"
+	_title.text = "Dungeons and Wars"
 	_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_title.add_theme_font_size_override("font_size", 36)
 	_title.add_theme_color_override("font_color", Color(0.95, 0.80, 0.42))
-	vbox.add_child(_title)
+	title_box.add_child(_title)
+
+	var studio := Label.new()
+	studio.text = "LiberEther"
+	studio.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	studio.add_theme_font_size_override("font_size", 14)
+	studio.add_theme_color_override("font_color", Color(0.72, 0.66, 0.48))
+	title_box.add_child(studio)
 
 	var bar_box := Control.new()
 	bar_box.custom_minimum_size = Vector2(360.0, 6.0)

@@ -30,7 +30,8 @@ for line in tree.splitlines():
     if match is None:
         continue
     title, klass, inst = match.group(2), match.group(3), match.group(4)
-    if "LiberEther MMO" not in title and "LiberEther MMO" not in inst:
+    names = ("LiberEther MMO", "Dungeons and Wars")
+    if not any(name in title or name in inst for name in names):
         continue
     if klass == "mutter-x11-frames":
         continue
