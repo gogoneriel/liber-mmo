@@ -25,9 +25,10 @@ const ORDER: Array[String] = [
 
 const FLOORS_PER_DUNGEON := 5
 ## Y-isolated realm bands above Castle (y=0) and legacy ZONE_TOWER (y=200).
-## 7 dungeons x 2 modes (PvE/PvP) x 5 floors = 70 unique Y bands (2000..15800).
-const Y_BASE := 2000.0
-const Y_GAP := 200.0
+## 7 dungeons x 2 modes (PvE/PvP) x 5 floors = 70 unique Y bands (600..7500),
+## kept strictly below 2^13 (8192) so 32-bit float physics never hits precision cliffs.
+const Y_BASE := 600.0
+const Y_GAP := 100.0
 ## Mob and Alquimista ID bands isolated from War (2000000000), Hunt (2100000000),
 ## Castle NPCs (1900000001..1900000019), and legacy Tower Alquimista (1970000000+).
 const DUNGEON_MOB_ID_BASE := 2200000000

@@ -824,7 +824,7 @@ def main() -> None:
         "--userdata-dir",
         default=os.environ.get(
             "LIBER_USERDATA_DIR",
-            "/opt/liber-mmo/.local/share/godot/app_userdata/LiberEther MMO",
+            "/opt/liber-mmo/.local/share/godot/app_userdata/Dungeons and Wars",
         ),
     )
     parser.add_argument(

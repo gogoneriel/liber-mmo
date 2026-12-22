@@ -1,5 +1,31 @@
 [
   {
+    "build": "38",
+    "date": "2026-12-22",
+    "title": {
+      "pt-BR": "Física de Masmorras, Habilidades de Chão e Migração de Personagens",
+      "en": "Dungeon Movement Physics Fix, Ground Skills & Character Migration"
+    },
+    "summary": {
+      "pt-BR": "Corrigida a causa raiz que travava personagens ao entrar ou avançar de andar nas masmorras (precisão float32 em Y >= 8192 no CharacterBody3D), além de correções em habilidades de área no chão, spawns de monstros, HUD de voz e migração automática de personagens salvos em LiberEther MMO.",
+      "en": "Fixed the root cause that froze characters in dungeons and Floor 2+ (Godot float32 precision cliff at Y >= 8192 vs CharacterBody3D.safe_margin), plus dungeon ground-skill targeting, mob obstacle clearance, voice card layout, and automatic LiberEther MMO userdata migration."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Corrigido o travamento completo de movimento na Fenda do Subterrâneo (andar 2+), Cofres dos Pergaminhos, Santuário do Mythallar e Torre de Obsidiana: safe_margin ajustado para 0.02 e todas as 70 bandas de masmorra compactadas abaixo de Y = 8192 (600..7500)",
+        "Habilidades com alvo no chão (Chuva de Flechas, Meteoro) e indicadores de mira agora projetam corretamente no plano de altura de cada andar de masmorra (PvE e PvP)",
+        "Eliminados monstros extras que podiam nascer dentro de obstáculos, corrigida a ordem de sincronização ao trocar de andar e adicionada a chave de tradução dungeon_floor_clear",
+        "Corrigido o alongamento vertical do cartão de voz na tela e adicionada migração automática única de personagens/configurações locais da pasta anterior LiberEther MMO"
+      ],
+      "en": [
+        "Fixed complete character movement lock in Underdark Breach (Floor 2+), Scroll Vaults, Mythallar Sanctum, and Obsidian Spire: raised CharacterBody3D.safe_margin to 0.02 and compacted all 70 dungeon Y bands safely below 8192 (600..7500)",
+        "Ground-targeted AoE skills (Arrow Rain, Meteor), aim indicators, and PvP dungeon floor heights now align with the active dungeon band",
+        "Cleared obstacle overlaps for padded dungeon mob spawns, fixed dungeon travel RPC ordering with duplicate-travel guard, and added missing dungeon_floor_clear locale strings",
+        "Fixed VoiceHudUI vertical stretching and added one-time client migration from legacy LiberEther MMO userdata into Dungeons and Wars"
+      ]
+    }
+  },
+  {
     "build": "37",
     "date": "2026-12-22",
     "title": {

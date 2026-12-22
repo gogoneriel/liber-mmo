@@ -635,6 +635,9 @@ func set_helmet_hidden(hidden: bool) -> void:
 func _build_body() -> void:
 	collision_layer = 2
 	collision_mask = 3
+	# Keep safe_margin well above 32-bit float ULP at elevated Tower/Dungeon Y bands
+	# so GodotPhysics3D move_and_slide() never locks horizontally on floor contact.
+	safe_margin = 0.02
 	collision_shape = CollisionShape3D.new()
 	var capsule := CapsuleShape3D.new()
 	capsule.radius = 0.4
@@ -1264,6 +1267,24 @@ func _csp_adopt_external_move() -> void:
 	NetInterp.reset_csp_history(_csp)
 
 
+## Reset transient client movement/targeting state after a zone or dungeon floor
+## transition so stale click-walk goals or CSP offsets never stall the player.
+func on_zone_teleported(dest: Vector3) -> void:
+	position = dest
+	velocity = Vector3.ZERO
+	intent = Vector2.ZERO
+	_clear_click_walk()
+	_clear_approach()
+	clear_lock()
+	_sim_pos = dest
+	_sim_prev = dest
+	_render_pos = dest
+	_sim_ready = true
+	_csp_visual_offset = Vector3.ZERO
+	last_anim_pos = global_position
+	NetInterp.reset_csp_history(_csp)
+
+
 ## Client: accept a batched snapshot or explicit teleport snap from Game.
 func apply_net_state(server_t: float, pos: Vector3, yaw: float, vel: Vector3, sprint: bool, snap: bool, travel_kind: String = "", ack_seq: int = 0, ack_age: int = 0) -> void:
 	var prev_pos := position
@@ -1695,16 +1716,25 @@ func _stand_floor_y() -> float:
 	if Game.is_mmorpg_active():
 		var zid := ""
 		var tfloor := 1
+		var dpvp := false
 		if typeof(info) == TYPE_DICTIONARY:
 			zid = str(info.get("zone_id", ""))
 			tfloor = maxi(1, int(info.get("tower_floor", info.get("floor", 1))))
+			dpvp = bool(info.get("dungeon_pvp", false))
 		if zid.is_empty():
 			zid = ZoneRules.zone_for_y(position.y)
+		if DungeonRules.is_dungeon_zone(zid):
+			var expected_y := DungeonRules.band_y(zid, dpvp, tfloor)
+			if absf(position.y - expected_y) > 50.0:
+				var dec := DungeonRules.decode_y(position.y)
+				if bool(dec.get("ok", false)):
+					return DungeonRules.band_y(str(dec["dungeon_id"]), bool(dec["pvp"]), int(dec["floor"]))
+			return expected_y
 		if zid == "tower":
 			var from_y := maxi(1, int(floor((position.y + 1.0) / TowerData.FLOOR_Y_GAP)) + 1)
 			var floor_n := maxi(tfloor, from_y) if position.y >= TowerData.floor_y(tfloor) - 0.2 else tfloor
 			return TowerData.floor_y(floor_n)
-		return ZoneRules.zone_y(zid, tfloor)
+		return ZoneRules.zone_y(zid, tfloor, dpvp)
 	if not Game.tower:
 		return 0.0
 	var tagged := maxi(1, Game.tower_floor)
@@ -5298,7 +5328,7 @@ func _click_walk_vector() -> Vector2:
 	return flat / flat.length()
 
 
-## Where the cursor meets the ground. Infinite when the ray misses the plane.
+## Where the cursor meets the active floor plane. Infinite when the ray misses.
 func _ground_under_cursor() -> Vector3:
 	var cam := _view_camera()
 	if cam == null:
@@ -5307,11 +5337,12 @@ func _ground_under_cursor() -> Vector3:
 	var dir := cam.project_ray_normal(get_viewport().get_mouse_position())
 	if absf(dir.y) < 0.00001:
 		return Vector3(INF, 0.0, INF)
-	var t := -origin.y / dir.y
+	var plane_y := _stand_floor_y()
+	var t := (plane_y - origin.y) / dir.y
 	if t < 0.0:
 		return Vector3(INF, 0.0, INF)
 	var hit := origin + dir * t
-	return Vector3(hit.x, 0.0, hit.z)
+	return Vector3(hit.x, plane_y, hit.z)
 
 
 ## Screen position of the reticle. Not the viewport center: that pixel is the
