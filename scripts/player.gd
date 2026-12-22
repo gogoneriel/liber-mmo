@@ -70,10 +70,10 @@ const MESH_BODIES := {
 	"tripo_ward_archer": {"scene": "res://assets/tower/mobs/ward_archer/WardArcher.glb", "clips": "res://assets/tower/mobs/ward_archer/WardArcher_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 	"tripo_ward_hound": {"scene": "res://assets/tower/mobs/ward_hound/WardHound.glb", "clips": "res://assets/tower/mobs/ward_hound/WardHound_clips.tres", "y": -0.9, "scale": Vector3(1.8, 1.8, 1.8), "height": 1.6, "yaw": -PI / 2.0},
 	# -1500 Netheriel Construct Forges (Tier 3).
-	"tripo_forge_colossus": {"scene": "res://assets/tower/mobs/forge_colossus/ForgeColossus.glb", "clips": "", "y": -0.9, "scale": Vector3(2.5, 2.5, 2.5), "height": 2.6, "yaw": -PI / 2.0},
-	"tripo_forge_stitched": {"scene": "res://assets/tower/mobs/forge_stitched/ForgeStitched.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
-	"tripo_forge_artificer": {"scene": "res://assets/tower/mobs/forge_artificer/ForgeArtificer.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
-	"tripo_forge_clay_golem": {"scene": "res://assets/tower/mobs/forge_clay_golem/ForgeClayGolem.glb", "clips": "", "y": -0.9, "scale": Vector3(2.3, 2.3, 2.3), "height": 2.3, "yaw": -PI / 2.0},
+	"tripo_forge_colossus": {"scene": "res://assets/tower/mobs/forge_colossus/ForgeColossus.glb", "clips": "res://assets/tower/mobs/forge_colossus/ForgeColossus_clips.tres", "y": -0.9, "scale": Vector3(2.5, 2.5, 2.5), "height": 2.6, "yaw": -PI / 2.0},
+	"tripo_forge_stitched": {"scene": "res://assets/tower/mobs/forge_stitched/ForgeStitched.glb", "clips": "res://assets/tower/mobs/forge_stitched/ForgeStitched_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_forge_artificer": {"scene": "res://assets/tower/mobs/forge_artificer/ForgeArtificer.glb", "clips": "res://assets/tower/mobs/forge_artificer/ForgeArtificer_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_forge_clay_golem": {"scene": "res://assets/tower/mobs/forge_clay_golem/ForgeClayGolem.glb", "clips": "res://assets/tower/mobs/forge_clay_golem/ForgeClayGolem_clips.tres", "y": -0.9, "scale": Vector3(2.3, 2.3, 2.3), "height": 2.3, "yaw": -PI / 2.0},
 	# -1500 Netheriel Underdark Breach (Tier 4).
 	"tripo_breach_maw": {"scene": "res://assets/tower/mobs/breach_maw/BreachMaw.glb", "clips": "", "y": -0.9, "scale": Vector3(2.5, 2.5, 2.5), "height": 2.6, "yaw": -PI / 2.0},
 	"tripo_breach_flayer": {"scene": "res://assets/tower/mobs/breach_flayer/BreachFlayer.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
