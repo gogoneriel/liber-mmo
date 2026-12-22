@@ -200,6 +200,10 @@ var _dungeon_portal_cooldown := 0.0
 var _start_zone_dispatched := false
 var _castle_dungeon_portals: Array = []
 var _warstone_ring_mat: StandardMaterial3D
+var _warstone_outer_ring_mat: StandardMaterial3D
+var _warstone_crown: MeshInstance3D
+var _warstone_crown_mat: StandardMaterial3D
+var _warstone_spin := 0.0
 var _warstone_light: OmniLight3D
 var _warstone_label: Label3D
 var _mmorpg_dungeon_physics := {}
@@ -350,12 +354,27 @@ func _check_client_entry_ready() -> void:
 ## to the paid zone. The server validates and charges TravelRules cost.
 func _maybe_fast_travel_from_menu() -> void:
 	if not _start_zone_dispatched and not OS.has_feature("template") and not (Game.is_server and multiplayer.is_server()):
-		for dbg_arg in OS.get_cmdline_user_args():
+		var uargs := OS.get_cmdline_user_args()
+		var start_pvp := "--start-pvp" in uargs
+		var start_panel := ""
+		for a in uargs:
+			if a.begins_with("--start-panel="):
+				start_panel = a.substr(14)
+		if not start_panel.is_empty():
+			get_tree().create_timer(2.4).timeout.connect(func() -> void:
+				if _hud == null or not is_instance_valid(_hud):
+					return
+				if start_panel == "map":
+					_hud.call("toggle_floor_map")
+				elif _hud.has_method("open_hud_panel"):
+					_hud.call("open_hud_panel", start_panel)
+			)
+		for dbg_arg in uargs:
 			if dbg_arg.begins_with("--start-zone="):
 				_start_zone_dispatched = true
 				var dbg_zone := dbg_arg.substr(13)
 				if DungeonRules.is_dungeon_zone(dbg_zone):
-					get_tree().create_timer(0.25).timeout.connect(func() -> void: Game.request_dungeon_travel(dbg_zone, 1, false))
+					get_tree().create_timer(0.25).timeout.connect(func() -> void: Game.request_dungeon_travel(dbg_zone, 1, start_pvp))
 					return
 				get_tree().create_timer(0.25).timeout.connect(func() -> void: Game.request_zone_travel(dbg_zone))
 				return
@@ -3232,16 +3251,29 @@ func _add_tower_collider(shape: Shape3D, at: Vector3, size: Vector3, parent: Nod
 ## sets that size in meters; "slab" fits the width and sinks the piece so its
 ## walking surface, under the raised rim, sits just above the ground.
 func _place_tower_piece(code: String, at: Vector3, yaw_deg: float, size: float, fit: String, parent: Node = null) -> void:
+	_try_place_tower_piece(code, at, yaw_deg, size, fit, parent, true, 1.0)
+
+
+func _try_place_tower_piece(
+	code: String,
+	at: Vector3,
+	yaw_deg: float,
+	size: float,
+	fit: String,
+	parent: Node = null,
+	cast_shadow: bool = true,
+	y_scale_mult: float = 1.0
+) -> bool:
 	if DisplayServer.get_name() == "headless":
-		return
+		return false
 	var scene: PackedScene = _tower_piece_scenes.get(code)
 	if scene == null:
 		var path := TOWER_PIECES + code + ".glb"
 		if not ResourceLoader.exists(path):
-			return
+			return false
 		scene = load(path)
 		if scene == null:
-			return
+			return false
 		_tower_piece_scenes[code] = scene
 	var piece := scene.instantiate() as Node3D
 	var box: AABB
@@ -3252,21 +3284,25 @@ func _place_tower_piece(code: String, at: Vector3, yaw_deg: float, size: float, 
 		_tower_piece_bounds[code] = box
 	if box.size.y <= 0.0:
 		piece.free()
-		return
+		return false
 	var span := box.size.y if fit == "height" else maxf(box.size.x, box.size.z)
 	var grow := size / span
 	var holder := Node3D.new()
 	holder.position = at
 	holder.rotation_degrees = Vector3(0.0, yaw_deg + float(TOWER_PIECE_TURN.get(code, 0.0)), 0.0)
-	piece.scale = Vector3.ONE * grow
-	var center := box.get_center() * grow
-	var floor_y := box.position.y * grow
+	var sy := grow * maxf(0.15, y_scale_mult)
+	piece.scale = Vector3(grow, sy, grow)
+	var center := box.get_center()
+	var floor_y := box.position.y * sy
 	if fit == "slab":
-		floor_y = (box.end.y - TOWER_SLAB_RIM * span) * grow - 0.03
-	piece.position = Vector3(-center.x, -floor_y, -center.z)
+		floor_y = (box.end.y - TOWER_SLAB_RIM * span) * sy - 0.03
+	piece.position = Vector3(-center.x * grow, -floor_y, -center.z * grow)
+	if not cast_shadow:
+		_tune_castle_piece_meshes(piece, false, 0.25)
 	holder.add_child(piece)
 	var host := parent if parent != null else self
 	host.add_child(holder)
+	return true
 
 
 func _piece_bounds(node: Node, parent: Transform3D) -> AABB:
@@ -3471,11 +3507,22 @@ func _boot_mmorpg_preview() -> void:
 func _apply_zone_atmosphere(zone_id: String) -> void:
 	if _world_env_res == null or _world_sky_mat == null:
 		return
+	if DungeonRules.is_dungeon_zone(zone_id):
+		return
 	var theme := str(ZoneRules.zone_spec(zone_id).get("theme", "castle"))
 	var pal: Dictionary = ZONE_PALETTES.get(theme, ZONE_PALETTES["meadow"])
 	_world_sky_mat.sky_top_color = pal["sky_top"]
 	_world_sky_mat.sky_horizon_color = pal["sky_horizon"]
+	_world_sky_mat.ground_bottom_color = Color(0.32, 0.28, 0.18)
+	_world_sky_mat.ground_horizon_color = (pal["sky_horizon"] as Color).darkened(0.35)
+	_world_env_res.ambient_light_color = Color.WHITE
 	_world_env_res.ambient_light_energy = float(pal["ambient"])
+	_world_env_res.fog_enabled = false
+	var sun := get_node_or_null("WorldSun") as DirectionalLight3D
+	if sun != null:
+		sun.rotation_degrees = Vector3(-48.0, 30.0, 0.0)
+		sun.light_color = Color.WHITE
+		sun.light_energy = 1.2
 
 
 func _cached_zone_material(color: Color, glow: float, roughness: float) -> StandardMaterial3D:
@@ -3876,6 +3923,9 @@ func _build_castle_dungeon_portals(root: Node3D) -> void:
 		lbl.position = Vector3(0.0, 5.75, 0.0)
 		gate.add_child(lbl)
 
+		# Biome-framed portal alcove props flanking the gate (clear of the 2.15m walkway).
+		_dress_castle_portal_alcove(gate, str(spec.get("env_kit", "obsidian_spire")))
+
 		_castle_dungeon_portals.append({
 			"dungeon_id": did,
 			"accent": accent,
@@ -3918,10 +3968,40 @@ func _build_castle_dungeon_portals(root: Node3D) -> void:
 	ws_ring_mesh.scale = Vector3(1.0, 0.08, 1.0)
 	ws_root.add_child(ws_ring_mesh)
 
+	var ws_outer := TorusMesh.new()
+	ws_outer.inner_radius = DungeonRules.WARSTONE_REACH + 0.36
+	ws_outer.outer_radius = DungeonRules.WARSTONE_REACH + 0.44
+	ws_outer.rings = 40
+	ws_outer.ring_segments = 6
+	_warstone_outer_ring_mat = StandardMaterial3D.new()
+	_warstone_outer_ring_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_warstone_outer_ring_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_warstone_outer_ring_mat.emission_enabled = true
+	_warstone_outer_ring_mat.emission_energy_multiplier = 1.6
+	var ws_outer_mesh := MeshInstance3D.new()
+	ws_outer_mesh.mesh = ws_outer
+	ws_outer_mesh.material_override = _warstone_outer_ring_mat
+	ws_outer_mesh.position = Vector3(0.0, 0.08, 0.0)
+	ws_outer_mesh.scale = Vector3(1.0, 0.06, 1.0)
+	ws_root.add_child(ws_outer_mesh)
+
+	var crown_mesh := PrismMesh.new()
+	crown_mesh.size = Vector3(0.75, 1.15, 0.75)
+	_warstone_crown_mat = StandardMaterial3D.new()
+	_warstone_crown_mat.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	_warstone_crown_mat.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	_warstone_crown_mat.emission_enabled = true
+	_warstone_crown_mat.emission_energy_multiplier = 2.4
+	_warstone_crown = MeshInstance3D.new()
+	_warstone_crown.mesh = crown_mesh
+	_warstone_crown.material_override = _warstone_crown_mat
+	_warstone_crown.position = Vector3(0.0, 4.15, 0.0)
+	ws_root.add_child(_warstone_crown)
+
 	_warstone_light = OmniLight3D.new()
 	_warstone_light.position = Vector3(0.0, 3.2, 0.0)
-	_warstone_light.light_energy = 2.2
-	_warstone_light.omni_range = 10.0
+	_warstone_light.light_energy = 2.4
+	_warstone_light.omni_range = 11.5
 	ws_root.add_child(_warstone_light)
 
 	_warstone_label = Label3D.new()
@@ -3929,10 +4009,49 @@ func _build_castle_dungeon_portals(root: Node3D) -> void:
 	_warstone_label.font_size = 46
 	_warstone_label.pixel_size = 0.0085
 	_warstone_label.outline_size = 12
-	_warstone_label.position = Vector3(0.0, 4.5, 0.0)
+	_warstone_label.position = Vector3(0.0, 5.15, 0.0)
 	ws_root.add_child(_warstone_label)
 
 	_refresh_castle_portal_mode_visuals(Game.my_dungeon_pvp)
+
+
+func _dress_castle_portal_alcove(gate: Node3D, kit_id: String) -> void:
+	match kit_id:
+		"lower_mines":
+			_try_place_tower_piece("lower_mines/mine_lantern_post", Vector3(-2.35, 0.0, 0.55), 18.0, 2.35, "height", gate, false)
+			_try_place_tower_piece("lower_mines/mine_lantern_post", Vector3(2.35, 0.0, 0.55), -18.0, 2.35, "height", gate, false)
+			_try_place_tower_piece("lower_mines/mine_rubble", Vector3(-2.65, 0.0, -0.55), 25.0, 1.85, "width", gate, false)
+			_try_place_tower_piece("lower_mines/mine_rubble", Vector3(2.65, 0.0, -0.55), -35.0, 1.85, "width", gate, false)
+		"elven_ward":
+			_try_place_tower_piece("elven_ward/ward_lantern", Vector3(-2.35, 0.0, 0.55), 0.0, 2.45, "height", gate, false)
+			_try_place_tower_piece("elven_ward/ward_lantern", Vector3(2.35, 0.0, 0.55), 0.0, 2.45, "height", gate, false)
+			_try_place_tower_piece("elven_ward/ward_pillar", Vector3(-2.70, 0.0, -0.55), 12.0, 4.2, "height", gate, false)
+			_try_place_tower_piece("elven_ward/ward_pillar", Vector3(2.70, 0.0, -0.55), -12.0, 4.2, "height", gate, false)
+		"construct_forges":
+			_try_place_tower_piece("construct_forges/forge_brazier", Vector3(-2.35, 0.0, 0.55), 0.0, 1.85, "height", gate, false)
+			_try_place_tower_piece("construct_forges/forge_brazier", Vector3(2.35, 0.0, 0.55), 0.0, 1.85, "height", gate, false)
+			_try_place_tower_piece("construct_forges/forge_pillar", Vector3(-2.70, 0.0, -0.55), 0.0, 4.3, "height", gate, false)
+			_try_place_tower_piece("construct_forges/forge_pillar", Vector3(2.70, 0.0, -0.55), 0.0, 4.3, "height", gate, false)
+		"underdark_breach":
+			_try_place_tower_piece("underdark_breach/breach_lantern_spore", Vector3(-2.35, 0.0, 0.55), 0.0, 2.25, "height", gate, false)
+			_try_place_tower_piece("underdark_breach/breach_lantern_spore", Vector3(2.35, 0.0, 0.55), 180.0, 2.25, "height", gate, false)
+			_try_place_tower_piece("underdark_breach/breach_crystal_pillar", Vector3(-2.70, 0.0, -0.55), 20.0, 4.2, "height", gate, false)
+			_try_place_tower_piece("underdark_breach/breach_crystal_pillar", Vector3(2.70, 0.0, -0.55), -20.0, 4.2, "height", gate, false)
+		"scroll_vaults":
+			_try_place_tower_piece("scroll_vaults/vault_brazier", Vector3(-2.35, 0.0, 0.55), 0.0, 1.9, "height", gate, false)
+			_try_place_tower_piece("scroll_vaults/vault_brazier", Vector3(2.35, 0.0, 0.55), 0.0, 1.9, "height", gate, false)
+			_try_place_tower_piece("scroll_vaults/vault_bookshelf", Vector3(-2.70, 0.0, -0.55), 24.0, 3.6, "height", gate, false)
+			_try_place_tower_piece("scroll_vaults/vault_bookshelf", Vector3(2.70, 0.0, -0.55), -24.0, 3.6, "height", gate, false)
+		"mythallar_sanctum":
+			_try_place_tower_piece("mythallar_sanctum/sanctum_brazier", Vector3(-2.35, 0.0, 0.55), 0.0, 2.1, "height", gate, false)
+			_try_place_tower_piece("mythallar_sanctum/sanctum_brazier", Vector3(2.35, 0.0, 0.55), 0.0, 2.1, "height", gate, false)
+			_try_place_tower_piece("mythallar_sanctum/sanctum_crystal_pillar", Vector3(-2.70, 0.0, -0.55), 0.0, 4.4, "height", gate, false)
+			_try_place_tower_piece("mythallar_sanctum/sanctum_crystal_pillar", Vector3(2.70, 0.0, -0.55), 0.0, 4.4, "height", gate, false)
+		_:
+			_try_place_tower_piece("tower_env_brazier", Vector3(-2.35, 0.0, 0.55), 0.0, 1.85, "height", gate, false)
+			_try_place_tower_piece("tower_env_brazier", Vector3(2.35, 0.0, 0.55), 0.0, 1.85, "height", gate, false)
+			_try_place_tower_piece("tower_env_pillar", Vector3(-2.70, 0.0, -0.55), 0.0, 4.5, "height", gate, false)
+			_try_place_tower_piece("tower_env_pillar", Vector3(2.70, 0.0, -0.55), 0.0, 4.5, "height", gate, false)
 
 
 func _refresh_castle_portal_mode_visuals(pvp: bool = false) -> void:
@@ -3969,14 +4088,27 @@ func _refresh_castle_portal_mode_visuals(pvp: bool = false) -> void:
 		var wcol := crimson if mode_pvp else pve_teal
 		_warstone_ring_mat.albedo_color = Color(wcol.r, wcol.g, wcol.b, 0.90)
 		_warstone_ring_mat.emission = wcol
+	if _warstone_outer_ring_mat != null:
+		var ocol := Color(1.0, 0.45, 0.25) if mode_pvp else Color(0.45, 0.95, 1.0)
+		_warstone_outer_ring_mat.albedo_color = Color(ocol.r, ocol.g, ocol.b, 0.52)
+		_warstone_outer_ring_mat.emission = ocol
+	if _warstone_crown_mat != null:
+		var ccol := crimson.lightened(0.18) if mode_pvp else pve_teal.lightened(0.18)
+		_warstone_crown_mat.albedo_color = Color(ccol.r, ccol.g, ccol.b, 0.88)
+		_warstone_crown_mat.emission = ccol
 	if _warstone_light != null and is_instance_valid(_warstone_light):
 		_warstone_light.light_color = crimson if mode_pvp else pve_teal
+		_warstone_light.light_energy = 2.8 if mode_pvp else 2.2
 	if _warstone_label != null and is_instance_valid(_warstone_label):
 		_warstone_label.text = "%s\n[E] %s" % [mode_lbl, Locale.line(Game.lang, "dungeon_warstone_prompt")]
 		_warstone_label.modulate = crimson.lightened(0.25) if mode_pvp else pve_teal.lightened(0.2)
 
 
 func _step_dungeon_walk_portals(delta: float) -> void:
+	if _warstone_crown != null and is_instance_valid(_warstone_crown):
+		_warstone_spin += delta
+		_warstone_crown.rotation.y = _warstone_spin * 1.15
+		_warstone_crown.position.y = 4.15 + sin(_warstone_spin * 2.4) * 0.16
 	if _dungeon_portal_cooldown > 0.0:
 		_dungeon_portal_cooldown = maxf(0.0, _dungeon_portal_cooldown - delta)
 		return
@@ -4145,7 +4277,7 @@ func enter_mmorpg_dungeon_client(dungeon_id: String, local_floor: int, pvp: bool
 	_tower_obstacles = (fspec["obstacles"] as Array).duplicate(true)
 	if DisplayServer.get_name() != "headless":
 		_rebuild_mmorpg_dungeon_visual(did, fl, pvp, bkey, fspec)
-		_apply_mmorpg_dungeon_atmosphere(fspec["theme"] as Dictionary)
+		_apply_mmorpg_dungeon_atmosphere(fspec)
 	_refresh_tower_pawn_visibility()
 
 
@@ -4168,6 +4300,9 @@ func _rebuild_mmorpg_dungeon_visual(did: String, fl: int, pvp: bool, bkey: Strin
 	var kit_id := str(fspec.get("env_kit", "obsidian_spire"))
 	var kit: Dictionary = BIOME_ENV_KITS.get(kit_id, BIOME_ENV_KITS["obsidian_spire"])
 	var theme: Dictionary = fspec["theme"]
+	var prof: Dictionary = fspec.get("biome_profile", TowerFloors.biome_profile(did))
+	var is_outdoor := bool(fspec.get("is_outdoor", TowerFloors.is_outdoor_horizon(did, fl)))
+
 	var ground_mat := StandardMaterial3D.new()
 	var g_albedo := str(kit.get("albedo", TOWER_GROUND_ALBEDO))
 	var g_normal := str(kit.get("normal", TOWER_GROUND_NORMAL))
@@ -4196,17 +4331,32 @@ func _rebuild_mmorpg_dungeon_visual(did: String, fl: int, pvp: bool, bkey: Strin
 		ground_mat.roughness = 0.92
 	_static_box(root, Vector3(100.0, 1.0, 100.0), Vector3(0.0, -0.5, 0.0), ground_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 
+	# Visual-only outer stone/cliff collar beyond the ±50m walkable floor so no
+	# void seam or hard square card cutoff ever shows at the perimeter.
+	var collar_col: Color = (theme.get("ambient", Color(0.3, 0.3, 0.35)) as Color).darkened(0.58)
+	var collar_mat := _cached_zone_material(collar_col, 0.0, 0.94)
+	_static_box(root, Vector3(118.0, 2.2, 118.0), Vector3(0.0, -1.55, 0.0), collar_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	if is_outdoor:
+		_static_box(root, Vector3(132.0, 5.5, 132.0), Vector3(0.0, -5.2, 0.0), _cached_zone_material(collar_col.darkened(0.28), 0.0, 0.96), GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
 	var wall_piece := str(kit.get("wall", "tower_env_wall"))
 	if not ResourceLoader.exists(TOWER_PIECES + wall_piece + ".glb"):
 		wall_piece = "tower_env_wall"
 	var wall_w := float(kit.get("wall_w", 10.4))
-	for z in [-45.0, -35.0, -25.0, -15.0, -8.5, 8.5, 15.0, 25.0, 35.0, 45.0]:
-		_place_tower_piece(wall_piece, Vector3(-48.6, 0.0, z), 90.0, wall_w, "width", root)
-	for z in range(-45, 46, 10):
-		_place_tower_piece(wall_piece, Vector3(48.6, 0.0, float(z)), -90.0, wall_w, "width", root)
-	for x in range(-45, 46, 10):
-		_place_tower_piece(wall_piece, Vector3(float(x), 0.0, -48.6), 0.0, wall_w, "width", root)
-		_place_tower_piece(wall_piece, Vector3(float(x), 0.0, 48.6), 180.0, wall_w, "width", root)
+
+	if is_outdoor:
+		_build_outdoor_perimeter(root, kit_id, wall_piece, wall_w)
+		_build_outdoor_horizon(root, did, fl, kit_id, prof, theme)
+	else:
+		for z in [-45.0, -35.0, -25.0, -15.0, -8.5, 8.5, 15.0, 25.0, 35.0, 45.0]:
+			_place_tower_piece(wall_piece, Vector3(-48.6, 0.0, z), 90.0, wall_w, "width", root)
+		for z in range(-45, 46, 10):
+			_place_tower_piece(wall_piece, Vector3(48.6, 0.0, float(z)), -90.0, wall_w, "width", root)
+		for x in range(-45, 46, 10):
+			_place_tower_piece(wall_piece, Vector3(float(x), 0.0, -48.6), 0.0, wall_w, "width", root)
+			_place_tower_piece(wall_piece, Vector3(float(x), 0.0, 48.6), 180.0, wall_w, "width", root)
+		_build_enclosed_corner_dressing(root, kit_id, theme)
+		_build_enclosed_ceiling(root, kit_id, prof, theme)
 
 	var b_color: Color = theme.get("brazier_color", Color(1.0, 0.65, 0.30))
 	for at in TOWER_WALL_LIGHTS:
@@ -4319,15 +4469,341 @@ func _rebuild_mmorpg_dungeon_visual(did: String, fl: int, pvp: bool, bkey: Strin
 	refresh_mmorpg_dungeon_portal_visual()
 
 
-func _apply_mmorpg_dungeon_atmosphere(theme: Dictionary) -> void:
+func _apply_mmorpg_dungeon_atmosphere(fspec: Dictionary) -> void:
 	if _world_env_res == null or _world_sky_mat == null:
 		return
+	var theme: Dictionary = fspec.get("theme", {})
+	var did := str(fspec.get("dungeon_id", DungeonRules.DUNGEON_LOWER_MINES))
+	var prof: Dictionary = fspec.get("biome_profile", TowerFloors.biome_profile(did))
+	var is_outdoor := bool(fspec.get("is_outdoor", TowerFloors.is_outdoor_horizon(did)))
 	var fog_col: Color = theme.get("fog", Color(0.06, 0.05, 0.08))
 	var amb_col: Color = theme.get("ambient", Color(0.45, 0.45, 0.55))
-	_world_sky_mat.sky_top_color = fog_col.darkened(0.5)
-	_world_sky_mat.sky_horizon_color = fog_col.lightened(0.15)
+
+	_world_sky_mat.sky_top_color = prof.get("sky_top", fog_col.darkened(0.5))
+	_world_sky_mat.sky_horizon_color = prof.get("sky_horizon", fog_col.lightened(0.18))
+	_world_sky_mat.ground_bottom_color = prof.get("sky_ground", fog_col.darkened(0.45))
+	_world_sky_mat.ground_horizon_color = (prof.get("sky_horizon", fog_col) as Color).darkened(0.25)
+
 	_world_env_res.ambient_light_color = amb_col
-	_world_env_res.ambient_light_energy = float(theme.get("ambient_energy", 0.55))
+	_world_env_res.ambient_light_energy = float(theme.get("ambient_energy", 0.58))
+	_world_env_res.fog_enabled = true
+	_world_env_res.fog_light_color = (prof.get("sky_horizon", fog_col) as Color).lerp(fog_col, 0.42 if is_outdoor else 0.78)
+	_world_env_res.fog_light_energy = 1.05 if is_outdoor else 0.72
+	_world_env_res.fog_density = float(prof.get("fog_density", theme.get("fog_density", 0.01)))
+	_world_env_res.fog_sky_affect = 0.65 if is_outdoor else 1.0
+
+	var sun := get_node_or_null("WorldSun") as DirectionalLight3D
+	if sun != null:
+		sun.rotation_degrees = Vector3(float(prof.get("sun_pitch", -42.0)), float(prof.get("sun_yaw", 32.0)), 0.0)
+		sun.light_color = prof.get("sun_color", theme.get("moon_color", Color.WHITE))
+		sun.light_energy = float(prof.get("sun_energy", 0.65))
+
+
+## Visual-only sealed corners, niche teases, and overhead roofs for enclosed
+## biomes (Lower Mines, Construct Forges, Underdark Breach, Scroll Vaults).
+func _build_enclosed_corner_dressing(root: Node3D, kit_id: String, theme: Dictionary) -> void:
+	var corners := [
+		[Vector3(-44.0, 0.0, -44.0), 45.0],
+		[Vector3(-44.0, 0.0, 44.0), 135.0],
+		[Vector3(44.0, 0.0, -44.0), -45.0],
+		[Vector3(44.0, 0.0, 44.0), -135.0],
+	]
+	var accent: Color = theme.get("brazier_color", Color(1.0, 0.65, 0.25))
+	var alt_col: Color = theme.get("altar_color", Color(0.5, 0.85, 1.0))
+	for entry in corners:
+		var cpos: Vector3 = entry[0]
+		var yaw := float(entry[1])
+		match kit_id:
+			"lower_mines":
+				_try_place_tower_piece("lower_mines/mine_rubble", cpos, yaw, 6.8, "width", root, false)
+				_try_place_tower_piece("lower_mines/mine_timber_support", cpos.lerp(Vector3.ZERO, 0.09), yaw, 8.2, "height", root, false)
+				_try_place_tower_piece("lower_mines/mine_ore_cart", cpos.lerp(Vector3.ZERO, 0.14), yaw + 18.0, 2.4, "height", root, false)
+				_try_place_tower_piece("lower_mines/mine_lantern_post", cpos.lerp(Vector3.ZERO, 0.17), yaw, 3.0, "height", root, false)
+			"construct_forges":
+				_try_place_tower_piece("construct_forges/forge_crucible_vat", cpos.lerp(Vector3.ZERO, 0.08), yaw, 3.6, "height", root, false)
+				_try_place_tower_piece("construct_forges/forge_pillar", cpos.lerp(Vector3.ZERO, 0.14), yaw, 8.8, "height", root, false)
+				_try_place_tower_piece("construct_forges/forge_brazier", cpos.lerp(Vector3.ZERO, 0.18), yaw, 2.3, "height", root, false)
+			"underdark_breach":
+				_try_place_tower_piece("underdark_breach/breach_crystal_pillar", cpos, yaw, 9.2, "height", root, false)
+				_try_place_tower_piece("underdark_breach/breach_mushroom_cluster", cpos.lerp(Vector3.ZERO, 0.11), yaw + 22.0, 4.4, "height", root, false)
+				_try_place_tower_piece("underdark_breach/breach_lantern_spore", cpos.lerp(Vector3.ZERO, 0.17), yaw, 2.9, "height", root, false)
+			"scroll_vaults":
+				_try_place_tower_piece("scroll_vaults/vault_bookshelf", cpos, yaw, 8.2, "height", root, false)
+				_try_place_tower_piece("scroll_vaults/vault_scroll_pedestal", cpos.lerp(Vector3.ZERO, 0.13), yaw, 2.8, "height", root, false)
+				_try_place_tower_piece("scroll_vaults/vault_brazier", cpos.lerp(Vector3.ZERO, 0.18), yaw, 2.2, "height", root, false)
+		var clight := OmniLight3D.new()
+		clight.position = cpos.lerp(Vector3.ZERO, 0.16) + Vector3(0.0, 3.8, 0.0)
+		clight.light_color = alt_col if kit_id == "underdark_breach" else accent
+		clight.light_energy = 1.35
+		clight.omni_range = 18.0
+		root.add_child(clight)
+
+	# Visual-only sealed side-chamber alcoves along north & south mid-walls.
+	for z_side in [-47.8, 47.8]:
+		var yaw_n := 0.0 if z_side < 0.0 else 180.0
+		var dir_in := 1.0 if z_side < 0.0 else -1.0
+		var frame_col := Color(0.16, 0.14, 0.12)
+		_zone_box(root, Vector3(-16.0, 3.2, z_side + dir_in * 0.4), Vector3(6.8, 6.4, 0.9), frame_col, 0.0)
+		_zone_box(root, Vector3(-16.0, 2.8, z_side + dir_in * 0.75), Vector3(4.6, 5.2, 0.25), Color(0.04, 0.035, 0.05), 0.0)
+		for bar_i in range(-2, 3):
+			_zone_box(root, Vector3(-16.0 + float(bar_i) * 0.92, 2.8, z_side + dir_in * 0.92), Vector3(0.18, 5.2, 0.18), frame_col.lightened(0.15), 0.0)
+		_zone_box(root, Vector3(-16.0, 4.9, z_side + dir_in * 0.85), Vector3(3.4, 0.35, 0.22), accent, 1.35)
+		if kit_id == "lower_mines":
+			_try_place_tower_piece("lower_mines/mine_timber_support", Vector3(-19.2, 0.0, z_side + dir_in * 1.4), yaw_n, 7.2, "height", root, false)
+			_try_place_tower_piece("lower_mines/mine_timber_support", Vector3(-12.8, 0.0, z_side + dir_in * 1.4), yaw_n, 7.2, "height", root, false)
+		elif kit_id == "scroll_vaults":
+			_try_place_tower_piece("scroll_vaults/vault_bookshelf", Vector3(-20.2, 0.0, z_side + dir_in * 1.4), yaw_n, 6.8, "height", root, false)
+			_try_place_tower_piece("scroll_vaults/vault_bookshelf", Vector3(-11.8, 0.0, z_side + dir_in * 1.4), yaw_n, 6.8, "height", root, false)
+
+
+func _build_enclosed_ceiling(root: Node3D, kit_id: String, prof: Dictionary, theme: Dictionary) -> void:
+	var roof_y := float(prof.get("ceiling_height", 12.2))
+	var roof_col: Color = prof.get("ceiling_color", Color(0.09, 0.08, 0.08))
+	var beam_col: Color = prof.get("ceiling_beam_color", Color(0.18, 0.15, 0.12))
+	var glow_col: Color = prof.get("ceiling_accent", theme.get("brazier_color", Color(1.0, 0.65, 0.25)))
+
+	var roof_mat := _cached_zone_material(roof_col, 0.0, 0.96)
+	var beam_mat := _cached_zone_material(beam_col, 0.0, 0.88)
+	# Sealed roof canopy + tall outer cornice skirts so zero sky leaks past walls.
+	_static_box(root, Vector3(106.0, 1.4, 106.0), Vector3(0.0, roof_y + 0.7, 0.0), roof_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	var skirt_h := maxf(3.0, roof_y - 5.2)
+	var skirt_y := roof_y - skirt_h * 0.5
+	_static_box(root, Vector3(104.0, skirt_h, 1.4), Vector3(0.0, skirt_y, -50.2), roof_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_static_box(root, Vector3(104.0, skirt_h, 1.4), Vector3(0.0, skirt_y, 50.2), roof_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_static_box(root, Vector3(1.4, skirt_h, 104.0), Vector3(50.2, skirt_y, 0.0), roof_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	_static_box(root, Vector3(1.4, skirt_h, 104.0), Vector3(-50.2, skirt_y, 0.0), roof_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
+	# Structural crossbeams & biome ceiling accents (cavern ribs / iron trusses /
+	# glowing crystal stalactites / coffered library vaults).
+	for x in [-34.0, -16.0, 2.0, 20.0, 36.0]:
+		_static_box(root, Vector3(1.3, 1.4, 100.0), Vector3(x, roof_y - 0.55, 0.0), beam_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+	for z in [-32.0, -10.0, 10.0, 32.0]:
+		_static_box(root, Vector3(100.0, 1.05, 1.1), Vector3(0.0, roof_y - 0.35, z), beam_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
+
+	match kit_id:
+		"lower_mines":
+			for i in range(10):
+				var ang := float(i) * 0.628
+				var rx := cos(ang) * 28.0 - 6.0
+				var rz := sin(ang) * 32.0
+				_zone_box(root, Vector3(rx, roof_y - 1.15, rz), Vector3(8.5, 1.8, 6.5), roof_col.lightened(0.06), 0.0)
+		"construct_forges":
+			for gx in [-26.0, -6.0, 14.0]:
+				_zone_box(root, Vector3(gx, roof_y - 0.15, 0.0), Vector3(5.5, 0.25, 16.0), glow_col, 1.65)
+		"underdark_breach":
+			for i in range(14):
+				var sx := -38.0 + float(i % 5) * 18.0 + float(i % 3) * 2.5
+				var sz := -34.0 + float(i / 5) * 32.0
+				var h := 2.4 + float(i % 3) * 1.1
+				_zone_cylinder(root, Vector3(sx, roof_y - h * 0.5, sz), 0.15, h, beam_col.lightened(0.15), 0.0, 0.85)
+				if i % 3 == 0:
+					_zone_cylinder(root, Vector3(sx + 1.2, roof_y - 1.0, sz), 0.08, 1.8, glow_col, 1.85, 0.42)
+		"scroll_vaults":
+			for x in [-25.0, -7.0, 11.0]:
+				for z in [-21.0, 0.0, 21.0]:
+					_zone_box(root, Vector3(x, roof_y - 0.28, z), Vector3(3.2, 0.22, 3.2), glow_col, 1.25)
+
+
+## Outdoor-horizon perimeter at ±48.6m: low parapets, ruined gaps, tall framing
+## pillars, and corner bastions so the player sees straight into Netheriel
+## while keeping TOWER_PERIMETER collision bounds untouched.
+func _build_outdoor_perimeter(root: Node3D, kit_id: String, wall_piece: String, wall_w: float) -> void:
+	var pillar_piece := "tower_env_pillar"
+	var brazier_piece := "tower_env_brazier"
+	var corner_piece := "tower_env_statue"
+	match kit_id:
+		"elven_ward":
+			pillar_piece = "elven_ward/ward_pillar"
+			brazier_piece = "elven_ward/ward_lantern"
+			corner_piece = "elven_ward/ward_crystal_altar"
+		"mythallar_sanctum":
+			pillar_piece = "mythallar_sanctum/sanctum_crystal_pillar"
+			brazier_piece = "mythallar_sanctum/sanctum_brazier"
+			corner_piece = "mythallar_sanctum/sanctum_mythallar_dais"
+
+	var parapet_y := 0.34
+	# North & South low parapet balustrades with deliberate vista gaps every 3rd bay.
+	for x_raw in [-40.0, -30.0, -20.0, -10.0, 0.0, 10.0, 20.0, 30.0, 40.0]:
+		var x: float = float(x_raw)
+		var is_gap: bool = (int(absf(x)) % 20 == 0 and x != 0.0)
+		for side_raw in [-48.6, 48.6]:
+			var side: float = float(side_raw)
+			var yaw := 0.0 if side < 0.0 else 180.0
+			if not is_gap:
+				_try_place_tower_piece(wall_piece, Vector3(x, 0.0, side), yaw, wall_w, "width", root, false, parapet_y)
+			else:
+				_try_place_tower_piece(pillar_piece, Vector3(x - 4.4, 0.0, side), yaw, 7.6, "height", root, false)
+				_try_place_tower_piece(pillar_piece, Vector3(x + 4.4, 0.0, side), yaw, 7.6, "height", root, false)
+				_try_place_tower_piece(brazier_piece, Vector3(x, 0.0, side + (1.1 if side < 0.0 else -1.1)), yaw, 2.3, "height", root, false)
+
+	# East overlook parapet with wide central vista framed by twin pylons.
+	for z in [-40.0, -30.0, -20.0, 20.0, 30.0, 40.0]:
+		_try_place_tower_piece(wall_piece, Vector3(48.6, 0.0, z), -90.0, wall_w, "width", root, false, parapet_y)
+	_try_place_tower_piece(pillar_piece, Vector3(48.6, 0.0, -12.0), -90.0, 8.8, "height", root, false)
+	_try_place_tower_piece(pillar_piece, Vector3(48.6, 0.0, 12.0), -90.0, 8.8, "height", root, false)
+	_try_place_tower_piece(brazier_piece, Vector3(47.4, 0.0, -12.0), -90.0, 2.4, "height", root, false)
+	_try_place_tower_piece(brazier_piece, Vector3(47.4, 0.0, 12.0), -90.0, 2.4, "height", root, false)
+
+	# West rim keeps the boss/stairs frame strong while opening the outer flanks.
+	for z in [-40.0, -30.0, -18.0, 18.0, 30.0, 40.0]:
+		_try_place_tower_piece(wall_piece, Vector3(-48.6, 0.0, z), 90.0, wall_w, "width", root, false, parapet_y)
+	_try_place_tower_piece(pillar_piece, Vector3(-48.6, 0.0, -8.5), 90.0, 9.2, "height", root, false)
+	_try_place_tower_piece(pillar_piece, Vector3(-48.6, 0.0, 8.5), 90.0, 9.2, "height", root, false)
+
+	# Four grand biome corner bastions so no bare square corner ever appears.
+	var corner_specs := [
+		[Vector3(-47.0, 0.0, -47.0), 45.0],
+		[Vector3(-47.0, 0.0, 47.0), 135.0],
+		[Vector3(47.0, 0.0, -47.0), -45.0],
+		[Vector3(47.0, 0.0, 47.0), -135.0],
+	]
+	for cs in corner_specs:
+		var cpos: Vector3 = cs[0]
+		var cyaw := float(cs[1])
+		_try_place_tower_piece(pillar_piece, cpos, cyaw, 10.5, "height", root, false)
+		_try_place_tower_piece(corner_piece, cpos.lerp(Vector3.ZERO, 0.08), cyaw, 4.2, "height", root, false)
+		_try_place_tower_piece(brazier_piece, cpos.lerp(Vector3.ZERO, 0.13), cyaw, 2.4, "height", root, false)
+
+
+## Multi-ring visual-only distant horizon + blocked "could be more" teases
+## for Elven Containment Ward, Mythallar Sanctum, and Obsidian Spire.
+func _build_outdoor_horizon(root: Node3D, did: String, fl: int, kit_id: String, prof: Dictionary, theme: Dictionary) -> void:
+	var horizon := Node3D.new()
+	horizon.name = "OutdoorHorizon_" + did
+	root.add_child(horizon)
+
+	var sky_hor: Color = prof.get("sky_horizon", Color(0.25, 0.35, 0.45))
+	var accent: Color = prof.get("ceiling_accent", theme.get("altar_color", Color(0.5, 0.85, 1.0)))
+	var warm: Color = theme.get("brazier_color", Color(1.0, 0.78, 0.38))
+	var rock_dark: Color = (prof.get("sky_ground", Color(0.10, 0.10, 0.14)) as Color).lerp(Color(0.16, 0.18, 0.22), 0.38)
+	var rock_mid: Color = rock_dark.lightened(0.14)
+
+	# Deep atmospheric cloud/valley sea far below the rim so looking down shows depth.
+	var sea_mesh := CylinderMesh.new()
+	sea_mesh.top_radius = 340.0
+	sea_mesh.bottom_radius = 340.0
+	sea_mesh.height = 1.0
+	sea_mesh.radial_segments = 24
+	var sea_node := MeshInstance3D.new()
+	sea_node.mesh = sea_mesh
+	sea_node.position = Vector3(0.0, -30.0, 0.0)
+	sea_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	sea_node.material_override = _cached_zone_material(sky_hor.darkened(0.45), 0.12, 0.98)
+	horizon.add_child(sea_node)
+
+	# --- Ring 1 (60m..95m): Biome-specific visual-only "could be more" teases ---
+	match did:
+		DungeonRules.DUNGEON_ELVEN_WARD:
+			# North sealed rune-warded gate beyond the playable edge.
+			if ResourceLoader.exists(CASTLE_PIECES + "castle_keep_gate.glb"):
+				_place_castle_piece("castle_keep_gate", Vector3(-6.0, -0.8, -68.0), 0.0, 14.0, "height", horizon, false, 0.2)
+			_zone_box(horizon, Vector3(-6.0, 4.2, -67.6), Vector3(6.4, 7.6, 0.4), accent, 2.2)
+			_try_place_tower_piece("elven_ward/ward_pillar", Vector3(-13.5, -0.6, -65.0), 0.0, 11.5, "height", horizon, false)
+			_try_place_tower_piece("elven_ward/ward_pillar", Vector3(1.5, -0.6, -65.0), 0.0, 11.5, "height", horizon, false)
+			# South collapsed stone causeway vanishing into teal valley mist.
+			if not _try_place_tower_piece("horizon/horizon_ruined_bridge_gate", Vector3(-12.0, -4.5, 76.0), 180.0, 34.0, "width", horizon, false):
+				for seg in range(4):
+					var sz := 58.0 + float(seg) * 11.5
+					var drop := -float(seg) * 0.95
+					_zone_box(horizon, Vector3(-12.0, drop - 0.8, sz), Vector3(9.5 - float(seg) * 0.6, 1.4, 7.2), rock_mid, 0.0)
+					_zone_cylinder(horizon, Vector3(-16.0, drop - 10.0, sz), 1.3, 18.0, rock_dark, 0.0, 1.0)
+					_zone_cylinder(horizon, Vector3(-8.0, drop - 10.0, sz), 1.3, 18.0, rock_dark, 0.0, 1.0)
+			# Distant overgrown watchtowers with faint cyan ward lights.
+			for wt in [[Vector3(74.0, -4.0, -46.0), -60.0], [Vector3(78.0, -6.0, 38.0), -120.0], [Vector3(-82.0, -5.0, -36.0), 55.0]]:
+				var wpos: Vector3 = wt[0]
+				if ResourceLoader.exists(CASTLE_PIECES + "castle_watchtower.glb"):
+					_place_castle_piece("castle_watchtower", wpos, float(wt[1]), 22.0, "height", horizon, false, 0.15)
+				else:
+					_zone_cylinder(horizon, wpos + Vector3(0.0, 11.0, 0.0), 4.2, 22.0, rock_mid, 0.0, 3.4)
+				_zone_box(horizon, wpos + Vector3(0.0, 17.5, 0.0), Vector3(1.6, 2.2, 1.6), accent, 2.4)
+
+		DungeonRules.DUNGEON_MYTHALLAR_SANCTUM:
+			# North grand floating stairs ascending into golden haze.
+			for step_i in range(7):
+				var sy := 0.8 + float(step_i) * 2.35
+				var sz := -58.0 - float(step_i) * 6.4
+				_zone_box(horizon, Vector3(-8.0, sy, sz), Vector3(11.0 - float(step_i) * 0.45, 1.1, 4.6), Color(0.72, 0.62, 0.42), 0.18)
+				if step_i % 2 == 0:
+					_zone_box(horizon, Vector3(-13.5, sy + 1.8, sz), Vector3(0.8, 3.2, 0.8), warm, 2.1)
+					_zone_box(horizon, Vector3(-2.5, sy + 1.8, sz), Vector3(0.8, 3.2, 0.8), warm, 2.1)
+			# South broken ether-bridge arches reaching toward a distant blazing Mythallar orb.
+			for seg in range(3):
+				_zone_box(horizon, Vector3(-4.0, -0.8 + float(seg) * 0.6, 60.0 + float(seg) * 10.5), Vector3(8.4, 1.2, 6.2), Color(0.68, 0.58, 0.38), 0.12)
+			var myth_pos := Vector3(-4.0, 18.0 + float(fl) * 1.5, 108.0)
+			var orb_mesh := SphereMesh.new()
+			orb_mesh.radius = 7.2
+			orb_mesh.height = 14.4
+			var orb_node := MeshInstance3D.new()
+			orb_node.mesh = orb_mesh
+			orb_node.position = myth_pos
+			orb_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			orb_node.material_override = _cached_zone_material(Color(1.0, 0.92, 0.58), 3.2, 0.2)
+			horizon.add_child(orb_node)
+			var ring_mesh := TorusMesh.new()
+			ring_mesh.inner_radius = 11.2
+			ring_mesh.outer_radius = 12.6
+			ring_mesh.rings = 32
+			ring_mesh.ring_segments = 10
+			var ring_node := MeshInstance3D.new()
+			ring_node.mesh = ring_mesh
+			ring_node.position = myth_pos
+			ring_node.rotation_degrees = Vector3(24.0, 18.0 * float(fl), 14.0)
+			ring_node.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+			ring_node.material_override = _cached_zone_material(Color(1.0, 0.84, 0.36), 2.0, 0.3)
+			horizon.add_child(ring_node)
+
+		_:
+			# Obsidian Spire: North shattered sky-bridge toward distant lit obsidian citadel.
+			if not _try_place_tower_piece("horizon/horizon_ruined_bridge_gate", Vector3(-6.0, -3.5, -78.0), 0.0, 38.0, "width", horizon, false):
+				for seg in range(4):
+					var sz := -58.0 - float(seg) * 11.0
+					_zone_box(horizon, Vector3(-6.0, -0.5 + float(seg) * 0.4, sz), Vector3(9.2, 1.5, 6.8), Color(0.11, 0.10, 0.16), 0.0)
+			# South chained/sealed titanic gate.
+			if ResourceLoader.exists(CASTLE_PIECES + "castle_south_gate.glb"):
+				_place_castle_piece("castle_south_gate", Vector3(4.0, -1.0, 72.0), 180.0, 16.0, "height", horizon, false, 0.18)
+			_zone_box(horizon, Vector3(4.0, 5.4, 71.2), Vector3(6.8, 8.8, 0.4), Color(0.76, 0.42, 1.0), 2.4)
+			# East ruined basalt stairs vanishing into abyssal fog.
+			for step_i in range(6):
+				_zone_box(horizon, Vector3(58.0 + float(step_i) * 6.5, 0.6 + float(step_i) * 1.9, 0.0), Vector3(4.6, 1.1, 9.6 - float(step_i) * 0.5), Color(0.13, 0.11, 0.20), 0.12)
+
+	# --- Ring 2 & Ring 3 (105m..215m): Vast Netheriel inverted peaks, monoliths & far lights ---
+	var ring_rot := float(fl - 1) * 0.48
+	var peak_count := 10
+	for i in range(peak_count):
+		var ang := ring_rot + TAU * float(i) / float(peak_count)
+		var dist := 125.0 + float(i % 3) * 32.0
+		var px := cos(ang) * dist
+		var pz := sin(ang) * dist
+		var py := -14.0 + float((i + fl) % 4) * 5.5
+		var yaw_to_center := rad_to_deg(atan2(-px, -pz))
+		var placed := false
+		if did == DungeonRules.DUNGEON_OBSIDIAN_SPIRE:
+			if i % 2 == 0:
+				placed = _try_place_tower_piece("horizon/horizon_obsidian_monolith", Vector3(px, py - 10.0, pz), yaw_to_center, 58.0 + float(i % 3) * 14.0, "height", horizon, false)
+			else:
+				placed = _try_place_tower_piece("horizon/horizon_netheriel_peak", Vector3(px, py - 6.0, pz), yaw_to_center, 52.0 + float(i % 3) * 12.0, "height", horizon, false)
+		else:
+			if i % 3 == 0:
+				placed = _try_place_tower_piece("horizon/horizon_netheriel_peak", Vector3(px, py - 4.0, pz), yaw_to_center, 60.0 + float(i % 3) * 14.0, "height", horizon, false)
+			elif i % 3 == 1:
+				placed = _try_place_tower_piece("horizon/horizon_obsidian_monolith", Vector3(px, py - 8.0, pz), yaw_to_center, 50.0 + float(i % 2) * 14.0, "height", horizon, false)
+		if not placed:
+			# Procedural inverted Netheriel crag / mountain spire silhouette fallback.
+			var h := 44.0 + float((i * 7 + fl * 5) % 28)
+			var r_top := 12.0 + float(i % 3) * 4.5
+			if did == DungeonRules.DUNGEON_MYTHALLAR_SANCTUM:
+				# Inverted floating mountain cone (wide plateau on top, tapering down).
+				_zone_cylinder(horizon, Vector3(px, py + h * 0.15, pz), 2.2, h, rock_dark, 0.0, r_top)
+				_zone_cylinder(horizon, Vector3(px, py + h * 0.72, pz), r_top * 0.55, 16.0, rock_mid, 0.0, r_top * 0.18)
+			else:
+				# Towering cliff peak / obsidian spire.
+				_zone_cylinder(horizon, Vector3(px, py + h * 0.35, pz), r_top * 1.15, h, rock_dark, 0.0, 2.4)
+				_zone_cylinder(horizon, Vector3(px + 9.0, py + h * 0.22, pz - 7.0), r_top * 0.75, h * 0.72, rock_mid, 0.0, 1.8)
+		# Far warm window slits / arcane beacon pinpoints so the world feels inhabited.
+		if i % 2 == 0:
+			var light_col := warm if did == DungeonRules.DUNGEON_MYTHALLAR_SANCTUM else accent
+			_zone_box(horizon, Vector3(px * 0.92, py + 20.0 + float(i % 3) * 6.0, pz * 0.92), Vector3(2.2, 4.2, 2.2), light_col, 2.6)
+	_tune_castle_piece_meshes(horizon, false, 0.2)
 
 
 func open_mmorpg_dungeon_portal(dungeon_id: String, pvp: bool, local_floor: int, deadline: float) -> void:

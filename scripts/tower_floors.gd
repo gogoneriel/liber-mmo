@@ -976,6 +976,203 @@ const DUNGEON_THEMES := {
 	},
 }
 
+## Horizon & enclosure classification across all 7 Dungeons and Wars dungeons
+## (5 floors each). Enclosed biomes stay sealed with biome rock/masonry/vault
+## ceilings; outdoor-horizon biomes open to Netheriel sky, fog, distant vista
+## rings, and visual-only blocked teases while keeping ±50m colliders untouched.
+const ENV_MODE_ENCLOSED := "enclosed"
+const ENV_MODE_OUTDOOR := "outdoor_horizon"
+
+const DUNGEON_ENV_MODE := {
+	DungeonRules.DUNGEON_LOWER_MINES: ENV_MODE_ENCLOSED,
+	DungeonRules.DUNGEON_ELVEN_WARD: ENV_MODE_OUTDOOR,
+	DungeonRules.DUNGEON_CONSTRUCT_FORGES: ENV_MODE_ENCLOSED,
+	DungeonRules.DUNGEON_UNDERDARK_BREACH: ENV_MODE_ENCLOSED,
+	DungeonRules.DUNGEON_SCROLL_VAULTS: ENV_MODE_ENCLOSED,
+	DungeonRules.DUNGEON_MYTHALLAR_SANCTUM: ENV_MODE_OUTDOOR,
+	DungeonRules.DUNGEON_OBSIDIAN_SPIRE: ENV_MODE_OUTDOOR,
+}
+
+const DUNGEON_BIOME_PROFILES := {
+	DungeonRules.DUNGEON_LOWER_MINES: {
+		"env_mode": ENV_MODE_ENCLOSED,
+		"ceiling_style": "mine_cavern",
+		"ceiling_height": 11.8,
+		"ceiling_color": Color(0.11, 0.085, 0.07),
+		"ceiling_beam_color": Color(0.24, 0.16, 0.10),
+		"ceiling_accent": Color(1.0, 0.62, 0.24),
+		"sky_top": Color(0.035, 0.028, 0.024),
+		"sky_horizon": Color(0.08, 0.06, 0.048),
+		"sky_ground": Color(0.04, 0.03, 0.025),
+		"sun_color": Color(0.96, 0.72, 0.44),
+		"sun_energy": 0.42,
+		"sun_pitch": -62.0,
+		"sun_yaw": 25.0,
+		"fog_density": 0.014,
+		"minimap_ground": Color(0.15, 0.115, 0.09, 0.96),
+		"minimap_border": Color(0.86, 0.56, 0.28, 0.85),
+		"minimap_accent": Color(0.98, 0.64, 0.26, 0.90),
+		"horizon_landmarks": [],
+		"blocked_teases": ["sealed_mine_shaft", "collapsed_ore_drift"],
+	},
+	DungeonRules.DUNGEON_ELVEN_WARD: {
+		"env_mode": ENV_MODE_OUTDOOR,
+		"ceiling_style": "none",
+		"ceiling_height": 0.0,
+		"ceiling_color": Color(0.0, 0.0, 0.0),
+		"ceiling_beam_color": Color(0.0, 0.0, 0.0),
+		"ceiling_accent": Color(0.32, 0.92, 0.86),
+		"sky_top": Color(0.06, 0.16, 0.22),
+		"sky_horizon": Color(0.20, 0.44, 0.46),
+		"sky_ground": Color(0.07, 0.14, 0.14),
+		"sun_color": Color(0.68, 0.96, 0.92),
+		"sun_energy": 0.95,
+		"sun_pitch": -34.0,
+		"sun_yaw": 42.0,
+		"fog_density": 0.0046,
+		"minimap_ground": Color(0.085, 0.155, 0.145, 0.96),
+		"minimap_border": Color(0.34, 0.88, 0.76, 0.88),
+		"minimap_accent": Color(0.42, 0.96, 0.86, 0.92),
+		"horizon_landmarks": [
+			"horizon/horizon_netheriel_peak",
+			"horizon/horizon_ruined_bridge_gate",
+			"elven_ward/ward_wall",
+			"elven_ward/ward_pillar",
+		],
+		"blocked_teases": ["sealed_ward_gate", "collapsed_causeway", "distant_watch_lights"],
+	},
+	DungeonRules.DUNGEON_CONSTRUCT_FORGES: {
+		"env_mode": ENV_MODE_ENCLOSED,
+		"ceiling_style": "foundry_truss",
+		"ceiling_height": 13.5,
+		"ceiling_color": Color(0.10, 0.075, 0.065),
+		"ceiling_beam_color": Color(0.20, 0.15, 0.12),
+		"ceiling_accent": Color(1.0, 0.50, 0.14),
+		"sky_top": Color(0.04, 0.025, 0.02),
+		"sky_horizon": Color(0.11, 0.06, 0.035),
+		"sky_ground": Color(0.045, 0.028, 0.02),
+		"sun_color": Color(1.0, 0.74, 0.36),
+		"sun_energy": 0.48,
+		"sun_pitch": -58.0,
+		"sun_yaw": -28.0,
+		"fog_density": 0.0125,
+		"minimap_ground": Color(0.16, 0.11, 0.075, 0.96),
+		"minimap_border": Color(0.98, 0.72, 0.28, 0.88),
+		"minimap_accent": Color(1.0, 0.62, 0.20, 0.92),
+		"horizon_landmarks": [],
+		"blocked_teases": ["foundry_grate_alcove", "sealed_furnace_bay"],
+	},
+	DungeonRules.DUNGEON_UNDERDARK_BREACH: {
+		"env_mode": ENV_MODE_ENCLOSED,
+		"ceiling_style": "breach_cavern",
+		"ceiling_height": 12.6,
+		"ceiling_color": Color(0.055, 0.042, 0.095),
+		"ceiling_beam_color": Color(0.11, 0.08, 0.19),
+		"ceiling_accent": Color(0.68, 0.36, 1.0),
+		"sky_top": Color(0.025, 0.018, 0.055),
+		"sky_horizon": Color(0.065, 0.045, 0.12),
+		"sky_ground": Color(0.03, 0.02, 0.06),
+		"sun_color": Color(0.70, 0.46, 0.98),
+		"sun_energy": 0.44,
+		"sun_pitch": -66.0,
+		"sun_yaw": 12.0,
+		"fog_density": 0.015,
+		"minimap_ground": Color(0.10, 0.075, 0.16, 0.96),
+		"minimap_border": Color(0.68, 0.38, 0.98, 0.88),
+		"minimap_accent": Color(0.36, 0.90, 0.96, 0.92),
+		"horizon_landmarks": [],
+		"blocked_teases": ["breach_fissure_niche", "crystalline_chasm_seal"],
+	},
+	DungeonRules.DUNGEON_SCROLL_VAULTS: {
+		"env_mode": ENV_MODE_ENCLOSED,
+		"ceiling_style": "archive_vault",
+		"ceiling_height": 13.2,
+		"ceiling_color": Color(0.115, 0.095, 0.08),
+		"ceiling_beam_color": Color(0.24, 0.19, 0.13),
+		"ceiling_accent": Color(1.0, 0.82, 0.38),
+		"sky_top": Color(0.04, 0.035, 0.03),
+		"sky_horizon": Color(0.085, 0.072, 0.055),
+		"sky_ground": Color(0.045, 0.038, 0.032),
+		"sun_color": Color(0.98, 0.84, 0.50),
+		"sun_energy": 0.48,
+		"sun_pitch": -60.0,
+		"sun_yaw": 18.0,
+		"fog_density": 0.0115,
+		"minimap_ground": Color(0.145, 0.125, 0.095, 0.96),
+		"minimap_border": Color(0.88, 0.76, 0.44, 0.88),
+		"minimap_accent": Color(1.0, 0.86, 0.48, 0.92),
+		"horizon_landmarks": [],
+		"blocked_teases": ["locked_archive_gate", "sealed_scriptorium_wing"],
+	},
+	DungeonRules.DUNGEON_MYTHALLAR_SANCTUM: {
+		"env_mode": ENV_MODE_OUTDOOR,
+		"ceiling_style": "none",
+		"ceiling_height": 0.0,
+		"ceiling_color": Color(0.0, 0.0, 0.0),
+		"ceiling_beam_color": Color(0.0, 0.0, 0.0),
+		"ceiling_accent": Color(1.0, 0.88, 0.42),
+		"sky_top": Color(0.14, 0.18, 0.34),
+		"sky_horizon": Color(0.76, 0.58, 0.32),
+		"sky_ground": Color(0.18, 0.14, 0.12),
+		"sun_color": Color(1.0, 0.90, 0.62),
+		"sun_energy": 1.15,
+		"sun_pitch": -28.0,
+		"sun_yaw": -48.0,
+		"fog_density": 0.0038,
+		"minimap_ground": Color(0.165, 0.145, 0.105, 0.96),
+		"minimap_border": Color(1.0, 0.86, 0.40, 0.92),
+		"minimap_accent": Color(1.0, 0.92, 0.58, 0.96),
+		"horizon_landmarks": [
+			"horizon/horizon_netheriel_peak",
+			"horizon/horizon_obsidian_monolith",
+			"mythallar_sanctum/sanctum_arch_wall",
+			"mythallar_sanctum/sanctum_crystal_pillar",
+		],
+		"blocked_teases": ["floating_stairs_fog", "broken_ether_bridge", "distant_mythallar_beacon"],
+	},
+	DungeonRules.DUNGEON_OBSIDIAN_SPIRE: {
+		"env_mode": ENV_MODE_OUTDOOR,
+		"ceiling_style": "none",
+		"ceiling_height": 0.0,
+		"ceiling_color": Color(0.0, 0.0, 0.0),
+		"ceiling_beam_color": Color(0.0, 0.0, 0.0),
+		"ceiling_accent": Color(0.46, 0.88, 1.0),
+		"sky_top": Color(0.045, 0.042, 0.125),
+		"sky_horizon": Color(0.22, 0.16, 0.38),
+		"sky_ground": Color(0.05, 0.035, 0.095),
+		"sun_color": Color(0.72, 0.70, 1.0),
+		"sun_energy": 0.92,
+		"sun_pitch": -30.0,
+		"sun_yaw": 54.0,
+		"fog_density": 0.0044,
+		"minimap_ground": Color(0.095, 0.095, 0.165, 0.96),
+		"minimap_border": Color(0.50, 0.74, 1.0, 0.90),
+		"minimap_accent": Color(0.68, 0.54, 1.0, 0.94),
+		"horizon_landmarks": [
+			"horizon/horizon_obsidian_monolith",
+			"horizon/horizon_ruined_bridge_gate",
+			"tower_env_wall",
+			"tower_env_pillar",
+		],
+		"blocked_teases": ["shattered_sky_bridge", "chained_titanic_gate", "ruined_rim_stairs"],
+	},
+}
+
+
+static func dungeon_env_mode(dungeon_id: String, _local_floor: int = 1) -> String:
+	var did := DungeonRules.normalize_dungeon(dungeon_id)
+	return str(DUNGEON_ENV_MODE.get(did, ENV_MODE_ENCLOSED))
+
+
+static func is_outdoor_horizon(dungeon_id: String, local_floor: int = 1) -> bool:
+	return dungeon_env_mode(dungeon_id, local_floor) == ENV_MODE_OUTDOOR
+
+
+static func biome_profile(dungeon_id: String) -> Dictionary:
+	var did := DungeonRules.normalize_dungeon(dungeon_id)
+	return (DUNGEON_BIOME_PROFILES.get(did, DUNGEON_BIOME_PROFILES[DungeonRules.DUNGEON_LOWER_MINES]) as Dictionary).duplicate(true)
+
+
 ## Base obstacle blueprint floor (1..20) used for each dungeon's 5 floors.
 const DUNGEON_LAYOUT_MAP := {
 	DungeonRules.DUNGEON_LOWER_MINES: [1, 2, 3, 4, 5],
@@ -1046,10 +1243,15 @@ static func spec_for_dungeon(dungeon_id: String, local_floor: int) -> Dictionary
 	# Lower Mines already uses spec(1..5) directly with its modular mine kit.
 	if did == DungeonRules.DUNGEON_LOWER_MINES:
 		var lm := spec(fl)
+		var lm_prof := biome_profile(did)
 		lm["dungeon_id"] = did
 		lm["local_floor"] = fl
 		lm["effective_floor"] = eff
 		lm["env_kit"] = "lower_mines"
+		lm["env_mode"] = str(lm_prof["env_mode"])
+		lm["is_outdoor"] = (str(lm_prof["env_mode"]) == ENV_MODE_OUTDOOR)
+		lm["biome_profile"] = lm_prof
+		lm["blocked_teases"] = lm_prof["blocked_teases"]
 		lm["is_final_floor"] = (fl >= DungeonRules.FLOORS_PER_DUNGEON)
 		lm["tier"] = int(dspec["tier"])
 		lm["tier_key"] = str(dspec["name_key"])
@@ -1102,11 +1304,16 @@ static func spec_for_dungeon(dungeon_id: String, local_floor: int) -> Dictionary
 			remapped_pieces.append(pd)
 		base["pieces"] = remapped_pieces
 
+	var prof := biome_profile(did)
 	base["floor"] = fl
 	base["local_floor"] = fl
 	base["effective_floor"] = eff
 	base["dungeon_id"] = did
 	base["env_kit"] = kit_id
+	base["env_mode"] = str(prof["env_mode"])
+	base["is_outdoor"] = (str(prof["env_mode"]) == ENV_MODE_OUTDOOR)
+	base["biome_profile"] = prof
+	base["blocked_teases"] = prof["blocked_teases"]
 	base["is_final_floor"] = (fl >= DungeonRules.FLOORS_PER_DUNGEON)
 	base["tier"] = int(dspec["tier"])
 	base["tier_key"] = str(dspec["name_key"])

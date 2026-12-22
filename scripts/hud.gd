@@ -134,6 +134,7 @@ var tower_floor_title: Label
 var tower_floor_sub: Label
 var tower_portal_pill: PanelContainer
 var tower_portal_label: Label
+var tower_mode_pill: PanelContainer
 var tower_mode_label: Label
 var tower_safe_pill: PanelContainer
 var tower_safe_label: Label
@@ -146,6 +147,27 @@ var stairs_prompt_label: Label
 var eth_toast_pill: PanelContainer
 var eth_toast_label: Label
 var _eth_toast_timer := 0.0
+var _region_entry_center: CenterContainer
+var _region_entry_panel: PanelContainer
+var _region_entry_title: Label
+var _region_entry_sub: Label
+var _region_entry_timer := 0.0
+var _event_banner_center: CenterContainer
+var _event_banner_panel: PanelContainer
+var _event_banner_title: Label
+var _event_banner_sub: Label
+var _event_banner_timer := 0.0
+var _last_portal_open_key := ""
+var _was_alive_local := true
+var _cached_dungeon_key := ""
+var _cached_dungeon_spec: Dictionary = {}
+var _map_hint_btn: Button
+var _floor_map_overlay: Control
+var _floor_map_canvas: Control
+var _floor_map_title: Label
+var _floor_map_mode_pill: PanelContainer
+var _floor_map_mode_lbl: Label
+var _floor_map_open := false
 var _champion_buff_pill: PanelContainer
 var _champion_buff_label: Label
 var _war_kd_center: CenterContainer
@@ -237,6 +259,10 @@ func _ready() -> void:
 		Game.mmorpg_feedback.connect(_on_mmorpg_feedback)
 	if not Game.zone_changed.is_connected(_on_zone_changed_hud):
 		Game.zone_changed.connect(_on_zone_changed_hud)
+	if Game.has_signal("dungeon_floor_changed") and not Game.dungeon_floor_changed.is_connected(_on_dungeon_floor_changed_hud):
+		Game.dungeon_floor_changed.connect(_on_dungeon_floor_changed_hud)
+	if Game.has_signal("dungeon_mode_changed") and not Game.dungeon_mode_changed.is_connected(_on_dungeon_mode_changed_hud):
+		Game.dungeon_mode_changed.connect(_on_dungeon_mode_changed_hud)
 	if Game.has_signal("castle_war_state_changed") and not Game.castle_war_state_changed.is_connected(_refresh_castle_war_hud):
 		Game.castle_war_state_changed.connect(_refresh_castle_war_hud)
 	if Game.has_signal("war_party_changed") and not Game.war_party_changed.is_connected(_refresh_war_party_panel):
@@ -275,9 +301,11 @@ func _ready() -> void:
 	_build_exp_bar()
 	_build_banner()
 	_build_eth_toast()
+	_build_region_entry_card()
+	_build_event_banner()
+	_build_stairs_prompt()
 	_build_party_panel()
 	if Game.tower:
-		_build_stairs_prompt()
 		var shop := preload("res://scripts/shop_ui.gd").new()
 		shop.name = "Shop"
 		add_child(shop)
@@ -301,6 +329,7 @@ func _ready() -> void:
 		auction_ui.name = "AuctionUI"
 		add_child(auction_ui)
 	_build_hud_modals()
+	_build_floor_map_overlay()
 	_build_castle_war_hud()
 	_build_war_demo_overlays()
 	_voice_hud = VoiceHudUI.new()
@@ -353,6 +382,10 @@ func _exit_tree() -> void:
 		Game.mmorpg_feedback.disconnect(_on_mmorpg_feedback)
 	if Game.zone_changed.is_connected(_on_zone_changed_hud):
 		Game.zone_changed.disconnect(_on_zone_changed_hud)
+	if Game.has_signal("dungeon_floor_changed") and Game.dungeon_floor_changed.is_connected(_on_dungeon_floor_changed_hud):
+		Game.dungeon_floor_changed.disconnect(_on_dungeon_floor_changed_hud)
+	if Game.has_signal("dungeon_mode_changed") and Game.dungeon_mode_changed.is_connected(_on_dungeon_mode_changed_hud):
+		Game.dungeon_mode_changed.disconnect(_on_dungeon_mode_changed_hud)
 	if Game.has_signal("castle_war_state_changed") and Game.castle_war_state_changed.is_connected(_refresh_castle_war_hud):
 		Game.castle_war_state_changed.disconnect(_refresh_castle_war_hud)
 	if Game.has_signal("war_party_changed") and Game.war_party_changed.is_connected(_refresh_war_party_panel):
@@ -390,6 +423,8 @@ func _process(_delta: float) -> void:
 	_refresh_tower_header()
 	_refresh_stairs_prompt()
 	_refresh_eth_toast(_delta)
+	_refresh_region_entry_card(_delta)
+	_refresh_event_banner(_delta)
 	_step_war_superchat_banner(_delta)
 	_refresh_cap_toast(_delta)
 	_refresh_rec_pill(_delta)
@@ -398,6 +433,9 @@ func _process(_delta: float) -> void:
 	_refresh_skill_bar()
 	_refresh_ping(_delta)
 	minimap.queue_redraw()
+	if _floor_map_open and _floor_map_canvas != null:
+		_refresh_floor_map_header()
+		_floor_map_canvas.queue_redraw()
 
 
 func _track_local_pawn() -> void:
@@ -969,7 +1007,7 @@ func _build_scoreboard() -> void:
 
 func _build_tower_header() -> void:
 	tower_banner_root = VBoxContainer.new()
-	tower_banner_root.custom_minimum_size = Vector2(540, 0)
+	tower_banner_root.custom_minimum_size = Vector2(560, 0)
 	tower_banner_root.alignment = BoxContainer.ALIGNMENT_BEGIN
 	tower_banner_root.add_theme_constant_override("separation", 6)
 	tower_banner_root.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -977,23 +1015,40 @@ func _build_tower_header() -> void:
 	var card := PanelContainer.new()
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.add_theme_stylebox_override("panel", MenuTheme.flat_box(
-		Color(0.055, 0.065, 0.105, 0.88), Color(GOLD.r, GOLD.g, GOLD.b, 0.55), 11, 1, 16, 8
+		Color(0.052, 0.062, 0.102, 0.90), Color(GOLD.r, GOLD.g, GOLD.b, 0.62), 11, 1, 16, 8
 	))
 	var col := VBoxContainer.new()
 	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	col.add_theme_constant_override("separation", 3)
+	col.add_theme_constant_override("separation", 4)
 
-	tower_floor_title = _label("", 18, MenuTheme.GOLD_BRIGHT)
+	var top_row := HBoxContainer.new()
+	top_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	top_row.add_theme_constant_override("separation", 10)
+	top_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+
+	tower_floor_title = _label("", 17, MenuTheme.GOLD_BRIGHT)
 	tower_floor_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(tower_floor_title)
+	top_row.add_child(tower_floor_title)
 
-	tower_mode_label = _label("", 12, Color(0.62, 0.90, 1.0))
+	tower_mode_pill = PanelContainer.new()
+	tower_mode_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	tower_mode_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.06, 0.15, 0.20, 0.94), Color(0.42, 0.88, 1.0, 0.85), 7, 1, 9, 2
+	))
+	tower_mode_label = _label("", 12, Color(0.72, 0.94, 1.0))
 	tower_mode_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	col.add_child(tower_mode_label)
+	tower_mode_pill.add_child(tower_mode_label)
+	top_row.add_child(tower_mode_pill)
+	col.add_child(top_row)
 
 	tower_floor_sub = _label("", 12, Color(0.82, 0.86, 0.96))
 	tower_floor_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	col.add_child(tower_floor_sub)
+
+	var pills_row := HBoxContainer.new()
+	pills_row.alignment = BoxContainer.ALIGNMENT_CENTER
+	pills_row.add_theme_constant_override("separation", 8)
+	pills_row.mouse_filter = Control.MOUSE_FILTER_IGNORE
 
 	tower_portal_pill = PanelContainer.new()
 	tower_portal_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
@@ -1003,7 +1058,7 @@ func _build_tower_header() -> void:
 	tower_portal_label = _label("", 12, Color(0.95, 0.88, 0.65))
 	tower_portal_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tower_portal_pill.add_child(tower_portal_label)
-	col.add_child(tower_portal_pill)
+	pills_row.add_child(tower_portal_pill)
 
 	tower_safe_pill = PanelContainer.new()
 	tower_safe_pill.visible = false
@@ -1014,7 +1069,8 @@ func _build_tower_header() -> void:
 	tower_safe_label = _label("", 12, Color(0.55, 1.0, 0.85))
 	tower_safe_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	tower_safe_pill.add_child(tower_safe_label)
-	col.add_child(tower_safe_pill)
+	pills_row.add_child(tower_safe_pill)
+	col.add_child(pills_row)
 	card.add_child(col)
 	tower_banner_root.add_child(card)
 
@@ -1048,7 +1104,7 @@ func _build_tower_header() -> void:
 
 	tower_banner_center = CenterContainer.new()
 	tower_banner_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	tower_banner_center.visible = Game.tower
+	tower_banner_center.visible = Game.tower or Game.is_in_dungeon_zone()
 	tower_banner_center.add_child(tower_banner_root)
 	add_child(tower_banner_center)
 
@@ -1056,30 +1112,75 @@ func _build_tower_header() -> void:
 func _refresh_tower_header() -> void:
 	if tower_banner_center == null:
 		return
-	tower_banner_center.visible = Game.tower and not Game.tower_hold
-	if not Game.tower:
+	var in_dungeon := Game.is_in_dungeon_zone()
+	var active := (Game.tower and not Game.tower_hold) or in_dungeon
+	tower_banner_center.visible = active
+	if not active:
 		return
-	if _cached_tower_floor != Game.tower_floor:
-		_cached_tower_floor = Game.tower_floor
-		_cached_tower_spec = TowerFloors.spec(Game.tower_floor)
-	var spec := _cached_tower_spec
-	var fname := Locale.line(Game.lang, str(spec.get("name_key", "")))
-	var tname := Locale.line(Game.lang, str(spec.get("tier_key", "")))
-	var mod_key := str(spec.get("modifier", ""))
-	var loop_n := int(spec.get("loop", 0))
+
+	# Track local death transitions for a crisp combat death banner.
+	if local_pawn != null and is_instance_valid(local_pawn):
+		var alive_now := bool(local_pawn.alive)
+		if _was_alive_local and not alive_now:
+			var sub_txt := Locale.line(Game.lang, "dungeon_entry_pvp" if (Game.my_dungeon_pvp if in_dungeon else Game.tower_pvp) else "dungeon_entry_pve")
+			_show_event_banner(Locale.line(Game.lang, "dungeon_death_title"), sub_txt, Color(1.0, 0.36, 0.30), 2.8)
+		_was_alive_local = alive_now
+
+	var is_pvp := Game.my_dungeon_pvp if in_dungeon else Game.tower_pvp
 	var floor_word := Locale.line(Game.lang, "floor")
-	tower_floor_title.text = "%s %d / ∞  ·  %s" % [
-		floor_word, Game.tower_floor, fname
-	]
-	if tower_mode_label != null:
-		tower_mode_label.text = Locale.line(Game.lang, "tower_mode_pvp" if Game.tower_pvp else "tower_mode_pve")
-		tower_mode_label.add_theme_color_override("font_color", Color(1.0, 0.55, 0.45) if Game.tower_pvp else Color(0.62, 0.90, 1.0))
+	var spec: Dictionary
+	var fname := ""
+	var tname := ""
+	var mod_key := ""
+	var loop_n := 0
+	var display_floor := Game.my_dungeon_floor if in_dungeon else Game.tower_floor
+	if in_dungeon:
+		var dkey := "%s|%d" % [Game.my_zone_id, display_floor]
+		if _cached_dungeon_key != dkey:
+			_cached_dungeon_key = dkey
+			_cached_dungeon_spec = TowerFloors.spec_for_dungeon(Game.my_zone_id, display_floor)
+		spec = _cached_dungeon_spec
+		var dspec := DungeonRules.dungeon_spec(Game.my_zone_id)
+		fname = Locale.line(Game.lang, str(dspec.get("name_key", "")))
+		if fname.is_empty():
+			fname = str(dspec.get("name", Game.my_zone_id))
+		tname = DungeonRules.rec_level_label(Game.my_zone_id)
+		tower_floor_title.text = "%s  ·  %s %d/%d" % [
+			fname, floor_word, display_floor, DungeonRules.FLOORS_PER_DUNGEON
+		]
+	else:
+		if _cached_tower_floor != Game.tower_floor:
+			_cached_tower_floor = Game.tower_floor
+			_cached_tower_spec = TowerFloors.spec(Game.tower_floor)
+		spec = _cached_tower_spec
+		fname = Locale.line(Game.lang, str(spec.get("name_key", "")))
+		tname = Locale.line(Game.lang, str(spec.get("tier_key", "")))
+		mod_key = str(spec.get("modifier", ""))
+		loop_n = int(spec.get("loop", 0))
+		tower_floor_title.text = "%s %d / ∞  ·  %s" % [
+			floor_word, Game.tower_floor, fname
+		]
+
+	if tower_mode_label != null and tower_mode_pill != null:
+		tower_mode_label.text = Locale.line(Game.lang, "dungeon_badge_pvp" if is_pvp else "dungeon_badge_pve")
+		if is_pvp:
+			tower_mode_label.add_theme_color_override("font_color", Color(1.0, 0.84, 0.62))
+			tower_mode_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+				Color(0.28, 0.06, 0.07, 0.96), Color(1.0, 0.36, 0.28, 0.92), 7, 1, 9, 2
+			))
+		else:
+			tower_mode_label.add_theme_color_override("font_color", Color(0.72, 0.95, 1.0))
+			tower_mode_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+				Color(0.06, 0.16, 0.21, 0.94), Color(0.42, 0.88, 1.0, 0.85), 7, 1, 9, 2
+			))
+
 	if tower_safe_pill != null:
-		var in_safe := Game.tower_pvp and local_pawn != null and is_instance_valid(local_pawn) \
+		var in_safe := is_pvp and local_pawn != null and is_instance_valid(local_pawn) \
 				and TowerData.is_in_safe_zone(local_pawn.position)
 		tower_safe_pill.visible = in_safe
 		if in_safe:
 			tower_safe_label.text = "✦  %s" % Locale.line(Game.lang, "tower_safe_zone")
+
 	var weakness := str(spec.get("weakness", ""))
 	var parts: PackedStringArray = [tname]
 	if loop_n >= 1:
@@ -1096,9 +1197,10 @@ func _refresh_tower_header() -> void:
 	else:
 		tower_floor_sub.add_theme_color_override("font_color", Color(0.8, 0.86, 0.96))
 
-	# Single scan for live bosses on the local player's current floor
+	# Single scan for live bosses strictly on the local player's floor / Y-band.
 	var alive_bosses := 0
 	var live_boss: Node = null
+	var client_y := Game.active_client_y()
 	for node in get_tree().get_nodes_in_group("players"):
 		if not is_instance_valid(node) or not bool(node.get("is_mob")) or not bool(node.get("alive")):
 			continue
@@ -1108,20 +1210,33 @@ func _refresh_tower_header() -> void:
 		var d: Dictionary = info_d
 		if not bool(d.get("boss", false)):
 			continue
-		var bf := int(d.get("floor", d.get("tower_floor", 0)))
-		if bf <= 0 and node is Node3D:
-			bf = TowerData.floor_from_y((node as Node3D).position.y)
-		if bf != Game.tower_floor:
-			continue
+		if in_dungeon:
+			if node is Node3D and absf((node as Node3D).position.y - client_y) > 50.0:
+				continue
+		else:
+			var bf := int(d.get("floor", d.get("tower_floor", 0)))
+			if bf <= 0 and node is Node3D:
+				bf = TowerData.floor_from_y((node as Node3D).position.y)
+			if bf != Game.tower_floor:
+				continue
 		alive_bosses += 1
 		if live_boss == null:
 			live_boss = node
 
 	var portal_now := Game.clock()
-	var portal_open := Game.tower_stairs_open and (Game.tower_portal_until <= 0.0 or portal_now < Game.tower_portal_until)
+	var portal_deadline := Game.my_dungeon_portal_until if in_dungeon else Game.tower_portal_until
+	var portal_open := (portal_deadline > 0.0 and portal_now < portal_deadline) if in_dungeon \
+		else (Game.tower_stairs_open and (portal_deadline <= 0.0 or portal_now < portal_deadline))
 	if portal_open:
-		var left := maxf(0.0, Game.tower_portal_until - portal_now)
-		if left <= 0.0 and Game.tower_portal_until <= 0.0:
+		var pkey := "%s|%d|%.1f" % [Game.my_zone_id if in_dungeon else "tower", display_floor, portal_deadline]
+		if _last_portal_open_key != pkey:
+			_last_portal_open_key = pkey
+			if in_dungeon:
+				var next_sub := Locale.line(Game.lang, "dungeon_stairs_final_prompt") if display_floor >= DungeonRules.FLOORS_PER_DUNGEON \
+					else (Locale.line(Game.lang, "dungeon_stairs_ready_prompt") % [display_floor + 1, DungeonRules.FLOORS_PER_DUNGEON])
+				_show_event_banner(Locale.line(Game.lang, "dungeon_floor_clear_title") % display_floor, next_sub, Color(0.45, 0.98, 0.86), 3.0)
+		var left := maxf(0.0, portal_deadline - portal_now)
+		if left <= 0.0 and portal_deadline <= 0.0:
 			left = TowerData.PORTAL_SECONDS
 		tower_portal_label.text = "✦  %s · %ds" % [Locale.line(Game.lang, "stairs_open"), int(ceil(left))]
 		if _portal_pill_state != 1:
@@ -1144,7 +1259,10 @@ func _refresh_tower_header() -> void:
 			tower_portal_pill.add_theme_stylebox_override("panel", _portal_locked_box)
 
 	if coords_label != null:
-		coords_label.text = "%s %d · %s" % [floor_word, Game.tower_floor, tname]
+		if in_dungeon:
+			coords_label.text = "%s · %s %d/%d" % [fname, floor_word, display_floor, DungeonRules.FLOORS_PER_DUNGEON]
+		else:
+			coords_label.text = "%s %d · %s" % [floor_word, Game.tower_floor, tname]
 
 	if live_boss != null:
 		var st: Dictionary = live_boss.get("state")
@@ -1178,16 +1296,64 @@ func _build_stairs_prompt() -> void:
 func _refresh_stairs_prompt() -> void:
 	if stairs_prompt_pill == null:
 		return
-	var world := get_tree().current_scene
-	var portal_ok := Game.tower_stairs_open and (Game.tower_portal_until <= 0.0 or Game.clock() < Game.tower_portal_until)
-	var show_it := Game.tower and portal_ok and not Game.tower_hold and not Game.ui_modal_open \
-		and world != null and world.has_method("is_near_stairs") and bool(world.call("is_near_stairs"))
-	stairs_prompt_pill.visible = show_it
-	if show_it:
-		stairs_prompt_label.text = Locale.line(Game.lang, "stairs_prompt") % (Game.tower_floor + 1)
+	if Game.ui_modal_open or Game.tower_hold:
+		stairs_prompt_pill.visible = false
+		return
+	var prompt_text := ""
+	var border_col := Color(0.45, 0.96, 0.88, 0.9)
+	var text_col := Color(0.75, 1.0, 0.94)
+	if Game.tower:
+		var world := get_tree().current_scene
+		var portal_ok := Game.tower_stairs_open and (Game.tower_portal_until <= 0.0 or Game.clock() < Game.tower_portal_until)
+		if portal_ok and world != null and world.has_method("is_near_stairs") and bool(world.call("is_near_stairs")):
+			prompt_text = Locale.line(Game.lang, "stairs_prompt") % (Game.tower_floor + 1)
+	elif local_pawn != null and is_instance_valid(local_pawn) and local_pawn.alive:
+		var ppos := local_pawn.position
+		if Game.is_in_dungeon_zone():
+			var portal_ok := Game.my_dungeon_portal_until > 0.0 and Game.clock() < Game.my_dungeon_portal_until
+			var st := TowerFloors.STAIRS_POS
+			if portal_ok and Vector2(ppos.x - st.x, ppos.z - st.z).length() <= TowerFloors.STAIRS_REACH + 2.2:
+				if Game.my_dungeon_floor >= DungeonRules.FLOORS_PER_DUNGEON:
+					prompt_text = "✦  " + Locale.line(Game.lang, "dungeon_stairs_final_prompt")
+					border_col = Color(1.0, 0.84, 0.34, 0.95)
+					text_col = Color(1.0, 0.95, 0.72)
+				else:
+					prompt_text = "✦  " + (Locale.line(Game.lang, "dungeon_stairs_ready_prompt") % [Game.my_dungeon_floor + 1, DungeonRules.FLOORS_PER_DUNGEON])
+			else:
+				var ret := DungeonRules.RETURN_PORTAL_LOCAL
+				if Vector2(ppos.x - ret.x, ppos.z - ret.z).length() <= DungeonRules.RETURN_PORTAL_RADIUS + 1.8:
+					prompt_text = "←  " + Locale.line(Game.lang, "dungeon_return_prompt")
+					border_col = Color(0.42, 0.84, 1.0, 0.9)
+					text_col = Color(0.78, 0.94, 1.0)
+		elif Game.my_zone_id == ZoneRules.ZONE_CASTLE:
+			if DungeonRules.near_warstone(ppos, DungeonRules.WARSTONE_REACH + 1.4):
+				prompt_text = Locale.line(Game.lang, "dungeon_warstone_near")
+				if Game.my_dungeon_pvp:
+					border_col = Color(1.0, 0.36, 0.28, 0.95)
+					text_col = Color(1.0, 0.82, 0.72)
+			else:
+				var near_p := DungeonRules.nearest_castle_portal(ppos, DungeonRules.WALK_PORTAL_RADIUS + 2.2)
+				if not near_p.is_empty():
+					var did := str(near_p["dungeon_id"])
+					var dspec := DungeonRules.dungeon_spec(did)
+					var dname := Locale.line(Game.lang, str(dspec.get("name_key", "")))
+					if dname.is_empty():
+						dname = str(dspec.get("name", did))
+					var mode_tag := Locale.line(Game.lang, "dungeon_badge_pvp" if Game.my_dungeon_pvp else "dungeon_badge_pve")
+					prompt_text = Locale.line(Game.lang, "dungeon_portal_near") % [dname, DungeonRules.rec_level_label(did), mode_tag]
+					var accent: Color = dspec.get("color", Color(0.45, 0.92, 1.0))
+					border_col = Color(1.0, 0.34, 0.28, 0.95) if Game.my_dungeon_pvp else Color(accent.r, accent.g, accent.b, 0.92)
+					text_col = Color(1.0, 0.86, 0.78) if Game.my_dungeon_pvp else accent.lightened(0.35)
+	stairs_prompt_pill.visible = not prompt_text.is_empty()
+	if stairs_prompt_pill.visible:
+		stairs_prompt_label.text = prompt_text
+		stairs_prompt_label.add_theme_color_override("font_color", text_col)
+		stairs_prompt_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+			Color(0.045, 0.08, 0.13, 0.94), border_col, 11, 2, 18, 7
+		))
 		var psz := stairs_prompt_pill.get_combined_minimum_size()
-		stairs_prompt_pill.size = Vector2(maxf(240.0, psz.x), psz.y)
-		stairs_prompt_pill.position = Vector2((size.x - stairs_prompt_pill.size.x) * 0.5, size.y - 164.0)
+		stairs_prompt_pill.size = Vector2(maxf(260.0, psz.x), psz.y)
+		stairs_prompt_pill.position = Vector2((size.x - stairs_prompt_pill.size.x) * 0.5, size.y - 168.0)
 
 
 func _build_eth_toast() -> void:
@@ -1280,9 +1446,132 @@ func _on_wallet_nft_synced(ev: Dictionary) -> void:
 	Game.chat_received.emit("", "", "[LiberWallet] " + msg, false)
 
 
-func _on_zone_changed_hud(_zone_id: String) -> void:
+func _on_zone_changed_hud(zone_id: String) -> void:
 	_refresh_tower_exp()
 	_layout_fixed()
+	if not DungeonRules.is_dungeon_zone(zone_id) and zone_id == ZoneRules.ZONE_CASTLE:
+		var zname := str(ZoneRules.zone_spec(zone_id).get("name", "Castelo Central"))
+		_show_region_entry(zname, Locale.line(Game.lang, "dungeon_entry_pvp" if Game.my_dungeon_pvp else "dungeon_entry_pve"), Color(0.98, 0.83, 0.42))
+
+
+func _on_dungeon_floor_changed_hud(dungeon_id: String, local_floor: int, pvp: bool, _portal_until: float) -> void:
+	var dspec := DungeonRules.dungeon_spec(dungeon_id)
+	var dname := Locale.line(Game.lang, str(dspec.get("name_key", "")))
+	if dname.is_empty():
+		dname = str(dspec.get("name", dungeon_id))
+	var fl_word := Locale.line(Game.lang, "floor")
+	var mode_sub := Locale.line(Game.lang, "dungeon_entry_pvp" if pvp else "dungeon_entry_pve")
+	var sub := "%s %d/%d  ·  %s" % [fl_word, local_floor, DungeonRules.FLOORS_PER_DUNGEON, mode_sub]
+	var accent: Color = Color(1.0, 0.36, 0.28) if pvp else (dspec.get("color", MenuTheme.GOLD) as Color)
+	_show_region_entry(dname, sub, accent)
+	_refresh_tower_exp()
+	_layout_fixed()
+
+
+func _on_dungeon_mode_changed_hud(pvp: bool) -> void:
+	var title := Locale.line(Game.lang, "dungeon_badge_pvp" if pvp else "dungeon_badge_pve")
+	var sub := Locale.line(Game.lang, "dungeon_entry_pvp" if pvp else "dungeon_entry_pve")
+	_show_event_banner(title, sub, Color(1.0, 0.36, 0.28) if pvp else Color(0.42, 0.90, 1.0), 2.4)
+
+
+func _build_region_entry_card() -> void:
+	_region_entry_center = CenterContainer.new()
+	_region_entry_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_region_entry_center.visible = false
+	_region_entry_panel = PanelContainer.new()
+	_region_entry_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_region_entry_panel.custom_minimum_size = Vector2(440, 0)
+	_region_entry_panel.add_theme_stylebox_override("panel", MenuTheme.floating_card_box(
+		Color(0.042, 0.052, 0.092, 0.92), MenuTheme.GOLD, 12, 24, 14
+	))
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_theme_constant_override("separation", 4)
+	_region_entry_title = _label("", 24, MenuTheme.GOLD_BRIGHT)
+	_region_entry_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	var dfont := IntroLoreData.resolve_display_font()
+	if dfont != null:
+		_region_entry_title.add_theme_font_override("font", dfont)
+	col.add_child(_region_entry_title)
+	_region_entry_sub = _label("", 13, Color(0.86, 0.90, 0.98))
+	_region_entry_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_region_entry_sub)
+	_region_entry_panel.add_child(col)
+	_region_entry_panel.add_child(MenuTheme.FiligreeFrame.new())
+	_region_entry_center.add_child(_region_entry_panel)
+	add_child(_region_entry_center)
+
+
+func _show_region_entry(title: String, subtitle: String, accent: Color) -> void:
+	if _region_entry_center == null:
+		return
+	_region_entry_title.text = title
+	_region_entry_sub.text = subtitle
+	_region_entry_panel.add_theme_stylebox_override("panel", MenuTheme.floating_card_box(
+		Color(0.042, 0.052, 0.092, 0.92), accent, 12, 24, 14
+	))
+	_region_entry_timer = 2.6
+	_region_entry_center.visible = true
+	_region_entry_panel.modulate.a = 1.0
+
+
+func _refresh_region_entry_card(delta: float) -> void:
+	if _region_entry_center == null or _region_entry_timer <= 0.0:
+		return
+	_region_entry_timer = maxf(0.0, _region_entry_timer - delta)
+	_pin(_region_entry_center, 0.0, 0.0, 1.0, 0.0, 0.0, 178.0, 0.0, 270.0)
+	_region_entry_panel.modulate.a = clampf(_region_entry_timer / 0.75, 0.0, 1.0)
+	if _region_entry_timer <= 0.0:
+		_region_entry_center.visible = false
+
+
+func _build_event_banner() -> void:
+	_event_banner_center = CenterContainer.new()
+	_event_banner_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_event_banner_center.visible = false
+	_event_banner_panel = PanelContainer.new()
+	_event_banner_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_event_banner_panel.custom_minimum_size = Vector2(390, 0)
+	_event_banner_panel.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.05, 0.08, 0.13, 0.94), Color(0.45, 0.96, 0.86, 0.92), 11, 2, 20, 9
+	))
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.add_theme_constant_override("separation", 2)
+	_event_banner_title = _label("", 17, Color(0.85, 1.0, 0.95))
+	_event_banner_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_event_banner_title)
+	_event_banner_sub = _label("", 12, Color(0.82, 0.88, 0.96))
+	_event_banner_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_event_banner_sub)
+	_event_banner_panel.add_child(col)
+	_event_banner_center.add_child(_event_banner_panel)
+	add_child(_event_banner_center)
+
+
+func _show_event_banner(title: String, sub: String, accent: Color, duration: float = 2.6) -> void:
+	if _event_banner_center == null:
+		return
+	_event_banner_title.text = title
+	_event_banner_title.add_theme_color_override("font_color", accent.lightened(0.28))
+	_event_banner_sub.text = sub
+	_event_banner_sub.visible = not sub.is_empty()
+	_event_banner_panel.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.05, 0.068, 0.115, 0.94), accent, 11, 2, 20, 9
+	))
+	_event_banner_timer = duration
+	_event_banner_center.visible = true
+	_event_banner_panel.modulate.a = 1.0
+
+
+func _refresh_event_banner(delta: float) -> void:
+	if _event_banner_center == null or _event_banner_timer <= 0.0:
+		return
+	_event_banner_timer = maxf(0.0, _event_banner_timer - delta)
+	_pin(_event_banner_center, 0.0, 0.0, 1.0, 0.0, 0.0, 272.0, 0.0, 344.0)
+	_event_banner_panel.modulate.a = clampf(_event_banner_timer / 0.65, 0.0, 1.0)
+	if _event_banner_timer <= 0.0:
+		_event_banner_center.visible = false
 
 
 func _refresh_eth_toast(delta: float) -> void:
@@ -1584,7 +1873,7 @@ func _refresh_clock_and_scores() -> void:
 			score_center.visible = false
 			if peacetime_war_center != null:
 				var war_text := ""
-				if not Game.preview:
+				if not Game.preview and not Game.is_in_dungeon_zone():
 					if Game.c_war_open:
 						war_text = "GUERRA DO CASTELO ABERTA — Entre no Arauto!"
 					elif Game.c_war_next_in > 0 and Game.c_war_next_in <= WarScheduleRules.COUNTDOWN_SECONDS:
@@ -1592,7 +1881,7 @@ func _refresh_clock_and_scores() -> void:
 				peacetime_war_center.visible = not war_text.is_empty()
 				if peacetime_war_label != null and not war_text.is_empty():
 					peacetime_war_label.text = war_text
-		if coords_label != null:
+		if coords_label != null and not Game.is_in_dungeon_zone():
 			coords_label.text = str(ZoneRules.zone_spec(Game.my_zone_id).get("name", "Castelo Central"))
 		_refresh_castle_war_hud()
 		_refresh_war_demo_overlays()
@@ -1659,17 +1948,209 @@ func _refresh_clock_and_scores() -> void:
 func _build_minimap() -> void:
 	minimap = Minimap.new()
 	minimap.size = Vector2(164, 164)
-	minimap.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	minimap.mouse_filter = Control.MOUSE_FILTER_STOP
+	minimap.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	minimap.gui_input.connect(_on_minimap_input)
 	add_child(minimap)
-	coords_label = _label("Campos de Varnor", 12, Color(0.85, 0.85, 0.9))
-	coords_label.custom_minimum_size = Vector2(164, 0)
+	coords_label = _label("Campos de Varnor", 11, Color(0.96, 0.93, 0.84))
+	coords_label.custom_minimum_size = Vector2(188, 0)
 	coords_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	coords_label.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	coords_label.add_theme_constant_override("outline_size", 3)
+	coords_label.add_theme_color_override("font_outline_color", Color(0.03, 0.04, 0.08, 0.94))
 	add_child(coords_label)
+	_map_hint_btn = Button.new()
+	_map_hint_btn.text = Locale.line(Game.lang, "map_toggle_hint")
+	_map_hint_btn.add_theme_font_size_override("font_size", 10)
+	MenuTheme.apply_pill(_map_hint_btn, false, MenuTheme.GOLD)
+	_map_hint_btn.pressed.connect(toggle_floor_map)
+	add_child(_map_hint_btn)
 	ping_label = _label("", 11, Color(0.45, 0.92, 0.58))
 	ping_label.custom_minimum_size = Vector2(164, 0)
 	ping_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	ping_label.visible = false
 	add_child(ping_label)
+
+
+func _on_minimap_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
+			AudioDirector.play_ui("ui_click")
+			toggle_floor_map()
+			accept_event()
+
+
+func _build_floor_map_overlay() -> void:
+	_floor_map_overlay = Control.new()
+	_floor_map_overlay.name = "FloorMapOverlay"
+	_floor_map_overlay.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_floor_map_overlay.mouse_filter = Control.MOUSE_FILTER_STOP
+	_floor_map_overlay.visible = false
+	add_child(_floor_map_overlay)
+
+	var bg := ColorRect.new()
+	bg.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	bg.color = Color(0.02, 0.025, 0.045, 0.62)
+	bg.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed:
+			close_floor_map()
+	)
+	_floor_map_overlay.add_child(bg)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_floor_map_overlay.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = Vector2(650, 512)
+	panel.add_theme_stylebox_override("panel", MenuTheme.panel_box(
+		Color(0.048, 0.058, 0.098, 0.96), MenuTheme.GOLD, 12, 2, 18, 14
+	))
+	center.add_child(panel)
+
+	var outer := VBoxContainer.new()
+	outer.add_theme_constant_override("separation", 10)
+	panel.add_child(outer)
+
+	var hdr := HBoxContainer.new()
+	hdr.add_theme_constant_override("separation", 10)
+	_floor_map_title = _label(Locale.line(Game.lang, "map_floor_title"), 18, MenuTheme.GOLD_BRIGHT)
+	_floor_map_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var dfont := IntroLoreData.resolve_display_font()
+	if dfont != null:
+		_floor_map_title.add_theme_font_override("font", dfont)
+	hdr.add_child(_floor_map_title)
+
+	_floor_map_mode_pill = PanelContainer.new()
+	_floor_map_mode_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.06, 0.16, 0.21, 0.95), Color(0.42, 0.88, 1.0, 0.85), 7, 1, 9, 3
+	))
+	_floor_map_mode_lbl = _label("", 12, Color(0.75, 0.95, 1.0))
+	_floor_map_mode_pill.add_child(_floor_map_mode_lbl)
+	hdr.add_child(_floor_map_mode_pill)
+
+	var close_btn := Button.new()
+	close_btn.text = "✕"
+	close_btn.custom_minimum_size = Vector2(30, 28)
+	MenuTheme.apply_button(close_btn, MenuTheme.GOLD, 6, 8, 2)
+	close_btn.pressed.connect(close_floor_map)
+	hdr.add_child(close_btn)
+	outer.add_child(hdr)
+
+	var body := HBoxContainer.new()
+	body.add_theme_constant_override("separation", 14)
+	body.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	outer.add_child(body)
+
+	var canvas := FloorMapCanvas.new()
+	canvas.custom_minimum_size = Vector2(416, 416)
+	canvas.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_floor_map_canvas = canvas
+	body.add_child(canvas)
+
+	var legend_panel := PanelContainer.new()
+	legend_panel.custom_minimum_size = Vector2(182, 416)
+	legend_panel.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+		Color(0.038, 0.046, 0.078, 0.92), Color(MenuTheme.GOLD.r, MenuTheme.GOLD.g, MenuTheme.GOLD.b, 0.30), 9, 1, 12, 10
+	))
+	body.add_child(legend_panel)
+
+	var lcol := VBoxContainer.new()
+	lcol.add_theme_constant_override("separation", 8)
+	legend_panel.add_child(lcol)
+	var lhdr := _label("LEGENDA" if Game.lang == "pt-BR" else "LEGEND", 11, MenuTheme.GOLD)
+	lcol.add_child(lhdr)
+	var items := [
+		[Color(1.0, 0.96, 0.72), "map_legend_you"],
+		[Color(0.35, 0.75, 1.0), "map_legend_party"],
+		[Color(0.98, 0.24, 0.28), "map_legend_boss"],
+		[Color(0.92, 0.38, 0.30), "map_legend_mob"],
+		[Color(1.0, 0.84, 0.30), "map_legend_alquimista"],
+		[Color(0.42, 0.98, 0.86), "map_legend_stairs"],
+		[Color(0.46, 0.88, 1.0), "map_legend_return"],
+		[Color(0.42, 0.98, 0.78), "map_legend_safe"],
+		[Color(0.54, 0.60, 0.72), "map_legend_cover"],
+	]
+	for it in items:
+		var row := HBoxContainer.new()
+		row.add_theme_constant_override("separation", 8)
+		var sw := ColorRect.new()
+		sw.color = it[0] as Color
+		sw.custom_minimum_size = Vector2(12, 12)
+		sw.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		row.add_child(sw)
+		var lbl := _label(Locale.line(Game.lang, str(it[1])), 12, MenuTheme.TEXT_PRIMARY)
+		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+		row.add_child(lbl)
+		lcol.add_child(row)
+
+	var sp := Control.new()
+	sp.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	lcol.add_child(sp)
+	var hint_lbl := _label(Locale.line(Game.lang, "map_close_hint"), 11, MenuTheme.TEXT_SUBTLE)
+	hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	lcol.add_child(hint_lbl)
+
+	panel.add_child(MenuTheme.FiligreeFrame.new())
+
+
+func _refresh_floor_map_header() -> void:
+	if _floor_map_title == null:
+		return
+	var floor_word := Locale.line(Game.lang, "floor")
+	if Game.is_in_dungeon_zone():
+		var dspec := DungeonRules.dungeon_spec(Game.my_zone_id)
+		var dname := Locale.line(Game.lang, str(dspec.get("name_key", "")))
+		if dname.is_empty():
+			dname = str(dspec.get("name", Game.my_zone_id))
+		_floor_map_title.text = "%s  ·  %s %d/%d" % [dname, floor_word, Game.my_dungeon_floor, DungeonRules.FLOORS_PER_DUNGEON]
+		_floor_map_mode_pill.visible = true
+		_floor_map_mode_lbl.text = Locale.line(Game.lang, "dungeon_badge_pvp" if Game.my_dungeon_pvp else "dungeon_badge_pve")
+		if Game.my_dungeon_pvp:
+			_floor_map_mode_lbl.add_theme_color_override("font_color", Color(1.0, 0.84, 0.62))
+			_floor_map_mode_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+				Color(0.28, 0.06, 0.07, 0.96), Color(1.0, 0.36, 0.28, 0.92), 7, 1, 9, 3
+			))
+		else:
+			_floor_map_mode_lbl.add_theme_color_override("font_color", Color(0.75, 0.95, 1.0))
+			_floor_map_mode_pill.add_theme_stylebox_override("panel", MenuTheme.flat_box(
+				Color(0.06, 0.16, 0.21, 0.95), Color(0.42, 0.88, 1.0, 0.85), 7, 1, 9, 3
+			))
+	elif Game.tower:
+		_floor_map_title.text = "%s  ·  %s %d" % [Locale.line(Game.lang, "title"), floor_word, Game.tower_floor]
+		_floor_map_mode_pill.visible = true
+		_floor_map_mode_lbl.text = Locale.line(Game.lang, "dungeon_badge_pvp" if Game.tower_pvp else "dungeon_badge_pve")
+	else:
+		_floor_map_title.text = str(ZoneRules.zone_spec(Game.my_zone_id).get("name", Locale.line(Game.lang, "map_floor_title")))
+		_floor_map_mode_pill.visible = false
+
+
+func toggle_floor_map() -> void:
+	if _floor_map_open:
+		close_floor_map()
+	else:
+		if has_open_panel():
+			close_active_panel()
+		_floor_map_open = true
+		_floor_map_overlay.visible = true
+		Game.ui_modal_open = true
+		Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
+		_refresh_floor_map_header()
+		if _floor_map_canvas != null:
+			_floor_map_canvas.queue_redraw()
+
+
+func close_floor_map() -> void:
+	if not _floor_map_open:
+		return
+	_floor_map_open = false
+	if _floor_map_overlay != null:
+		_floor_map_overlay.visible = false
+	if not has_open_panel():
+		Game.ui_modal_open = false
 
 
 func _refresh_ping(delta: float) -> void:
@@ -3204,15 +3685,14 @@ func _refresh_tower_exp() -> void:
 		var need := LevelRules.xp_to_next(Game.my_level)
 		exp_bar.max_value = float(need)
 		exp_bar.value = float(Game.my_exp)
-		var zname := ZoneRules.zone_name(Game.my_zone_id)
+		var pct := int(floor(float(Game.my_exp) / float(maxi(1, need)) * 100.0))
 		if Game.is_in_dungeon_zone():
-			var mode_tag := "PvP 2x" if Game.my_dungeon_pvp else "PvE"
-			exp_caption.text = "%s · %s %d/%d (%s)   ·   %s %d   ·   EXP %d/%d" % [
-				zname, Locale.line(Game.lang, "floor"), Game.my_dungeon_floor, DungeonRules.FLOORS_PER_DUNGEON,
-				mode_tag, Locale.line(Game.lang, "level"), Game.my_level, Game.my_exp, need]
+			exp_caption.text = "%s %d   ·   EXP %d / %d (%d%%)" % [
+				Locale.line(Game.lang, "level"), Game.my_level, Game.my_exp, need, pct]
 		else:
-			exp_caption.text = "%s   ·   %s %d   ·   EXP %d/%d" % [
-				zname, Locale.line(Game.lang, "level"), Game.my_level, Game.my_exp, need]
+			var zname := ZoneRules.zone_name(Game.my_zone_id)
+			exp_caption.text = "%s   ·   %s %d   ·   EXP %d / %d (%d%%)" % [
+				zname, Locale.line(Game.lang, "level"), Game.my_level, Game.my_exp, need, pct]
 		return
 	if not Game.tower:
 		return
@@ -3315,12 +3795,14 @@ func _layout_fixed() -> void:
 		var tower_h := maxf(130.0, tower_banner_root.get_combined_minimum_size().y)
 		_pin(tower_banner_center, 0.0, 0.0, 1.0, 0.0, 0.0, 8.0, 0.0, 8.0 + tower_h)
 	_pin(minimap, 1.0, 0.0, 1.0, 0.0, -180.0, 8.0, -16.0, 172.0)
-	_pin(coords_label, 1.0, 0.0, 1.0, 0.0, -180.0, 176.0, -16.0, 196.0)
+	_pin(coords_label, 1.0, 0.0, 1.0, 0.0, -196.0, 175.0, -8.0, 195.0)
+	if _map_hint_btn != null:
+		_pin(_map_hint_btn, 1.0, 0.0, 1.0, 0.0, -138.0, 196.0, -58.0, 218.0)
 	if ping_label != null:
-		_pin(ping_label, 1.0, 0.0, 1.0, 0.0, -180.0, 196.0, -16.0, 214.0)
+		_pin(ping_label, 1.0, 0.0, 1.0, 0.0, -180.0, 219.0, -16.0, 236.0)
 	if _quest_tracker_panel != null:
 		var qt_h := maxf(32.0, _quest_tracker_panel.get_combined_minimum_size().y)
-		_pin(_quest_tracker_panel, 1.0, 0.0, 1.0, 0.0, -240.0, 222.0, -16.0, 222.0 + qt_h)
+		_pin(_quest_tracker_panel, 1.0, 0.0, 1.0, 0.0, -240.0, 242.0, -16.0, 242.0 + qt_h)
 	if _champion_buff_pill != null:
 		var cb_sz := _champion_buff_pill.get_combined_minimum_size()
 		_pin(_champion_buff_pill, 0.0, 0.0, 0.0, 0.0, EDGE, 108.0, EDGE + maxf(240.0, cb_sz.x), 108.0 + maxf(26.0, cb_sz.y))
@@ -3754,6 +4236,15 @@ func _unhandled_input(event: InputEvent) -> void:
 		_toggle_record()
 		get_viewport().set_input_as_handled()
 		return
+	if k.keycode == KEY_ESCAPE and _floor_map_open:
+		close_floor_map()
+		get_viewport().set_input_as_handled()
+		return
+	if k.keycode == KEY_M:
+		AudioDirector.play_ui("ui_click")
+		toggle_floor_map()
+		get_viewport().set_input_as_handled()
+		return
 	if k.keycode == KEY_ESCAPE and has_open_panel():
 		close_active_panel()
 		get_viewport().set_input_as_handled()
@@ -3799,6 +4290,10 @@ func _input(event: InputEvent) -> void:
 				return
 			if is_chat_focused():
 				blur_chat()
+				get_viewport().set_input_as_handled()
+				return
+			if _floor_map_open:
+				close_floor_map()
 				get_viewport().set_input_as_handled()
 				return
 			if has_open_panel():
@@ -4117,8 +4612,19 @@ func _refresh_war_demo_overlays() -> void:
 		_war_recap_sig = ""
 
 
-## Round minimap: arena circle, the 8 m relic radius, the relic dot colored
-## by possession, faction dots (dead dimmed, enemy stealth hidden).
+class FloorMapCanvas:
+	extends Control
+
+	func _draw() -> void:
+		var box := Rect2(4.0, 4.0, size.x - 8.0, size.y - 8.0)
+		if Game.tower or Game.is_in_dungeon_zone():
+			Minimap.draw_dungeon_map(self, box, true)
+		else:
+			Minimap.draw_castle_plaza_map(self, box, true)
+
+
+## Round / biome minimap: dungeon biome floor with compass, cover, icons,
+## directional player chevron, Castle Plaza portals/Warstone, or War Castle.
 class Minimap:
 	extends Control
 
@@ -4129,11 +4635,13 @@ class Minimap:
 		if Game.uses_war_castle_relic_rules():
 			_draw_war_castle()
 			return
+		if Game.my_zone_id == ZoneRules.ZONE_CASTLE:
+			Minimap.draw_castle_plaza_map(self, Rect2(4.0, 4.0, size.x - 8.0, size.y - 8.0), false)
+			return
 		var center := size * 0.5
 		var radius := minf(center.x, center.y) - 4.0
 		draw_circle(center, radius, Color(0.08, 0.1, 0.14, 0.92))
 		draw_arc(center, radius, 0.0, TAU, 48, Color(0.9, 0.9, 0.95, 0.4), 1.5, true)
-		# The relic radius: 8 m of the 50 m half-field.
 		var relic_radius := 8.0 / 50.0 * (radius - 6.0)
 		draw_arc(center, relic_radius, 0.0, TAU, 40, Color(1.0, 0.85, 0.3, 0.35), 1.0, true)
 		var relic_color := Color(1.0, 0.8, 0.25)
@@ -4163,92 +4671,175 @@ class Minimap:
 			draw_circle(dot, 3.5, color)
 
 	func _draw_tower() -> void:
-		var pad := 6.0
-		var box := Rect2(pad, pad, size.x - pad * 2.0, size.y - pad * 2.0)
-		draw_rect(box, Color(0.06, 0.075, 0.12, 0.94), true)
-		draw_rect(box, Color(1.0, 0.85, 0.4, 0.55), false, 1.5)
-		var hall := Rect2(box.position.x + 6.0, box.position.y + 6.0, box.size.x - 12.0, box.size.y - 12.0)
-		draw_rect(hall, Color(0.10, 0.12, 0.18, 0.95), true)
-		draw_rect(hall, Color(0.75, 0.78, 0.88, 0.35), false, 1.0)
+		Minimap.draw_dungeon_map(self, Rect2(4.0, 4.0, size.x - 8.0, size.y - 8.0), false)
+
+	static func _draw_player_chevron(canvas: Control, pt: Vector2, yaw: float, scale_k: float, fill: Color) -> void:
+		# Pawn forward in Godot is -Z rotated by rotation.y around Y:
+		# dir_x = -sin(yaw), dir_z = -cos(yaw)
+		var fwd := Vector2(-sin(yaw), -cos(yaw)).normalized()
+		if fwd.length_squared() < 0.01:
+			fwd = Vector2(0.0, -1.0)
+		var right := Vector2(-fwd.y, fwd.x)
+		var tip := pt + fwd * (6.2 * scale_k)
+		var left_w := pt - fwd * (4.2 * scale_k) - right * (4.4 * scale_k)
+		var notch := pt - fwd * (2.0 * scale_k)
+		var right_w := pt - fwd * (4.2 * scale_k) + right * (4.4 * scale_k)
+		var poly := PackedVector2Array([tip, right_w, notch, left_w])
+		canvas.draw_colored_polygon(poly, fill)
+		canvas.draw_polyline(PackedVector2Array([tip, right_w, notch, left_w, tip]), Color(0.05, 0.06, 0.09, 0.95), maxf(1.2, 1.3 * scale_k), true)
+
+	static func _draw_compass(canvas: Control, box: Rect2, font_sz: int) -> void:
+		var font := ThemeDB.fallback_font
+		if font == null:
+			return
+		var col := Color(0.95, 0.84, 0.54, 0.86)
+		var cx := box.position.x + box.size.x * 0.5
+		var cy := box.position.y + box.size.y * 0.5
+		canvas.draw_string(font, Vector2(cx - float(font_sz) * 0.35, box.position.y + float(font_sz) + 1.0), "N", HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz, col)
+		canvas.draw_string(font, Vector2(cx - float(font_sz) * 0.32, box.end.y - 3.0), "S", HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz, Color(col.r, col.g, col.b, 0.58))
+		canvas.draw_string(font, Vector2(box.position.x + 3.0, cy + float(font_sz) * 0.35), "W", HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz, Color(col.r, col.g, col.b, 0.58))
+		canvas.draw_string(font, Vector2(box.end.x - float(font_sz) - 1.0, cy + float(font_sz) * 0.35), "E", HORIZONTAL_ALIGNMENT_LEFT, -1, font_sz, Color(col.r, col.g, col.b, 0.58))
+
+	static func draw_dungeon_map(canvas: Control, box: Rect2, expanded: bool) -> void:
+		var is_mmorpg_dung := Game.is_in_dungeon_zone()
+		var did := Game.my_zone_id if is_mmorpg_dung else DungeonRules.DUNGEON_LOWER_MINES
+		var profile := TowerFloors.biome_profile(did)
+		var floor_col: Color = profile.get("map_floor", Color(0.11, 0.13, 0.19, 0.96))
+		var wall_col: Color = profile.get("map_wall", Color(0.56, 0.62, 0.74, 0.85))
+		var accent_col: Color = profile.get("map_accent", MenuTheme.GOLD)
+		var is_outdoor := bool(profile.get("is_outdoor", false))
+		var k := 1.55 if expanded else 1.0
+
+		# Outer obsidian bezel + gold filigree corners
+		canvas.draw_rect(box, Color(0.038, 0.046, 0.078, 0.95), true)
+		var frame_col := Color(accent_col.r, accent_col.g, accent_col.b, 0.72) if is_outdoor else Color(MenuTheme.GOLD.r, MenuTheme.GOLD.g, MenuTheme.GOLD.b, 0.68)
+		canvas.draw_rect(box, frame_col, false, 1.8 if expanded else 1.4)
+
+		var inset := 18.0 if expanded else 11.0
+		var hall := Rect2(box.position.x + inset, box.position.y + inset, box.size.x - inset * 2.0, box.size.y - inset * 2.0)
+		canvas.draw_rect(hall, floor_col, true)
+
+		# Subtle biome tile grid inside hall
+		var grid_col := Color(wall_col.r, wall_col.g, wall_col.b, 0.12)
+		var divs := 8 if expanded else 4
+		for g in range(1, divs):
+			var t := float(g) / float(divs)
+			var gx := hall.position.x + hall.size.x * t
+			var gy := hall.position.y + hall.size.y * t
+			canvas.draw_line(Vector2(gx, hall.position.y), Vector2(gx, hall.end.y), grid_col, 1.0)
+			canvas.draw_line(Vector2(hall.position.x, gy), Vector2(hall.end.x, gy), grid_col, 1.0)
+
+		# Biome wall bevel (solid rim for enclosed caves, corner-crested parapet rim for outdoor vistas)
+		canvas.draw_rect(hall, wall_col, false, 2.2 if expanded else 1.6)
+		if is_outdoor:
+			canvas.draw_rect(hall.grow(2.0), Color(accent_col.r, accent_col.g, accent_col.b, 0.28), false, 1.0)
+
+		_draw_compass(canvas, box, 12 if expanded else 9)
+
 		var map_pos := func(wx: float, wz: float) -> Vector2:
 			var nx := clampf((wx + 50.0) / 100.0, 0.0, 1.0)
 			var nz := clampf((wz + 50.0) / 100.0, 0.0, 1.0)
 			return Vector2(hall.position.x + nx * hall.size.x, hall.position.y + nz * hall.size.y)
 
-		# Interior cover obstacles for this floor (cylinder pillars/altars/statues & box walls)
-		var world := get_tree().current_scene
+		var tree := canvas.get_tree()
+		if tree == null:
+			return
+		var world := tree.current_scene
 		if world != null and world.has_method("get_tower_obstacles"):
 			var obs_list: Array = world.call("get_tower_obstacles")
+			var ob_fill := wall_col.darkened(0.32)
+			ob_fill.a = 0.90
+			var ob_rim := wall_col.lightened(0.18)
+			ob_rim.a = 0.72
 			for ob in obs_list:
 				var d := ob as Dictionary
 				var pos: Vector3 = d.get("pos", Vector3.ZERO)
 				var p := map_pos.call(pos.x, pos.z) as Vector2
 				if str(d.get("shape", "box")) == "cylinder":
-					var r_px := maxf(2.4, float(d.get("radius", 1.5)) / 100.0 * hall.size.x)
-					draw_circle(p, r_px, Color(0.48, 0.54, 0.66, 0.88))
+					var r_px := maxf(2.6 * k, float(d.get("radius", 1.5)) / 100.0 * hall.size.x)
+					canvas.draw_circle(p, r_px, ob_fill)
+					canvas.draw_arc(p, r_px, 0.0, TAU, 16, ob_rim, 1.1, true)
 				else:
 					var sz: Vector3 = d.get("size", Vector3(2, 2, 2))
-					var rw := maxf(3.0, sz.x / 100.0 * hall.size.x)
-					var rh := maxf(3.0, sz.z / 100.0 * hall.size.y)
-					draw_rect(Rect2(p.x - rw * 0.5, p.y - rh * 0.5, rw, rh), Color(0.48, 0.54, 0.66, 0.88), true)
+					var rw := maxf(3.2 * k, sz.x / 100.0 * hall.size.x)
+					var rh := maxf(3.2 * k, sz.z / 100.0 * hall.size.y)
+					var rr := Rect2(p.x - rw * 0.5, p.y - rh * 0.5, rw, rh)
+					canvas.draw_rect(rr, ob_fill, true)
+					canvas.draw_rect(rr, ob_rim, false, 1.0)
 
-		var is_mmorpg_dung := Game.is_in_dungeon_zone()
 		var client_y := Game.active_client_y()
+		var font := ThemeDB.fallback_font
+		var pulse := 0.5 + 0.5 * sin(float(Time.get_ticks_msec()) * 0.008)
+
+		# PvP Safe Zone sanctuary ring around Alquimista
+		var is_pvp_hall := Game.my_dungeon_pvp if is_mmorpg_dung else Game.tower_pvp
+		if is_pvp_hall:
+			var safe_pt := map_pos.call(TowerFloors.ALQUIMISTA_POS.x, TowerFloors.ALQUIMISTA_POS.z) as Vector2
+			var safe_px := TowerData.SAFE_ZONE_RADIUS / 100.0 * hall.size.x
+			canvas.draw_circle(safe_pt, safe_px, Color(0.36, 0.96, 0.78, 0.13 + pulse * 0.06))
+			canvas.draw_arc(safe_pt, safe_px, 0.0, TAU, 36, Color(0.42, 1.0, 0.82, 0.88), 1.6 if expanded else 1.3, true)
 
 		# West Stairs Portal
 		var stairs_pt := map_pos.call(TowerFloors.STAIRS_POS.x, TowerFloors.STAIRS_POS.z) as Vector2
 		var stairs_open := (Game.my_dungeon_portal_until > 0.0 and Game.clock() < Game.my_dungeon_portal_until) if is_mmorpg_dung else Game.tower_stairs_open
 		if stairs_open:
-			draw_circle(stairs_pt, 6.5, Color(0.35, 0.98, 0.86, 0.32))
-			draw_arc(stairs_pt, 6.0, 0.0, TAU, 20, Color(0.45, 1.0, 0.88, 0.95), 1.8, true)
-			draw_circle(stairs_pt, 3.0, Color(1.0, 0.92, 0.48, 1.0))
+			canvas.draw_circle(stairs_pt, (7.0 + pulse * 2.5) * k, Color(0.35, 0.98, 0.86, 0.28))
+			canvas.draw_arc(stairs_pt, (6.2 + pulse * 1.2) * k, 0.0, TAU, 22, Color(0.45, 1.0, 0.88, 0.96), 2.0, true)
+			canvas.draw_circle(stairs_pt, 3.0 * k, Color(1.0, 0.94, 0.52, 1.0))
 		else:
-			draw_arc(stairs_pt, 4.5, 0.0, TAU, 16, Color(0.55, 0.58, 0.68, 0.65), 1.2, true)
+			canvas.draw_circle(stairs_pt, 4.4 * k, Color(0.22, 0.24, 0.30, 0.78))
+			canvas.draw_arc(stairs_pt, 4.8 * k, 0.0, TAU, 16, Color(0.62, 0.66, 0.76, 0.72), 1.2, true)
+		if expanded and font != null:
+			canvas.draw_string(font, stairs_pt + Vector2(10.0, 4.0), Locale.line(Game.lang, "map_legend_stairs"), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.75, 0.98, 0.90) if stairs_open else Color(0.70, 0.74, 0.82))
 
 		# Entrance Return Portal (MMORPG dungeons)
 		if is_mmorpg_dung:
 			var ret_pt := map_pos.call(DungeonRules.RETURN_PORTAL_LOCAL.x, DungeonRules.RETURN_PORTAL_LOCAL.z) as Vector2
-			draw_circle(ret_pt, 4.2, Color(0.40, 0.82, 1.0, 0.35))
-			draw_arc(ret_pt, 4.8, 0.0, TAU, 16, Color(0.55, 0.90, 1.0, 0.92), 1.4, true)
-
-		# PvP Safe Zone around the Alquimista
-		var is_pvp_hall := Game.my_dungeon_pvp if is_mmorpg_dung else Game.tower_pvp
-		if is_pvp_hall:
-			var safe_pt := map_pos.call(TowerFloors.ALQUIMISTA_POS.x, TowerFloors.ALQUIMISTA_POS.z) as Vector2
-			var safe_px := TowerData.SAFE_ZONE_RADIUS / 100.0 * hall.size.x
-			draw_circle(safe_pt, safe_px, Color(0.40, 0.95, 0.78, 0.16))
-			draw_arc(safe_pt, safe_px, 0.0, TAU, 32, Color(0.45, 1.0, 0.82, 0.9), 1.4, true)
+			canvas.draw_circle(ret_pt, 4.6 * k, Color(0.36, 0.82, 1.0, 0.34))
+			canvas.draw_arc(ret_pt, 5.2 * k, 0.0, TAU, 18, Color(0.55, 0.92, 1.0, 0.95), 1.6, true)
+			if expanded and font != null:
+				canvas.draw_string(font, ret_pt + Vector2(-42.0, -10.0), Locale.line(Game.lang, "map_legend_return"), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(0.72, 0.92, 1.0))
 
 		# Alquimista NPC (on local band)
-		for keeper in get_tree().get_nodes_in_group("shopkeeper"):
+		for keeper in tree.get_nodes_in_group("shopkeeper"):
 			if keeper == null or not is_instance_valid(keeper):
 				continue
 			if is_mmorpg_dung and absf(keeper.position.y - client_y) > 50.0:
 				continue
 			var kp := map_pos.call(keeper.position.x, keeper.position.z) as Vector2
-			draw_circle(kp, 4.0, Color(1.0, 0.82, 0.30, 0.95))
-			draw_arc(kp, 5.5, 0.0, TAU, 16, Color(1.0, 0.95, 0.65, 0.8), 1.0, true)
+			var dm := PackedVector2Array([
+				kp + Vector2(0, -5.0 * k), kp + Vector2(4.4 * k, 0),
+				kp + Vector2(0, 5.0 * k), kp + Vector2(-4.4 * k, 0),
+			])
+			canvas.draw_colored_polygon(dm, Color(1.0, 0.84, 0.30, 0.96))
+			canvas.draw_arc(kp, 6.2 * k, 0.0, TAU, 18, Color(1.0, 0.96, 0.68, 0.84), 1.1, true)
+			if expanded and font != null:
+				canvas.draw_string(font, kp + Vector2(10.0, 4.0), Locale.line(Game.lang, "map_legend_alquimista"), HORIZONTAL_ALIGNMENT_LEFT, -1, 11, Color(1.0, 0.92, 0.62))
 			break
 
 		# Players, Mobs, and Floor Boss (strictly on the local player's floor/band)
-		for pawn in get_tree().get_nodes_in_group("players"):
-			if not is_instance_valid(pawn):
+		var my_id := 1 if Game.preview else (canvas.multiplayer.get_unique_id() if canvas.multiplayer != null and canvas.multiplayer.multiplayer_peer != null else 0)
+		var local_pt := Vector2.ZERO
+		var local_yaw := 0.0
+		var has_local := false
+		for pawn in tree.get_nodes_in_group("players"):
+			if not is_instance_valid(pawn) or not (pawn is Node3D):
 				continue
-			if pawn is Node3D and not (pawn as Node3D).visible:
+			if not (pawn as Node3D).visible:
 				continue
 			if is_mmorpg_dung:
-				if absf(pawn.position.y - client_y) > 50.0:
+				if absf((pawn as Node3D).position.y - client_y) > 50.0:
 					continue
 			else:
 				var pinfo_v: Variant = pawn.get("info")
 				if typeof(pinfo_v) == TYPE_DICTIONARY:
 					var pinfo_d: Dictionary = pinfo_v
 					var pfloor := int(pinfo_d.get("tower_floor", pinfo_d.get("floor", 0)))
-					if pfloor <= 0 and pawn is Node3D:
+					if pfloor <= 0:
 						pfloor = TowerData.floor_from_y((pawn as Node3D).position.y)
 					if pfloor != Game.tower_floor:
 						continue
-			var pt := map_pos.call(pawn.position.x, pawn.position.z) as Vector2
+			var pt := map_pos.call((pawn as Node3D).position.x, (pawn as Node3D).position.z) as Vector2
 			var is_mob := bool(pawn.get("is_mob"))
 			var is_alive := bool(pawn.get("alive"))
 			if is_mob:
@@ -4256,16 +4847,86 @@ class Minimap:
 					continue
 				var is_boss := bool((pawn.get("info") as Dictionary).get("boss", false))
 				if is_boss:
-					draw_circle(pt, 5.0, Color(0.95, 0.22, 0.26, 1.0))
-					draw_arc(pt, 6.5, 0.0, TAU, 18, Color(1.0, 0.85, 0.35, 0.95), 1.4, true)
+					var bdm := PackedVector2Array([
+						pt + Vector2(0, -6.2 * k), pt + Vector2(5.6 * k, 0),
+						pt + Vector2(0, 6.2 * k), pt + Vector2(-5.6 * k, 0),
+					])
+					canvas.draw_colored_polygon(bdm, Color(0.98, 0.22, 0.26, 1.0))
+					canvas.draw_arc(pt, (7.4 + pulse * 1.4) * k, 0.0, TAU, 20, Color(1.0, 0.86, 0.34, 0.96), 1.6, true)
 				else:
-					draw_circle(pt, 3.2, Color(0.92, 0.30, 0.26, 0.95))
+					canvas.draw_circle(pt, 3.0 * k, Color(0.94, 0.34, 0.28, 0.96))
+					canvas.draw_arc(pt, 3.2 * k, 0.0, TAU, 12, Color(0.12, 0.04, 0.04, 0.85), 0.9, true)
+			else:
+				var is_me := int(pawn.get("owner_id")) == my_id and not bool(pawn.get("is_clone"))
+				if is_me:
+					local_pt = pt
+					local_yaw = (pawn as Node3D).rotation.y
+					has_local = true
+				else:
+					var pcol: Color = Game.nation_color(str((pawn.get("info") as Dictionary).get("faction", "aethor")))
+					if not is_alive:
+						pcol = Color(pcol, 0.4)
+					canvas.draw_circle(pt, 3.8 * k, pcol)
+					canvas.draw_arc(pt, 4.8 * k, 0.0, TAU, 16, Color(1, 1, 1, 0.85), 1.1, true)
+		if has_local:
+			_draw_player_chevron(canvas, local_pt, local_yaw, k, Color(1.0, 0.96, 0.72, 1.0))
+
+	static func draw_castle_plaza_map(canvas: Control, box: Rect2, expanded: bool) -> void:
+		var k := 1.55 if expanded else 1.0
+		canvas.draw_rect(box, Color(0.042, 0.052, 0.088, 0.95), true)
+		canvas.draw_rect(box, Color(MenuTheme.GOLD.r, MenuTheme.GOLD.g, MenuTheme.GOLD.b, 0.72), false, 1.8 if expanded else 1.4)
+		var inset := 18.0 if expanded else 11.0
+		var sq := Rect2(box.position.x + inset, box.position.y + inset, box.size.x - inset * 2.0, box.size.y - inset * 2.0)
+		canvas.draw_rect(sq, Color(0.12, 0.14, 0.20, 0.96), true)
+		canvas.draw_rect(sq, Color(0.72, 0.74, 0.82, 0.55), false, 1.5)
+		_draw_compass(canvas, box, 12 if expanded else 9)
+
+		var map_pos := func(wx: float, wz: float) -> Vector2:
+			var nx := clampf((wx + 50.0) / 100.0, 0.0, 1.0)
+			var nz := clampf((wz + 50.0) / 100.0, 0.0, 1.0)
+			return Vector2(sq.position.x + nx * sq.size.x, sq.position.y + nz * sq.size.y)
+
+		var font := ThemeDB.fallback_font
+		# Warstone Obelisk
+		var ws_pt := map_pos.call(DungeonRules.WARSTONE_POS.x, DungeonRules.WARSTONE_POS.z) as Vector2
+		var ws_col := Color(1.0, 0.34, 0.28, 0.95) if Game.my_dungeon_pvp else Color(0.42, 0.92, 1.0, 0.95)
+		canvas.draw_circle(ws_pt, 4.6 * k, Color(ws_col.r, ws_col.g, ws_col.b, 0.32))
+		canvas.draw_arc(ws_pt, 5.4 * k, 0.0, TAU, 18, ws_col, 1.6, true)
+		if expanded and font != null:
+			canvas.draw_string(font, ws_pt + Vector2(8.0, 4.0), "Warstone", HORIZONTAL_ALIGNMENT_LEFT, -1, 11, ws_col)
+
+		# 7 Dungeon Walk-In Portals
+		for entry in DungeonRules.CASTLE_PORTALS:
+			var ppos: Vector3 = entry["pos"]
+			var pt := map_pos.call(ppos.x, ppos.z) as Vector2
+			var dspec := DungeonRules.dungeon_spec(str(entry.get("dungeon_id", "")))
+			var col: Color = dspec.get("color", Color(0.55, 0.85, 1.0))
+			canvas.draw_circle(pt, 3.8 * k, Color(col.r, col.g, col.b, 0.38))
+			canvas.draw_arc(pt, 4.6 * k, 0.0, TAU, 16, col, 1.5, true)
+			if expanded and font != null:
+				var dname := Locale.line(Game.lang, str(dspec.get("name_key", "")))
+				if dname.is_empty():
+					dname = str(dspec.get("name", ""))
+				canvas.draw_string(font, pt + Vector2(-58.0, -8.0), dname, HORIZONTAL_ALIGNMENT_LEFT, -1, 10, col.lightened(0.25))
+
+		# Players on Castle ground
+		var tree := canvas.get_tree()
+		if tree == null:
+			return
+		var client_y := Game.active_client_y()
+		var my_id := 1 if Game.preview else (canvas.multiplayer.get_unique_id() if canvas.multiplayer != null and canvas.multiplayer.multiplayer_peer != null else 0)
+		for pawn in tree.get_nodes_in_group("players"):
+			if not is_instance_valid(pawn) or not (pawn is Node3D) or not (pawn as Node3D).visible:
+				continue
+			if Game.is_mmorpg_active() and absf((pawn as Node3D).position.y - client_y) > 50.0:
+				continue
+			var pt := map_pos.call((pawn as Node3D).position.x, (pawn as Node3D).position.z) as Vector2
+			var is_me := int(pawn.get("owner_id")) == my_id and not bool(pawn.get("is_mob")) and not bool(pawn.get("is_clone"))
+			if is_me:
+				_draw_player_chevron(canvas, pt, (pawn as Node3D).rotation.y, k, Color(1.0, 0.96, 0.72, 1.0))
 			else:
 				var pcol: Color = Game.nation_color(str((pawn.get("info") as Dictionary).get("faction", "aethor")))
-				if not is_alive:
-					pcol = Color(pcol, 0.4)
-				draw_circle(pt, 4.0, pcol)
-				draw_arc(pt, 5.0, 0.0, TAU, 16, Color(1, 1, 1, 0.85), 1.1, true)
+				canvas.draw_circle(pt, 3.4 * k, pcol)
 
 	func _draw_war_castle() -> void:
 		var pad := 5.0

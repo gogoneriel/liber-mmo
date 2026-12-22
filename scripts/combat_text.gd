@@ -52,11 +52,11 @@ static func spawn_event(tree: SceneTree, world_pos: Vector3, ev: Dictionary) -> 
 	var dealt := int(ev.get("dealt", 0))
 	var crit := bool(ev.get("crit", false))
 	if dealt > 0:
-		var label_text := "-%d!" % dealt if crit else "-%d" % dealt
+		var label_text := "✦ -%d!" % dealt if crit else "-%d" % dealt
 		var color := CRIT_GOLD if crit else HP_RED
-		var size := 62 if crit else 46
-		var dur := 1.12 if crit else 0.92
-		_spawn_one(world, world_pos, label_text, color, size, dur, "damage", 1.18 if crit else 1.0)
+		var size := 66 if crit else 48
+		var dur := 1.18 if crit else 0.92
+		_spawn_one(world, world_pos, label_text, color, size, dur, "damage", 1.22 if crit else 1.0)
 	var mp_burn := int(ev.get("mp_burn", 0))
 	if mp_burn > 0:
 		_spawn_one(world, world_pos, "-%d MP" % mp_burn, MP_BLUE, 40, 0.92, "damage", 0.95)
@@ -82,7 +82,8 @@ static func _spawn_one(parent: Node, world_pos: Vector3, label_text: String, col
 	popup.text = label_text
 	popup.font_size = size
 	popup.pixel_size = 0.008
-	popup.outline_size = 10
+	popup.outline_size = 13
+	popup.outline_modulate = Color(0.03, 0.03, 0.05, 0.96)
 	popup.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 	popup.no_depth_test = true
 	popup._base_color = color
