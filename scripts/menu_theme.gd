@@ -95,6 +95,79 @@ static func make_ornate_header(title: String, font_size: int = 15, color: Color 
 	return row
 
 
+## Shared Netheriel obsidian-and-gold modal chrome used by Character (HeroUI),
+## Bag (BagUI), Quests (QuestUI), Guild (GuildUI), and Settings (ConfigUI).
+static func make_modal_frame(
+	parent: Control,
+	title: String,
+	min_size: Vector2,
+	on_close: Callable,
+	accent: Color = GOLD
+) -> Dictionary:
+	var backdrop := ColorRect.new()
+	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	backdrop.color = Color(0.018, 0.022, 0.042, 0.72)
+	backdrop.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed:
+			on_close.call()
+	)
+	parent.add_child(backdrop)
+
+	var center := CenterContainer.new()
+	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	parent.add_child(center)
+
+	var panel := PanelContainer.new()
+	panel.custom_minimum_size = min_size
+	panel.add_theme_stylebox_override("panel", panel_box(
+		Color(0.048, 0.056, 0.094, 0.96), accent, 14, 2, 22, 16
+	))
+	center.add_child(panel)
+
+	var col := VBoxContainer.new()
+	col.add_theme_constant_override("separation", 10)
+	panel.add_child(col)
+
+	var hdr := HBoxContainer.new()
+	hdr.alignment = BoxContainer.ALIGNMENT_CENTER
+	hdr.add_theme_constant_override("separation", 10)
+	col.add_child(hdr)
+
+	var crest := make_label("✦", 16, accent)
+	hdr.add_child(crest)
+
+	var title_lbl := make_label(title, 21, GOLD_BRIGHT)
+	title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var display_font := IntroLoreData.resolve_display_font()
+	if display_font != null:
+		title_lbl.add_theme_font_override("font", display_font)
+	hdr.add_child(title_lbl)
+
+	var close_btn := Button.new()
+	close_btn.text = "✕"
+	close_btn.custom_minimum_size = Vector2(34, 30)
+	close_btn.focus_mode = Control.FOCUS_NONE
+	apply_button(close_btn, accent, 8, 8, 4)
+	close_btn.pressed.connect(on_close)
+	hdr.add_child(close_btn)
+
+	var divider := _HeaderRule.new()
+	divider.custom_minimum_size = Vector2(0, 8)
+	divider.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	col.add_child(divider)
+
+	panel.add_child(FiligreeFrame.new())
+	return {
+		"backdrop": backdrop,
+		"panel": panel,
+		"col": col,
+		"header": hdr,
+		"title": title_lbl,
+		"close": close_btn,
+	}
+
+
 class _HeaderRule:
 	extends Control
 

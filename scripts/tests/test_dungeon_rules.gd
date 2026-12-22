@@ -10,6 +10,7 @@ static func run() -> Dictionary:
 	_test_castle_portal_geometry(failures)
 	_test_zone_and_travel_integration(failures)
 	_test_floor_blueprints_and_localization(failures)
+	_test_horizon_and_enclosure_classification(failures)
 	_test_clear_rewards_scaling(failures)
 	return {"pass": failures.is_empty(), "failures": failures}
 
@@ -141,6 +142,39 @@ static func _test_floor_blueprints_and_localization(failures: Array[String]) -> 
 			_ok(failures, boss_n >= 1, "%s floor %d has at least 1 boss" % [did, fl])
 			if fl == 5:
 				_ok(failures, has_iconic_boss, "%s floor 5 spawns iconic boss %s" % [did, str(dspec["boss"])])
+
+
+static func _test_horizon_and_enclosure_classification(failures: Array[String]) -> void:
+	var expected_enclosed := [
+		DungeonRules.DUNGEON_LOWER_MINES,
+		DungeonRules.DUNGEON_CONSTRUCT_FORGES,
+		DungeonRules.DUNGEON_UNDERDARK_BREACH,
+		DungeonRules.DUNGEON_SCROLL_VAULTS,
+	]
+	var expected_outdoor := [
+		DungeonRules.DUNGEON_ELVEN_WARD,
+		DungeonRules.DUNGEON_MYTHALLAR_SANCTUM,
+		DungeonRules.DUNGEON_OBSIDIAN_SPIRE,
+	]
+	for did in DungeonRules.ORDER:
+		var want_outdoor := expected_outdoor.has(did)
+		var want_mode := TowerFloors.ENV_MODE_OUTDOOR if want_outdoor else TowerFloors.ENV_MODE_ENCLOSED
+		_ok(failures, expected_enclosed.has(did) or expected_outdoor.has(did), "every dungeon classified: %s" % did)
+		for fl in range(1, DungeonRules.FLOORS_PER_DUNGEON + 1):
+			_eq(failures, TowerFloors.dungeon_env_mode(did, fl), want_mode, "%s floor %d env_mode" % [did, fl])
+			_eq(failures, TowerFloors.is_outdoor_horizon(did, fl), want_outdoor, "%s floor %d is_outdoor_horizon" % [did, fl])
+			var fspec := TowerFloors.spec_for_dungeon(did, fl)
+			_eq(failures, str(fspec.get("env_mode", "")), want_mode, "%s floor %d spec env_mode" % [did, fl])
+			_eq(failures, bool(fspec.get("is_outdoor", false)), want_outdoor, "%s floor %d spec is_outdoor" % [did, fl])
+			var prof: Dictionary = fspec.get("biome_profile", {})
+			_ok(failures, prof.has("minimap_ground") and prof.has("minimap_border"), "%s floor %d minimap palette" % [did, fl])
+			_ok(failures, not (fspec.get("blocked_teases", []) as Array).is_empty(), "%s floor %d has visual teases" % [did, fl])
+			if want_outdoor:
+				_ok(failures, not (prof.get("horizon_landmarks", []) as Array).is_empty(), "%s outdoor floor %d has horizon landmarks" % [did, fl])
+				_eq(failures, str(prof.get("ceiling_style", "")), "none", "%s outdoor floor %d has no roof" % [did, fl])
+			else:
+				_ok(failures, float(prof.get("ceiling_height", 0.0)) >= 10.0, "%s enclosed floor %d has sealed ceiling height" % [did, fl])
+				_ok(failures, str(prof.get("ceiling_style", "none")) != "none", "%s enclosed floor %d has ceiling style" % [did, fl])
 
 
 static func _test_clear_rewards_scaling(failures: Array[String]) -> void:

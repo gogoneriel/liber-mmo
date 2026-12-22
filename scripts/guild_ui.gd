@@ -67,39 +67,9 @@ func close_panel() -> void:
 
 
 func _build_ui() -> void:
-	var backdrop := ColorRect.new()
-	backdrop.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	backdrop.color = Color(0.02, 0.025, 0.045, 0.68)
-	add_child(backdrop)
-
-	var center := CenterContainer.new()
-	center.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	add_child(center)
-
-	var panel := PanelContainer.new()
-	panel.custom_minimum_size = Vector2(660, 510)
-	panel.add_theme_stylebox_override("panel", MenuTheme.panel_box(MenuTheme.PANEL_BG, MenuTheme.GOLD, 14, 2, 20, 16))
-	center.add_child(panel)
-
-	var col := VBoxContainer.new()
-	col.add_theme_constant_override("separation", 10)
-	panel.add_child(col)
-
-	var hdr := HBoxContainer.new()
-	hdr.alignment = BoxContainer.ALIGNMENT_CENTER
-	col.add_child(hdr)
-
-	_title_lbl = MenuTheme.make_label("Guilda", 20, MenuTheme.GOLD_BRIGHT)
-	_title_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	hdr.add_child(_title_lbl)
-
-	var close_btn := Button.new()
-	close_btn.text = "✕"
-	close_btn.custom_minimum_size = Vector2(34, 32)
-	close_btn.focus_mode = Control.FOCUS_NONE
-	MenuTheme.apply_button(close_btn)
-	close_btn.pressed.connect(close_panel)
-	hdr.add_child(close_btn)
+	var frame := MenuTheme.make_modal_frame(self, "Guilda", Vector2(664, 514), close_panel)
+	var col: VBoxContainer = frame["col"]
+	_title_lbl = frame["title"]
 
 	_feedback_lbl = MenuTheme.make_label("", 12, MenuTheme.GOLD_BRIGHT)
 	col.add_child(_feedback_lbl)
