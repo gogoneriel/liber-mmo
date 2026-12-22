@@ -84,9 +84,9 @@ const MESH_BODIES := {
 	"tripo_vault_automaton": {"scene": "res://assets/tower/mobs/vault_automaton/VaultAutomaton.glb", "clips": "res://assets/tower/mobs/vault_automaton/VaultAutomaton_clips.tres", "y": -0.9, "scale": Vector3(2.25, 2.25, 2.25), "height": 2.3, "yaw": -PI / 2.0},
 	# -1500 Netheriel Mythallar Sanctum (Tier 6).
 	"tripo_sanctum_horror": {"scene": "res://assets/tower/mobs/sanctum_horror/SanctumHorror.glb", "clips": "res://assets/tower/mobs/sanctum_horror/SanctumHorror_clips.tres", "y": -0.9, "scale": Vector3(2.6, 2.6, 2.6), "height": 2.6, "yaw": -PI / 2.0},
-	"tripo_sanctum_arcanist": {"scene": "res://assets/tower/mobs/sanctum_arcanist/SanctumArcanist.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
-	"tripo_sanctum_fiend": {"scene": "res://assets/tower/mobs/sanctum_fiend/SanctumFiend.glb", "clips": "", "y": -0.9, "scale": Vector3(2.3, 2.3, 2.3), "height": 2.3, "yaw": -PI / 2.0},
-	"tripo_sanctum_shade": {"scene": "res://assets/tower/mobs/sanctum_shade/SanctumShade.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_sanctum_arcanist": {"scene": "res://assets/tower/mobs/sanctum_arcanist/SanctumArcanist.glb", "clips": "res://assets/tower/mobs/sanctum_arcanist/SanctumArcanist_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_sanctum_fiend": {"scene": "res://assets/tower/mobs/sanctum_fiend/SanctumFiend.glb", "clips": "res://assets/tower/mobs/sanctum_fiend/SanctumFiend_clips.tres", "y": -0.9, "scale": Vector3(2.3, 2.3, 2.3), "height": 2.3, "yaw": -PI / 2.0},
+	"tripo_sanctum_shade": {"scene": "res://assets/tower/mobs/sanctum_shade/SanctumShade.glb", "clips": "res://assets/tower/mobs/sanctum_shade/SanctumShade_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 }
 const PLINTH_RADIUS := 3.0
 const TARGET_RANGE := 30.0
