@@ -4783,10 +4783,10 @@ func _build_outdoor_horizon(root: Node3D, did: String, fl: int, kit_id: String, 
 			else:
 				placed = _try_place_tower_piece("horizon/horizon_netheriel_peak", Vector3(px, py - 6.0, pz), yaw_to_center, 52.0 + float(i % 3) * 12.0, "height", horizon, false)
 		else:
-			if i % 3 == 0:
-				placed = _try_place_tower_piece("horizon/horizon_netheriel_peak", Vector3(px, py - 4.0, pz), yaw_to_center, 60.0 + float(i % 3) * 14.0, "height", horizon, false)
-			elif i % 3 == 1:
+			if i % 3 == 1:
 				placed = _try_place_tower_piece("horizon/horizon_obsidian_monolith", Vector3(px, py - 8.0, pz), yaw_to_center, 50.0 + float(i % 2) * 14.0, "height", horizon, false)
+			else:
+				placed = _try_place_tower_piece("horizon/horizon_netheriel_peak", Vector3(px, py - 4.0, pz), yaw_to_center, 58.0 + float(i % 3) * 14.0, "height", horizon, false)
 		if not placed:
 			# Procedural inverted Netheriel crag / mountain spire silhouette fallback.
 			var h := 44.0 + float((i * 7 + fl * 5) % 28)

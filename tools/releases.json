@@ -1,5 +1,31 @@
 [
   {
+    "build": "37",
+    "date": "2026-12-22",
+    "title": {
+      "pt-BR": "Horizontes de Netheriel, HUD de Masmorra e Menus Unificados",
+      "en": "Netheriel Horizons, Dungeon HUD & Unified Menus"
+    },
+    "summary": {
+      "pt-BR": "As 7 masmorras ganharam identidade espacial completa — tetos subterrâneos fechados nas profundezas e horizontes abertos com picos invertidos e monolitos nas alturas — além de portais temáticos na Praça, novo HUD de masmorra, mapa tático (M) e menus unificados em estilo Netheriel.",
+      "en": "All 7 dungeons now have full spatial identity — enclosed subterranean ceilings underground and open Netheriel vistas with inverted peaks and monoliths above — plus biome-framed Plaza portals, a unified dungeon HUD, a toggleable tactical floor map (M), and cohesive Netheriel menus."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Horizontes abertos na Ala de Contenção Élfica, Santuário do Mythallar e Torre de Obsidiana com picos invertidos 3D, pontes arruinadas e monolitos distantes, mantendo atmosfera e céu próprios de cada bioma",
+        "Tetos fechados, vigas, grelhas de brasa, estalactites, abóbadas de biblioteca e túneis selados nas Minas Inferiores, Forjas de Construtos, Fenda do Subterrâneo e Cofres dos Pergaminhos",
+        "Praça do Castelo com 7 pórticos de bioma distintos, aura e coroa cristalina na Pedra de Guerra PvP e prompts de proximidade contextuais",
+        "Novo cabeçalho unificado de masmorra (nome, andar X/5, selo PvE 1x / PvP 2x EXP, barra de chefe e indicadores de Zona Segura e Escada), minimapa com bússola e mapa completo na tecla M, e menus Herói, Mochila, Missões, Guilda e Configurações unificados"
+      ],
+      "en": [
+        "Open-sky vistas in Elven Containment Ward, Mythallar Sanctum, and Obsidian Spire featuring 3D inverted Netheriel peaks, ruined sky-bridges, and distant monoliths with persistent biome sky and fog",
+        "Enclosed subterranean ceilings, crossbeams, ember grates, stalactites, vaulted archives, and sealed side tunnels in Lower Mines, Construct Forges, Underdark Breach, and Scroll Vaults",
+        "Castle Main Square upgraded with 7 biome-framed dungeon portal alcoves, Warstone PvE/PvP aura and crystal crown, and contextual proximity prompts",
+        "Unified top dungeon HUD (name, Floor X/5, PvE 1x / PvP 2x XP pill, boss HP bar, Safe Zone & Stairs pills), compass minimap + M-key tactical floor map, and cohesive obsidian-gold Hero, Bag, Quests, Guild, and Settings menus"
+      ]
+    }
+  },
+  {
     "build": "36",
     "date": "2026-12-22",
     "title": {

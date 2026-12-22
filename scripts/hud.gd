@@ -3533,6 +3533,7 @@ func open_hud_panel(panel_id: String) -> void:
 	if not _hud_panels.has(panel_id):
 		return
 	hide_player_context_menu()
+	close_floor_map()
 	if _active_panel_id == panel_id:
 		return
 	if not _active_panel_id.is_empty() and _hud_panels.has(_active_panel_id):
