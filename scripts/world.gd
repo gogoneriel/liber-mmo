@@ -27,6 +27,64 @@ const MINE_GROUND_NORMAL := "res://assets/tower/environment/lower_mines/mine_gro
 const MINE_GROUND_ROUGHNESS := "res://assets/tower/environment/lower_mines/mine_ground_roughness.jpg"
 ## The floor slab's rim stands this share of its width above the surface.
 const TOWER_SLAB_RIM := 0.022
+const BIOME_ENV_KITS := {
+	"lower_mines": {
+		"wall": "lower_mines/mine_wall",
+		"wall_w": 10.6,
+		"albedo": "res://assets/tower/environment/lower_mines/mine_ground_albedo.jpg",
+		"normal": "res://assets/tower/environment/lower_mines/mine_ground_normal.png",
+		"roughness": "res://assets/tower/environment/lower_mines/mine_ground_roughness.jpg",
+		"uv_scale": 0.20,
+	},
+	"elven_ward": {
+		"wall": "elven_ward/ward_wall",
+		"wall_w": 11.4,
+		"albedo": "res://assets/tower/environment/elven_ward/ward_ground_albedo.jpg",
+		"normal": "res://assets/tower/environment/elven_ward/ward_ground_normal.png",
+		"roughness": "res://assets/tower/environment/elven_ward/ward_ground_roughness.jpg",
+		"uv_scale": 0.18,
+	},
+	"construct_forges": {
+		"wall": "construct_forges/forge_wall",
+		"wall_w": 11.2,
+		"albedo": "res://assets/tower/environment/construct_forges/forge_ground_albedo.jpg",
+		"normal": "res://assets/tower/environment/construct_forges/forge_ground_normal.png",
+		"roughness": "res://assets/tower/environment/construct_forges/forge_ground_roughness.jpg",
+		"uv_scale": 0.18,
+	},
+	"underdark_breach": {
+		"wall": "underdark_breach/breach_wall",
+		"wall_w": 11.2,
+		"albedo": "res://assets/tower/environment/underdark_breach/breach_ground_albedo.jpg",
+		"normal": "res://assets/tower/environment/underdark_breach/breach_ground_normal.png",
+		"roughness": "res://assets/tower/environment/underdark_breach/breach_ground_roughness.jpg",
+		"uv_scale": 0.18,
+	},
+	"scroll_vaults": {
+		"wall": "scroll_vaults/vault_wall",
+		"wall_w": 11.2,
+		"albedo": "res://assets/tower/environment/scroll_vaults/vault_ground_albedo.jpg",
+		"normal": "res://assets/tower/environment/scroll_vaults/vault_ground_normal.png",
+		"roughness": "res://assets/tower/environment/scroll_vaults/vault_ground_roughness.jpg",
+		"uv_scale": 0.18,
+	},
+	"mythallar_sanctum": {
+		"wall": "mythallar_sanctum/sanctum_arch_wall",
+		"wall_w": 11.2,
+		"albedo": "res://assets/tower/environment/mythallar_sanctum/sanctum_ground_albedo.jpg",
+		"normal": "res://assets/tower/environment/mythallar_sanctum/sanctum_ground_normal.png",
+		"roughness": "res://assets/tower/environment/mythallar_sanctum/sanctum_ground_roughness.jpg",
+		"uv_scale": 0.18,
+	},
+	"obsidian_spire": {
+		"wall": "tower_env_wall",
+		"wall_w": 10.4,
+		"albedo": "res://assets/tower/environment/tower_ground_albedo.jpg",
+		"normal": "res://assets/tower/environment/tower_ground_normal.png",
+		"roughness": "res://assets/tower/environment/tower_ground_roughness.jpg",
+		"uv_scale": 0.18,
+	},
+}
 ## Degrees that turn each piece's modeled front onto +Z.
 const TOWER_PIECE_TURN := {
 	"tower_env_wall": -90.0,
@@ -35,6 +93,11 @@ const TOWER_PIECE_TURN := {
 	"tower_env_statue": -90.0,
 	"lower_mines/mine_wall": -90.0,
 	"lower_mines/mine_stairs": -90.0,
+	"elven_ward/ward_wall": -90.0,
+	"construct_forges/forge_wall": -90.0,
+	"underdark_breach/breach_wall": -90.0,
+	"scroll_vaults/vault_wall": -90.0,
+	"mythallar_sanctum/sanctum_arch_wall": -90.0,
 }
 ## Braziers flank the fight line; each one carries a warm light.
 const TOWER_BRAZIERS := [
@@ -4101,43 +4164,41 @@ func _rebuild_mmorpg_dungeon_visual(did: String, fl: int, pvp: bool, bkey: Strin
 	add_child(root)
 	_mmorpg_dungeon_visual_root = root
 
+	var kit_id := str(fspec.get("env_kit", "obsidian_spire"))
+	var kit: Dictionary = BIOME_ENV_KITS.get(kit_id, BIOME_ENV_KITS["obsidian_spire"])
 	var theme: Dictionary = fspec["theme"]
-	var is_mine := did == DungeonRules.DUNGEON_LOWER_MINES
 	var ground_mat := StandardMaterial3D.new()
-	if is_mine and ResourceLoader.exists(MINE_GROUND_ALBEDO):
-		ground_mat.albedo_texture = load(MINE_GROUND_ALBEDO)
-		ground_mat.albedo_color = Color(1.04, 1.0, 0.96)
-		ground_mat.uv1_triplanar = true
-		ground_mat.uv1_world_triplanar = true
-		ground_mat.uv1_scale = Vector3(0.20, 0.20, 0.20)
-		if ResourceLoader.exists(MINE_GROUND_NORMAL):
-			ground_mat.normal_enabled = true
-			ground_mat.normal_texture = load(MINE_GROUND_NORMAL)
-			ground_mat.normal_scale = 1.5
-		if ResourceLoader.exists(MINE_GROUND_ROUGHNESS):
-			ground_mat.roughness_texture = load(MINE_GROUND_ROUGHNESS)
-			ground_mat.roughness = 1.0
-	elif ResourceLoader.exists(TOWER_GROUND_ALBEDO):
-		ground_mat.albedo_texture = load(TOWER_GROUND_ALBEDO)
+	var g_albedo := str(kit.get("albedo", TOWER_GROUND_ALBEDO))
+	var g_normal := str(kit.get("normal", TOWER_GROUND_NORMAL))
+	var g_rough := str(kit.get("roughness", TOWER_GROUND_ROUGHNESS))
+	var uv_s := float(kit.get("uv_scale", 0.18))
+	if not ResourceLoader.exists(g_albedo):
+		g_albedo = TOWER_GROUND_ALBEDO
+		g_normal = TOWER_GROUND_NORMAL
+		g_rough = TOWER_GROUND_ROUGHNESS
+	if ResourceLoader.exists(g_albedo):
+		ground_mat.albedo_texture = load(g_albedo)
 		var amb_tint: Color = theme.get("ambient", Color(0.5, 0.5, 0.55))
-		ground_mat.albedo_color = Color(0.88, 0.88, 0.90).lerp(amb_tint.lightened(0.35), 0.30)
+		ground_mat.albedo_color = Color(0.98, 0.98, 0.96) if kit_id != "obsidian_spire" else Color(0.88, 0.88, 0.90).lerp(amb_tint.lightened(0.35), 0.30)
 		ground_mat.uv1_triplanar = true
 		ground_mat.uv1_world_triplanar = true
-		ground_mat.uv1_scale = Vector3(0.18, 0.18, 0.18)
-		if ResourceLoader.exists(TOWER_GROUND_NORMAL):
+		ground_mat.uv1_scale = Vector3(uv_s, uv_s, uv_s)
+		if ResourceLoader.exists(g_normal):
 			ground_mat.normal_enabled = true
-			ground_mat.normal_texture = load(TOWER_GROUND_NORMAL)
+			ground_mat.normal_texture = load(g_normal)
 			ground_mat.normal_scale = 1.5
-		if ResourceLoader.exists(TOWER_GROUND_ROUGHNESS):
-			ground_mat.roughness_texture = load(TOWER_GROUND_ROUGHNESS)
+		if ResourceLoader.exists(g_rough):
+			ground_mat.roughness_texture = load(g_rough)
 			ground_mat.roughness = 1.0
 	else:
 		ground_mat.albedo_color = Color(0.17, 0.16, 0.15)
 		ground_mat.roughness = 0.92
 	_static_box(root, Vector3(100.0, 1.0, 100.0), Vector3(0.0, -0.5, 0.0), ground_mat, GeometryInstance3D.SHADOW_CASTING_SETTING_OFF)
 
-	var wall_piece := "lower_mines/mine_wall" if is_mine else "tower_env_wall"
-	var wall_w := 10.6 if is_mine else 10.4
+	var wall_piece := str(kit.get("wall", "tower_env_wall"))
+	if not ResourceLoader.exists(TOWER_PIECES + wall_piece + ".glb"):
+		wall_piece = "tower_env_wall"
+	var wall_w := float(kit.get("wall_w", 10.4))
 	for z in [-45.0, -35.0, -25.0, -15.0, -8.5, 8.5, 15.0, 25.0, 35.0, 45.0]:
 		_place_tower_piece(wall_piece, Vector3(-48.6, 0.0, z), 90.0, wall_w, "width", root)
 	for z in range(-45, 46, 10):
@@ -4157,7 +4218,10 @@ func _rebuild_mmorpg_dungeon_visual(did: String, fl: int, pvp: bool, bkey: Strin
 
 	for p in fspec["pieces"]:
 		var pd: Dictionary = p
-		_place_tower_piece(str(pd["code"]), pd["pos"], float(pd["yaw"]), float(pd["size"]), str(pd["fit"]), root)
+		var pcode := str(pd["code"])
+		if not ResourceLoader.exists(TOWER_PIECES + pcode + ".glb") and pd.has("fallback"):
+			pcode = str(pd["fallback"])
+		_place_tower_piece(pcode, pd["pos"], float(pd["yaw"]), float(pd["size"]), str(pd["fit"]), root)
 	for at in fspec["braziers"]:
 		var flame := OmniLight3D.new()
 		flame.position = (at as Vector3) + Vector3(0.0, 2.2, 0.0)

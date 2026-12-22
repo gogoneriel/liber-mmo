@@ -64,11 +64,11 @@ const MESH_BODIES := {
 	"tripo_mine_ogre": {"scene": "res://assets/tower/mobs/mine_ogre/MineOgre.glb", "clips": "res://assets/tower/mobs/mine_ogre/MineOgre_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 	"tripo_mine_warchief": {"scene": "res://assets/tower/mobs/mine_warchief/MineWarchief.glb", "clips": "res://assets/tower/mobs/mine_warchief/MineWarchief_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 	# -1500 Netheriel Elven Containment Ward (Tier 2).
-	"tripo_ward_treant": {"scene": "res://assets/tower/mobs/ward_treant/WardTreant.glb", "clips": "", "y": -0.9, "scale": Vector3(2.4, 2.4, 2.4), "height": 2.5, "yaw": -PI / 2.0},
-	"tripo_ward_blade": {"scene": "res://assets/tower/mobs/ward_blade/WardBlade.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
-	"tripo_ward_sentinel": {"scene": "res://assets/tower/mobs/ward_sentinel/WardSentinel.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
-	"tripo_ward_archer": {"scene": "res://assets/tower/mobs/ward_archer/WardArcher.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
-	"tripo_ward_hound": {"scene": "res://assets/tower/mobs/ward_hound/WardHound.glb", "clips": "", "y": -0.9, "scale": Vector3(1.8, 1.8, 1.8), "height": 1.6, "yaw": -PI / 2.0},
+	"tripo_ward_treant": {"scene": "res://assets/tower/mobs/ward_treant/WardTreant.glb", "clips": "res://assets/tower/mobs/ward_treant/WardTreant_clips.tres", "y": -0.9, "scale": Vector3(2.4, 2.4, 2.4), "height": 2.5, "yaw": -PI / 2.0},
+	"tripo_ward_blade": {"scene": "res://assets/tower/mobs/ward_blade/WardBlade.glb", "clips": "res://assets/tower/mobs/ward_blade/WardBlade_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_ward_sentinel": {"scene": "res://assets/tower/mobs/ward_sentinel/WardSentinel.glb", "clips": "res://assets/tower/mobs/ward_sentinel/WardSentinel_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_ward_archer": {"scene": "res://assets/tower/mobs/ward_archer/WardArcher.glb", "clips": "res://assets/tower/mobs/ward_archer/WardArcher_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_ward_hound": {"scene": "res://assets/tower/mobs/ward_hound/WardHound.glb", "clips": "res://assets/tower/mobs/ward_hound/WardHound_clips.tres", "y": -0.9, "scale": Vector3(1.8, 1.8, 1.8), "height": 1.6, "yaw": -PI / 2.0},
 	# -1500 Netheriel Construct Forges (Tier 3).
 	"tripo_forge_colossus": {"scene": "res://assets/tower/mobs/forge_colossus/ForgeColossus.glb", "clips": "", "y": -0.9, "scale": Vector3(2.5, 2.5, 2.5), "height": 2.6, "yaw": -PI / 2.0},
 	"tripo_forge_stitched": {"scene": "res://assets/tower/mobs/forge_stitched/ForgeStitched.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},

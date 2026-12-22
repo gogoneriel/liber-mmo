@@ -50,7 +50,68 @@ const VALID_PIECES := [
 	"lower_mines/mine_lantern_post",
 	"lower_mines/mine_camp_rack",
 	"lower_mines/mine_rubble",
+	"elven_ward/ward_wall",
+	"elven_ward/ward_pillar",
+	"elven_ward/ward_crystal_altar",
+	"elven_ward/ward_lantern",
+	"construct_forges/forge_wall",
+	"construct_forges/forge_pillar",
+	"construct_forges/forge_crucible_vat",
+	"construct_forges/forge_brazier",
+	"underdark_breach/breach_wall",
+	"underdark_breach/breach_crystal_pillar",
+	"underdark_breach/breach_mushroom_cluster",
+	"underdark_breach/breach_lantern_spore",
+	"scroll_vaults/vault_wall",
+	"scroll_vaults/vault_bookshelf",
+	"scroll_vaults/vault_scroll_pedestal",
+	"scroll_vaults/vault_brazier",
+	"mythallar_sanctum/sanctum_arch_wall",
+	"mythallar_sanctum/sanctum_crystal_pillar",
+	"mythallar_sanctum/sanctum_mythallar_dais",
+	"mythallar_sanctum/sanctum_brazier",
 ]
+
+## Biome modular piece replacements applied by spec_for_dungeon() for each kit.
+## World._place_tower_piece gracefully falls back to stone hall pieces if a kit
+## mesh has not been imported yet.
+const ENV_KIT_PIECE_MAP := {
+	"elven_ward": {
+		"tower_env_wall": "elven_ward/ward_wall",
+		"tower_env_pillar": "elven_ward/ward_pillar",
+		"tower_env_altar": "elven_ward/ward_crystal_altar",
+		"tower_env_statue": "elven_ward/ward_crystal_altar",
+		"tower_env_brazier": "elven_ward/ward_lantern",
+	},
+	"construct_forges": {
+		"tower_env_wall": "construct_forges/forge_wall",
+		"tower_env_pillar": "construct_forges/forge_pillar",
+		"tower_env_altar": "construct_forges/forge_crucible_vat",
+		"tower_env_statue": "construct_forges/forge_crucible_vat",
+		"tower_env_brazier": "construct_forges/forge_brazier",
+	},
+	"underdark_breach": {
+		"tower_env_wall": "underdark_breach/breach_wall",
+		"tower_env_pillar": "underdark_breach/breach_crystal_pillar",
+		"tower_env_altar": "underdark_breach/breach_mushroom_cluster",
+		"tower_env_statue": "underdark_breach/breach_mushroom_cluster",
+		"tower_env_brazier": "underdark_breach/breach_lantern_spore",
+	},
+	"scroll_vaults": {
+		"tower_env_wall": "scroll_vaults/vault_wall",
+		"tower_env_pillar": "scroll_vaults/vault_bookshelf",
+		"tower_env_altar": "scroll_vaults/vault_scroll_pedestal",
+		"tower_env_statue": "scroll_vaults/vault_bookshelf",
+		"tower_env_brazier": "scroll_vaults/vault_brazier",
+	},
+	"mythallar_sanctum": {
+		"tower_env_wall": "mythallar_sanctum/sanctum_arch_wall",
+		"tower_env_pillar": "mythallar_sanctum/sanctum_crystal_pillar",
+		"tower_env_altar": "mythallar_sanctum/sanctum_mythallar_dais",
+		"tower_env_statue": "mythallar_sanctum/sanctum_crystal_pillar",
+		"tower_env_brazier": "mythallar_sanctum/sanctum_brazier",
+	},
+}
 
 ## Warm subterranean torchlit palette for Floors 1-5 (Lower Mines).
 const LOWER_MINES_THEME := {
@@ -1028,11 +1089,24 @@ static func spec_for_dungeon(dungeon_id: String, local_floor: int) -> Dictionary
 			trash_idx += 1
 		enemies.append(e)
 
+	var kit_id := str(dspec.get("env_kit", "obsidian_spire"))
+	var kit_map: Dictionary = ENV_KIT_PIECE_MAP.get(kit_id, {})
+	if not kit_map.is_empty():
+		var remapped_pieces: Array = []
+		for raw_p in base["pieces"]:
+			var pd: Dictionary = (raw_p as Dictionary).duplicate()
+			var c := str(pd.get("code", ""))
+			if kit_map.has(c):
+				pd["fallback"] = c
+				pd["code"] = str(kit_map[c])
+			remapped_pieces.append(pd)
+		base["pieces"] = remapped_pieces
+
 	base["floor"] = fl
 	base["local_floor"] = fl
 	base["effective_floor"] = eff
 	base["dungeon_id"] = did
-	base["env_kit"] = str(dspec.get("env_kit", "obsidian_spire"))
+	base["env_kit"] = kit_id
 	base["is_final_floor"] = (fl >= DungeonRules.FLOORS_PER_DUNGEON)
 	base["tier"] = int(dspec["tier"])
 	base["tier_key"] = str(dspec["name_key"])
