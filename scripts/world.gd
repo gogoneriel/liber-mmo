@@ -96,7 +96,7 @@ const TOWER_PIECE_TURN := {
 	"elven_ward/ward_wall": -90.0,
 	"construct_forges/forge_wall": -90.0,
 	"underdark_breach/breach_wall": -90.0,
-	"scroll_vaults/vault_wall": -90.0,
+	"scroll_vaults/vault_wall": 0.0,
 	"mythallar_sanctum/sanctum_arch_wall": -90.0,
 }
 ## Braziers flank the fight line; each one carries a warm light.
