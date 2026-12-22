@@ -1,5 +1,33 @@
 [
   {
+    "build": "35",
+    "date": "2026-12-21",
+    "title": {
+      "pt-BR": "Começo pela Praça, Herói Permanente e Viagem Rápida de 5 ETH",
+      "en": "Plaza-First Start, Permanent Heroes & 5-ETH Fast Travel"
+    },
+    "summary": {
+      "pt-BR": "O começo do jogo virou um ritual de MMO: Localização do Servidor, criação de herói com confirmação de escolhas permanentes, e a Praça do Castelo como única entrada — com a Torre, a Guerra e as zonas de caça abertas pelos NPCs ou por viagem rápida de 5 ETH no Mapa.",
+      "en": "The game start became an MMO ritual: Server Location, hero creation with a permanent-choice confirmation, and the Castle Plaza as the only entrance — with the Tower, the War, and the hunting zones opened by NPCs or by 5-ETH fast travel on the Map."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Nova tela de Localização do Servidor: Brasil Online (play.liberether.com), América do Norte e Europa em breve",
+        "Confirmação permanente na criação do herói: nome, classe e nação são para sempre; o visual poderá mudar depois",
+        "Entrar no Mundo sempre aterrissa na Praça do Castelo; Torre, Guerra do Castelo e duelos abrem pelos NPCs da Praça",
+        "Viagem rápida no Mapa de Magnolia custa 5 ETH por trajeto (zonas de caça: Prado do Ether, Ruínas Cinéreas e Abismo do Olho)",
+        "Clicar numa habilidade no menu ainda mostra o efeito no herói, mas nada é ativado ou escolhido: as evoluções são escolhidas no jogo, ao subir de nível"
+      ],
+      "en": [
+        "New Server Location screen: Brazil Online (play.liberether.com), North America and Europe coming soon",
+        "Permanent confirmation at hero creation: name, class and nation are forever; the look can change later",
+        "Enter the World always lands on the Castle Plaza; the Tower, Castle War and duels open through the Plaza NPCs",
+        "Fast travel on the Magnolia Map costs 5 ETH per trip (hunting zones: Ether Meadow, Ashen Ruins, and Eye Abyss)",
+        "Clicking a skill in the menus still shows its effect on the hero, but nothing is activated or chosen: evolutions are picked in game, on level up"
+      ]
+    }
+  },
+  {
     "build": "34",
     "date": "2026-12-21",
     "title": {
