@@ -75,15 +75,15 @@ const MESH_BODIES := {
 	"tripo_forge_artificer": {"scene": "res://assets/tower/mobs/forge_artificer/ForgeArtificer.glb", "clips": "res://assets/tower/mobs/forge_artificer/ForgeArtificer_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 	"tripo_forge_clay_golem": {"scene": "res://assets/tower/mobs/forge_clay_golem/ForgeClayGolem.glb", "clips": "res://assets/tower/mobs/forge_clay_golem/ForgeClayGolem_clips.tres", "y": -0.9, "scale": Vector3(2.3, 2.3, 2.3), "height": 2.3, "yaw": -PI / 2.0},
 	# -1500 Netheriel Underdark Breach (Tier 4).
-	"tripo_breach_maw": {"scene": "res://assets/tower/mobs/breach_maw/BreachMaw.glb", "clips": "", "y": -0.9, "scale": Vector3(2.5, 2.5, 2.5), "height": 2.6, "yaw": -PI / 2.0},
-	"tripo_breach_flayer": {"scene": "res://assets/tower/mobs/breach_flayer/BreachFlayer.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
-	"tripo_breach_hulk": {"scene": "res://assets/tower/mobs/breach_hulk/BreachHulk.glb", "clips": "", "y": -0.9, "scale": Vector3(2.35, 2.35, 2.35), "height": 2.4, "yaw": -PI / 2.0},
+	"tripo_breach_maw": {"scene": "res://assets/tower/mobs/breach_maw/BreachMaw.glb", "clips": "res://assets/tower/mobs/breach_maw/BreachMaw_clips.tres", "y": -0.9, "scale": Vector3(2.5, 2.5, 2.5), "height": 2.6, "yaw": -PI / 2.0},
+	"tripo_breach_flayer": {"scene": "res://assets/tower/mobs/breach_flayer/BreachFlayer.glb", "clips": "res://assets/tower/mobs/breach_flayer/BreachFlayer_clips.tres", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
+	"tripo_breach_hulk": {"scene": "res://assets/tower/mobs/breach_hulk/BreachHulk.glb", "clips": "res://assets/tower/mobs/breach_hulk/BreachHulk_clips.tres", "y": -0.9, "scale": Vector3(2.35, 2.35, 2.35), "height": 2.4, "yaw": -PI / 2.0},
 	# -1500 Netheriel Scroll Vaults (Tier 5).
 	"tripo_vault_maw_colossus": {"scene": "res://assets/tower/mobs/vault_maw_colossus/VaultMawColossus.glb", "clips": "", "y": -0.9, "scale": Vector3(2.5, 2.5, 2.5), "height": 2.6, "yaw": -PI / 2.0},
 	"tripo_vault_hammerer": {"scene": "res://assets/tower/mobs/vault_hammerer/VaultHammerer.glb", "clips": "", "y": -0.9, "scale": Vector3(2.3, 2.3, 2.3), "height": 2.3, "yaw": -PI / 2.0},
 	"tripo_vault_automaton": {"scene": "res://assets/tower/mobs/vault_automaton/VaultAutomaton.glb", "clips": "", "y": -0.9, "scale": Vector3(2.25, 2.25, 2.25), "height": 2.3, "yaw": -PI / 2.0},
 	# -1500 Netheriel Mythallar Sanctum (Tier 6).
-	"tripo_sanctum_horror": {"scene": "res://assets/tower/mobs/sanctum_horror/SanctumHorror.glb", "clips": "", "y": -0.9, "scale": Vector3(2.6, 2.6, 2.6), "height": 2.6, "yaw": -PI / 2.0},
+	"tripo_sanctum_horror": {"scene": "res://assets/tower/mobs/sanctum_horror/SanctumHorror.glb", "clips": "res://assets/tower/mobs/sanctum_horror/SanctumHorror_clips.tres", "y": -0.9, "scale": Vector3(2.6, 2.6, 2.6), "height": 2.6, "yaw": -PI / 2.0},
 	"tripo_sanctum_arcanist": {"scene": "res://assets/tower/mobs/sanctum_arcanist/SanctumArcanist.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
 	"tripo_sanctum_fiend": {"scene": "res://assets/tower/mobs/sanctum_fiend/SanctumFiend.glb", "clips": "", "y": -0.9, "scale": Vector3(2.3, 2.3, 2.3), "height": 2.3, "yaw": -PI / 2.0},
 	"tripo_sanctum_shade": {"scene": "res://assets/tower/mobs/sanctum_shade/SanctumShade.glb", "clips": "", "y": -0.9, "scale": Vector3(2.2, 2.2, 2.2), "height": 2.2, "yaw": -PI / 2.0},
