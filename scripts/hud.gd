@@ -643,7 +643,7 @@ func _refresh_gold(delta: float) -> void:
 			var r := EthRelicRules.refine_level(relic)
 			var el := EthRelicRules.relic_element(relic)
 			var pal := EthRelicRules.element_palette(el)
-			var el_name := (" · " + Locale.line(Game.lang, "eth_elem_" + el)) if not el.is_empty() else ""
+			var el_name := (" · " + Locale.line(Game.lang, "eth_elem_" + el) + " (%d%%)" % r) if not el.is_empty() else ""
 			var nft_tag := (" · NFT #%s" % str(relic.get("token_id", ""))) if EthRelicRules.is_onchain_nft(relic) else ""
 			var stored := EthRelicRules.stored_sleth(relic)
 			var sleth_tag := ("  |  " + EthRelicRules.format_sleth_usd(stored, Game.wallet_sleth_price_cents)) if stored > 0 else ""
@@ -1429,7 +1429,7 @@ func _on_wallet_nft_synced(ev: Dictionary) -> void:
 		return
 	var new_r := int(ev.get("new_refine", 0))
 	var old_r := int(ev.get("old_refine", 0))
-	var el := str(ev.get("element", ""))
+	var el := EthRelicRules.migrate_element(str(ev.get("element", "")))
 	var tid := str(ev.get("token_id", ""))
 	var stored := int(ev.get("stored_sleth", 0))
 	var el_label := (" · " + Locale.line(Game.lang, "eth_elem_" + el)) if not el.is_empty() else ""
@@ -1444,9 +1444,9 @@ func _on_wallet_nft_synced(ev: Dictionary) -> void:
 			var pal := EthRelicRules.element_palette(el)
 			accent = (pal["core"] as Color).lerp(Color.WHITE, 0.25)
 			msg = (
-				"ASCENSÃO ONCHAIN! Relíquia ETH +%d%s%s%s (+%d%% HP/MP/Dano)" if is_pt
-				else "ONCHAIN ASCENSION! ETH Relic +%d%s%s%s (+%d%% HP/MP/DMG)"
-			) % [new_r, el_label, nft_tag, sleth_tag, new_r * 10]
+				"ASCENSÃO ONCHAIN! Relíquia ETH +%d%s%s%s (+%d%% HP/MP/ATK/DEF · %d%% proc)" if is_pt
+				else "ONCHAIN ASCENSION! ETH Relic +%d%s%s%s (+%d%% HP/MP/ATK/DEF · %d%% proc)"
+			) % [new_r, el_label, nft_tag, sleth_tag, new_r, new_r]
 		"upgraded":
 			AudioDirector.play_ui("floor_reward")
 			accent = Color(0.60, 1.0, 0.78)

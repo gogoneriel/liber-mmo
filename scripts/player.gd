@@ -184,6 +184,9 @@ var _rmb_press_pos := Vector2.ZERO
 var state := {}
 var rng := RandomNumberGenerator.new()
 var died_at := -1.0
+var last_combat_t := -999.0
+var _area_proc_active := false
+var _area_proc_rolled := false
 var queued_swing := false
 ## Enemy under the crosshair when the swing was requested, or 0.
 var queued_swing_target := 0
@@ -1498,14 +1501,16 @@ func _client_predict_step(capped: float) -> void:
 	if queued_jump:
 		queued_jump = false
 		var grounded := is_on_floor()
-		var cc_blocked := bool(_flag_mirror.get("stun", false)) or bool(_flag_mirror.get("root", false)) \
-			or bool(_flag_mirror.get("sleep", false)) or bool(_flag_mirror.get("polymorph", false))
+		var cc_blocked := bool(_flag_mirror.get("stun", false)) or bool(_flag_mirror.get("freeze", false)) \
+			or bool(_flag_mirror.get("root", false)) or bool(_flag_mirror.get("sleep", false)) \
+			or bool(_flag_mirror.get("polymorph", false))
 		if JumpRules.can_jump(alive, Game.c_phase != "encerrada", cc_blocked, grounded, air_jumps_used):
 			velocity.y = JumpRules.JUMP_IMPULSE
 			air_jumps_used = JumpRules.air_jumps_after(grounded, air_jumps_used)
 			_pred_jump_at = Game.clock()
 			_play_jump_anim(grounded)
-	var can_move_local := not bool(_flag_mirror.get("stun", false)) and not bool(_flag_mirror.get("root", false)) and not bool(_flag_mirror.get("sleep", false))
+	var can_move_local := not bool(_flag_mirror.get("stun", false)) and not bool(_flag_mirror.get("freeze", false)) \
+		and not bool(_flag_mirror.get("root", false)) and not bool(_flag_mirror.get("sleep", false))
 	var factor := _synced_speed_factor if can_move_local else 0.0
 	if factor <= 0.0:
 		velocity.x = 0.0
@@ -2446,17 +2451,21 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 		return
 	if key == "guardian":
 		StatusEffects.apply(statuses, "guardian", now, float(skill["guardian"]))
+		_trigger_eth_buff_proc(self, now)
 		return
 	if key == "parry" or key == "sidestep":
 		StatusEffects.apply(statuses, "stance", now, StatusEffects.STANCE_WINDOW)
+		_trigger_eth_buff_proc(self, now)
 		return
 	if key == "revitalize":
 		StatusEffects.apply(statuses, "regen", now, float(skill["regen_time"]),
 			{"amount": int(round(float(skill["regen"]) * float(state["max_hp"]))), "interval": 1.0})
+		_trigger_eth_buff_proc(self, now)
 		return
 	if key == "quickstep":
 		StatusEffects.apply(statuses, "haste", now, float(skill["buff_time"]), {"value": float(skill["haste"])})
 		StatusEffects.apply(statuses, "evasion", now, float(skill["buff_time"]), {"value": float(skill["evasion"])})
+		_trigger_eth_buff_proc(self, now)
 		return
 	if key == "hide" or key == "camouflage":
 		if Game.carrier_blocks_stealth(owner_id):
@@ -2469,12 +2478,14 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 		var restored := SkillEngine.restore_mp(state, int(round(float(state["max_mp"]) * float(pct) / 100.0)))
 		if restored > 0:
 			_emit_hit_event(owner_id, {"mp_restore": restored, "attacker_id": owner_id, "direct": false})
+		_trigger_eth_buff_proc(self, now)
 		return
 	if key == "mana_shield":
 		StatusEffects.apply(statuses, "mana_shield", now, float(skill["mana_shield_time"]), {
 			"rate": float(skill["mana_shield"]),
 			"cost": float(skill.get("mana_shield_cost", 1.0)),
 		})
+		_trigger_eth_buff_proc(self, now)
 		return
 	if key == "remedy" or key == "cure":
 		var healed := _pawn_by_id(queued_cast_target)
@@ -2484,6 +2495,7 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 			healed._sync_vitals(now)
 			if got > 0:
 				healed._emit_hit_event(owner_id, {"heal": got, "attacker_id": owner_id, "direct": false})
+			_trigger_eth_buff_proc(healed, now)
 			if skill.has("heal_radius"):
 				_heal_allies_near(healed, float(skill["heal_radius"]), healed_amt, now)
 		return
@@ -2493,12 +2505,14 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 			StatusEffects.apply(shielded.state["statuses"], "absorb", now, float(skill["absorb_time"]),
 				{"pool": float(skill["absorb"])})
 			shielded._sync_status_flags(now)
+			_trigger_eth_buff_proc(shielded, now)
 		return
 	if key == "bless":
 		var blessed := _pawn_by_id(queued_cast_target)
 		if blessed != null:
 			StatusEffects.apply(blessed.state["statuses"], "bless", now, float(skill["bless"]))
 			blessed._sync_status_flags(now)
+			_trigger_eth_buff_proc(blessed, now)
 		return
 	if key == "regeneration":
 		var regen_target := _pawn_by_id(queued_cast_target)
@@ -2506,6 +2520,7 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 			StatusEffects.apply(regen_target.state["statuses"], "hot", now, float(skill["hot_time"]),
 				{"amount": int(skill["hot"]), "interval": float(skill["hot_interval"])})
 			regen_target._sync_status_flags(now)
+			_trigger_eth_buff_proc(regen_target, now)
 		return
 	if key == "aegis":
 		StatusEffects.apply(statuses, "aegis", now, float(skill["aegis_time"]), {
@@ -2514,13 +2529,16 @@ func _resolve_skill(skill: Dictionary, now: float) -> void:
 			"reflect": float(skill.get("aegis_reflect", 0.0)),
 			"reflect_ready": float(skill.get("aegis_reflect", 0.0)) > 0.0,
 		})
+		_trigger_eth_buff_proc(self, now)
 		return
 	if key == "blood_pact":
 		StatusEffects.apply(statuses, "leech", now, float(skill["leech_time"]), {"ratio": float(skill["leech"])})
+		_trigger_eth_buff_proc(self, now)
 		return
 	if key == "sanctum":
 		StatusEffects.apply(statuses, "skill_ward", now, float(skill["skill_ward_time"]), {"charges": float(skill["skill_ward"])})
 		StatusEffects.apply(statuses, "absorb", now, float(skill["absorb_time"]), {"pool": float(skill["absorb"])})
+		_trigger_eth_buff_proc(self, now)
 		return
 	if key == "blade_storm":
 		StatusEffects.apply(statuses, "blade_storm", now, float(skill["pulse_time"]), {
@@ -2569,6 +2587,7 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 	var statuses: Dictionary = state["statuses"]
 	if str(skill.get("key", "")) == "unbreakable":
 		_cast_unbreakable(skill, now)
+		_trigger_eth_buff_proc(self, now)
 		return true
 	if skill.has("stealth"):
 		if Game.carrier_blocks_stealth(owner_id):
@@ -2610,6 +2629,7 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 			"radius": float(skill["radius"]),
 			"interval": float(skill["sanctuary_interval"]),
 		})
+		_trigger_eth_buff_proc(self, now)
 		return true
 	if skill.has("cleanse"):
 		_cast_cleanse(skill, now)
@@ -2621,14 +2641,17 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 		var regen_amt := maxi(1, int(round(float(skill["regen"]) * float(state["max_hp"]))))
 		StatusEffects.apply(statuses, "regen", now, float(skill["regen_time"]),
 			{"amount": regen_amt, "interval": float(skill.get("regen_interval", 1.0))})
+		_trigger_eth_buff_proc(self, now)
 		return true
 	if kind == "self" and skill.has("hot"):
 		StatusEffects.apply(statuses, "hot", now, float(skill["hot_time"]),
 			{"amount": int(skill["hot"]), "interval": float(skill["hot_interval"])})
+		_trigger_eth_buff_proc(self, now)
 		return true
 	if kind == "self" and skill.has("crit_chance") and not skill.has("damage"):
 		StatusEffects.apply(statuses, "crit_buff", now, float(skill["buff_time"]),
 			{"chance": float(skill["crit_chance"]), "mult": float(skill.get("crit_mult", 1.5))})
+		_trigger_eth_buff_proc(self, now)
 		return true
 	if kind == "self" and skill.has("ally_rally_radius"):
 		var window := float(skill.get("buff_time", 8.0))
@@ -2666,6 +2689,7 @@ func _resolve_extra(skill: Dictionary, now: float) -> bool:
 			StatusEffects.apply(statuses, "haste", now, window, {"value": float(skill["haste"])})
 		if skill.has("damage_bonus"):
 			StatusEffects.apply(statuses, "damage_buff", now, window, {"value": float(skill["damage_bonus"])})
+		_trigger_eth_buff_proc(self, now)
 		return true
 	if kind == "self" and skill.has("blind"):
 		var dusted := position
@@ -3004,6 +3028,7 @@ func _cast_cleanse(skill: Dictionary, now: float) -> void:
 			ally._emit_hit_event(owner_id, {"heal": got, "attacker_id": owner_id, "direct": false})
 	ally._sync_vitals(now)
 	ally._sync_status_flags(now)
+	_trigger_eth_buff_proc(ally, now)
 
 
 func _cast_absorb(skill: Dictionary, now: float) -> void:
@@ -3011,6 +3036,7 @@ func _cast_absorb(skill: Dictionary, now: float) -> void:
 	if ally == null:
 		ally = self
 	_give_absorb(ally, skill, now)
+	_trigger_eth_buff_proc(ally, now)
 	if not skill.has("absorb_radius"):
 		return
 	for node in get_tree().get_nodes_in_group("players"):
@@ -3139,6 +3165,8 @@ func _step_back(distance: float) -> void:
 
 
 func _hit_enemies_near(origin: Vector3, skill: Dictionary, radius: float, now: float) -> void:
+	_area_proc_active = true
+	_area_proc_rolled = false
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
 		if other == self or not other.alive or not _is_enemy(other):
@@ -3146,6 +3174,7 @@ func _hit_enemies_near(origin: Vector3, skill: Dictionary, radius: float, now: f
 		if Vector2(other.position.x - origin.x, other.position.z - origin.z).length() > radius:
 			continue
 		_direct_hit(skill, other, now)
+	_area_proc_active = false
 
 
 ## One direct skill hit plus its rider effects. A pipeline-blocked hit
@@ -3288,6 +3317,8 @@ func _pull_enemy(target_pawn: CharacterBody3D, stop_distance: float) -> void:
 
 ## One skill cast against every living enemy inside `radius`.
 func _hit_enemies_in_radius(skill: Dictionary, radius: float, now: float) -> void:
+	_area_proc_active = true
+	_area_proc_rolled = false
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
 		if other == self or not other.alive or not _is_enemy(other):
@@ -3295,6 +3326,7 @@ func _hit_enemies_in_radius(skill: Dictionary, radius: float, now: float) -> voi
 		if Vector2(other.position.x - position.x, other.position.z - position.z).length() > radius:
 			continue
 		_direct_hit(skill, other, now)
+	_area_proc_active = false
 
 
 ## One pulse: not a direct hit and not a skill cast. A ground pool stays
@@ -3306,6 +3338,8 @@ func _blade_storm_pulse(pulse: Dictionary, now: float) -> void:
 	var origin := Vector2(position.x, position.z)
 	if pulse.has("origin_x"):
 		origin = Vector2(float(pulse["origin_x"]), float(pulse["origin_z"]))
+	_area_proc_active = true
+	_area_proc_rolled = false
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
 		if other == self or not other.alive or not _is_enemy(other):
@@ -3320,6 +3354,7 @@ func _blade_storm_pulse(pulse: Dictionary, now: float) -> void:
 			other._sync_status_flags(now)
 		_pay_on_hit(owner_id, other, result, now)
 		other.after_damage(str(info.get("name", "?")), result, owner_id, position, dtype)
+	_area_proc_active = false
 
 
 ## Leech heals the attacker. Reflect chips the attacker and does not
@@ -3548,6 +3583,8 @@ func _splash_from(skill: Dictionary, caster_id: int, caster_name: String, impact
 	var caster := _pawn_by_id(caster_id)
 	if caster != null:
 		caster_faction = str(caster.info.get("faction", ""))
+		caster._area_proc_active = true
+		caster._area_proc_rolled = false
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
 		if other == self or not other.alive or other._is_bystander():
@@ -3567,6 +3604,8 @@ func _splash_from(skill: Dictionary, caster_id: int, caster_name: String, impact
 			_apply_hit_statuses(skill, other, now)
 		_pay_on_hit(caster_id, other, result, now)
 		other.after_damage(caster_name, result, caster_id, impact_pos, str(skill.get("damage_type", "physical")))
+	if caster != null:
+		caster._area_proc_active = false
 	if not bool(skill.get("placed", false)):
 		_mark_area(impact_pos, radius, _area_mark_time(skill), "", str(skill.get("key", "")))
 
@@ -3638,6 +3677,8 @@ func _detonate_trap(entry: Dictionary, now: float) -> void:
 		"evolution": evo,
 		"caster_faction": str(info.get("faction", "")),
 	})
+	_area_proc_active = true
+	_area_proc_rolled = false
 	for node in get_tree().get_nodes_in_group("players"):
 		var other := node as CharacterBody3D
 		if other == self or not other.alive or not _is_enemy(other):
@@ -3657,6 +3698,7 @@ func _detonate_trap(entry: Dictionary, now: float) -> void:
 			other._sync_status_flags(now)
 		_pay_on_hit(owner_id, other, result, now)
 		other.after_damage(str(info.get("name", "?")), result, owner_id, pos)
+	_area_proc_active = false
 
 
 ## Ally-or-self: the locked ally in range, or the caster's own id.
@@ -3997,6 +4039,10 @@ func _server_status_step(capped: float, now: float) -> void:
 		var result: Dictionary = SkillEngine.damage(
 			rng, {}, dot_by, state,
 			dot_amount, str(dot["dtype"]), now, false)
+		if int(result.get("dealt", 0)) >= 1:
+			_mark_combat(now)
+			if dot_attacker != null:
+				dot_attacker._mark_combat(now)
 		if is_mob and dot_credit > 0 and int(result.get("dealt", 0)) > 0:
 			last_hitter_id = dot_credit
 			tower_hitters[dot_credit] = true
@@ -4020,6 +4066,8 @@ func _server_status_step(capped: float, now: float) -> void:
 	if alive:
 		_check_trap(now)
 	var expired := StatusEffects.prune(statuses, now)
+	if expired.has("eth_water"):
+		apply_hero_growth(true)
 	var pulsed := not (events["pulse"] as Array).is_empty()
 	var aided := not (events["aid"] as Array).is_empty()
 	if not (events["dot"] as Array).is_empty() or not (events["heal"] as Array).is_empty() or pulsed or aided or not expired.is_empty():
@@ -4118,6 +4166,12 @@ func after_damage(attacker_name: String, result: Dictionary, attacker_id: int = 
 		state["hp"] = int(state.get("max_hp", state.get("hp", 1)))
 		state["alive"] = true
 		return
+	if int(result.get("dealt", 0)) >= 1:
+		_mark_combat(Game.sim_clock)
+		if attacker_id > 0:
+			var ap := _pawn_by_id(attacker_id)
+			if ap != null:
+				ap._mark_combat(Game.sim_clock)
 	if is_mob and attacker_id > 0 and int(result.get("dealt", 0)) > 0:
 		var attacker_pawn := _pawn_by_id(attacker_id)
 		last_hitter_id = attacker_pawn.clone_owner_id if (attacker_pawn != null and attacker_pawn.is_clone and attacker_pawn.clone_owner_id > 0) else attacker_id
@@ -4214,8 +4268,10 @@ func _hit_payload(result: Dictionary, attacker_id: int, attacker_pos: Vector3, d
 
 ## Deliver one hit/heal popup only to the attacker and the victim (battle-feel
 ## addendum). Preview fires locally when the solo player dealt or took it.
+## Events with an `eth_fx` payload also notify nearby peers on the same floor/zone.
 func _emit_hit_event(attacker_id: int, ev: Dictionary) -> void:
-	var has_content := int(ev.get("dealt", 0)) > 0 or int(ev.get("mp_burn", 0)) > 0 \
+	var has_eth_fx := ev.has("eth_fx") and typeof(ev["eth_fx"]) == TYPE_DICTIONARY
+	var has_content := has_eth_fx or int(ev.get("dealt", 0)) > 0 or int(ev.get("mp_burn", 0)) > 0 \
 		or int(ev.get("heal", 0)) > 0 or int(ev.get("mp_restore", 0)) > 0 \
 		or bool(ev.get("parried", false)) or bool(ev.get("evaded", false)) or bool(ev.get("invuln", false))
 	if not has_content:
@@ -4226,19 +4282,36 @@ func _emit_hit_event(attacker_id: int, ev: Dictionary) -> void:
 		credit_attacker = attacker_pawn.clone_owner_id
 	if Game.preview:
 		# In preview, the solo human pawn has owner_id == 1 and is_mob == false.
-		if (not is_mob and not is_clone) or credit_attacker == 1:
+		if has_eth_fx or (not is_mob and not is_clone) or credit_attacker == 1:
 			_on_hit_event(ev)
 		return
 	if not (Game.is_server and multiplayer.is_server()):
 		return
+	var sent := {}
 	if not is_mob and not is_clone and Game.players.has(owner_id):
 		Game.send_pawn_hit_event(owner_id, owner_id, ev)
-	if credit_attacker > 0 and credit_attacker != owner_id and Game.players.has(credit_attacker):
+		sent[owner_id] = true
+	if credit_attacker > 0 and not sent.has(credit_attacker) and Game.players.has(credit_attacker):
 		Game.send_pawn_hit_event(credit_attacker, owner_id, ev)
+		sent[credit_attacker] = true
+	if has_eth_fx:
+		for node in get_tree().get_nodes_in_group("players"):
+			var peer_pawn := node as CharacterBody3D
+			if peer_pawn == null or bool(peer_pawn.get("is_mob")) or bool(peer_pawn.get("is_clone")):
+				continue
+			var pid: int = int(peer_pawn.get("owner_id"))
+			if sent.has(pid) or not Game.players.has(pid):
+				continue
+			if absf(peer_pawn.position.y - position.y) > 50.0:
+				continue
+			Game.send_pawn_hit_event(pid, owner_id, ev)
+			sent[pid] = true
 
 
 func _on_hit_event(ev: Dictionary) -> void:
 	CombatText.spawn_event(get_tree(), global_position, ev)
+	if ev.has("eth_fx") and typeof(ev["eth_fx"]) == TYPE_DICTIONARY:
+		EthVfx.spawn_from_event(get_tree(), self, ev["eth_fx"] as Dictionary)
 	var dealt := int(ev.get("dealt", 0))
 	if not bool(ev.get("direct", false)) or dealt <= 0:
 		return
@@ -4331,10 +4404,18 @@ func apply_hero_growth(sync_now: bool = true) -> void:
 	if Game.tower:
 		base_hp = TowerData.scaled_stat(base_hp, Game.tower_perfect_party)
 		base_mp = TowerData.scaled_stat(base_mp, Game.tower_perfect_party)
-	state["rpg_def"] = 0
+	var eq_stats := ItemRules.total_equipment_stats(Game.player_equipment(owner_id))
+	var gear_def := int(eq_stats.get("def", 0))
+	state["rpg_def"] = EthRelicRules.scale_def(gear_def, eth_relic)
+	state["eth_def_bonus"] = EthRelicRules.def_multiplier(eth_relic) - 1.0
 	var champ_mult := Game.champion_stat_multiplier(str(info.get("faction", "")))
 	var new_hp := CastleWarRules.scale_stat(EthRelicRules.scale_stat(base_hp, eth_relic, false), champ_mult)
 	var new_mp := CastleWarRules.scale_stat(EthRelicRules.scale_stat(base_mp, eth_relic, true), champ_mult)
+	if state.has("statuses") and StatusEffects.has(state["statuses"], "eth_water", Game.sim_clock):
+		var water_pct := StatusEffects.value(state["statuses"], "eth_water", "value")
+		var water_bonus := maxi(1, int(round(float(new_hp) * water_pct)))
+		(state["statuses"]["eth_water"] as Dictionary)["hp_bonus"] = float(water_bonus)
+		new_hp += water_bonus
 	var old_hp := maxi(1, int(state["max_hp"]))
 	var old_mp := maxi(1, int(state["max_mp"]))
 	if alive:
@@ -4390,18 +4471,35 @@ func _eth_crit_bonus() -> float:
 	return LevelRules.crit_chance(_hero_level())
 
 
-## Extra crit damage multiplier: +5 points per level, plus the lightning
-## relic's bonus.
+## Extra crit damage multiplier: +5 points per level.
 func _eth_crit_mult_bonus() -> float:
 	if is_mob or is_clone:
 		return 0.0
-	var bonus := LevelRules.crit_damage_bonus(_hero_level())
-	if EthRelicRules.is_elemental(eth_relic):
-		var proc := EthRelicRules.element_proc_spec(eth_relic)
-		bonus += float(proc.get("crit_mult_bonus", 0.0))
-	return bonus
+	return LevelRules.crit_damage_bonus(_hero_level())
 
 
+func _mark_combat(now: float) -> void:
+	last_combat_t = now
+
+
+func is_in_combat(now: float) -> bool:
+	return (now - last_combat_t) <= EthRelicRules.COMBAT_WINDOW
+
+
+func _eth_companion_world_pos() -> Vector3:
+	if _eth_companion != null and is_instance_valid(_eth_companion):
+		return _eth_companion.global_position
+	var yaw := rotation.y
+	var right := Vector3(cos(yaw), 0.0, -sin(yaw))
+	var forward := Vector3(sin(yaw), 0.0, cos(yaw))
+	return global_position + right * EthCompanion.BASE_LOCAL_OFFSET.x + Vector3.UP * EthCompanion.BASE_LOCAL_OFFSET.y + forward * EthCompanion.BASE_LOCAL_OFFSET.z
+
+
+## Attack elemental proc (+7..+20): refine% chance to fire an elemental attack
+## (+50% of triggering hit as magic damage) and leave a 2 s elemental mark. If
+## the target already holds a different element's mark from a different player
+## within 2 s and is not combo-immune, triggers the paraelemental combo (Ice,
+## Ooze, Magma, Ash) for 3 s (1.5 s on bosses) followed by 8 s combo immunity.
 func _trigger_eth_element_proc(target_pawn: CharacterBody3D, result: Dictionary, now: float) -> void:
 	if is_mob or is_clone or not EthRelicRules.has_relic(eth_relic):
 		return
@@ -4409,7 +4507,11 @@ func _trigger_eth_element_proc(target_pawn: CharacterBody3D, result: Dictionary,
 		_eth_companion.pulse_attack(bool(result.get("crit", false)))
 	if not EthRelicRules.is_elemental(eth_relic):
 		return
-	var proc := EthRelicRules.element_proc_spec(eth_relic)
+	if _area_proc_active:
+		if _area_proc_rolled:
+			return
+		_area_proc_rolled = true
+	var proc := EthRelicRules.attack_proc_spec(eth_relic)
 	if proc.is_empty():
 		return
 	if rng.randf() >= float(proc.get("chance", 0.0)):
@@ -4418,38 +4520,145 @@ func _trigger_eth_element_proc(target_pawn: CharacterBody3D, result: Dictionary,
 		_eth_companion.pulse_attack(true)
 	var el := str(proc.get("element", ""))
 	var dealt := int(result.get("dealt", 0))
+	if not target_pawn.alive or dealt <= 0:
+		return
+	var bonus := maxi(1, int(round(float(dealt) * float(proc.get("damage_ratio", EthRelicRules.ATTACK_PROC_RATIO)))))
+	var proc_res: Dictionary = SkillEngine.damage(rng, {}, owner_id, target_pawn.state, bonus, "magic", now, false)
+	var fx_data := {
+		"kind": "attack",
+		"element": el,
+		"from_id": owner_id,
+		"to_id": target_pawn.owner_id,
+		"from_pos": _eth_companion_world_pos(),
+		"to_pos": target_pawn.global_position,
+	}
+	var ev: Dictionary = target_pawn._hit_payload(proc_res, owner_id, position, false)
+	ev["eth_fx"] = fx_data
+	target_pawn._emit_hit_event(owner_id, ev)
+	if bool(proc_res.get("killed", false)) and target_pawn.alive:
+		target_pawn.after_damage(str(info.get("name", "?")), proc_res, owner_id, position, "magic", false)
+		return
+	target_pawn._sync_vitals(now)
+	# Paraelemental mark & combo check.
+	var t_statuses: Dictionary = target_pawn.state["statuses"]
+	var triggered_combo := false
+	if StatusEffects.has(t_statuses, "eth_mark", now):
+		var mark: Dictionary = t_statuses["eth_mark"]
+		var prev_el := str(mark.get("element", ""))
+		var prev_owner := int(mark.get("owner_id", -1))
+		if prev_owner != owner_id and prev_el != el and not StatusEffects.has(t_statuses, "combo_immune", now):
+			var combo := EthRelicRules.combo_for(prev_el, el)
+			if not combo.is_empty():
+				triggered_combo = true
+				t_statuses.erase("eth_mark")
+				var is_boss: bool = bool(target_pawn.is_mob) and bool(target_pawn.info.get("boss", false))
+				var dur := EthRelicRules.combo_duration(float(combo.get("duration", EthRelicRules.COMBO_TIME)), is_boss)
+				var cname := str(combo.get("combo", ""))
+				match cname:
+					"ice":
+						StatusEffects.apply(t_statuses, "freeze", now, dur, {"combo": "ice"})
+					"ooze":
+						StatusEffects.apply(t_statuses, "root", now, dur, {"combo": "ooze"})
+						StatusEffects.apply(t_statuses, "slow", now, dur, {"value": float(combo.get("slow", EthRelicRules.OOZE_SLOW)), "combo": "ooze"})
+					"magma":
+						var burn_dps := maxf(float(combo.get("min_dps", EthRelicRules.MAGMA_MIN_DPS)), float(dealt) * float(combo.get("burn_ratio", EthRelicRules.MAGMA_BURN_RATIO)))
+						StatusEffects.apply(t_statuses, "dot", now, dur, {
+							"dps": burn_dps,
+							"dtype": "magic",
+							"interval": 1.0,
+							"by": owner_id,
+							"by_name": str(info.get("name", "?")),
+							"combo": "magma",
+						})
+					"ash":
+						StatusEffects.apply(t_statuses, "blind", now, dur, {"chance": 1.0, "block_cast": true, "combo": "ash"})
+				StatusEffects.apply(t_statuses, "combo_immune", now, dur + float(combo.get("immune", EthRelicRules.COMBO_IMMUNE)))
+				target_pawn._sync_status_flags(now)
+				target_pawn._emit_hit_event(owner_id, {
+					"attacker_id": owner_id,
+					"direct": false,
+					"eth_fx": {
+						"kind": "combo",
+						"combo": cname,
+						"duration": dur,
+						"to_id": target_pawn.owner_id,
+						"to_pos": target_pawn.global_position,
+					},
+				})
+	if not triggered_combo:
+		t_statuses["eth_mark"] = {
+			"until": now + EthRelicRules.MARK_WINDOW,
+			"at": now,
+			"element": el,
+			"owner_id": owner_id,
+		}
+
+
+## Heal/buff elemental proc (+7..+20): when healing or buffing a target who
+## dealt or took damage in the last 10 s, refine% chance to grant a 5 s buff
+## of strength equal to refine% to whoever was healed or buffed.
+func _trigger_eth_buff_proc(target_pawn: CharacterBody3D, now: float) -> void:
+	if is_mob or is_clone or not EthRelicRules.is_elemental(eth_relic):
+		return
+	if target_pawn == null or not target_pawn.alive:
+		return
+	if not target_pawn.is_in_combat(now):
+		return
+	var spec := EthRelicRules.buff_spec(eth_relic)
+	if spec.is_empty():
+		return
+	if rng.randf() >= float(spec.get("chance", 0.0)):
+		return
+	if _eth_companion != null and is_instance_valid(_eth_companion):
+		_eth_companion.pulse_attack(true)
+	var el := str(spec.get("element", ""))
+	var val := float(spec.get("value", 0.0))
+	var dur := float(spec.get("duration", EthRelicRules.BUFF_TIME))
+	var t_statuses: Dictionary = target_pawn.state["statuses"]
 	match el:
 		"fire":
-			if target_pawn.alive:
-				var dot_data := {
-					"dps": float(proc.get("burn_dps", 6.0)),
-					"dtype": "magic",
-					"interval": 1.0,
-					"by": owner_id,
-					"by_name": str(info.get("name", "?")),
-				}
-				StatusEffects.apply(target_pawn.state["statuses"], "dot", now, float(proc.get("burn_duration", 4.0)), dot_data)
-				target_pawn._sync_status_flags(now)
-		"ice":
-			if target_pawn.alive:
-				StatusEffects.apply(target_pawn.state["statuses"], "slow", now, float(proc.get("slow_duration", 3.0)), {"value": float(proc.get("slow_factor", 0.3))})
-				target_pawn._sync_status_flags(now)
-		"lightning":
-			if target_pawn.alive and dealt > 0:
-				var shock := maxi(4, int(round(float(dealt) * float(proc.get("shock_ratio", 0.16)))))
-				var shock_res: Dictionary = SkillEngine.damage(rng, {}, owner_id, target_pawn.state, shock, "magic", now, false)
-				target_pawn.after_damage(str(info.get("name", "?")), shock_res, owner_id, position, "magic", false)
-		"ether":
-			if alive and dealt > 0:
-				var heal_amt := maxi(3, int(round(float(dealt) * float(proc.get("heal_ratio", 0.14)))))
-				var healed := SkillEngine.heal(state, heal_amt)
-				var mp_gain := SkillEngine.restore_mp(state, int(proc.get("mp_restore", 6)))
-				if healed > 0:
-					_emit_hit_event(owner_id, {"heal": healed, "attacker_id": owner_id, "direct": false})
-				if mp_gain > 0:
-					_emit_hit_event(owner_id, {"mp_restore": mp_gain, "attacker_id": owner_id, "direct": false})
-				if healed > 0 or mp_gain > 0:
-					_sync_vitals(now)
+			StatusEffects.apply(t_statuses, "eth_fire", now, dur, {"value": val})
+		"water":
+			var old_bonus := 0
+			if StatusEffects.has(t_statuses, "eth_water", now):
+				old_bonus = int(round(StatusEffects.value(t_statuses, "eth_water", "hp_bonus")))
+			var base_max := maxi(1, int(target_pawn.state["max_hp"]) - old_bonus)
+			var new_bonus := maxi(1, int(round(float(base_max) * val)))
+			StatusEffects.apply(t_statuses, "eth_water", now, dur, {"value": val, "hp_bonus": float(new_bonus)})
+			var delta_bonus := maxi(0, new_bonus - old_bonus)
+			target_pawn.state["max_hp"] = base_max + new_bonus
+			if delta_bonus > 0:
+				target_pawn.state["hp"] = mini(int(target_pawn.state["max_hp"]), int(target_pawn.state["hp"]) + delta_bonus)
+		"earth":
+			StatusEffects.apply(t_statuses, "eth_earth", now, dur, {"value": val})
+		"air":
+			var was_air := StatusEffects.has(t_statuses, "eth_air", now)
+			StatusEffects.apply(t_statuses, "eth_air", now, dur, {"value": val})
+			if not was_air and target_pawn.state.has("next_cast"):
+				var nc: Dictionary = target_pawn.state["next_cast"]
+				for s_key in nc.keys():
+					var s_idx := int(s_key)
+					if s_idx <= 0:
+						continue
+					var ready_at := float(nc[s_key])
+					if ready_at > now:
+						var new_ready := now + (ready_at - now) * (1.0 - val)
+						nc[s_key] = new_ready
+						target_pawn._note_cast(s_idx, new_ready)
+	target_pawn._sync_vitals(now)
+	target_pawn._sync_status_flags(now)
+	target_pawn._emit_hit_event(owner_id, {
+		"attacker_id": owner_id,
+		"direct": false,
+		"eth_fx": {
+			"kind": "buff",
+			"element": el,
+			"value": val,
+			"duration": dur,
+			"to_id": target_pawn.owner_id,
+			"to_pos": target_pawn.global_position,
+		},
+	})
 
 
 ## Rescale a living tower creature when a teammate drops in mid-floor.
@@ -5902,6 +6111,7 @@ func apply_sync_cast(slot: int, ready_at: float) -> void:
 func apply_sync_status(flags: Dictionary) -> void:
 	_flag_mirror = {
 		"stun": bool(flags.get("stun", false)),
+		"freeze": bool(flags.get("freeze", false)),
 		"root": bool(flags.get("root", false)),
 		"polymorph": bool(flags.get("polymorph", false)),
 		"stealth": bool(flags.get("stealth", false)),

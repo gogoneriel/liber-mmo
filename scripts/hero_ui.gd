@@ -241,16 +241,20 @@ func refresh() -> void:
 		c.queue_free()
 	_stats_box.add_child(MenuTheme.make_label(Locale.line(lang, "hero_stats"), 14, MenuTheme.GOLD))
 	var refine := EthRelicRules.refine_level(Game.eth_equipped) if EthRelicRules.has_relic(Game.eth_equipped) else 0
-	var hp_mult := 1.0 + float(refine) * EthRelicRules.HP_PER_REFINE
-	var mp_mult := 1.0 + float(refine) * EthRelicRules.MP_PER_REFINE
+	var hp_mult := EthRelicRules.hp_multiplier(Game.eth_equipped)
+	var mp_mult := EthRelicRules.mp_multiplier(Game.eth_equipped)
 	var champ_mult := Game.champion_stat_multiplier(Game.my_faction)
 	var eff_hp := CastleWarRules.scale_stat(int(round(float(LevelRules.max_hp(Game.my_class, cur_lvl)) * hp_mult)), champ_mult)
 	var eff_mp := CastleWarRules.scale_stat(int(round(float(LevelRules.max_mp(Game.my_class, cur_lvl)) * mp_mult)), champ_mult)
 	var eff_atk := CastleWarRules.scale_stat(int(round(float(LevelRules.atk(cur_lvl)) * EthRelicRules.damage_multiplier(Game.eth_equipped))), champ_mult)
+	var eq_stats := ItemRules.total_equipment_stats(Game.my_equipment)
+	var eff_def := EthRelicRules.scale_def(int(eq_stats.get("def", 0)), Game.eth_equipped)
+	var def_pct := int(round((EthRelicRules.def_multiplier(Game.eth_equipped) - 1.0) * 100.0))
 	var crit_pct := LevelRules.crit_chance(cur_lvl) * 100.0
 	var crit_dmg_pct := (1.5 + LevelRules.crit_damage_bonus(cur_lvl)) * 100.0
 	_stats_box.add_child(MenuTheme.make_label("HP: %d   ·   MP: %d" % [eff_hp, eff_mp], 13, MenuTheme.TEXT_PRIMARY))
-	_stats_box.add_child(MenuTheme.make_label("%s: %d" % [Locale.line(lang, "hero_atk"), eff_atk], 12, Color(1.0, 0.78, 0.45)))
+	var def_str := ("%d (+%d%%)" % [eff_def, def_pct]) if def_pct > 0 else str(eff_def)
+	_stats_box.add_child(MenuTheme.make_label("%s: %d   ·   DEF: %s" % [Locale.line(lang, "hero_atk"), eff_atk, def_str], 12, Color(1.0, 0.78, 0.45)))
 	if champ_mult > 1.0:
 		var secs := Game.champion_seconds_left()
 		_stats_box.add_child(MenuTheme.make_label(
@@ -262,12 +266,13 @@ func refresh() -> void:
 	_stats_box.add_child(MenuTheme.make_label("%s: %d%%" % [Locale.line(lang, "hero_crit_dmg"), int(round(crit_dmg_pct))], 12, Color(1.0, 0.65, 0.50)))
 	_stats_box.add_child(MenuTheme.make_label("%s: 6.5 m/s" % Locale.line(lang, "hero_speed"), 12, MenuTheme.TEXT_MUTED))
 	if EthRelicRules.has_relic(Game.eth_equipped):
-		var elem := str(Game.eth_equipped.get("element", ""))
+		var elem := EthRelicRules.relic_element(Game.eth_equipped)
+		var elem_tag := (" (%s · %d%%)" % [Locale.line(lang, "eth_elem_" + elem), refine]) if not elem.is_empty() else ""
 		var nft_tag := ("  ·  NFT #%s" % str(Game.eth_equipped.get("token_id", ""))) if EthRelicRules.is_onchain_nft(Game.eth_equipped) else ("  ·  NFT" if EthRelicRules.is_nft(Game.eth_equipped) else "")
 		var stored := EthRelicRules.stored_sleth(Game.eth_equipped)
 		var sleth_tag := ("  ·  " + EthRelicRules.format_sleth_usd(stored, Game.wallet_sleth_price_cents)) if stored > 0 else ""
 		_stats_box.add_child(MenuTheme.make_label(
-			"%s: ETH +%d%s%s%s" % [Locale.line(lang, "hero_relic"), refine, (" (" + elem.to_upper() + ")") if not elem.is_empty() else "", nft_tag, sleth_tag],
+			"%s: ETH +%d%s%s%s" % [Locale.line(lang, "hero_relic"), refine, elem_tag, nft_tag, sleth_tag],
 			12,
 			MenuTheme.GOLD_BRIGHT
 		))

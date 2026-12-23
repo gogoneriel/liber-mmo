@@ -50,12 +50,12 @@ static func run() -> Dictionary:
 		failures.append("duplicate, non-decimal, below +5, and above +20 rows are dropped, got %d" % nfts.size())
 	elif str((nfts[0] as Dictionary)["el"]) != "":
 		failures.append("the element exists only from +7")
-	elif str((nfts[1] as Dictionary)["el"]) != "ice" or not bool((nfts[1] as Dictionary)["locked"]):
-		failures.append("a +8 keeps its element and the escrow lock")
+	elif str((nfts[1] as Dictionary)["el"]) != "water" or not bool((nfts[1] as Dictionary)["locked"]):
+		failures.append("a +8 keeps its migrated element (ice -> water) and the escrow lock")
 	elif int((nfts[2] as Dictionary)["ss"]) != 0 or str((nfts[2] as Dictionary)["el"]) != "":
 		failures.append("negative stored SLETH clamps to zero and +6 has no element")
-	elif int((nfts[3] as Dictionary)["lv"]) != 20 or str((nfts[3] as Dictionary)["el"]) != "ether":
-		failures.append("a +20 NFT keeps level 20 and ether element")
+	elif int((nfts[3] as Dictionary)["lv"]) != 20 or str((nfts[3] as Dictionary)["el"]) != "earth":
+		failures.append("a +20 NFT keeps level 20 and migrated earth element (ether -> earth)")
 	if WalletNftClaim.usable_nfts(ok).size() != 2:
 		failures.append("unlocked NFTs count is 2")
 	if WalletNftClaim.locked_nfts(ok).size() != 2:

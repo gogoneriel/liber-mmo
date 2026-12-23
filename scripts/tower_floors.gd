@@ -212,7 +212,7 @@ static func spec(floor_n: int) -> Dictionary:
 	var braziers: Array[Vector3] = []
 	var altar_lights: Array[Vector3] = []
 	var enemies: Array = []
-	var weakness := ""
+	var element := ""
 	var modifier := ""
 
 	# Shared structural anchors: exit stairs in the west arch and entrance slab.
@@ -319,8 +319,8 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("warrior", true, Vector3(-38.0, 1.5, 0.0)),
 			]
 		6:
-			# Floor 6 (Tier II - Obsidian Vaults): Ember Crossing — weak to Ice.
-			weakness = "ice"
+			# Floor 6 (Tier II - Obsidian Vaults): Ember Crossing — Fire monsters, weak to Water.
+			element = "fire"
 			_add_piece(pieces, "tower_env_floor", Vector3(-22.0, 0.0, 0.0), 0.0, 26.0, "slab")
 			_add_interior_wall(pieces, obstacles, Vector3(-22.0, 0.0, 0.0), 0.0, 9.0)
 			_add_pillar(pieces, obstacles, Vector3(-12.0, 0.0, -12.0), 0.0)
@@ -339,8 +339,8 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("black_mage", true, Vector3(-40.0, 1.5, 0.0)),
 			]
 		7:
-			# Floor 7: Obsidian Chokepoint — narrow central bridge flanked by ruined walls.
-			weakness = "lightning"
+			# Floor 7: Obsidian Chokepoint — Earth monsters, weak to Air.
+			element = "earth"
 			_add_piece(pieces, "tower_env_floor", Vector3(-16.0, 0.0, 0.0), 0.0, 18.0, "slab")
 			_add_piece(pieces, "tower_env_floor", Vector3(-34.0, 0.004, 0.0), 0.0, 20.0, "slab")
 			_add_interior_wall(pieces, obstacles, Vector3(-24.0, 0.0, -11.0), 90.0, 9.0)
@@ -357,8 +357,8 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("paladin", true, Vector3(-40.0, 1.5, 0.0)),
 			]
 		8:
-			# Floor 8: Ash Catacomb — four-altar ritual diamond.
-			weakness = "fire"
+			# Floor 8: Ash Catacomb — Air monsters, weak to Fire.
+			element = "air"
 			modifier = "arcane_surge"
 			_add_piece(pieces, "tower_env_floor", Vector3(-26.0, 0.0, 0.0), 45.0, 28.0, "slab")
 			_add_altar(pieces, obstacles, altar_lights, Vector3(-15.0, 0.0, 0.0), 90.0)
@@ -377,8 +377,8 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("archer", true, Vector3(-41.0, 1.5, 0.0)),
 			]
 		9:
-			# Floor 9: Stalker's Labyrinth — asymmetric pillars & fallen knights.
-			weakness = "ether"
+			# Floor 9: Stalker's Labyrinth — Water monsters, weak to Earth.
+			element = "water"
 			modifier = "ambush"
 			_add_piece(pieces, "tower_env_floor", Vector3(-20.0, 0.0, -8.0), 15.0, 18.0, "slab")
 			_add_piece(pieces, "tower_env_floor", Vector3(-32.0, 0.004, 8.0), 30.0, 18.0, "slab")
@@ -396,8 +396,8 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("assassin", true, Vector3(-40.0, 1.5, 0.0)),
 			]
 		10:
-			# Floor 10 (Milestone II): Obsidian Council — Twin Bosses (Melee + Ranged)!
-			weakness = "ice"
+			# Floor 10 (Milestone II): Obsidian Council — Fire monsters, weak to Water.
+			element = "fire"
 			modifier = "twin_wardens"
 			_add_piece(pieces, "tower_env_floor", Vector3(-28.0, 0.0, 0.0), 0.0, 32.0, "slab")
 			_add_interior_wall(pieces, obstacles, Vector3(-14.0, 0.0, -15.0), 45.0, 8.5)
@@ -417,8 +417,8 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("black_mage", true, Vector3(-39.0, 1.5, 7.5)),
 			]
 		11:
-			# Floor 11 (Tier III - Gilded Sanctum): Hall of Lumen — grand colonnade.
-			weakness = "fire"
+			# Floor 11 (Tier III - Gilded Sanctum): Hall of Lumen — Air monsters, weak to Fire.
+			element = "air"
 			_add_piece(pieces, "tower_env_floor", Vector3(-24.0, 0.0, 0.0), 22.5, 28.0, "slab")
 			for x in [-10.0, -20.0, -30.0, -40.0]:
 				_add_pillar(pieces, obstacles, Vector3(x, 0.0, -11.0), 0.0)
@@ -436,8 +436,8 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("white_mage", true, Vector3(-40.0, 1.5, 0.0)),
 			]
 		12:
-			# Floor 12: Sunlit Bastion — twin shield walls with flanking archers.
-			weakness = "lightning"
+			# Floor 12: Sunlit Bastion — Earth monsters, weak to Air.
+			element = "earth"
 			modifier = "bastion"
 			_add_piece(pieces, "tower_env_floor", Vector3(-28.0, 0.0, 0.0), 0.0, 28.0, "slab")
 			_add_interior_wall(pieces, obstacles, Vector3(-18.0, 0.0, -7.0), 90.0, 7.5)
@@ -457,8 +457,8 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("paladin", true, Vector3(-41.0, 1.5, 0.0)),
 			]
 		13:
-			# Floor 13: Sanctuary of Mirrors — triangular altar formation.
-			weakness = "ether"
+			# Floor 13: Sanctuary of Mirrors — Water monsters, weak to Earth.
+			element = "water"
 			modifier = "sanctum_trial"
 			_add_piece(pieces, "tower_env_floor", Vector3(-24.0, 0.0, 0.0), 30.0, 30.0, "slab")
 			_add_altar(pieces, obstacles, altar_lights, Vector3(-14.0, 0.0, -9.0), 45.0)
@@ -476,8 +476,8 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("archer", true, Vector3(-40.0, 1.5, 0.0)),
 			]
 		14:
-			# Floor 14: Broken Nave — ruined diagonal walls split north and south flanks.
-			weakness = "ice"
+			# Floor 14: Broken Nave — Fire monsters, weak to Water.
+			element = "fire"
 			_add_piece(pieces, "tower_env_floor", Vector3(-18.0, 0.0, 0.0), 0.0, 20.0, "slab")
 			_add_piece(pieces, "tower_env_floor", Vector3(-34.0, 0.004, 0.0), 22.5, 22.0, "slab")
 			_add_interior_wall(pieces, obstacles, Vector3(-16.0, 0.0, -8.0), 35.0, 8.5)
@@ -496,8 +496,8 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("warrior", true, Vector3(-41.0, 1.5, 0.0)),
 			]
 		15:
-			# Floor 15 (Milestone III): Sanctum Wardens — Cathedral Square + Twin Bosses.
-			weakness = "fire"
+			# Floor 15 (Milestone III): Sanctum Wardens — Air monsters, weak to Fire.
+			element = "air"
 			modifier = "twin_wardens"
 			_add_piece(pieces, "tower_env_floor", Vector3(-26.0, 0.0, 0.0), 0.0, 34.0, "slab")
 			for pos in [Vector3(-14.0, 0.0, -12.0), Vector3(-14.0, 0.0, 12.0), Vector3(-26.0, 0.0, -16.0), Vector3(-26.0, 0.0, 16.0), Vector3(-38.0, 0.0, -12.0), Vector3(-38.0, 0.0, 12.0)]:
@@ -518,8 +518,8 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("white_mage", true, Vector3(-39.0, 1.5, 6.5)),
 			]
 		16:
-			# Floor 16 (Tier IV - Astral Abyss): Rift Pillars — arcane ambush ring.
-			weakness = "lightning"
+			# Floor 16 (Tier IV - Astral Abyss): Rift Pillars — Earth monsters, weak to Air.
+			element = "earth"
 			modifier = "arcane_surge"
 			_add_piece(pieces, "tower_env_floor", Vector3(-26.0, 0.0, 0.0), 22.5, 30.0, "slab")
 			for i in 8:
@@ -541,8 +541,8 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("black_mage", true, Vector3(-41.0, 1.5, 0.0)),
 			]
 		17:
-			# Floor 17: Abyssal Gauntlet — staggered ruin walls and sniper pockets.
-			weakness = "fire"
+			# Floor 17: Abyssal Gauntlet — Air monsters, weak to Fire.
+			element = "air"
 			_add_piece(pieces, "tower_env_floor", Vector3(-16.0, 0.0, 0.0), 0.0, 16.0, "slab")
 			_add_piece(pieces, "tower_env_floor", Vector3(-34.0, 0.004, 0.0), 0.0, 24.0, "slab")
 			_add_interior_wall(pieces, obstacles, Vector3(-14.0, 0.0, 0.0), 90.0, 8.5)
@@ -561,8 +561,8 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("archer", true, Vector3(-41.0, 1.5, 0.0)),
 			]
 		18:
-			# Floor 18: Void Reliquary — triple altar corridor with heavy frontline.
-			weakness = "ether"
+			# Floor 18: Void Reliquary — Water monsters, weak to Earth.
+			element = "water"
 			modifier = "bastion"
 			_add_piece(pieces, "tower_env_floor", Vector3(-26.0, 0.0, 0.0), 45.0, 32.0, "slab")
 			_add_altar(pieces, obstacles, altar_lights, Vector3(-14.0, 0.0, 0.0), 90.0)
@@ -584,8 +584,8 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("assassin", true, Vector3(-41.0, 1.5, 0.0)),
 			]
 		19:
-			# Floor 19: Antechamber of the Spire — full six-class gauntlet.
-			weakness = "ice"
+			# Floor 19: Antechamber of the Spire — Fire monsters, weak to Water.
+			element = "fire"
 			modifier = "sanctum_trial"
 			_add_piece(pieces, "tower_env_floor", Vector3(-24.0, 0.0, 0.0), 0.0, 32.0, "slab")
 			_add_interior_wall(pieces, obstacles, Vector3(-18.0, 0.0, -13.0), 60.0, 8.5)
@@ -607,8 +607,8 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("warrior", true, Vector3(-41.0, 1.5, 0.0)),
 			]
 		_:
-			# Floor 20 (Grand Finale): Crown of the Infinite Spire — Twin Sovereigns!
-			weakness = "ether"
+			# Floor 20 (Grand Finale): Crown of the Infinite Spire — Water monsters, weak to Earth.
+			element = "water"
 			modifier = "abyss_finale"
 			_add_piece(pieces, "tower_env_floor", Vector3(-26.0, 0.0, 0.0), 22.5, 36.0, "slab")
 			_add_altar(pieces, obstacles, altar_lights, Vector3(-14.0, 0.0, -12.0), 45.0)
@@ -644,11 +644,12 @@ static func spec(floor_n: int) -> Dictionary:
 		base_theme["fog_density"] = float(base_theme["fog_density"]) + float(clamped - 1) * 0.0005
 	var loop := loop_count(clamped)
 	if loop >= 1:
-		if weakness.is_empty():
-			weakness = str(EthRelicRules.ELEMENTS[(clamped - 1) % EthRelicRules.ELEMENTS.size()])
+		if element.is_empty():
+			element = str(EthRelicRules.ELEMENTS[(clamped - 1) % EthRelicRules.ELEMENTS.size()])
 		var tint_t := minf(0.32, float(loop) * 0.11)
 		base_theme["ambient"] = (base_theme["ambient"] as Color).lerp(Color(0.36, 0.14, 0.42), tint_t)
 		base_theme["fog"] = (base_theme["fog"] as Color).lerp(Color(0.08, 0.02, 0.10), tint_t)
+	var weakness := EthRelicRules.counter_of(element)
 	var tier_key := "tower_tier_lower_mines" if is_lower_mines else str(base_theme["tier_key"])
 	var name_key := ("tower_lm_f%d" % clamped) if is_lower_mines else ("tower_f%d" % number)
 	return {
@@ -660,6 +661,7 @@ static func spec(floor_n: int) -> Dictionary:
 		"tier_key": tier_key,
 		"name_key": name_key,
 		"modifier": modifier,
+		"element": element,
 		"weakness": weakness,
 		"milestone": is_milestone(clamped),
 		"theme": base_theme,
@@ -1277,6 +1279,8 @@ static func spec_for_dungeon(dungeon_id: String, local_floor: int) -> Dictionary
 		lm["is_final_floor"] = (fl >= DungeonRules.FLOORS_PER_DUNGEON)
 		lm["tier"] = int(dspec["tier"])
 		lm["tier_key"] = str(dspec["name_key"])
+		lm["element"] = str(dspec.get("element", ""))
+		lm["weakness"] = str(dspec.get("weakness", ""))
 		return lm
 
 	# Build base structural arena from the chosen stone blueprint (6..20 or 2..20
@@ -1340,6 +1344,7 @@ static func spec_for_dungeon(dungeon_id: String, local_floor: int) -> Dictionary
 	base["tier"] = int(dspec["tier"])
 	base["tier_key"] = str(dspec["name_key"])
 	base["name_key"] = str(dspec["name_key"])
+	base["element"] = str(dspec.get("element", ""))
 	base["weakness"] = str(dspec.get("weakness", ""))
 	base["milestone"] = (fl == DungeonRules.FLOORS_PER_DUNGEON)
 	base["theme"] = theme

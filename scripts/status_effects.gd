@@ -24,10 +24,18 @@ const POLYMORPH_SPEED := 0.8
 
 ## Beneficial keys Dispel Shot can remove.
 ## "unbreakable" is intentionally omitted so Dispel Shot cannot strip it.
-const BENEFICIAL := ["bless", "guardian", "haste", "evasion", "absorb", "mana_shield", "stance", "regen", "hot", "leech", "aegis", "skill_ward", "blade_storm", "crit_buff", "damage_buff", "sanctuary"]
+const BENEFICIAL := [
+	"bless", "guardian", "haste", "evasion", "absorb", "mana_shield",
+	"stance", "regen", "hot", "leech", "aegis", "skill_ward", "blade_storm",
+	"crit_buff", "damage_buff", "sanctuary",
+	"eth_fire", "eth_water", "eth_earth", "eth_air",
+]
 
-## Harmful keys Cleanse removes, stun first so "the first debuff" can be a stun.
-const HARMFUL := ["stun", "sleep", "polymorph", "root", "silence", "blind", "shrink", "slow", "vulnerability", "dot", "provoke"]
+## Harmful keys Cleanse removes, stun/freeze first so "the first debuff" can be hard CC.
+const HARMFUL := ["stun", "freeze", "sleep", "polymorph", "root", "silence", "blind", "shrink", "slow", "vulnerability", "dot", "provoke"]
+
+## Internal tracking keys omitted from HUD badge pills.
+const INTERNAL_KEYS := ["eth_mark", "combo_immune"]
 
 
 static func has(statuses: Dictionary, key: String, now: float) -> bool:
@@ -74,24 +82,26 @@ static func value(statuses: Dictionary, key: String, field: String) -> float:
 	return 0.0
 
 
-## Stun, sleep or polymorph blocks skills and the Golpe.
+## Stun, freeze, sleep or polymorph blocks skills and the Golpe.
 static func can_act(statuses: Dictionary, now: float) -> bool:
-	return not has(statuses, "stun", now) and not has(statuses, "polymorph", now) and not has(statuses, "sleep", now)
+	return not has(statuses, "stun", now) and not has(statuses, "freeze", now) and not has(statuses, "polymorph", now) and not has(statuses, "sleep", now)
 
 
-## Stun, sleep and root block movement; polymorph only slows it.
+## Stun, freeze, sleep and root block movement; polymorph only slows it.
 static func can_move(statuses: Dictionary, now: float) -> bool:
-	return not has(statuses, "stun", now) and not has(statuses, "root", now) and not has(statuses, "sleep", now)
+	return not has(statuses, "stun", now) and not has(statuses, "freeze", now) and not has(statuses, "root", now) and not has(statuses, "sleep", now)
 
 
-## Movement speed multiplier: haste stacks with slow; polymorph walks at 0.8;
-## stun and root stop the pawn completely.
+## Movement speed multiplier: haste and eth_air stack with slow; polymorph
+## walks at 0.8; stun, freeze and root stop the pawn completely.
 static func speed_factor(statuses: Dictionary, now: float) -> float:
 	if not can_move(statuses, now):
 		return 0.0
 	var factor := 1.0
 	if has(statuses, "haste", now):
 		factor *= 1.0 + value(statuses, "haste", "value")
+	if has(statuses, "eth_air", now):
+		factor *= 1.0 + value(statuses, "eth_air", "value")
 	if has(statuses, "slow", now):
 		factor *= 1.0 - value(statuses, "slow", "value")
 	if has(statuses, "polymorph", now):
@@ -248,7 +258,8 @@ static func kill_echo(statuses: Dictionary, now: float) -> bool:
 static func flags(statuses: Dictionary, now: float) -> Dictionary:
 	return {
 		"stun": has(statuses, "stun", now),
-		"root": has(statuses, "root", now) and not has(statuses, "stun", now),
+		"freeze": has(statuses, "freeze", now),
+		"root": has(statuses, "root", now) and not has(statuses, "stun", now) and not has(statuses, "freeze", now),
 		"polymorph": has(statuses, "polymorph", now),
 		"stealth": has(statuses, "stealth", now),
 		"sleep": has(statuses, "sleep", now),
@@ -260,6 +271,7 @@ static func flags(statuses: Dictionary, now: float) -> Dictionary:
 ## and the HUD status row.
 const BADGES := {
 	"stun": {"code": "STN", "color": Color(1.0, 0.85, 0.25), "debuff": true},
+	"freeze": {"code": "FRZ", "color": Color(0.52, 0.90, 1.0), "debuff": true},
 	"root": {"code": "ROT", "color": Color(0.85, 0.55, 0.25), "debuff": true},
 	"silence": {"code": "SIL", "color": Color(0.75, 0.75, 0.85), "debuff": true},
 	"blind": {"code": "BLD", "color": Color(0.55, 0.55, 0.6), "debuff": true},
@@ -290,6 +302,10 @@ const BADGES := {
 	"unbreakable": {"code": "IMM", "color": Color(0.95, 0.35, 0.22), "debuff": false},
 	"damage_buff": {"code": "DMG", "color": Color(1.0, 0.55, 0.35), "debuff": false},
 	"trap": {"code": "TRP", "color": Color(0.9, 0.45, 0.2), "debuff": false},
+	"eth_fire": {"code": "EF+", "color": Color(1.0, 0.48, 0.18), "debuff": false},
+	"eth_water": {"code": "EW+", "color": Color(0.28, 0.78, 1.0), "debuff": false},
+	"eth_earth": {"code": "EE+", "color": Color(0.84, 0.62, 0.30), "debuff": false},
+	"eth_air": {"code": "EA+", "color": Color(0.70, 0.96, 0.98), "debuff": false},
 }
 
 
@@ -298,6 +314,8 @@ const BADGES := {
 static func visible_statuses(statuses: Dictionary, now: float) -> Dictionary:
 	var active := {}
 	for key in statuses:
+		if INTERNAL_KEYS.has(str(key)):
+			continue
 		var entry: Variant = statuses[key]
 		if entry is Dictionary:
 			var until := float((entry as Dictionary).get("until", -1.0))

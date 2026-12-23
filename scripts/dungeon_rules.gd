@@ -57,7 +57,7 @@ const DUNGEONS := {
 		"trash": ["mine_goblin", "mine_raider", "mine_ogre"],
 		"boss": "mine_warchief",
 		"boss_class": "warrior",
-		"weakness": "",
+		"element": "",
 		"clear_eth_shards": 2,
 	},
 	DUNGEON_ELVEN_WARD: {
@@ -75,7 +75,7 @@ const DUNGEONS := {
 		"trash": ["ward_sentinel", "ward_archer", "ward_blade", "ward_hound"],
 		"boss": "ward_treant",
 		"boss_class": "paladin",
-		"weakness": "fire",
+		"element": "air",
 		"clear_eth_shards": 3,
 	},
 	DUNGEON_CONSTRUCT_FORGES: {
@@ -93,7 +93,7 @@ const DUNGEONS := {
 		"trash": ["forge_stitched", "forge_artificer", "forge_clay_golem"],
 		"boss": "forge_colossus",
 		"boss_class": "warrior",
-		"weakness": "lightning",
+		"element": "fire",
 		"clear_eth_shards": 4,
 	},
 	DUNGEON_UNDERDARK_BREACH: {
@@ -111,7 +111,7 @@ const DUNGEONS := {
 		"trash": ["breach_flayer", "breach_hulk"],
 		"boss": "breach_maw",
 		"boss_class": "black_mage",
-		"weakness": "ice",
+		"element": "earth",
 		"clear_eth_shards": 5,
 	},
 	DUNGEON_SCROLL_VAULTS: {
@@ -129,7 +129,7 @@ const DUNGEONS := {
 		"trash": ["vault_hammerer", "vault_automaton"],
 		"boss": "vault_maw_colossus",
 		"boss_class": "paladin",
-		"weakness": "ether",
+		"element": "water",
 		"clear_eth_shards": 7,
 	},
 	DUNGEON_MYTHALLAR_SANCTUM: {
@@ -147,7 +147,7 @@ const DUNGEONS := {
 		"trash": ["sanctum_shade", "sanctum_fiend", "sanctum_arcanist"],
 		"boss": "sanctum_horror",
 		"boss_class": "black_mage",
-		"weakness": "ether",
+		"element": "air",
 		"clear_eth_shards": 9,
 	},
 	DUNGEON_OBSIDIAN_SPIRE: {
@@ -173,7 +173,7 @@ const DUNGEONS := {
 		"boss": "floor_warden",
 		"boss_alt": "tower_eye",
 		"boss_class": "warrior",
-		"weakness": "ether",
+		"element": "fire",
 		"clear_eth_shards": 12,
 	},
 }
@@ -273,7 +273,12 @@ static func normalize_dungeon(raw: String) -> String:
 
 
 static func dungeon_spec(dungeon_id: String) -> Dictionary:
-	return DUNGEONS.get(normalize_dungeon(dungeon_id), DUNGEONS[DUNGEON_LOWER_MINES])
+	var raw: Dictionary = DUNGEONS.get(normalize_dungeon(dungeon_id), DUNGEONS[DUNGEON_LOWER_MINES])
+	var out: Dictionary = raw.duplicate()
+	var el := str(out.get("element", ""))
+	out["element"] = el
+	out["weakness"] = EthRelicRules.counter_of(el)
+	return out
 
 
 static func dungeon_index(dungeon_id: String) -> int:

@@ -1294,15 +1294,21 @@ func _build_refine_tab() -> void:
 		bcol.add_child(hdr_lbl)
 
 		var desc_lbl := Label.new()
-		var elem_dmg_pct := int(round((0.06 + 0.03 * float(maxi(0, tier - 1))) * 100.0))
 		desc_lbl.text = (
-			"%s  ·  +%d%% bônus elemental (+25%% contra fraqueza)  ·  %d%% de chance ao acertar" if is_pt
-			else "%s  ·  +%d%% elemental bonus (+25%% vs weakness)  ·  %d%% proc chance on hit"
-		) % [elem_desc, elem_dmg_pct, chance_pct]
+			"%s  ·  %d%% de chance (ataque +50%% ou buff +%d%% por 5 s)  ·  +25%% contra fraqueza" if is_pt
+			else "%s  ·  %d%% proc chance (attack +50%% or +%d%% 5 s buff)  ·  +25%% vs weakness"
+		) % [elem_desc, chance_pct, chance_pct]
 		desc_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		desc_lbl.add_theme_font_size_override("font_size", 12)
 		desc_lbl.add_theme_color_override("font_color", MenuTheme.TEXT_PRIMARY)
 		bcol.add_child(desc_lbl)
+
+		var combo_lbl := Label.new()
+		combo_lbl.text = Locale.line(Game.lang, "eth_combo_hint")
+		combo_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		combo_lbl.add_theme_font_size_override("font_size", 11)
+		combo_lbl.add_theme_color_override("font_color", Color(0.76, 0.88, 1.0))
+		bcol.add_child(combo_lbl)
 
 		var sealed_lbl := Label.new()
 		sealed_lbl.text = (
@@ -1355,6 +1361,12 @@ func _build_refine_tab() -> void:
 			ebtn.pressed.connect(_choose_element.bind(elem_code))
 			erow.add_child(ebtn)
 		ecol.add_child(erow)
+		var combo_info := Label.new()
+		combo_info.text = Locale.line(Game.lang, "eth_combo_hint")
+		combo_info.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		combo_info.add_theme_font_size_override("font_size", 11)
+		combo_info.add_theme_color_override("font_color", Color(0.76, 0.88, 1.0))
+		ecol.add_child(combo_info)
 	elem_card.add_child(ecol)
 	_tab_body.add_child(elem_card)
 
@@ -1367,6 +1379,8 @@ func _relic_stats_line(relic: Dictionary) -> String:
 	var dmg_pct := int(round((EthRelicRules.damage_multiplier(relic, "") - 1.0) * 100.0))
 	var hp_pct := int(round((EthRelicRules.hp_multiplier(relic) - 1.0) * 100.0))
 	var line := Locale.line(Game.lang, "eth_stat_summary") % [dmg_pct, hp_pct]
+	if EthRelicRules.is_elemental(relic):
+		line += "  ·  %d%% proc" % int(round(EthRelicRules.proc_chance(relic) * 100.0))
 	if EthRelicRules.is_onchain_nft(relic):
 		line += "  ·  NFT #%s" % str(relic.get("token_id", ""))
 	elif EthRelicRules.is_nft(relic):

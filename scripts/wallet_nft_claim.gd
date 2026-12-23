@@ -21,7 +21,7 @@ const MIN_NFT_LEVEL := 5
 const MAX_NFT_LEVEL := 20
 const MAX_TOKEN_ID_DIGITS := 78
 const MAX_HUNDREDTHS := 1000000000000
-const ELEMENTS := ["", "fire", "ice", "lightning", "ether"]
+const ELEMENTS := ["", "fire", "water", "air", "earth"]
 
 
 static func sign_claim(payload: Dictionary, secret: String) -> String:
@@ -109,7 +109,7 @@ static func _sanitize_nfts(raw: Variant) -> Array:
 		var lv := int(d.get("lv", 0))
 		if lv < MIN_NFT_LEVEL or lv > MAX_NFT_LEVEL:
 			continue
-		var el := str(d.get("el", "")).strip_edges().to_lower()
+		var el := EthRelicRules.migrate_element(str(d.get("el", "")))
 		if not ELEMENTS.has(el):
 			el = ""
 		# The element exists only from +7.
