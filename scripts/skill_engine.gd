@@ -43,6 +43,9 @@ static func can_cast(caster: Dictionary, skill: Dictionary, slot: int, now: floa
 	# Silence blocks skills only. The Golpe never asks can_cast.
 	if not ignore_cc and StatusEffects.has(statuses, "silence", now):
 		return "silence"
+	# Ash paraelemental blind also blocks skill casting.
+	if not ignore_cc and StatusEffects.has(statuses, "blind", now) and bool((statuses["blind"] as Dictionary).get("block_cast", false)):
+		return "blind"
 	if float(caster.get("mp", 0.0)) < float(skill.get("mp", 0.0)):
 		return "mp"
 	# ETH Shards are checked only when the caller knows the bag (the local
@@ -60,9 +63,12 @@ static func can_cast(caster: Dictionary, skill: Dictionary, slot: int, now: floa
 ## The exit of a broken stealth rides on this cast.
 static func commit(caster: Dictionary, skill: Dictionary, slot: int, now: float) -> void:
 	caster["mp"] = float(caster.get("mp", 0.0)) - float(skill.get("mp", 0.0))
-	var next_cast: Dictionary = caster.get("next_cast", {})
-	next_cast[slot] = now + float(skill.get("cooldown", 0.0))
 	var statuses: Dictionary = caster.get("statuses", {})
+	var cd := float(skill.get("cooldown", 0.0))
+	if StatusEffects.has(statuses, "eth_air", now):
+		cd *= maxf(0.1, 1.0 - StatusEffects.value(statuses, "eth_air", "value"))
+	var next_cast: Dictionary = caster.get("next_cast", {})
+	next_cast[slot] = now + cd
 	var released := StatusEffects.release_on_action(statuses)
 	if bool(released.get("broke", false)):
 		caster["stealth_exit"] = str(released.get("exit", ""))
@@ -135,6 +141,8 @@ static func damage(
 		dmg *= BLESS_MULT
 	if StatusEffects.has(attacker_statuses, "damage_buff", now):
 		dmg *= 1.0 + StatusEffects.value(attacker_statuses, "damage_buff", "value")
+	if StatusEffects.has(attacker_statuses, "eth_fire", now):
+		dmg *= 1.0 + StatusEffects.value(attacker_statuses, "eth_fire", "value")
 	if StatusEffects.has(attacker_statuses, "provoke", now):
 		var redirect: int = int(StatusEffects.value(attacker_statuses, "provoke", "by"))
 		if redirect != int(target.get("id", -1)):
@@ -143,6 +151,14 @@ static func damage(
 		dmg *= 1.0 + StatusEffects.value(statuses, "vulnerability", "value")
 	if StatusEffects.has(statuses, "guardian", now):
 		dmg *= GUARDIAN_MULT
+	var rpg_def := int(target.get("rpg_def", 0))
+	if rpg_def > 0:
+		dmg *= 100.0 / (100.0 + float(rpg_def))
+	var def_pct := float(target.get("eth_def_bonus", 0.0))
+	if StatusEffects.has(statuses, "eth_earth", now):
+		def_pct += StatusEffects.value(statuses, "eth_earth", "value")
+	if def_pct > 0.0:
+		dmg /= (1.0 + def_pct)
 	if is_direct:
 		dmg = _apply_aegis(statuses, now, dmg, result)
 	if damage_type == "physical" and StatusEffects.has(statuses, "absorb", now):

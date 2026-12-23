@@ -66,6 +66,31 @@ static func spawn_event(tree: SceneTree, world_pos: Vector3, ev: Dictionary) -> 
 	var mp_restore := int(ev.get("mp_restore", 0))
 	if mp_restore > 0:
 		_spawn_one(world, world_pos, "+%d MP" % mp_restore, MP_BLUE, 40, 0.92, "heal", 0.95)
+	if ev.has("eth_fx") and typeof(ev["eth_fx"]) == TYPE_DICTIONARY:
+		var fx: Dictionary = ev["eth_fx"]
+		var fx_kind := str(fx.get("kind", ""))
+		if fx_kind == "combo":
+			var cname := str(fx.get("combo", ""))
+			var cpal := EthRelicRules.combo_palette(cname)
+			var ccol: Color = cpal.get("core", CRIT_GOLD)
+			var label := "✦ %s!" % cname.to_upper()
+			match cname:
+				"ice":
+					label = "✦ ICE FREEZE!"
+				"ooze":
+					label = "✦ OOZE ROOT!"
+				"magma":
+					label = "✦ MAGMA BURN!"
+				"ash":
+					label = "✦ ASH BLIND!"
+			_spawn_one(world, world_pos, label, ccol, 58, 1.35, "block", 1.25)
+		elif fx_kind == "buff":
+			var el := str(fx.get("element", ""))
+			var epal := EthRelicRules.element_palette(el)
+			var ecol: Color = epal.get("core", HEAL_GREEN)
+			var pct := int(round(float(fx.get("value", 0.0)) * 100.0))
+			var btag := "+%d%% %s" % [pct, el.to_upper()]
+			_spawn_one(world, world_pos, btag, ecol, 46, 1.15, "heal", 1.12)
 
 
 static func spawn_gold(tree: SceneTree, world_pos: Vector3, amount: int) -> void:

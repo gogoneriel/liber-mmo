@@ -965,6 +965,8 @@ func _build_plan() -> void:
 			_plan_mob()
 		"aim":
 			_plan_aim()
+		"eth-play":
+			_plan_eth_play()
 		"castle-duel":
 			if is_aethor:
 				_plan_castle_duel_verifier()
@@ -1478,6 +1480,8 @@ func _do_act(act: String, step: Dictionary) -> void:
 			Game.request_castle_war_enlist(false)
 		"cw_superchat":
 			Game.request_war_superchat("Avancar na Reliquia Central!")
+		"eth_play_run":
+			_run_eth_play_check()
 
 
 ## Walk at the mob and keep swinging the basic attack; done once it dies.
@@ -1519,3 +1523,118 @@ func _kill_mob_step(step: Dictionary, delta: float) -> bool:
 		cd = 0.45
 	notes["attack_cd"] = cd
 	return false
+
+
+func _plan_eth_play() -> void:
+	steps = [
+		{"type": "wait", "time": 1.2},
+		{"type": "act", "act": "eth_play_run"},
+		{"type": "wait", "time": 0.6},
+	]
+
+
+func _run_eth_play_check() -> void:
+	var hero := me()
+	var world := get_tree().get_first_node_in_group("world")
+	if hero == null or world == null:
+		printerr("play: FAIL missing hero or world")
+		finished = true
+		get_tree().quit(1)
+		return
+	var mob: CharacterBody3D = null
+	var best_d := 1e9
+	for node in get_tree().get_nodes_in_group("players"):
+		var cand := node as CharacterBody3D
+		if cand == null or not bool(cand.get("is_mob")) or not bool(cand.get("alive")):
+			continue
+		var d := cand.global_position.distance_to(hero.global_position)
+		if d < best_d:
+			best_d = d
+			mob = cand
+	if mob == null:
+		printerr("play: FAIL no alive mob in solo field")
+		finished = true
+		get_tree().quit(1)
+		return
+
+	# Position hero & mob on an open patch close together for clear framing and keep mob alive for all checks.
+	var dir := Vector3(0.0, 0.0, -1.0)
+	var base_pos := Vector3(hero.global_position.x + 6.0, hero.global_position.y, hero.global_position.z - 6.0)
+	hero.global_position = base_pos
+	mob.global_position = base_pos + dir * 4.5
+	hero.rotation.y = atan2(dir.x, dir.z)
+	hero.set("_cam_yaw", 0.35)
+	mob.state["max_hp"] = 12000
+	mob.state["hp"] = 12000
+	var now := Game.clock()
+	hero.call("_mark_combat", now)
+	mob.call("_mark_combat", now)
+
+	var saw: Array[String] = []
+	# 1. Hero (+20 Water) attack proc -> bonus magic hit + 2 s water mark + attack_water VFX.
+	var hp_pre := int(mob.state.get("hp", 12000))
+	for _i in 120:
+		hero.call("_trigger_eth_element_proc", mob, {"dealt": 80, "crit": false}, Game.clock())
+		if StatusEffects.has(mob.state["statuses"], "eth_mark", Game.clock()):
+			break
+	if StatusEffects.has(mob.state["statuses"], "eth_mark", Game.clock()) and int(mob.state.get("hp", 12000)) < hp_pre:
+		saw.append("attack_water")
+
+	# 2. Test clone (+20 Air, distinct owner_id) hits the marked mob -> Ice combo (freeze + combo_immune).
+	var side := Vector3(-dir.z, 0.0, dir.x)
+	var clone: CharacterBody3D = world.call("spawn_shadow_clone", hero, hero.global_position + side * 2.2, hero.rotation.y, Game.clock() + 30.0, 1.0, 0)
+	if clone != null:
+		clone.set("is_clone", false)
+		clone.set("owner_id", 999001)
+		clone.set("eth_relic", EthRelicRules.sanitize_relic({"refine": 20, "element": "air"}))
+		for _i in 120:
+			clone.call("_trigger_eth_element_proc", mob, {"dealt": 80, "crit": false}, Game.clock())
+			if StatusEffects.has(mob.state["statuses"], "freeze", Game.clock()):
+				break
+		var mst: Dictionary = mob.state["statuses"]
+		if StatusEffects.has(mst, "freeze", Game.clock()) \
+				and not StatusEffects.has(mst, "eth_mark", Game.clock()) \
+				and StatusEffects.has(mst, "combo_immune", Game.clock()):
+			saw.append("ice_combo")
+
+	# 3. Hero self-heal buff proc while in combat -> eth_water (+20% max HP + heal + buff_water VFX).
+	var max_hp_pre := int(hero.state.get("max_hp", 100))
+	hero.state["hp"] = maxi(1, max_hp_pre - 200)
+	var hero_hp_pre := int(hero.state["hp"])
+	for _i in 120:
+		hero.call("_trigger_eth_buff_proc", hero, Game.clock())
+		if StatusEffects.has(hero.state["statuses"], "eth_water", Game.clock()):
+			break
+	if StatusEffects.has(hero.state["statuses"], "eth_water", Game.clock()) \
+			and int(hero.state.get("max_hp", 0)) > max_hp_pre \
+			and int(hero.state.get("hp", 0)) > hero_hp_pre:
+		saw.append("water_buff")
+
+	# Spawn a fresh attack_water surge so all three visuals (attack wave, ice prison, water aura) show in the frame.
+	EthVfx.spawn_from_event(get_tree(), mob, {
+		"kind": "attack",
+		"element": "water",
+		"from_pos": hero.global_position + Vector3(0.0, 1.6, 0.0),
+		"to_pos": mob.global_position,
+	})
+
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+	await get_tree().process_frame
+
+	var shot_path := "/tmp/eth_rework_play.png"
+	var vp := get_viewport()
+	if vp != null and vp.get_texture() != null:
+		var img := vp.get_texture().get_image()
+		if img != null and not img.is_empty():
+			img.save_png(shot_path)
+	var ok := saw.has("attack_water") and saw.has("ice_combo") and saw.has("water_buff")
+	if ok:
+		print("play: ok path=%s saw=%s" % [shot_path, ",".join(saw)])
+	else:
+		printerr("play: FAIL saw=%s" % ",".join(saw))
+	finished = true
+	get_tree().quit(0 if ok else 1)

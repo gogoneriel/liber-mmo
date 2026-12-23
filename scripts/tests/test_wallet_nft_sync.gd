@@ -29,8 +29,8 @@ static func run() -> Dictionary:
 	if str(r1.get("event_kind", "")) != "awakened":
 		failures.append("legacy +5 -> +7 Ether must emit awakened, got: " + str(r1.get("event_kind", "")))
 	var eq1: Dictionary = r1.get("equipped", {})
-	if str(eq1.get("token_id", "")) != "1" or EthRelicRules.refine_level(eq1) != 7 or EthRelicRules.relic_element(eq1) != "ether":
-		failures.append("equipped must become NFT #1 +7 ether, got: " + str(eq1))
+	if str(eq1.get("token_id", "")) != "1" or EthRelicRules.refine_level(eq1) != 7 or EthRelicRules.relic_element(eq1) != "earth":
+		failures.append("equipped must become NFT #1 +7 earth (migrated from ether), got: " + str(eq1))
 	if EthRelicRules.stored_sleth(eq1) != 520:
 		failures.append("stored sLETH must be 520 (5.2 sLETH), got: " + str(EthRelicRules.stored_sleth(eq1)))
 	if (r1.get("spares", []) as Array).size() != 0:

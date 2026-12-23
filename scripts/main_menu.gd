@@ -2386,7 +2386,7 @@ func _start_tower() -> void:
 func _apply_eth_preview_arg(spec_text: String) -> void:
 	var parts := spec_text.split(":")
 	var refine := clampi(int(parts[0]) if parts.size() >= 1 else 7, 0, EthRelicRules.MAX_REFINE)
-	var elem := parts[1].strip_edges().to_lower() if parts.size() >= 2 else "ether"
+	var elem := parts[1].strip_edges().to_lower() if parts.size() >= 2 else "fire"
 	Game.eth_equipped = EthRelicRules.sanitize_relic({"refine": refine, "element": elem})
 	Game.eth_shards = maxi(Game.eth_shards, 25)
 	Game.gold = maxi(Game.gold, 300)

@@ -82,10 +82,29 @@ chat. Nations, colors and classes stay exactly as in `vision.md`.
 - From +5 on, a failure destroys the item. With SLETH protection on, the item
   stays at the same level.
 - At +5 the Ethereum is an NFT (a flag on the item). An item can hold SLETH from
-  its first protected attempt, which is the one from +4 to +5. At +7 it becomes elemental (Fire, Ice, Lightning, Ether).
-- Equipped bonus: +10% HP, MP and ATK per refine level (+200% at +20), applied
-  as `(class base + level growth) * (1 + 0.10 * refine)`. The old crit bonus is
-  gone; the elemental on-hit procs stay.
+  its first protected attempt, which is the one from +4 to +5. At +7 it becomes
+  elemental: **Fire**, **Water**, **Air**, or **Earth** (legacy saved elements
+  migrate automatically: Ice → Water, Lightning → Air, Ether → Earth).
+- Equipped bonus: **+1% HP, MP, ATK and DEF per refine level** (+20% at +20),
+  replacing the old +10%/level and flat elemental damage bonuses.
+- Floor/dungeon weakness remains **+25%** when attacking with the counter
+  element (**Water > Fire > Air > Earth > Water**).
+- Elemental proc chance equals the refine level (+7 = 7%, +20 = 20%):
+  - **Attack proc:** rolls on basic attacks and damaging skills (area skills
+    roll once per cast on the first target hit). Deals **+50% of the hit** as
+    bonus magic damage (Fireball, Water wave, converging Earth waves, Air
+    tornado) and leaves a **2 s elemental mark**.
+  - **Paraelemental combos (3 s, half on bosses, then 8 s combo immunity):**
+    hitting a marked target within 2 s with a different, non-opposite element
+    from another player consumes the mark: **Air + Water = Ice** (freeze),
+    **Water + Earth = Ooze** (root + 50% slow), **Earth + Fire = Magma** (heavy
+    burn DoT), **Fire + Air = Ash** (blind + cannot cast). Opposite pairs
+    (Fire + Water, Air + Earth) do nothing extra.
+  - **Heal / buff proc:** when healing or buffing a target who dealt or took
+    damage in the last 10 s, rolls the same refine% chance for a **5 s buff**
+    with strength equal to the refine% (Fire = +damage, Water = +max HP and
+    heals that delta, Earth = +DEF, Air = faster skill cooldowns and movement
+    speed).
 
 ## 5. SLETH protection (real Arbitrum sLETH + SlethStakingV3)
 

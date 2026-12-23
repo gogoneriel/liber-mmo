@@ -2,7 +2,7 @@ class_name EthCompanion
 extends Node3D
 ## Pran-style floating Ethereum crystal companion that hovers beside the
 ## character's shoulder and channels ETH Relic power (+0..+20). Dormant silver
-## prism below +7; awakens into vivid Fire, Ice, Lightning, or Ether elemental
+## prism below +7; awakens into vivid Fire, Water, Air, or Earth elemental
 ## forms at +7, growing extra rings, shards, and crystalline wings at +12,
 ## +16, and +20. Procedural 3D meshes so no external asset is needed.
 

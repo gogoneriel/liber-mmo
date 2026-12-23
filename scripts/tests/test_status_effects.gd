@@ -144,4 +144,21 @@ static func run() -> Dictionary:
 	if int((s["regen"] as Dictionary)["amount"]) != 2:
 		failures.append("warrior regen is not 2 HP per tick")
 
+	# Elemental ETH statuses: freeze stops move+act; eth_air boosts speed; internal marks hidden.
+	s = {}
+	StatusEffects.apply(s, "freeze", 0.0, 3.0)
+	if StatusEffects.can_move(s, 1.0) or StatusEffects.can_act(s, 1.0) or not is_zero_approx(StatusEffects.speed_factor(s, 1.0)):
+		failures.append("freeze did not halt movement and actions")
+	s = {}
+	StatusEffects.apply(s, "eth_air", 0.0, 5.0, {"value": 0.20})
+	if not is_equal_approx(StatusEffects.speed_factor(s, 1.0), 1.20):
+		failures.append("eth_air 20% buff did not boost speed_factor to 1.20")
+	StatusEffects.apply(s, "eth_mark", 0.0, 2.0, {"element": "fire", "owner_id": 1})
+	StatusEffects.apply(s, "combo_immune", 0.0, 8.0)
+	var vis := StatusEffects.visible_statuses(s, 1.0)
+	if vis.has("eth_mark") or vis.has("combo_immune"):
+		failures.append("internal status leaked into visible_statuses: " + str(vis))
+	if not vis.has("eth_air"):
+		failures.append("eth_air missing from visible_statuses")
+
 	return {"pass": failures.is_empty(), "failures": failures}

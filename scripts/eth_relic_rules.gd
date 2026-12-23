@@ -3,9 +3,9 @@ extends RefCounted
 ## Pure static rules for the Ethereum Knowledge quest, ETH Shard drops,
 ## equippable ETH Relic (+0 to +20), refining that destroys the item from +5
 ## unless SLETH protects it, the NFT mark at +5, and +7 Elemental Awakening
-## (Fire, Ice, Lightning, Ether). SLETH here is a counter inside the game:
-## no chain, no contract, no real money (docs/design/economy.md, section 5).
-## No scene tree and no disk I/O.
+## (Fire, Water, Air, Earth) with paraelemental combos (Ice, Ooze, Magma, Ash).
+## SLETH here is a counter inside the game: no chain, no contract, no real money
+## (docs/design/economy.md, section 5). No scene tree and no disk I/O.
 
 
 const MAX_REFINE := 20
@@ -34,13 +34,47 @@ const SHARDS_CAP := 999
 const MAX_SPARES := 12
 const SAFEGUARD_CAP := 99
 
-## Equipped bonus per refine level, multiplicative with class base and level
-## growth: base x (1 + 0.10 x refine). Crit no longer comes from refining.
-const DMG_PER_REFINE := 0.10
-const HP_PER_REFINE := 0.10
-const MP_PER_REFINE := 0.10
+## Equipped bonus per refine level: +1% HP, MP, ATK and DEF per level (+20% at +20).
+const DMG_PER_REFINE := 0.01
+const HP_PER_REFINE := 0.01
+const MP_PER_REFINE := 0.01
+const DEF_PER_REFINE := 0.01
 
-const ELEMENTS := ["fire", "ice", "lightning", "ether"]
+## Counter-element floor weakness bonus (+25% damage vs monsters weak to this element).
+const FLOOR_WEAKNESS_BONUS := 0.25
+
+## Attack proc, heal/buff proc, and paraelemental combo timings and ratios.
+const ATTACK_PROC_RATIO := 0.50
+const MARK_WINDOW := 2.0
+const COMBO_TIME := 3.0
+const COMBO_IMMUNE := 8.0
+const BUFF_TIME := 5.0
+const COMBAT_WINDOW := 10.0
+const OOZE_SLOW := 0.50
+const MAGMA_BURN_RATIO := 0.35
+const MAGMA_MIN_DPS := 12.0
+
+const ELEMENTS := ["fire", "water", "air", "earth"]
+const COMBOS := ["ice", "ooze", "magma", "ash"]
+
+## Legacy -> new element migration (ice -> water, lightning -> air, ether -> earth).
+const LEGACY_ELEMENT_MAP := {
+	"fire": "fire",
+	"water": "water",
+	"air": "air",
+	"earth": "earth",
+	"ice": "water",
+	"lightning": "air",
+	"ether": "earth",
+}
+
+## Counter cycle: Water beats Fire, Fire beats Air, Air beats Earth, Earth beats Water.
+const COUNTER_OF := {
+	"fire": "water",
+	"air": "fire",
+	"earth": "air",
+	"water": "earth",
+}
 
 ## Success chance indexed by target refine level (1..20).
 const REFINE_ODDS := {
@@ -61,20 +95,43 @@ const ELEMENT_COLORS := {
 		"mid": Color(1.0, 0.44, 0.14),
 		"rim": Color(0.82, 0.12, 0.06),
 	},
+	"water": {
+		"core": Color(0.88, 0.98, 1.0),
+		"mid": Color(0.18, 0.68, 1.0),
+		"rim": Color(0.08, 0.32, 0.85),
+	},
+	"air": {
+		"core": Color(0.96, 0.99, 1.0),
+		"mid": Color(0.66, 0.93, 0.96),
+		"rim": Color(0.38, 0.72, 0.84),
+	},
+	"earth": {
+		"core": Color(0.98, 0.92, 0.74),
+		"mid": Color(0.76, 0.52, 0.24),
+		"rim": Color(0.42, 0.30, 0.16),
+	},
+}
+
+const COMBO_COLORS := {
 	"ice": {
 		"core": Color(0.92, 0.99, 1.0),
-		"mid": Color(0.32, 0.84, 1.0),
-		"rim": Color(0.14, 0.42, 0.92),
+		"mid": Color(0.46, 0.88, 1.0),
+		"rim": Color(0.18, 0.52, 0.94),
 	},
-	"lightning": {
-		"core": Color(0.96, 0.94, 1.0),
-		"mid": Color(0.54, 0.46, 1.0),
-		"rim": Color(0.24, 0.74, 1.0),
+	"ooze": {
+		"core": Color(0.76, 0.94, 0.58),
+		"mid": Color(0.36, 0.56, 0.26),
+		"rim": Color(0.24, 0.20, 0.14),
 	},
-	"ether": {
-		"core": Color(0.96, 1.0, 0.90),
-		"mid": Color(0.34, 0.96, 0.72),
-		"rim": Color(1.0, 0.84, 0.34),
+	"magma": {
+		"core": Color(1.0, 0.88, 0.46),
+		"mid": Color(1.0, 0.34, 0.08),
+		"rim": Color(0.32, 0.10, 0.08),
+	},
+	"ash": {
+		"core": Color(0.84, 0.82, 0.84),
+		"mid": Color(0.44, 0.40, 0.44),
+		"rim": Color(0.16, 0.14, 0.18),
 	},
 }
 
@@ -83,11 +140,17 @@ static func empty_relic() -> Dictionary:
 	return {}
 
 
+static func migrate_element(element: String) -> String:
+	var clean := element.strip_edges().to_lower()
+	return str(LEGACY_ELEMENT_MAP.get(clean, ""))
+
+
 ## `sleth` is the SLETH stored inside the item, in hundredths. The key is
 ## left out while it is zero. `token_id` is set only for verified onchain NFTs.
 static func new_relic(refine: int = 0, element: String = "", sleth: int = 0, token_id: String = "") -> Dictionary:
 	var r := clampi(refine, 0, MAX_REFINE)
-	var el := element if (r >= ELEMENTAL_MIN_REFINE and is_valid_element(element)) else ""
+	var migrated := migrate_element(element)
+	var el := migrated if (r >= ELEMENTAL_MIN_REFINE and is_valid_element(migrated)) else ""
 	var out := {"refine": r, "element": el}
 	if sleth > 0:
 		out["sleth"] = sleth
@@ -150,7 +213,7 @@ static func relic_element(relic: Dictionary) -> String:
 		return ""
 	if refine_level(relic) < ELEMENTAL_MIN_REFINE:
 		return ""
-	var el := str(relic.get("element", ""))
+	var el := migrate_element(str(relic.get("element", "")))
 	return el if is_valid_element(el) else ""
 
 
@@ -176,9 +239,24 @@ static func element_tier(refine: int) -> int:
 
 
 static func element_palette(element: String) -> Dictionary:
-	if ELEMENT_COLORS.has(element):
-		return ELEMENT_COLORS[element]
+	var migrated := migrate_element(element)
+	if ELEMENT_COLORS.has(migrated):
+		return ELEMENT_COLORS[migrated]
 	return ELEMENT_COLORS[""]
+
+
+static func combo_palette(combo: String) -> Dictionary:
+	var clean := combo.strip_edges().to_lower()
+	if COMBO_COLORS.has(clean):
+		return COMBO_COLORS[clean]
+	return ELEMENT_COLORS[""]
+
+
+## Counter element that deals +25% damage to monsters of `element`:
+## Water beats Fire, Fire beats Air, Air beats Earth, Earth beats Water.
+static func counter_of(element: String) -> String:
+	var migrated := migrate_element(element)
+	return str(COUNTER_OF.get(migrated, ""))
 
 
 ## Trash drop chance: the per-floor step is 1, 1, 2, 2, 3, 3 ... percent, added
@@ -202,17 +280,16 @@ static func roll_shard_drop(rng: RandomNumberGenerator, floor_n: int, is_boss: b
 
 
 ## Stat multipliers (1.0 when unequipped or +0).
+## Only refining (+1% per level) plus +25% against a floor weak to this element.
 static func damage_multiplier(relic: Dictionary, floor_weakness: String = "") -> float:
 	if not has_relic(relic):
 		return 1.0
 	var r := refine_level(relic)
 	var mult := 1.0 + float(r) * DMG_PER_REFINE
-	if is_elemental(relic):
-		var tier := element_tier(r)
-		var elem_bonus := 0.06 + 0.03 * float(tier - 1)
-		if not floor_weakness.is_empty() and floor_weakness == relic_element(relic):
-			elem_bonus += 0.25
-		mult += elem_bonus
+	if is_elemental(relic) and not floor_weakness.is_empty():
+		var w := migrate_element(floor_weakness)
+		if not w.is_empty() and w == relic_element(relic):
+			mult += FLOOR_WEAKNESS_BONUS
 	return mult
 
 
@@ -228,11 +305,23 @@ static func mp_multiplier(relic: Dictionary) -> float:
 	return 1.0 + float(refine_level(relic)) * MP_PER_REFINE
 
 
+static func def_multiplier(relic: Dictionary) -> float:
+	if not has_relic(relic):
+		return 1.0
+	return 1.0 + float(refine_level(relic)) * DEF_PER_REFINE
+
+
 static func scale_stat(base: int, relic: Dictionary, is_mp: bool = false) -> int:
 	if base <= 0 or not has_relic(relic):
 		return base
 	var mult := mp_multiplier(relic) if is_mp else hp_multiplier(relic)
 	return maxi(1, int(round(float(base) * mult)))
+
+
+static func scale_def(base: int, relic: Dictionary) -> int:
+	if base <= 0 or not has_relic(relic):
+		return base
+	return maxi(1, int(round(float(base) * def_multiplier(relic))))
 
 
 static func scale_damage(amount: int, relic: Dictionary, floor_weakness: String = "") -> int:
@@ -357,39 +446,95 @@ static func format_sleth_usd(hundredths: int, price_cents: int = 0) -> String:
 	return "%s (~$%.2f)" % [base, usd]
 
 
-## Elemental on-hit combat proc specification when an awakened ETH Relic hits.
-static func element_proc_spec(relic: Dictionary) -> Dictionary:
+## Proc chance equals the refine level as a percent (+7 -> 0.07, +20 -> 0.20).
+static func proc_chance(relic: Dictionary) -> float:
+	if not is_elemental(relic):
+		return 0.0
+	return float(refine_level(relic)) / 100.0
+
+
+## Elemental attack proc specification: +50% of triggering hit as magic damage,
+## plus a 2 s elemental mark on the target for paraelemental combos.
+static func attack_proc_spec(relic: Dictionary) -> Dictionary:
 	if not is_elemental(relic):
 		return {}
 	var el := relic_element(relic)
-	var tier := element_tier(refine_level(relic))
-	match el:
-		"fire":
+	return {
+		"element": el,
+		"chance": proc_chance(relic),
+		"damage_ratio": ATTACK_PROC_RATIO,
+		"mark_window": MARK_WINDOW,
+		"vfx": el,
+	}
+
+
+## Backward-compatible alias for attack_proc_spec.
+static func element_proc_spec(relic: Dictionary) -> Dictionary:
+	return attack_proc_spec(relic)
+
+
+## Elemental heal/buff proc specification: 5 s buff with strength equal to
+## refine level (+7 -> 7%, +20 -> 20%) on whoever was healed or buffed.
+static func buff_spec(relic: Dictionary) -> Dictionary:
+	if not is_elemental(relic):
+		return {}
+	var el := relic_element(relic)
+	var pct := proc_chance(relic)
+	return {
+		"element": el,
+		"chance": pct,
+		"value": pct,
+		"duration": BUFF_TIME,
+		"status": "eth_" + el,
+	}
+
+
+## D&D paraelemental combo for two different elements landing within 2 s from
+## two different players. Opposite pairs (Fire+Water, Air+Earth) and identical
+## elements return {}.
+static func combo_for(elem_a: String, elem_b: String) -> Dictionary:
+	var a := migrate_element(elem_a)
+	var b := migrate_element(elem_b)
+	if a.is_empty() or b.is_empty() or a == b:
+		return {}
+	var pair := [a, b]
+	pair.sort()
+	var key := "%s+%s" % [str(pair[0]), str(pair[1])]
+	match key:
+		"air+water":
 			return {
-				"element": "fire",
-				"chance": 0.22 + 0.05 * float(tier - 1),
-				"burn_dps": 4.0 + 2.0 * float(tier),
-				"burn_duration": 4.0,
+				"combo": "ice",
+				"elements": ["air", "water"],
+				"duration": COMBO_TIME,
+				"immune": COMBO_IMMUNE,
 			}
-		"ice":
+		"earth+water":
 			return {
-				"element": "ice",
-				"chance": 0.24 + 0.05 * float(tier - 1),
-				"slow_factor": minf(0.50, 0.25 + 0.05 * float(tier)),
-				"slow_duration": 3.0,
+				"combo": "ooze",
+				"elements": ["water", "earth"],
+				"duration": COMBO_TIME,
+				"immune": COMBO_IMMUNE,
+				"slow": OOZE_SLOW,
 			}
-		"lightning":
+		"earth+fire":
 			return {
-				"element": "lightning",
-				"chance": 0.20 + 0.05 * float(tier - 1),
-				"shock_ratio": 0.12 + 0.04 * float(tier),
-				"crit_mult_bonus": 0.20 + 0.05 * float(tier - 1),
+				"combo": "magma",
+				"elements": ["earth", "fire"],
+				"duration": COMBO_TIME,
+				"immune": COMBO_IMMUNE,
+				"burn_ratio": MAGMA_BURN_RATIO,
+				"min_dps": MAGMA_MIN_DPS,
 			}
-		"ether":
+		"air+fire":
 			return {
-				"element": "ether",
-				"chance": 0.25 + 0.05 * float(tier - 1),
-				"heal_ratio": 0.10 + 0.04 * float(tier),
-				"mp_restore": 4 + 2 * tier,
+				"combo": "ash",
+				"elements": ["fire", "air"],
+				"duration": COMBO_TIME,
+				"immune": COMBO_IMMUNE,
 			}
 	return {}
+
+
+## Bosses suffer half the combo duration.
+static func combo_duration(base_duration: float, is_boss: bool) -> float:
+	return base_duration * 0.5 if is_boss else base_duration
