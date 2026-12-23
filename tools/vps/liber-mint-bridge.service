@@ -10,7 +10,7 @@ Group=liber
 WorkingDirectory=/opt/liber-mmo/tools/vps
 EnvironmentFile=/etc/liber-mmo/auth.env
 Environment="LIBER_WALLET_BASE_URL=https://wallet.liberether.com"
-Environment="LIBER_MINT_GRANTS_PATH=/opt/liber-mmo/.local/share/godot/app_userdata/LiberEther MMO/server_mint_grants.cfg"
+Environment="LIBER_MINT_GRANTS_PATH=/opt/liber-mmo/.local/share/godot/app_userdata/Dungeons and Wars/server_mint_grants.cfg"
 ExecStart=/usr/bin/python3 /opt/liber-mmo/tools/vps/mmo_mint_bridge.py
 Restart=always
 RestartSec=3

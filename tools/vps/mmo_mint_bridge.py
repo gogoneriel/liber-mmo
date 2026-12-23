@@ -309,7 +309,7 @@ def main() -> int:
         print("[mint-bridge] LIBER_MMO_AUTH_SECRET is required", file=sys.stderr)
         return 1
 
-    default_cfg = Path.home() / ".local/share/godot/app_userdata/LiberEther MMO/server_mint_grants.cfg"
+    default_cfg = Path.home() / ".local/share/godot/app_userdata/Dungeons and Wars/server_mint_grants.cfg"
     grants_path = Path(os.environ.get("LIBER_MINT_GRANTS_PATH", str(default_cfg)))
     userdata_dir = grants_path.parent
     state_path = grants_path.with_suffix(".sent.json")

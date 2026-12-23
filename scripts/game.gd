@@ -16,7 +16,7 @@ const TOWER_PORT_COUNT := 1
 const WAR_DEMO_PORT := 7780
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "37"
+const BUILD_ID := "38"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
@@ -424,6 +424,7 @@ var c_ground_drops := {}       # drop_id -> drop dict visible in my current zone
 var _peer_npc_quests := {}     # peer_id -> npc_quests state dict
 var _peer_zones := {}          # peer_id -> zone_id
 var _peer_dungeon_pvp := {}    # peer_id -> bool
+var _peer_dungeon_travel_at := {} # peer_id -> {key, t} duplicate-travel guard
 var _peer_dungeon_floor := {}  # peer_id -> int (1..5)
 var _ground_drops := {}        # drop_id -> ground drop dict
 var _next_drop_id := 1
@@ -450,6 +451,8 @@ func _mount_assets_pack() -> void:
 func _ready() -> void:
 	_release_tab_from_menus()
 	_eth_rng.randomize()
+	if DisplayServer.get_name() != "headless":
+		_migrate_legacy_userdata()
 	_load_client_auth_from_env()
 	settings = SettingsStore.load_settings()
 	server_region = ServerRegionRules.sanitize_region_id(settings.get("server_region", ServerRegionRules.DEFAULT_REGION_ID))
@@ -469,6 +472,63 @@ func _ready() -> void:
 
 func _apply_initial_video_settings() -> void:
 	SettingsStore.apply_video_to_engine(settings, get_viewport())
+
+
+## One-time migration from legacy user:// app directory ("LiberEther MMO")
+## into the current app directory ("Dungeons and Wars") so players keep local
+## characters, session, and settings across the Build 36+ rename without
+## clobbering any characters already created under the new name.
+func _migrate_legacy_userdata() -> void:
+	var cur_dir := OS.get_user_data_dir()
+	var legacy_dir := cur_dir.get_base_dir().path_join("LiberEther MMO")
+	if legacy_dir == cur_dir:
+		return
+	var marker_path := "user://legacy_migrated.cfg"
+	var marker := ConfigFile.new()
+	if marker.load(marker_path) == OK and bool(marker.get_value("migration", "done", false)):
+		return
+	# Copy simple config files only if absent in the current user:// folder.
+	for fname in ["settings.cfg", "session.cfg"]:
+		var cur_cfg := ConfigFile.new()
+		if cur_cfg.load("user://" + fname) == OK:
+			continue
+		var old_cfg := ConfigFile.new()
+		if old_cfg.load(legacy_dir.path_join(fname)) == OK:
+			old_cfg.save("user://" + fname)
+	# Merge local character roster: keep all current slots and append missing
+	# legacy slots (by char_id) up to the roster cap.
+	var old_roster := ConfigFile.new()
+	if old_roster.load(legacy_dir.path_join("roster_local.cfg")) == OK:
+		var new_roster := ConfigFile.new()
+		new_roster.load(LOCAL_ROSTER_PATH)
+		var changed := false
+		for sec in old_roster.get_sections():
+			if not old_roster.has_section_key(sec, "slots"):
+				continue
+			var old_slots := CharacterRosterRules.sanitize_roster(old_roster.get_value(sec, "slots", []))
+			if old_slots.is_empty():
+				continue
+			var cur_slots := CharacterRosterRules.sanitize_roster(new_roster.get_value(sec, "slots", []))
+			var seen := {}
+			for s in cur_slots:
+				seen[str((s as Dictionary).get("id", ""))] = true
+			var sec_changed := false
+			for s in old_slots:
+				var sid := str((s as Dictionary).get("id", ""))
+				if sid.is_empty() or seen.has(sid):
+					continue
+				if cur_slots.size() >= CharacterRosterRules.MAX_SLOTS:
+					break
+				cur_slots.append(s)
+				seen[sid] = true
+				sec_changed = true
+			if sec_changed:
+				new_roster.set_value(sec, "slots", CharacterRosterRules.sanitize_roster(cur_slots))
+				changed = true
+		if changed:
+			new_roster.save(LOCAL_ROSTER_PATH)
+	marker.set_value("migration", "done", true)
+	marker.save(marker_path)
 
 
 func update_settings(patch: Dictionary, save_disk: bool = true) -> void:
@@ -1066,6 +1126,7 @@ func _on_peer_disconnected(id: int) -> void:
 	_peer_npc_quests.erase(id)
 	_peer_zones.erase(id)
 	_peer_dungeon_pvp.erase(id)
+	_peer_dungeon_travel_at.erase(id)
 	_peer_dungeon_floor.erase(id)
 	_peer_duel_stats.erase(id)
 	_guild_invites.erase(id)
@@ -10413,6 +10474,10 @@ func server_travel_dungeon(dungeon_id: String, local_floor: int = 1, pvp: bool =
 		return
 	var did := DungeonRules.normalize_dungeon(dungeon_id)
 	var fl := DungeonRules.clamp_floor(local_floor)
+	var tkey := "%s:%d:%s" % [did, fl, "pvp" if pvp else "pve"]
+	var last_tr: Dictionary = _peer_dungeon_travel_at.get(sender, {})
+	if str(last_tr.get("key", "")) == tkey and (sim_clock - float(last_tr.get("t", -999.0))) < 1.0:
+		return
 	if fl > 1:
 		var world_chk := _world_node()
 		var prev_zone := player_zone(sender)
@@ -10422,6 +10487,7 @@ func server_travel_dungeon(dungeon_id: String, local_floor: int = 1, pvp: bool =
 		if not can_step or world_chk == null or not world_chk.has_method("mmorpg_dungeon_portal_open") or not world_chk.mmorpg_dungeon_portal_open(did, pvp, prev_fl):
 			_send_mmorpg_feedback(sender, "Derrote o chefe do andar atual para abrir a passagem.")
 			return
+	_peer_dungeon_travel_at[sender] = {"key": tkey, "t": sim_clock}
 	_srv_travel_dungeon_peer(sender, did, fl, pvp)
 
 
@@ -10449,19 +10515,21 @@ func _srv_travel_dungeon_peer(sender: int, did: String, fl: int, pvp: bool) -> v
 	pawn.position = dest
 	pawn.velocity = Vector3.ZERO
 	pawn.intent = Vector2.ZERO
-	if pawn.has_method("_note_position"):
-		pawn._note_position()
 	_sync_players()
 	_pawn_last_sync.clear()
 	var deadline := 0.0
 	if world != null and world.has_method("mmorpg_dungeon_portal_deadline"):
 		deadline = float(world.mmorpg_dungeon_portal_deadline(did, pvp, fl))
+	# Send sync_peer_dungeon BEFORE _note_position() so the client builds the
+	# dungeon floor colliders and updates zone/floor tags before receiving snaps.
 	if is_peer_live(sender):
 		sync_peer_dungeon.rpc_id(sender, did, fl, pvp, dest, deadline, sim_clock)
 		for did_drop in _ground_drops.keys():
 			var d: Dictionary = _ground_drops[did_drop]
 			if str(d.get("zone_id", "")) == did and absf((d["pos"] as Vector3).y - dest.y) <= 50.0:
 				sync_ground_drop_added.rpc_id(sender, int(did_drop), did, d["pos"], str(d["rarity"]), d["loot"])
+	if pawn.has_method("_note_position"):
+		pawn._note_position()
 	print("[game] peer %d dungeon_travel zone=%s floor=%d pvp=%s y=%.0f" % [sender, did, fl, str(pvp), dest.y])
 	_push_wallet(sender)
 	_srv_persist_peer_character(sender, false)
@@ -10487,8 +10555,11 @@ func sync_peer_dungeon(dungeon_id: String, local_floor: int, pvp: bool, dest: Ve
 		local_pawn.info["zone_id"] = my_zone_id
 		local_pawn.info["tower_floor"] = my_dungeon_floor
 		local_pawn.info["dungeon_pvp"] = my_dungeon_pvp
-		local_pawn.position = dest
-		local_pawn.velocity = Vector3.ZERO
+		if local_pawn.has_method("on_zone_teleported"):
+			local_pawn.on_zone_teleported(dest)
+		else:
+			local_pawn.position = dest
+			local_pawn.velocity = Vector3.ZERO
 	zone_changed.emit(my_zone_id)
 	dungeon_floor_changed.emit(my_zone_id, my_dungeon_floor, my_dungeon_pvp, my_dungeon_portal_until)
 	var dspec := DungeonRules.dungeon_spec(my_zone_id)
@@ -10593,8 +10664,12 @@ func sync_peer_zone(zone_id: String, tower_floor_n: int, dest: Vector3) -> void:
 	if local_pawn != null:
 		local_pawn.info["zone_id"] = my_zone_id
 		local_pawn.info["tower_floor"] = tower_floor_n
-		local_pawn.position = dest
-		local_pawn.velocity = Vector3.ZERO
+		local_pawn.info["dungeon_pvp"] = false
+		if local_pawn.has_method("on_zone_teleported"):
+			local_pawn.on_zone_teleported(dest)
+		else:
+			local_pawn.position = dest
+			local_pawn.velocity = Vector3.ZERO
 	zone_changed.emit(my_zone_id)
 	var zname := str(ZoneRules.zone_spec(my_zone_id).get("name", my_zone_id))
 	mmorpg_feedback.emit("Zona: %s" % zname)

@@ -633,7 +633,7 @@ static func spec(floor_n: int) -> Dictionary:
 				_mob("black_mage", true, Vector3(-39.0, 1.5, 6.5)),
 			]
 
-	enemies = _pad_trash(enemies, TowerData.TRASH_PER_FLOOR)
+	enemies = _pad_trash(enemies, TowerData.TRASH_PER_FLOOR, obstacles)
 	var is_lower_mines := clamped <= TowerData.LOWER_MINES_MAX_FLOOR
 	if is_lower_mines:
 		enemies = _apply_lower_mines_roster(enemies, clamped)
@@ -785,8 +785,9 @@ static func _add_rail_line(pieces: Array, start_pos: Vector3, end_pos: Vector3, 
 		_add_piece(pieces, "lower_mines/mine_rail", pos, yaw_deg, 2.65, "width")
 
 
-## Ensure every floor has at least `want` non-boss posts far from the entrance.
-static func _pad_trash(enemies: Array, want: int) -> Array:
+## Ensure every floor has at least `want` non-boss posts far from the entrance
+## and clear of obstacle colliders.
+static func _pad_trash(enemies: Array, want: int, obstacles: Array = []) -> Array:
 	var trash: Array = []
 	var bosses: Array = []
 	var used: Dictionary = {}
@@ -807,20 +808,26 @@ static func _pad_trash(enemies: Array, want: int) -> Array:
 		Vector3(-18.0, 1.5, -15.0), Vector3(-18.0, 1.5, 15.0),
 		Vector3(-36.0, 1.5, -12.0), Vector3(-36.0, 1.5, 12.0),
 		Vector3(-24.0, 1.5, -18.0), Vector3(-24.0, 1.5, 18.0),
+		Vector3(-14.0, 1.5, -18.0), Vector3(-14.0, 1.5, 18.0),
+		Vector3(-26.0, 1.5, -8.0), Vector3(-26.0, 1.5, 8.0),
+		Vector3(-19.0, 1.5, -7.0), Vector3(-19.0, 1.5, 7.0),
+		Vector3(-33.0, 1.5, -15.0), Vector3(-33.0, 1.5, 15.0),
 	]
 	var classes := ["warrior", "archer", "assassin", "paladin", "white_mage", "black_mage"]
 	var i := 0
 	var guard := 0
-	while trash.size() < want and guard < 64:
+	while trash.size() < want and guard < 96:
 		guard += 1
 		var pos: Vector3 = extras[i % extras.size()]
 		if i >= extras.size():
-			pos = Vector3(pos.x - float(i / extras.size()) * 1.5, pos.y, pos.z)
+			pos = Vector3(clampf(pos.x - float(i / extras.size()) * 2.0, -40.0, -8.0), pos.y, pos.z)
 		var key := "%d,%d" % [int(round(pos.x)), int(round(pos.z))]
 		i += 1
 		if used.has(key):
 			continue
 		if Vector2(pos.x - TowerData.PLAYER_SPAWN.x, pos.z - TowerData.PLAYER_SPAWN.z).length() < 11.0:
+			continue
+		if not _pos_clear_of_obstacles(pos, obstacles, 0.9):
 			continue
 		used[key] = true
 		trash.append(_mob(classes[(trash.size()) % classes.size()], false, pos))
@@ -828,6 +835,21 @@ static func _pad_trash(enemies: Array, want: int) -> Array:
 	out.append_array(trash)
 	out.append_array(bosses)
 	return out
+
+
+static func _pos_clear_of_obstacles(pos: Vector3, obstacles: Array, pad: float = 0.9) -> bool:
+	for ob in obstacles:
+		var d: Dictionary = ob
+		var p: Vector3 = d.get("pos", Vector3.ZERO)
+		if str(d.get("shape", "box")) == "cylinder":
+			var r := float(d.get("radius", 1.5)) + pad
+			if Vector2(pos.x - p.x, pos.z - p.z).length() < r:
+				return false
+		else:
+			var s: Vector3 = d.get("size", Vector3.ZERO)
+			if absf(pos.x - p.x) < s.x * 0.5 + pad and absf(pos.z - p.z) < s.z * 0.5 + pad:
+				return false
+	return true
 
 
 static func _mob(class_code: String, is_boss: bool, pos: Vector3) -> Dictionary:

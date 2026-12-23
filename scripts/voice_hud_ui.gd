@@ -63,6 +63,7 @@ func _build() -> void:
 
 	_status = Label.new()
 	_status.add_theme_font_size_override("font_size", 12)
+	_status.custom_minimum_size = Vector2(CARD_W - 22.0, 0.0)
 	_status.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_status)
 
@@ -76,6 +77,7 @@ func _build() -> void:
 	_call_label = Label.new()
 	_call_label.add_theme_font_size_override("font_size", 12)
 	_call_label.add_theme_color_override("font_color", MenuTheme.GOLD_BRIGHT)
+	_call_label.custom_minimum_size = Vector2(CARD_W - 22.0, 0.0)
 	_call_label.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_call_label)
 
@@ -182,6 +184,7 @@ func _refresh() -> void:
 	_call_label.visible = not _call_label.text.is_empty()
 
 	for c in _speakers.get_children():
+		_speakers.remove_child(c)
 		c.queue_free()
 	for pid in vp.speaking_peers():
 		var info: Dictionary = Game.players.get(pid, {})
@@ -190,6 +193,7 @@ func _refresh() -> void:
 		lbl.add_theme_font_size_override("font_size", 12)
 		lbl.add_theme_color_override("font_color", Game.nation_color(str(info.get("faction", "aethor"))))
 		_speakers.add_child(lbl)
+	_speakers.visible = _speakers.get_child_count() > 0
 
 	_btn_mute.text = Locale.line(lang, "voice_unmute") if vp.muted else Locale.line(lang, "voice_mute")
 	_btn_deaf.text = Locale.line(lang, "voice_undeafen") if vp.deafened else Locale.line(lang, "voice_deafen")
@@ -216,6 +220,9 @@ func _layout() -> void:
 	if _panel == null:
 		return
 	var view := get_viewport_rect().size
+	_panel.size = Vector2(CARD_W, 0.0)
 	var sz := _panel.get_combined_minimum_size()
-	_panel.size = Vector2(maxf(CARD_W, sz.x), sz.y)
-	_panel.position = Vector2(14.0, maxf(12.0, view.y * 0.5 - sz.y * 0.5))
+	var w := maxf(CARD_W, sz.x)
+	var h := clampf(sz.y, 48.0, minf(260.0, view.y * 0.42))
+	_panel.size = Vector2(w, h)
+	_panel.position = Vector2(14.0, maxf(12.0, view.y * 0.48 - h * 0.5))

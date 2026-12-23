@@ -76,8 +76,16 @@ static func _test_y_band_and_id_isolation(failures: Array[String]) -> void:
 					seen_mob_ids[mid] = true
 	_eq(failures, seen_bands.size(), 70, "70 distinct (dungeon, pvp, floor) bands")
 	seen_ys.sort()
+	_ok(failures, float(seen_ys[seen_ys.size() - 1]) < 8192.0, "all 70 dungeon Y bands stay below 2^13 (8192) float32 cliff")
+	var seen_buckets := {}
+	for yv in seen_ys:
+		var b := int(round(float(yv) / 100.0))
+		_ok(failures, not seen_buckets.has(b), "unique 100m pawn-sync bucket for y=%.0f" % float(yv))
+		seen_buckets[b] = true
+		var aim_y := AimIndicator.floor_ground_y(float(yv) + 1.5)
+		_ok(failures, absf(aim_y - (float(yv) + AimIndicator.GROUND_Y)) < 0.01, "AimIndicator.floor_ground_y matches y=%.0f" % float(yv))
 	for i in range(1, seen_ys.size()):
-		_ok(failures, float(seen_ys[i]) - float(seen_ys[i - 1]) >= DungeonRules.Y_GAP - 0.01, "Y bands separated by >= 200m")
+		_ok(failures, float(seen_ys[i]) - float(seen_ys[i - 1]) >= DungeonRules.Y_GAP - 0.01, "Y bands separated by >= Y_GAP")
 
 
 static func _test_castle_portal_geometry(failures: Array[String]) -> void:
@@ -114,6 +122,10 @@ static func _test_zone_and_travel_integration(failures: Array[String]) -> void:
 
 
 static func _test_floor_blueprints_and_localization(failures: Array[String]) -> void:
+	for lang in Locale.CODES:
+		var clear_fmt := Locale.line(lang, "dungeon_floor_clear")
+		_ok(failures, "%d" in clear_fmt, "dungeon_floor_clear has %%d placeholder in %s" % lang)
+		_ok(failures, not (clear_fmt % 2).is_empty(), "dungeon_floor_clear formats cleanly in %s" % lang)
 	for did in DungeonRules.ORDER:
 		var dspec := DungeonRules.dungeon_spec(did)
 		for lang in Locale.CODES:
@@ -122,12 +134,18 @@ static func _test_floor_blueprints_and_localization(failures: Array[String]) -> 
 			var fspec := TowerFloors.spec_for_dungeon(did, fl)
 			_eq(failures, str(fspec["dungeon_id"]), did, "spec_for_dungeon id matches")
 			_eq(failures, int(fspec["local_floor"]), fl, "spec_for_dungeon local_floor matches")
+			var obs: Array = fspec.get("obstacles", [])
+			for slot_i in range(6):
+				var sp := DungeonRules.spawn_point(did, false, fl, slot_i)
+				_ok(failures, TowerFloors._pos_clear_of_obstacles(sp, obs, 0.45), "%s floor %d spawn slot %d clear of obstacles" % [did, fl, slot_i])
 			var enemies: Array = fspec["enemies"]
 			var trash_n := 0
 			var boss_n := 0
 			var has_iconic_boss := false
 			for e in enemies:
 				var ed: Dictionary = e
+				var epos: Vector3 = ed["pos"]
+				_ok(failures, TowerFloors._pos_clear_of_obstacles(epos, obs, 0.45), "%s floor %d mob %s at (%.1f,%.1f) clear of obstacle" % [did, fl, str(ed["creature"]), epos.x, epos.z])
 				var code := str(ed["creature"])
 				_ok(failures, TowerData.CREATURE_SCALE.has(code), "creature %s in TowerData.CREATURE_SCALE" % code)
 				for lang in Locale.CODES:
