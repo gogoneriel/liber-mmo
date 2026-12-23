@@ -37,8 +37,14 @@ static func _run_open() -> Dictionary:
 	state = acc["state"]
 	if bool(QuestRules.accept_npc_quest(state, "npc_welcome_patrol", 1)["ok"]):
 		failures.append("an active quest cannot be accepted twice")
-	if QuestRules.npc_marker_for("comandante_guarda", state, 1) != "active":
-		failures.append("active quest shows a grey ?")
+	# Accepting all Lv 1 non-repeatable + repeatable quests on comandante leaves only "active"
+	var all_acc := state.duplicate(true)
+	for qid in ["q_meet_trainer", "q_rep_mines_kill", "npc_bounty_meadow"]:
+		var r := QuestRules.accept_npc_quest(all_acc, qid, 1)
+		if bool(r["ok"]):
+			all_acc = r["state"]
+	if QuestRules.npc_marker_for("comandante_guarda", all_acc, 1) != "active":
+		failures.append("active-only quests should show a grey ?")
 
 	# Wrong creature/zone do not count; three brutes in the meadow do.
 	var wrong := QuestRules.record_npc_kill(state, "obsidian_stalker", "hunt_meadow", false)
@@ -103,5 +109,46 @@ static func _run_open() -> Dictionary:
 	var dirty := QuestRules.sanitize_npc_state({"npc_welcome_patrol": {"status": "active", "progress": 999}, "evil": {"status": "active"}})
 	if int((dirty["npc_welcome_patrol"] as Dictionary)["progress"]) != 3 or dirty.has("evil"):
 		failures.append("sanitize clamps progress and drops unknown quests")
+
+	# Live Castle + Dungeon onboarding chain (works even when hunt_enabled == false)
+	var prev_hunt := ZoneRules.hunt_enabled
+	ZoneRules.hunt_enabled = false
+	var cstate := QuestRules.default_npc_state()
+	if QuestRules.npc_quest_status(cstate, "q_meet_trainer", 1) != "available":
+		failures.append("q_meet_trainer must be available with hunt_enabled=false")
+	cstate = QuestRules.accept_npc_quest(cstate, "q_meet_trainer", 1)["state"]
+	var tr_obj := QuestRules.tracked_objective(cstate, 1, {}, "paladin")
+	if str(tr_obj.get("kind", "")) != "npc" or str(tr_obj.get("code", "")) != "mestre_guerra":
+		failures.append("q_meet_trainer tracked_objective should point to mestre_guerra for paladin")
+	var visit := QuestRules.record_npc_action(cstate, "visit_trainer", "own_trainer")
+	if not bool(visit["changed"]) or (visit["newly_ready"] as Array).is_empty():
+		failures.append("visiting trainer must complete q_meet_trainer")
+	cstate = QuestRules.turnin_npc_quest(visit["state"], "q_meet_trainer")["state"]
+	if QuestRules.npc_quest_status(cstate, "q_mines_hunt", 1) != "available":
+		failures.append("q_mines_hunt must unlock after q_meet_trainer")
+	cstate = QuestRules.accept_npc_quest(cstate, "q_mines_hunt", 1)["state"]
+	var p_obj := QuestRules.tracked_objective(cstate, 1, {}, "paladin")
+	if str(p_obj.get("kind", "")) != "portal" or str(p_obj.get("code", "")) != DungeonRules.DUNGEON_LOWER_MINES:
+		failures.append("q_mines_hunt tracked_objective should point to Lower Mines portal")
+	for _i in 5:
+		cstate = QuestRules.record_npc_kill(cstate, "crypt_brute", DungeonRules.DUNGEON_LOWER_MINES, false)["state"]
+	cstate = QuestRules.turnin_npc_quest(cstate, "q_mines_hunt")["state"]
+
+	# Kill-to-drop quest: active-only quest drop eligibility + cleanup on abandon/turn-in
+	if QuestRules.active_quest_drop_for(cstate, DungeonRules.DUNGEON_LOWER_MINES, {}) != "":
+		failures.append("quest drop must NOT roll before q_mines_drops is accepted")
+	cstate = QuestRules.accept_npc_quest(cstate, "q_mines_drops", 2)["state"]
+	if QuestRules.active_quest_drop_for(cstate, DungeonRules.DUNGEON_LOWER_MINES, {}) != "mine_trinket":
+		failures.append("active q_mines_drops must request mine_trinket in Lower Mines")
+	if QuestRules.active_quest_drop_for(cstate, DungeonRules.DUNGEON_ELVEN_WARD, {}) != "":
+		failures.append("mine_trinket must not roll in wrong dungeon")
+	if QuestRules.active_quest_drop_for(cstate, DungeonRules.DUNGEON_LOWER_MINES, {"mine_trinket": 3}) != "":
+		failures.append("mine_trinket must stop rolling once target is reached")
+	if not ItemRules.is_quest_material("mine_trinket"):
+		failures.append("mine_trinket must be flagged quest_only")
+	var cleaned := QuestRules.cleanup_quest_materials(QuestRules.default_npc_state(), {"mine_trinket": 2, "obsidian_shard": 5}, "q_mines_drops")
+	if cleaned.has("mine_trinket") or int(cleaned.get("obsidian_shard", 0)) != 5:
+		failures.append("cleanup_quest_materials must remove only the quest_only material")
+	ZoneRules.hunt_enabled = prev_hunt
 
 	return {"pass": failures.is_empty(), "failures": failures}

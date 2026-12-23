@@ -275,10 +275,12 @@ const ZONE_NPCS := [
 		"id": 1900000010,
 		"code": "comandante_guarda",
 		"name": "Comandante da Guarda",
+		"title": "Comandante da Guarda · Missões",
 		"class": "paladin",
 		"zone_id": ZONE_CASTLE,
-		"pos": Vector3(9.5, 1.5, 22.0),
-		"look_at": Vector3(0.0, 1.5, 22.0),
+		"hunt_only": false,
+		"pos": Vector3(9.5, 1.5, -14.5),
+		"look_at": Vector3(0.0, 1.5, 0.0),
 		"role": "quest_giver",
 	},
 	{
@@ -463,6 +465,13 @@ static func npcs_in_zone(zone_id: String) -> Array:
 static func zone_npc_by_id(pawn_id: int) -> Dictionary:
 	for n in ZONE_NPCS:
 		if int((n as Dictionary)["id"]) == pawn_id:
+			return n
+	return {}
+
+
+static func zone_npc_by_code(code: String) -> Dictionary:
+	for n in ZONE_NPCS:
+		if str((n as Dictionary).get("code", "")) == code:
 			return n
 	return {}
 

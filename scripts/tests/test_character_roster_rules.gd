@@ -117,5 +117,18 @@ static func run() -> Dictionary:
 	})
 	if str(young["evolutions"]) != "charge=range":
 		failures.append("level 10 should keep only the slot 1 evolution, got %s" % str(young["evolutions"]))
+	# New slots start with [1]; legacy saves without learned_skills backfill up to level.
+	var fresh_ls: Array = slot.get("learned_skills", [])
+	if fresh_ls != [1]:
+		failures.append("new character should default to learned_skills=[1], got %s" % str(fresh_ls))
+	var legacy_ls: Array = young.get("learned_skills", [])
+	if legacy_ls != [1, 2]:
+		failures.append("legacy Lv 10 save missing learned_skills should backfill [1, 2], got %s" % str(legacy_ls))
+	var explicit := CharacterRosterRules.sanitize_slot({
+		"id": "c7", "name": "Trainee", "faction": "uni", "class": "paladin",
+		"level": 12, "learned_skills": [1, 2, 6],
+	})
+	if (explicit.get("learned_skills", []) as Array) != [1, 2]:
+		failures.append("sanitize_slot must drop learned skills above character level, got %s" % str(explicit.get("learned_skills", [])))
 
 	return {"pass": failures.is_empty(), "failures": failures}

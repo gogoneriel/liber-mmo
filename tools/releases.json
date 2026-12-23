@@ -1,5 +1,33 @@
 [
   {
+    "build": "39",
+    "date": "2026-12-23",
+    "title": {
+      "pt-BR": "Mestres de Classe, Árvore de Habilidades e Missões Guiadas",
+      "en": "Class Masters, Skill Tree & Guided Quests"
+    },
+    "summary": {
+      "pt-BR": "Três Mestres de Classe chegaram à Praça Sul do Castelo com uma Árvore de Habilidades visual: aprenda e evolua habilidades com Ouro no seu mestre. Novas missões guiadas do Comandante da Guarda levam você do castelo às masmorras, com bússola de objetivo, rastreador de missões, avisos comemorativos e itens de missão brilhando no chão.",
+      "en": "Three Class Masters now stand in the Castle South Plaza with a visual Skill Tree: learn and evolve skills for Gold at your own master. New guided quests from the Guard Commander lead you from the castle into the dungeons, with an objective compass, quest tracker, celebration toasts, and shining quest drops on the ground."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Mestre Vanguarda (Paladino e Guerreiro), Mestre das Sombras (Assassino e Arqueiro) e Mestre Arcano (Mago Branco e Mago Negro) na Praça Sul, com modelos 3D novos e animados",
+        "Árvore de Habilidades visual: veja qualquer classe, mas aprenda e evolua só no seu mestre. Cada habilidade e evolução tem nível mínimo e custo em Ouro; personagens existentes mantêm as habilidades que já tinham",
+        "Cadeia de missões guiadas do Comandante da Guarda pelo castelo, Lower Mines, Elven Containment Ward e Construct Forges, além de missões repetíveis",
+        "Itens de missão caem brilhando no chão (cerca de 70% por criatura enquanto a missão está ativa) e são coletados ao passar por cima",
+        "Rastreador de missões no HUD, bússola apontando para o próximo objetivo, marcadores [!] e [?] sobre os NPCs e avisos ao aceitar, completar, subir de nível e aprender habilidades"
+      ],
+      "en": [
+        "Mestre Vanguarda (Paladin and Warrior), Mestre das Sombras (Assassin and Archer), and Mestre Arcano (White Mage and Black Mage) in the South Plaza, with new animated 3D models",
+        "Visual Skill Tree: preview any class, but learn and evolve only at your own master. Each skill and evolution has a level gate and a Gold cost; existing characters keep the skills they already had",
+        "Guided quest chain from the Guard Commander through the castle, Lower Mines, Elven Containment Ward, and Construct Forges, plus repeatable bounties",
+        "Quest items drop shining on the ground (about 70% per creature while the quest is active) and are picked up by walking over them",
+        "HUD quest tracker, a compass pointing at the next objective, [!] and [?] markers over NPCs, and toasts for quest accept, completion, level up, and learned skills"
+      ]
+    }
+  },
+  {
     "build": "38",
     "date": "2026-12-22",
     "title": {

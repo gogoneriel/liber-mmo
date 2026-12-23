@@ -10,7 +10,157 @@ extends RefCounted
 const SKILL_UNLOCK := [1, 1, 5, 12, 22, 34, 50]
 ## Level that opens each class skill's evolution choice. Index 0 is unused.
 const EVOLUTION_UNLOCK := [0, 8, 16, 26, 36, 44, 50]
+## Scaling Gold training fee paid at the Class Master to learn each slot.
+const SKILL_GOLD_COST := [0, 0, 25, 60, 110, 180, 250]
+## Scaling Gold training fee paid at the Class Master to evolve each slot.
+const EVOLUTION_GOLD_COST := [0, 40, 75, 120, 175, 220, 300]
 const RESPEC_GOLD_COST := 100
+
+## Three Class Master NPCs in Castle Main Square, each teaching two classes.
+const TRAINER_CLASSES := {
+	"mestre_guerra": ["paladin", "warrior"],
+	"mestre_sombras": ["assassin", "archer"],
+	"mestre_arcano": ["white_mage", "black_mage"],
+}
+
+
+static func trainer_for_class(class_code: String) -> String:
+	var cls := SkillData.normalize_class(class_code)
+	for tcode in TRAINER_CLASSES.keys():
+		if (TRAINER_CLASSES[tcode] as Array).has(cls):
+			return str(tcode)
+	return "mestre_guerra"
+
+
+static func classes_for_trainer(trainer_code: String) -> Array:
+	if TRAINER_CLASSES.has(trainer_code):
+		return (TRAINER_CLASSES[trainer_code] as Array).duplicate()
+	return []
+
+
+static func trainer_teaches_class(trainer_code: String, class_code: String) -> bool:
+	return classes_for_trainer(trainer_code).has(SkillData.normalize_class(class_code))
+
+
+static func skill_gold_cost(slot: int) -> int:
+	if slot < 0 or slot >= SKILL_GOLD_COST.size():
+		return 0
+	return int(SKILL_GOLD_COST[slot])
+
+
+static func evolution_gold_cost(slot: int) -> int:
+	if slot < 1 or slot >= EVOLUTION_GOLD_COST.size():
+		return 0
+	return int(EVOLUTION_GOLD_COST[slot])
+
+
+static func default_learned_skills() -> Array:
+	return [1]
+
+
+static func default_learned_skills_for_level(level: int) -> Array:
+	var out: Array = [1]
+	for slot in range(2, SkillData.ULTIMATE_SLOT + 1):
+		if is_skill_unlocked(slot, level):
+			out.append(slot)
+	return out
+
+
+static func sanitize_learned_skills(raw: Variant, level: int = LevelRules.MAX_LEVEL) -> Array:
+	var seen := {1: true}
+	if raw is Array:
+		for item in (raw as Array):
+			var s := int(item)
+			if s >= 1 and s <= SkillData.ULTIMATE_SLOT and is_skill_unlocked(s, level):
+				seen[s] = true
+	var out: Array = seen.keys()
+	out.sort()
+	return out
+
+
+static func is_skill_learned(slot: int, learned: Variant, level: int) -> bool:
+	if slot == 0:
+		return true
+	if not is_skill_unlocked(slot, level):
+		return false
+	if learned is Array:
+		return (learned as Array).has(slot)
+	return true
+
+
+## "" when learning `slot` at a Class Master is allowed, otherwise a reason code.
+static func learn_skill_error(slot: int, learned: Array, level: int, gold: int, at_trainer: bool) -> String:
+	if slot < 1 or slot > SkillData.ULTIMATE_SLOT:
+		return "unknown_skill"
+	if not at_trainer:
+		return "trainer_required"
+	if learned.has(slot):
+		return "skill_already_learned"
+	if not is_skill_unlocked(slot, level):
+		return "skill_level"
+	if gold < skill_gold_cost(slot):
+		return "trainer_gold"
+	return ""
+
+
+static func apply_learn_skill(learned: Array, slot: int, level: int) -> Array:
+	var out := sanitize_learned_skills(learned, level)
+	if slot >= 1 and slot <= SkillData.ULTIMATE_SLOT and is_skill_unlocked(slot, level) and not out.has(slot):
+		out.append(slot)
+		out.sort()
+	return out
+
+
+## Number of base skills open at `level` that are not yet learned.
+static func pending_learnable_skills(learned: Array, level: int) -> int:
+	var clean := sanitize_learned_skills(learned, level)
+	var count := 0
+	for slot in range(1, SkillData.ULTIMATE_SLOT + 1):
+		if is_skill_unlocked(slot, level) and not clean.has(slot):
+			count += 1
+	return count
+
+
+## Total pending actions (unlearned skills + unpicked evolutions for learned skills) at the Class Master.
+static func pending_trainer_actions(class_code: String, learned: Array, current_evos: String, level: int) -> int:
+	var clean := sanitize_learned_skills(learned, level)
+	var count := pending_learnable_skills(clean, level)
+	var picks := SkillData.parse_evolutions(current_evos)
+	var kit := SkillData.get_kit(class_code)
+	for i in kit.size():
+		var slot := i + 1
+		if not clean.has(slot):
+			continue
+		var evos: Variant = (kit[i] as Dictionary).get("evolutions", {})
+		if not (evos is Dictionary) or (evos as Dictionary).is_empty():
+			continue
+		if is_evolution_unlocked(slot, level) and not picks.has(str((kit[i] as Dictionary).get("key", ""))):
+			count += 1
+	return count
+
+
+## Trainer-enforced evolution check: base skill must be learned, at trainer, and gold paid.
+static func pick_evolution_error(
+	class_code: String,
+	current_evos: String,
+	learned: Array,
+	skill_key: String,
+	branch: String,
+	level: int,
+	gold: int,
+	at_trainer: bool
+) -> String:
+	var base_err := pick_error(class_code, current_evos, skill_key, branch, level)
+	if not base_err.is_empty():
+		return base_err
+	if not at_trainer:
+		return "trainer_required"
+	var slot := slot_of(class_code, skill_key)
+	if not is_skill_learned(slot, learned, level):
+		return "evo_need_skill"
+	if gold < evolution_gold_cost(slot):
+		return "trainer_gold"
+	return ""
 
 
 static func skill_unlock_level(slot: int) -> int:

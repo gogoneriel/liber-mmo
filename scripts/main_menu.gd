@@ -175,8 +175,9 @@ func _ready() -> void:
 		_start_server("--tower" in args, "--tower-pvp" in args, "--mmorpg" in args, "--war-demo" in args)
 		return
 	if "--preview" in args and not Game.is_strict_online_build():
-		Game.castle_preview = not ("--field" in args)
-		_start_preview("--castle" in args)
+		var hub := "--hub" in args
+		Game.castle_preview = not ("--field" in args or hub)
+		_start_preview("--castle" in args, hub)
 		return
 	var returning := Game._tower_closing or not Game.tower_join_error.is_empty()
 	if Game._tower_closing:
@@ -2301,7 +2302,8 @@ func _on_check_updates_requested() -> void:
 		_updates_modal.set_feedback(Locale.line(Game.lang, "updates_need_launcher"), true)
 
 
-func _start_preview(peacetime_castle: bool = false) -> void:
+## castle_hub: solo peacetime Castle hub (South Plaza Masters, Comandante quests).
+func _start_preview(peacetime_castle: bool = false, castle_hub: bool = false) -> void:
 	join_waiting = false
 	_tower_auto_scan = false
 	Game.close_peer()
@@ -2335,6 +2337,14 @@ func _start_preview(peacetime_castle: bool = false) -> void:
 		if Game.eth_spares.is_empty():
 			Game.eth_spares.append(EthRelicRules.new_relic(4, "holy"))
 		Game.init_solo_war_castle()
+		Game.wallet_changed.emit()
+	elif castle_hub:
+		Game.mmorpg = true
+		Game.my_zone_id = ZoneRules.ZONE_CASTLE
+		Game.match_phase = "aguardando"
+		Game.peacetime_left = CastleLayout.PEACETIME_DEFAULT_SECONDS
+		if Game.gold < 1000:
+			Game.gold = 1000
 		Game.wallet_changed.emit()
 	else:
 		Game.mmorpg = false

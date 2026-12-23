@@ -212,6 +212,17 @@ var _quest_tracker_title: Label
 var _quest_tracker_toggle: Button
 var _quest_tracker_body: VBoxContainer
 var _quest_tracker_collapsed := false
+var _compass_center: CenterContainer
+var _compass_pill: PanelContainer
+var _compass_arrow: _CompassArrow
+var _compass_lbl: Label
+var _cel_toast_center: CenterContainer
+var _cel_toast_panel: PanelContainer
+var _cel_toast_title: Label
+var _cel_toast_sub: Label
+var _cel_toast_queue: Array = []
+var _cel_toast_left := 0.0
+var _cel_toast_total := 3.4
 var _player_menu: PlayerContextMenu
 var _social_toasts: SocialToastUI
 var _social_badge_lbl: Label
@@ -281,6 +292,12 @@ func _ready() -> void:
 		Game.appearance_changed.connect(_on_appearance_changed)
 	if not Game.quests_changed.is_connected(_refresh_quest_tracker):
 		Game.quests_changed.connect(_refresh_quest_tracker)
+	if not Game.wallet_changed.is_connected(_refresh_quest_tracker):
+		Game.wallet_changed.connect(_refresh_quest_tracker)
+	if not Game.progression_changed.is_connected(_refresh_quest_tracker):
+		Game.progression_changed.connect(_refresh_quest_tracker)
+	if not Game.celebration_toast.is_connected(_on_celebration_toast):
+		Game.celebration_toast.connect(_on_celebration_toast)
 	if not Game.settings_changed.is_connected(_on_settings_changed):
 		Game.settings_changed.connect(_on_settings_changed)
 	if not Game.players_changed.is_connected(_reskin_skill_bar):
@@ -294,6 +311,8 @@ func _ready() -> void:
 	_build_tower_header()
 	_build_minimap()
 	_build_quest_tracker()
+	_build_objective_compass()
+	_build_celebration_toast()
 	_build_chat()
 	_build_skill_bar()
 	_build_menu_icons()
@@ -312,6 +331,9 @@ func _ready() -> void:
 		var castle_npc := preload("res://scripts/castle_npc_ui.gd").new()
 		castle_npc.name = "CastleNpcUI"
 		add_child(castle_npc)
+		var skill_tree := preload("res://scripts/skill_tree_ui.gd").new()
+		skill_tree.name = "SkillTreeUI"
+		add_child(skill_tree)
 	else:
 		var shop := preload("res://scripts/shop_ui.gd").new()
 		shop.name = "Shop"
@@ -319,6 +341,9 @@ func _ready() -> void:
 		var castle_npc := preload("res://scripts/castle_npc_ui.gd").new()
 		castle_npc.name = "CastleNpcUI"
 		add_child(castle_npc)
+		var skill_tree := preload("res://scripts/skill_tree_ui.gd").new()
+		skill_tree.name = "SkillTreeUI"
+		add_child(skill_tree)
 		var duel_ui := preload("res://scripts/duel_ui.gd").new()
 		duel_ui.name = "DuelUI"
 		add_child(duel_ui)
@@ -396,6 +421,12 @@ func _exit_tree() -> void:
 		Game.war_demo_room_changed.disconnect(_refresh_war_demo_overlays)
 	if Game.has_signal("relic_carry_changed") and Game.relic_carry_changed.is_connected(_refresh_war_demo_overlays):
 		Game.relic_carry_changed.disconnect(_refresh_war_demo_overlays)
+	if Game.has_signal("celebration_toast") and Game.celebration_toast.is_connected(_on_celebration_toast):
+		Game.celebration_toast.disconnect(_on_celebration_toast)
+	if Game.wallet_changed.is_connected(_refresh_quest_tracker):
+		Game.wallet_changed.disconnect(_refresh_quest_tracker)
+	if Game.progression_changed.is_connected(_refresh_quest_tracker):
+		Game.progression_changed.disconnect(_refresh_quest_tracker)
 	if Game.progression_changed.is_connected(_refresh_tower_exp):
 		Game.progression_changed.disconnect(_refresh_tower_exp)
 	if Game.wallet_changed.is_connected(_refresh_quest_tracker):
@@ -425,6 +456,8 @@ func _process(_delta: float) -> void:
 	_refresh_eth_toast(_delta)
 	_refresh_region_entry_card(_delta)
 	_refresh_event_banner(_delta)
+	_refresh_objective_compass()
+	_refresh_celebration_toast(_delta)
 	_step_war_superchat_banner(_delta)
 	_refresh_cap_toast(_delta)
 	_refresh_rec_pill(_delta)
@@ -2699,16 +2732,21 @@ func _bar_evolutions() -> String:
 	return SkillProgressionRules.filter_evolutions_for_level(Game.my_class, Game.my_evolutions, Game.my_skill_level())
 
 
-## Dim the class slots the character's level has not opened yet.
+## Dim the class slots the character's level has not opened or not learned yet.
 func _refresh_skill_locks() -> void:
 	var level := Game.my_skill_level()
+	var enforce_learned := Game.skill_progression_enforced()
 	for i in slot_lock_marks.size():
 		var mark := slot_lock_marks[i] as Control
 		if mark == null:
 			continue
 		var skill: Dictionary = slot_skills[i] if i < slot_skills.size() else {}
-		mark.visible = i > 0 and bool(skill.get("active", false)) \
-				and not SkillProgressionRules.is_skill_unlocked(i, level)
+		if i <= 0 or not bool(skill.get("active", false)):
+			mark.visible = false
+			continue
+		var unlocked := SkillProgressionRules.is_skill_unlocked(i, level)
+		var learned := (not enforce_learned) or SkillProgressionRules.is_skill_learned(i, Game.my_learned_skills, level)
+		mark.visible = (not unlocked) or (not learned)
 
 
 ## The hover card: what the skill does, from the SkillData fields.
@@ -2737,6 +2775,12 @@ func _show_tooltip(index: int) -> void:
 	var level := Game.my_skill_level()
 	if index > 0 and not SkillProgressionRules.is_skill_unlocked(index, level):
 		box.add_child(_label(Locale.line(Game.lang, "skill_locked_hint") % SkillProgressionRules.skill_unlock_level(index), 11, Color(1.0, 0.55, 0.45)))
+	elif index > 0 and Game.skill_progression_enforced() and not SkillProgressionRules.is_skill_learned(index, Game.my_learned_skills, level):
+		var trainer_code := SkillProgressionRules.trainer_for_class(Game.my_class)
+		var trainer_spec := CastleLayout.npc_by_code(trainer_code)
+		var trainer_name := str(trainer_spec.get("name", "Mestre de Classe"))
+		var cost := SkillProgressionRules.skill_gold_cost(index)
+		box.add_child(_label(Locale.line(Game.lang, "skill_ready_at_trainer") % [trainer_name, cost], 11, Color(0.38, 0.94, 0.62)))
 	for line in _tooltip_lines(skill):
 		box.add_child(_label(line, 11, Color(0.88, 0.9, 0.96)))
 	var evo_variants: Variant = skill.get("evolutions", {})
@@ -3425,17 +3469,19 @@ func _menu_badge() -> Label:
 	return badge
 
 
-## Evolutions the character's level opened that are still unpicked.
+## Pending skills or evolutions trainable at the player's Class Master.
 func _refresh_hero_badge() -> void:
 	if _hero_badge_lbl == null:
 		return
 	var pending := 0
 	if Game.skill_progression_enforced():
-		pending = SkillProgressionRules.pending_evolution_count(Game.my_class, Game.my_evolutions, Game.my_skill_level())
+		pending = SkillProgressionRules.pending_trainer_actions(Game.my_class, Game.my_learned_skills, Game.my_evolutions, Game.my_skill_level())
 	_hero_badge_lbl.visible = pending > 0
 	if pending > 0:
 		_hero_badge_lbl.text = str(pending)
-		_hero_badge_lbl.tooltip_text = Locale.line(Game.lang, "hero_evo_pending")
+		var trainer_spec := CastleLayout.npc_by_code(SkillProgressionRules.trainer_for_class(Game.my_class))
+		var trainer_name := str(trainer_spec.get("name", "Mestre de Classe"))
+		_hero_badge_lbl.tooltip_text = Locale.line(Game.lang, "hero_trainer_pending") % [pending, trainer_name]
 
 
 func _refresh_social_badge() -> void:
@@ -3629,17 +3675,27 @@ func _refresh_quest_tracker() -> void:
 	_quest_tracker_title.text = Locale.line(lang, "quests_tracker_title")
 	_quest_tracker_toggle.text = "+" if _quest_tracker_collapsed else "−"
 	for c in _quest_tracker_body.get_children():
+		_quest_tracker_body.remove_child(c)
 		c.queue_free()
 	var active_npc: Array = []
-	var npc_active_map: Dictionary = Game.my_npc_quests.get("active", {})
 	for nqid in QuestRules.open_npc_quest_order():
-		if npc_active_map.has(nqid):
+		var st := QuestRules.npc_quest_status(Game.my_npc_quests, nqid, Game.my_level, Game.my_materials)
+		if st == "active" or st == "ready_to_turn_in":
 			active_npc.append(nqid)
 	var active_pins: Array = []
 	for qid in Game.my_pinned_quests:
 		if QuestRules.CATALOG.has(qid) and not QuestRules.is_claimed(Game.my_quests, qid):
 			active_pins.append(qid)
-	_quest_tracker_panel.visible = (not active_npc.is_empty() or not active_pins.is_empty()) and not Game.autotest
+	var starter_hint := ""
+	if active_npc.is_empty() and Game.is_mmorpg_active():
+		var cmd_marker := QuestRules.npc_marker_for("comandante_guarda", Game.my_npc_quests, Game.my_level, Game.my_materials)
+		if cmd_marker == "available" or cmd_marker == "repeatable":
+			starter_hint = Locale.line(lang, "quest_starter_hint")
+	var pending_train := 0
+	if Game.skill_progression_enforced():
+		pending_train = SkillProgressionRules.pending_trainer_actions(Game.my_class, Game.my_learned_skills, Game.my_evolutions, Game.my_skill_level())
+	var has_content := (not active_npc.is_empty()) or (not active_pins.is_empty()) or (not starter_hint.is_empty()) or (pending_train > 0)
+	_quest_tracker_panel.visible = has_content and not Game.autotest
 	_quest_tracker_body.visible = not _quest_tracker_collapsed
 	if _quest_tracker_collapsed:
 		_layout_fixed()
@@ -3650,10 +3706,20 @@ func _refresh_quest_tracker() -> void:
 		var prog := QuestRules.npc_quest_progress(Game.my_npc_quests, nqid, Game.my_materials)
 		var target := int(def.get("target", 1))
 		var ready := st == "ready_to_turn_in"
-		var txt := "%s %s (%d/%d)%s" % ["?" if ready else "•", str(def.get("title", nqid)), prog, target, " — Entregar!" if ready else ""]
+		var txt := "%s %s (%d/%d)%s" % ["?" if ready else "•", str(def.get("title", nqid)), prog, target, " — " + Locale.line(lang, "quest_turnin_short") if ready else ""]
 		var lbl := _label(txt, 11, Color(1.0, 0.86, 0.36) if ready else Color(0.76, 0.90, 1.0))
 		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_quest_tracker_body.add_child(lbl)
+	if not starter_hint.is_empty():
+		var hint_lbl := _label("! " + starter_hint, 11, Color(1.0, 0.88, 0.34))
+		hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_quest_tracker_body.add_child(hint_lbl)
+	if pending_train > 0:
+		var trainer_spec := CastleLayout.npc_by_code(SkillProgressionRules.trainer_for_class(Game.my_class))
+		var trainer_name := str(trainer_spec.get("name", "Mestre de Classe"))
+		var train_lbl := _label("★ " + Locale.line(lang, "tracker_trainer_ready") % [pending_train, trainer_name], 11, Color(0.38, 0.94, 0.62))
+		train_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		_quest_tracker_body.add_child(train_lbl)
 	for qid in active_pins:
 		var def: Dictionary = QuestRules.CATALOG[qid]
 		var prog := QuestRules.progress_of(Game.my_quests, qid)
@@ -3669,6 +3735,240 @@ func _refresh_quest_tracker() -> void:
 		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		_quest_tracker_body.add_child(lbl)
 	_layout_fixed()
+
+
+## Compact directional waypoint pill at top-center pointing to the active quest
+## NPC, Class Master, or Castle Dungeon Portal.
+func _build_objective_compass() -> void:
+	_compass_center = CenterContainer.new()
+	_compass_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_compass_center.visible = false
+	_compass_pill = PanelContainer.new()
+	_compass_pill.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.06, 0.08, 0.13, 0.88)
+	st.border_color = Color(0.95, 0.78, 0.30, 0.72)
+	st.set_border_width_all(1)
+	st.set_corner_radius_all(14)
+	st.content_margin_left = 12
+	st.content_margin_right = 14
+	st.content_margin_top = 4
+	st.content_margin_bottom = 4
+	_compass_pill.add_theme_stylebox_override("panel", st)
+	var row := HBoxContainer.new()
+	row.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_theme_constant_override("separation", 8)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	_compass_arrow = _CompassArrow.new()
+	_compass_arrow.custom_minimum_size = Vector2(20, 20)
+	_compass_arrow.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	row.add_child(_compass_arrow)
+	_compass_lbl = _label("", 12, Color(0.98, 0.90, 0.64))
+	row.add_child(_compass_lbl)
+	_compass_pill.add_child(row)
+	_compass_center.add_child(_compass_pill)
+	add_child(_compass_center)
+
+
+func _resolve_compass_target() -> Dictionary:
+	var obj := QuestRules.tracked_objective(Game.my_npc_quests, Game.my_level, Game.my_materials, Game.my_class)
+	if obj.is_empty():
+		if Game.skill_progression_enforced() and SkillProgressionRules.pending_trainer_actions(Game.my_class, Game.my_learned_skills, Game.my_evolutions, Game.my_skill_level()) > 0:
+			var tcode := SkillProgressionRules.trainer_for_class(Game.my_class)
+			obj = {"kind": "npc", "code": tcode, "label": Locale.line(Game.lang, "compass_train_skill"), "ready": false}
+		else:
+			return {}
+	var zone := Game.my_zone_id
+	var kind := str(obj.get("kind", ""))
+	if kind == "npc":
+		var code := str(obj.get("code", ""))
+		if zone == ZoneRules.ZONE_CASTLE:
+			var spec := CastleLayout.npc_by_code(code)
+			if spec.is_empty():
+				spec = ZoneRules.zone_npc_by_code(code)
+			if not spec.is_empty():
+				var pos: Vector3 = spec.get("pos", Vector3.ZERO)
+				var npc_name := str(spec.get("name", code))
+				var prefix := "? " if bool(obj.get("ready", false)) else ""
+				return {"pos": pos, "text": prefix + npc_name, "color": Color(1.0, 0.88, 0.34) if bool(obj.get("ready", false)) else Color(0.95, 0.88, 0.66)}
+		elif DungeonRules.is_dungeon_zone(zone):
+			var ret := DungeonRules.entrance_return_portal_pos(zone, Game.my_dungeon_pvp, Game.my_dungeon_floor)
+			return {"pos": ret, "text": Locale.line(Game.lang, "compass_return_castle"), "color": Color(1.0, 0.88, 0.34)}
+	elif kind == "portal":
+		var target_zone := str(obj.get("code", ""))
+		if zone == ZoneRules.ZONE_CASTLE:
+			for p in DungeonRules.castle_portals():
+				var pd: Dictionary = p
+				if str(pd.get("dungeon_id", "")) == target_zone:
+					return {
+						"pos": pd.get("pos", Vector3.ZERO),
+						"text": Locale.line(Game.lang, "compass_portal_prefix") + str(pd.get("name", target_zone)),
+						"color": Color(0.48, 0.90, 1.0),
+					}
+		elif zone == target_zone:
+			return {"no_arrow": true, "text": str(obj.get("label", target_zone)), "color": Color(0.55, 0.94, 1.0)}
+	return {}
+
+
+func _refresh_objective_compass() -> void:
+	if _compass_center == null or _compass_pill == null:
+		return
+	if Game.autotest or Game.uses_war_castle_at_origin() or not Game.is_mmorpg_active() or local_pawn == null or not is_instance_valid(local_pawn):
+		_compass_center.visible = false
+		return
+	var target := _resolve_compass_target()
+	if target.is_empty():
+		_compass_center.visible = false
+		return
+	_compass_center.visible = true
+	var compass_top := 152.0 if DungeonRules.is_dungeon_zone(Game.my_zone_id) else 52.0
+	if not is_equal_approx(_compass_center.offset_top, compass_top):
+		_pin(_compass_center, 0.0, 0.0, 1.0, 0.0, 0.0, compass_top, 0.0, compass_top + 34.0)
+	var col: Color = target.get("color", GOLD)
+	_compass_lbl.add_theme_color_override("font_color", col)
+	if bool(target.get("no_arrow", false)):
+		_compass_arrow.visible = false
+		_compass_lbl.text = "⚔ " + str(target.get("text", ""))
+		return
+	_compass_arrow.visible = true
+	var tpos: Vector3 = target.get("pos", Vector3.ZERO)
+	var delta_xz := Vector2(tpos.x - local_pawn.global_position.x, tpos.z - local_pawn.global_position.z)
+	var dist := int(round(delta_xz.length()))
+	_compass_lbl.text = "%s · %dm" % [str(target.get("text", "")), dist]
+	var cam := get_viewport().get_camera_3d()
+	var fwd := Vector2(0.0, -1.0)
+	if cam != null:
+		var cf := -cam.global_transform.basis.z
+		var f2 := Vector2(cf.x, cf.z)
+		if f2.length_squared() > 0.0001:
+			fwd = f2.normalized()
+	var dir := delta_xz.normalized() if delta_xz.length_squared() > 0.0001 else fwd
+	var cross_y := fwd.x * dir.y - fwd.y * dir.x
+	var dot_val := clampf(fwd.dot(dir), -1.0, 1.0)
+	var rel_angle := atan2(cross_y, dot_val)
+	_compass_arrow.set_arrow(rel_angle, col)
+
+
+## Celebratory top-center animated banner for level-ups, quests, drops, and
+## newly learned skills/evolutions.
+func _build_celebration_toast() -> void:
+	_cel_toast_center = CenterContainer.new()
+	_cel_toast_center.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cel_toast_center.visible = false
+	_cel_toast_panel = PanelContainer.new()
+	_cel_toast_panel.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_cel_toast_panel.custom_minimum_size = Vector2(360, 0)
+	var col := VBoxContainer.new()
+	col.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	col.alignment = BoxContainer.ALIGNMENT_CENTER
+	col.add_theme_constant_override("separation", 2)
+	_cel_toast_title = _label("", 16, GOLD)
+	_cel_toast_title.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_cel_toast_title)
+	_cel_toast_sub = _label("", 12, Color(0.92, 0.94, 0.98))
+	_cel_toast_sub.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	col.add_child(_cel_toast_sub)
+	_cel_toast_panel.add_child(col)
+	_cel_toast_center.add_child(_cel_toast_panel)
+	add_child(_cel_toast_center)
+
+
+func _on_celebration_toast(kind: String, title: String, subtitle: String) -> void:
+	if Game.autotest or title.is_empty():
+		return
+	_cel_toast_queue.append({"kind": kind, "title": title, "subtitle": subtitle})
+	if _cel_toast_queue.size() > 4:
+		_cel_toast_queue.pop_front()
+	if _cel_toast_left <= 0.0:
+		_show_next_celebration_toast()
+
+
+func _show_next_celebration_toast() -> void:
+	if _cel_toast_queue.is_empty() or _cel_toast_center == null:
+		if _cel_toast_center != null:
+			_cel_toast_center.visible = false
+		return
+	var item: Dictionary = _cel_toast_queue.pop_front()
+	var kind := str(item.get("kind", "quest_accept"))
+	var accent := GOLD
+	match kind:
+		"level_up":
+			accent = Color(1.0, 0.88, 0.30)
+		"skill_learned":
+			accent = Color(0.36, 0.95, 0.64)
+		"quest_complete":
+			accent = Color(1.0, 0.84, 0.32)
+		"quest_ready":
+			accent = Color(0.45, 0.94, 1.0)
+		"quest_drop":
+			accent = Color(1.0, 0.92, 0.42)
+		_:
+			accent = Color(0.94, 0.80, 0.40)
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.06, 0.07, 0.12, 0.94)
+	st.border_color = accent
+	st.set_border_width_all(2)
+	st.set_corner_radius_all(12)
+	st.content_margin_left = 18
+	st.content_margin_right = 18
+	st.content_margin_top = 8
+	st.content_margin_bottom = 8
+	_cel_toast_panel.add_theme_stylebox_override("panel", st)
+	_cel_toast_title.text = str(item.get("title", ""))
+	_cel_toast_title.add_theme_color_override("font_color", accent)
+	_cel_toast_sub.text = str(item.get("subtitle", ""))
+	_cel_toast_sub.visible = not _cel_toast_sub.text.is_empty()
+	_cel_toast_total = 2.6 if kind == "quest_drop" else 3.4
+	_cel_toast_left = _cel_toast_total
+	_cel_toast_center.visible = true
+	_cel_toast_center.modulate = Color(1, 1, 1, 0)
+	if kind == "quest_drop":
+		AudioDirector.play_ui("ui_click")
+	else:
+		AudioDirector.play_ui("ui_confirm")
+
+
+func _refresh_celebration_toast(delta: float) -> void:
+	if _cel_toast_center == null or _cel_toast_left <= 0.0:
+		return
+	_cel_toast_left = maxf(0.0, _cel_toast_left - delta)
+	var elapsed := _cel_toast_total - _cel_toast_left
+	var alpha := 1.0
+	if elapsed < 0.22:
+		alpha = clampf(elapsed / 0.22, 0.0, 1.0)
+	elif _cel_toast_left < 0.45:
+		alpha = clampf(_cel_toast_left / 0.45, 0.0, 1.0)
+	_cel_toast_center.modulate = Color(1.0, 1.0, 1.0, alpha)
+	if _cel_toast_left <= 0.0:
+		_show_next_celebration_toast()
+
+
+class _CompassArrow extends Control:
+	var _angle := 0.0
+	var _col := Color(1.0, 0.88, 0.34)
+
+	func set_arrow(angle: float, col: Color) -> void:
+		if absf(_angle - angle) > 0.02 or _col != col:
+			_angle = angle
+			_col = col
+			queue_redraw()
+
+	func _draw() -> void:
+		var c := size * 0.5
+		var r := minf(size.x, size.y) * 0.44
+		var pts := PackedVector2Array([
+			Vector2(0.0, -r),
+			Vector2(r * 0.72, r * 0.72),
+			Vector2(0.0, r * 0.28),
+			Vector2(-r * 0.72, r * 0.72),
+		])
+		var rot := PackedVector2Array()
+		for p in pts:
+			rot.append(c + p.rotated(_angle))
+		draw_colored_polygon(rot, _col)
+		var outline := PackedVector2Array(rot)
+		outline.append(rot[0])
+		draw_polyline(outline, Color(0.08, 0.09, 0.14, 0.9), 1.4, true)
 
 
 func _build_exp_bar() -> void:
@@ -3792,6 +4092,10 @@ func _layout_fixed() -> void:
 	if peacetime_war_center != null and peacetime_war_pill != null:
 		var pill_h := maxf(32.0, peacetime_war_pill.get_combined_minimum_size().y)
 		_pin(peacetime_war_center, 0.0, 0.0, 1.0, 0.0, 0.0, 10.0, 0.0, 10.0 + pill_h)
+	if _compass_center != null:
+		_pin(_compass_center, 0.0, 0.0, 1.0, 0.0, 0.0, 52.0, 0.0, 86.0)
+	if _cel_toast_center != null:
+		_pin(_cel_toast_center, 0.0, 0.0, 1.0, 0.0, 0.0, 94.0, 0.0, 158.0)
 	if tower_banner_center != null and tower_banner_root != null:
 		var tower_h := maxf(130.0, tower_banner_root.get_combined_minimum_size().y)
 		_pin(tower_banner_center, 0.0, 0.0, 1.0, 0.0, 0.0, 8.0, 0.0, 8.0 + tower_h)

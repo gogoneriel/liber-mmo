@@ -19,8 +19,8 @@ static func _check_closed(failures: Array[String]) -> void:
 		failures.append("closed: the castle must show no hunt portals")
 	if not ZoneRules.nearest_portal(ZoneRules.ZONE_CASTLE, Vector3(0.0, 0.0, 35.0)).is_empty():
 		failures.append("closed: the south gate must have no portal in reach")
-	if not ZoneRules.npcs_in_zone(ZoneRules.ZONE_CASTLE).is_empty():
-		failures.append("closed: the Comandante da Guarda must stay hidden")
+	if ZoneRules.npcs_in_zone(ZoneRules.ZONE_CASTLE).is_empty():
+		failures.append("closed: the Comandante da Guarda must remain in Castle Square for live dungeon quests")
 	for hz in ZoneRules.HUNT_ZONES:
 		if not ZoneRules.npcs_in_zone(str(hz)).is_empty():
 			failures.append("closed: %s must have no NPCs" % hz)
@@ -34,8 +34,8 @@ static func _check_closed(failures: Array[String]) -> void:
 		var hunt_quest := ZoneRules.is_hunt_zone(str((QuestRules.NPC_CATALOG[qid] as Dictionary).get("zone_id", "")))
 		if QuestRules.npc_quest_open(str(qid)) == hunt_quest:
 			failures.append("closed: quest %s open state is wrong" % qid)
-	if not QuestRules.open_npc_quest_order().is_empty():
-		failures.append("closed: every NPC quest needs a hunt zone, so none may be open")
+	if QuestRules.open_npc_quest_order().is_empty():
+		failures.append("closed: live Castle + Dungeon quests must remain open when hunt zones are closed")
 	var res := QuestRules.accept_npc_quest(QuestRules.default_npc_state(), "npc_welcome_patrol", 5)
 	if bool(res["ok"]) or str(res["error"]) != "closed":
 		failures.append("closed: a hunt quest cannot be accepted")

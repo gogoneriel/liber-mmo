@@ -16,7 +16,7 @@ const TOWER_PORT_COUNT := 1
 const WAR_DEMO_PORT := 7780
 const MAX_PLAYERS := 32
 ## Bump this, export again, and publish the same value in version.json.
-const BUILD_ID := "38"
+const BUILD_ID := "39"
 ## The title / character menu scene every "leave" path returns to.
 const MAIN_MENU_SCENE := "res://scenes/main.tscn"
 ## Exit codes the launcher watches:
@@ -82,6 +82,7 @@ signal dungeon_mode_changed(pvp: bool)
 signal dungeon_floor_changed(dungeon_id: String, local_floor: int, pvp: bool, portal_until: float)
 signal ground_drops_changed
 signal mmorpg_feedback(message: String)
+signal celebration_toast(kind: String, title: String, subtitle: String)
 signal bug_report_result(ok: bool, ticket_id: String, error: String)
 signal activity_log_received(entries: Array)
 
@@ -222,6 +223,8 @@ var my_faction := "aethor"
 var my_class := "paladin"
 ## Paladin evolution picks, "key=branch,key=branch". Empty is every base effect.
 var my_evolutions := ""
+## Bar slots (1..6) learned at the character's Class Master NPC. Slot 1 starts learned.
+var my_learned_skills: Array = SkillProgressionRules.default_learned_skills()
 ## Customized character appearance (gender, face, hair, palettes, height, weight, hide_helmet).
 var my_appearance: Dictionary = CharacterAppearance.defaults()
 var server_address := DEFAULT_SERVER_HOST
@@ -1371,11 +1374,18 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 	var start_zone := ZoneRules.playable_zone(str(saved_slot.get("zone_id", ZoneRules.ZONE_CASTLE))) if mmorpg else ZoneRules.ZONE_CASTLE
 	if start_zone == ZoneRules.ZONE_WAR or start_zone == ZoneRules.ZONE_TOWER or DungeonRules.is_dungeon_zone(start_zone):
 		start_zone = ZoneRules.ZONE_CASTLE
+	var start_learned := SkillProgressionRules.default_learned_skills()
+	if not saved_slot.is_empty():
+		if saved_slot.has("learned_skills"):
+			start_learned = SkillProgressionRules.sanitize_learned_skills(saved_slot.get("learned_skills", []), start_level)
+		else:
+			start_learned = SkillProgressionRules.default_learned_skills_for_level(start_level)
 	players[sender] = {
 		"name": clean_name,
 		"faction": faction,
 		"class": class_code,
 		"evolutions": evo_str,
+		"learned_skills": start_learned,
 		"appearance": app_dict,
 		"guild_id": gid,
 		"guild_tag": gtag,
@@ -1541,6 +1551,11 @@ func _adopt_server_character() -> void:
 	if served_evo != my_evolutions:
 		my_evolutions = served_evo
 		changed = true
+	if served.has("learned_skills"):
+		var sl := SkillProgressionRules.sanitize_learned_skills(served.get("learned_skills", []), clampi(int(served.get("level", my_level)), 1, LevelRules.MAX_LEVEL))
+		if sl != my_learned_skills:
+			my_learned_skills = sl
+			changed = true
 	if served.has("level"):
 		var slv := clampi(int(served.get("level", my_level)), 1, LevelRules.MAX_LEVEL)
 		if slv != my_level or slv != tower_level:
@@ -2414,7 +2429,7 @@ func is_peacetime_castle() -> bool:
 	if autotest and not castle_lock:
 		return false
 	if preview:
-		return castle_preview and my_zone_id == ZoneRules.ZONE_CASTLE
+		return (castle_preview or mmorpg) and my_zone_id == ZoneRules.ZONE_CASTLE
 	if is_server and multiplayer.is_server():
 		return mmorpg or match_phase == "aguardando"
 	if c_server_mmorpg:
@@ -2555,6 +2570,8 @@ func _physics_process(delta: float) -> void:
 		# real wall time so cooldowns never stretch when frame rate drops.
 		_advance_sim_clock(capped)
 		_resolve_blasts()
+		if mmorpg:
+			_step_preview_ground_drops(capped)
 		if castle_preview:
 			_step_solo_war_castle(capped)
 		return
@@ -2927,6 +2944,7 @@ func _push_wallet(peer_id: int) -> void:
 		"materials": ItemRules.sanitize_materials(w.get("materials", {})),
 		"level": player_level(peer_id),
 		"exp": player_exp(peer_id),
+		"learned_skills": pawn_learned_skills(peer_id),
 		"zone_id": player_zone(peer_id),
 		"npc_quests": QuestRules.sanitize_npc_state(_peer_npc_quests.get(peer_id, {})),
 		"mmorpg": mmorpg,
@@ -2970,6 +2988,8 @@ func sync_wallet(p_gold: int, p_potions: Dictionary, p_slots: Array, cooldown_le
 		if eth_bag.has("level"):
 			my_level = clampi(int(eth_bag["level"]), 1, LevelRules.MAX_LEVEL)
 			tower_level = my_level
+		if eth_bag.has("learned_skills"):
+			my_learned_skills = SkillProgressionRules.sanitize_learned_skills(eth_bag["learned_skills"], my_level)
 		if eth_bag.has("exp"):
 			my_exp = maxi(0, int(eth_bag["exp"]))
 			tower_exp = my_exp
@@ -6721,6 +6741,7 @@ func _save_active_to_local_roster() -> void:
 	slot["class"] = my_class
 	slot["appearance"] = CharacterAppearance.sanitize(my_appearance)
 	slot["evolutions"] = my_evolutions
+	slot["learned_skills"] = SkillProgressionRules.sanitize_learned_skills(my_learned_skills, tower_level if tower else my_level)
 	var unified_lvl := tower_level if tower else my_level
 	var unified_exp := tower_exp if tower else my_exp
 	slot["tower_level"] = unified_lvl
@@ -6760,6 +6781,7 @@ func apply_character_slot(slot: Dictionary) -> void:
 	my_appearance = CharacterAppearance.sanitize(clean["appearance"])
 	my_evolutions = str(clean["evolutions"])
 	my_level = int(clean["level"])
+	my_learned_skills = SkillProgressionRules.sanitize_learned_skills(clean.get("learned_skills", []), my_level)
 	my_exp = int(clean["exp"])
 	my_equipment = ItemRules.sanitize_equipment(clean["equipment"])
 	my_inventory = ItemRules.sanitize_inventory(clean["inventory"])
@@ -6844,6 +6866,10 @@ func _srv_persist_peer_character(peer_id: int, flush_now: bool = false) -> void:
 	slot["faction"] = str(pinfo.get("faction", slot.get("faction", "aethor")))
 	slot["class"] = str(pinfo.get("class", slot.get("class", "paladin")))
 	slot["evolutions"] = str(pinfo.get("evolutions", slot.get("evolutions", "")))
+	slot["learned_skills"] = SkillProgressionRules.sanitize_learned_skills(
+		pinfo.get("learned_skills", slot.get("learned_skills", [])),
+		player_level(peer_id)
+	)
 	slot["appearance"] = CharacterAppearance.sanitize(pinfo.get("appearance", slot.get("appearance", {})))
 	slot["guild_id"] = str(pinfo.get("guild_id", slot.get("guild_id", "")))
 	if _wallets.has(peer_id):
@@ -7191,24 +7217,165 @@ func my_skill_level() -> int:
 	return LevelRules.clamp_level(tower_level if tower else my_level)
 
 
-## A respec clears every pick. It runs only in the peacetime Castle or the solo field.
+## Learned bar slots (1..6) for a player pawn.
+func pawn_learned_skills(pawn_id: int) -> Array:
+	if not skill_progression_enforced():
+		return SkillProgressionRules.default_learned_skills_for_level(LevelRules.MAX_LEVEL)
+	if preview:
+		return SkillProgressionRules.sanitize_learned_skills(my_learned_skills, my_skill_level())
+	if is_server and multiplayer.is_server():
+		if players.has(pawn_id):
+			var pinfo: Dictionary = players[pawn_id]
+			var lv := player_level(pawn_id)
+			if pinfo.has("learned_skills"):
+				return SkillProgressionRules.sanitize_learned_skills(pinfo["learned_skills"], lv)
+			return SkillProgressionRules.default_learned_skills_for_level(lv)
+		return SkillProgressionRules.default_learned_skills()
+	if pawn_id == local_peer_id():
+		return SkillProgressionRules.sanitize_learned_skills(my_learned_skills, my_skill_level())
+	if players.has(pawn_id) and (players[pawn_id] as Dictionary).has("learned_skills"):
+		return SkillProgressionRules.sanitize_learned_skills((players[pawn_id] as Dictionary)["learned_skills"], LevelRules.MAX_LEVEL)
+	return SkillProgressionRules.default_learned_skills()
+
+
+## True when the player is in Castle Square near their own Class Master NPC.
+func is_near_my_class_trainer(peer_id: int = -1) -> bool:
+	var pid := peer_id
+	var cls := my_class
+	var in_castle := is_peacetime_castle()
+	if is_server and multiplayer.is_server() and pid > 0:
+		if not players.has(pid):
+			return false
+		cls = str((players[pid] as Dictionary).get("class", "paladin"))
+		in_castle = (not mmorpg and match_phase == "aguardando") or (mmorpg and player_zone(pid) == ZoneRules.ZONE_CASTLE)
+	else:
+		pid = 1 if preview else local_peer_id()
+	if not in_castle:
+		return false
+	var tcode := SkillProgressionRules.trainer_for_class(cls)
+	var tspec := CastleLayout.npc_by_code(tcode)
+	if tspec.is_empty():
+		return false
+	var pawn := _pawn_by_id(pid)
+	if pawn == null:
+		return preview
+	var tpos: Vector3 = tspec["pos"]
+	return absf(pawn.position.y - tpos.y) <= 25.0 and Vector2(pawn.position.x - tpos.x, pawn.position.z - tpos.z).length() <= CastleLayout.NPC_INTERACT_REACH + 2.0
+
+
+func _emit_toast(peer_id: int, kind: String, title: String, subtitle: String = "") -> void:
+	if preview or (peer_id == local_peer_id() and not (is_server and multiplayer.is_server())):
+		celebration_toast.emit(kind, title, subtitle)
+		return
+	if is_server and multiplayer.is_server() and is_peer_live(peer_id):
+		sync_celebration_toast.rpc_id(peer_id, kind, title, subtitle)
+
+
+@rpc("authority", "call_remote", "reliable")
+func sync_celebration_toast(kind: String, title: String, subtitle: String) -> void:
+	celebration_toast.emit(kind, title, subtitle)
+
+
+## A respec clears every pick. It runs only at the player's Class Master in the peacetime Castle.
 func can_respec_evolutions() -> bool:
-	return preview or is_peacetime_castle()
+	return is_near_my_class_trainer()
 
 
-## Pick one evolution branch. It stays until a paid respec.
-func pick_my_evolution(skill_key: String, branch: String) -> bool:
+## Learn a base skill slot (2..6) at the player's Class Master NPC for gold.
+func learn_my_skill(slot: int) -> bool:
 	var lv := my_skill_level()
-	var err := SkillProgressionRules.pick_error(my_class, my_evolutions, skill_key, branch, lv)
+	var err := SkillProgressionRules.learn_skill_error(slot, my_learned_skills, lv, gold, is_near_my_class_trainer())
 	if not err.is_empty():
 		mmorpg_feedback.emit(Locale.line(lang, err))
 		return false
+	var cost := SkillProgressionRules.skill_gold_cost(slot)
+	var sk := SkillData.get_class_slot(my_class, slot, my_evolutions)
+	var sk_name := str(sk.get("name", "Habilidade"))
 	if preview:
+		gold -= cost
+		my_learned_skills = SkillProgressionRules.apply_learn_skill(my_learned_skills, slot, lv)
+		if players.has(1):
+			players[1]["learned_skills"] = my_learned_skills.duplicate()
+		var ares := QuestRules.record_npc_action(my_npc_quests, "learn_skill", str(slot))
+		if bool(ares["changed"]):
+			my_npc_quests = ares["state"]
+			quests_changed.emit()
+			for rqid in ares.get("newly_ready", []):
+				_emit_toast(1, "quest_ready", "Missão Pronta!", str((QuestRules.NPC_CATALOG[str(rqid)] as Dictionary)["title"]))
+		_save_active_to_local_roster()
+		wallet_changed.emit()
+		progression_changed.emit()
+		players_changed.emit()
+		_emit_toast(1, "skill_learned", "Habilidade Aprendida!", "%s (Tecla %d)" % [sk_name, slot + 1])
+		return true
+	if is_client_connected():
+		server_learn_skill.rpc_id(1, slot)
+		return true
+	return false
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_learn_skill(slot: int) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender):
+		return
+	var pinfo: Dictionary = players[sender]
+	var cls := str(pinfo.get("class", "paladin"))
+	var lv := LevelRules.MAX_LEVEL if not skill_progression_enforced() else player_level(sender)
+	var cur_learned := pawn_learned_skills(sender)
+	var w := _server_wallet(sender)
+	var err := SkillProgressionRules.learn_skill_error(slot, cur_learned, lv, int(w.get("gold", 0)), is_near_my_class_trainer(sender))
+	if not err.is_empty():
+		_send_mmorpg_feedback(sender, Locale.line("pt-BR", err))
+		return
+	var cost := SkillProgressionRules.skill_gold_cost(slot)
+	if cost > 0:
+		_sink_gold(w, cost)
+	var next_learned := SkillProgressionRules.apply_learn_skill(cur_learned, slot, lv)
+	players[sender]["learned_skills"] = next_learned
+	var cur_q: Dictionary = _peer_npc_quests.get(sender, QuestRules.default_npc_state())
+	var ares := QuestRules.record_npc_action(cur_q, "learn_skill", str(slot))
+	if bool(ares["changed"]):
+		_peer_npc_quests[sender] = ares["state"]
+		for rqid in ares.get("newly_ready", []):
+			_emit_toast(sender, "quest_ready", "Missão Pronta!", str((QuestRules.NPC_CATALOG[str(rqid)] as Dictionary)["title"]))
+	_push_wallet(sender)
+	_sync_players()
+	_srv_persist_peer_character(sender, true)
+	var sk := SkillData.get_class_slot(cls, slot, str(pinfo.get("evolutions", "")))
+	var sk_name := str(sk.get("name", "Habilidade"))
+	_emit_toast(sender, "skill_learned", "Habilidade Aprendida!", "%s (Tecla %d)" % [sk_name, slot + 1])
+	_srv_emit_audit(
+		str(_peer_account_keys.get(sender, "")), str(_peer_char_ids.get(sender, "")), str(pinfo.get("name", "")),
+		"skill_tree", "learn", {"slot": slot, "skill": sk_name, "gold": cost, "level": lv}, {}, true,
+		"Learned %s (-%d gold)" % [sk_name, cost]
+	)
+
+
+## Pick one evolution branch at the player's Class Master. It stays until a paid respec.
+func pick_my_evolution(skill_key: String, branch: String) -> bool:
+	var lv := my_skill_level()
+	var err := SkillProgressionRules.pick_evolution_error(
+		my_class, my_evolutions, my_learned_skills, skill_key, branch, lv, gold, is_near_my_class_trainer()
+	)
+	if not err.is_empty():
+		mmorpg_feedback.emit(Locale.line(lang, err))
+		return false
+	var slot := SkillProgressionRules.slot_of(my_class, skill_key)
+	var cost := SkillProgressionRules.evolution_gold_cost(slot)
+	if preview:
+		gold -= cost
 		my_evolutions = SkillProgressionRules.apply_pick(my_class, my_evolutions, skill_key, branch, lv)
 		if players.has(1):
 			players[1]["evolutions"] = my_evolutions
 		_save_active_to_local_roster()
+		wallet_changed.emit()
+		progression_changed.emit()
 		players_changed.emit()
+		var sk := SkillData.get_class_slot(my_class, slot, my_evolutions)
+		_emit_toast(1, "skill_learned", "Evolução Desbloqueada!", str(sk.get("name", skill_key)))
 		return true
 	if is_client_connected():
 		server_pick_evolution.rpc_id(1, skill_key, branch)
@@ -7227,17 +7394,28 @@ func server_pick_evolution(skill_key: String, branch: String) -> void:
 	var cls := str(pinfo.get("class", "paladin"))
 	var cur := str(pinfo.get("evolutions", ""))
 	var lv := LevelRules.MAX_LEVEL if not skill_progression_enforced() else player_level(sender)
-	var err := SkillProgressionRules.pick_error(cls, cur, skill_key, branch, lv)
+	var cur_learned := pawn_learned_skills(sender)
+	var w := _server_wallet(sender)
+	var err := SkillProgressionRules.pick_evolution_error(
+		cls, cur, cur_learned, skill_key, branch, lv, int(w.get("gold", 0)), is_near_my_class_trainer(sender)
+	)
 	if not err.is_empty():
 		_send_mmorpg_feedback(sender, Locale.line("pt-BR", err))
 		return
+	var slot := SkillProgressionRules.slot_of(cls, skill_key)
+	var cost := SkillProgressionRules.evolution_gold_cost(slot)
+	if cost > 0:
+		_sink_gold(w, cost)
 	players[sender]["evolutions"] = SkillProgressionRules.apply_pick(cls, cur, skill_key, branch, lv)
+	_push_wallet(sender)
 	_sync_players()
 	_srv_persist_peer_character(sender, true)
+	var sk := SkillData.get_class_slot(cls, slot, str(players[sender]["evolutions"]))
+	_emit_toast(sender, "skill_learned", "Evolução Desbloqueada!", str(sk.get("name", skill_key)))
 	_srv_emit_audit(
 		str(_peer_account_keys.get(sender, "")), str(_peer_char_ids.get(sender, "")), str(pinfo.get("name", "")),
-		"skill_evolution", "pick", {"skill": skill_key, "branch": branch, "level": lv}, {}, true,
-		"Evolution %s = %s" % [skill_key, branch]
+		"skill_evolution", "pick", {"skill": skill_key, "branch": branch, "gold": cost, "level": lv}, {}, true,
+		"Evolution %s = %s (-%d gold)" % [skill_key, branch, cost]
 	)
 
 
@@ -7254,7 +7432,9 @@ func respec_my_evolutions() -> bool:
 			players[1]["evolutions"] = ""
 		_save_active_to_local_roster()
 		wallet_changed.emit()
+		progression_changed.emit()
 		players_changed.emit()
+		_emit_toast(1, "skill_learned", "Evoluções Redistribuídas", "Escolha novos ramos na Árvore")
 		return true
 	if is_client_connected():
 		server_respec_evolutions.rpc_id(1)
@@ -7271,7 +7451,7 @@ func server_respec_evolutions() -> void:
 		return
 	var w := _server_wallet(sender)
 	var cur := str((players[sender] as Dictionary).get("evolutions", ""))
-	var err := SkillProgressionRules.respec_error(cur, int(w.get("gold", 0)), is_peacetime_castle())
+	var err := SkillProgressionRules.respec_error(cur, int(w.get("gold", 0)), is_near_my_class_trainer(sender))
 	if not err.is_empty():
 		_send_mmorpg_feedback(sender, Locale.line("pt-BR", err))
 		return
@@ -7280,6 +7460,7 @@ func server_respec_evolutions() -> void:
 	_push_wallet(sender)
 	_sync_players()
 	_srv_persist_peer_character(sender, true)
+	_emit_toast(sender, "skill_learned", "Evoluções Redistribuídas", "Escolha novos ramos na Árvore")
 	_srv_emit_audit(
 		str(_peer_account_keys.get(sender, "")), str(_peer_char_ids.get(sender, "")), str((players[sender] as Dictionary).get("name", "")),
 		"skill_evolution", "respec", {"cleared": cur, "gold": SkillProgressionRules.RESPEC_GOLD_COST}, {}, true,
@@ -7292,15 +7473,17 @@ func _unlock_notices(class_code: String, from_level: int, to_level: int) -> Arra
 	var out: Array = []
 	if not skill_progression_enforced():
 		return out
+	var tspec := CastleLayout.npc_by_code(SkillProgressionRules.trainer_for_class(class_code))
+	var tname := str(tspec.get("name", "Mestre de Classe"))
 	for slot in range(1, SkillData.ULTIMATE_SLOT + 1):
 		var sk := SkillData.get_class_slot(class_code, slot)
 		var nm := str(sk.get("name", ""))
 		var s_lv := SkillProgressionRules.skill_unlock_level(slot)
 		if s_lv > from_level and s_lv <= to_level:
-			out.append(Locale.line("pt-BR", "skill_unlocked_notice") % [nm, slot + 1])
+			out.append("Nova habilidade disponível: %s! Visite %s na Praça Sul." % [nm, tname])
 		var e_lv := SkillProgressionRules.evolution_unlock_level(slot)
 		if e_lv > from_level and e_lv <= to_level:
-			out.append(Locale.line("pt-BR", "evo_unlocked_notice") % nm)
+			out.append("Evolução de %s liberada! Visite %s na Praça Sul." % [nm, tname])
 	return out
 
 
@@ -9870,8 +10053,11 @@ func grant_character_exp(peer_id: int, amount: int, reason: String = "", buffed:
 		_save_active_to_local_roster()
 		progression_changed.emit()
 		if leveled:
+			var notices := _unlock_notices(my_class, prev_lv, my_level)
+			var sub := str(notices[0]) if not notices.is_empty() else "Atributos aumentados!"
+			_emit_toast(1, "level_up", "Subiu para o Nível %d!" % my_level, sub)
 			mmorpg_feedback.emit("Subiu para o Nivel %d!" % my_level)
-			for line in _unlock_notices(my_class, prev_lv, my_level):
+			for line in notices:
 				mmorpg_feedback.emit(str(line))
 		return
 	if not (is_server and multiplayer.is_server()) or not players.has(peer_id):
@@ -9890,8 +10076,12 @@ func grant_character_exp(peer_id: int, amount: int, reason: String = "", buffed:
 		_refresh_peer_pawn_growth(peer_id, true)
 		_sync_players()
 		_srv_persist_peer_character(peer_id, true)
+		var cls_lv := str((players[peer_id] as Dictionary).get("class", "paladin"))
+		var notices := _unlock_notices(cls_lv, cur_lv, new_lv)
+		var sub := str(notices[0]) if not notices.is_empty() else "Atributos aumentados!"
+		_emit_toast(peer_id, "level_up", "Subiu para o Nível %d!" % new_lv, sub)
 		_send_mmorpg_feedback(peer_id, "Subiu para o Nivel %d!" % new_lv)
-		for line in _unlock_notices(str((players[peer_id] as Dictionary).get("class", "paladin")), cur_lv, new_lv):
+		for line in notices:
 			_send_mmorpg_feedback(peer_id, str(line))
 	else:
 		_srv_persist_peer_character(peer_id, false)
@@ -9906,6 +10096,9 @@ func grant_character_exp(peer_id: int, amount: int, reason: String = "", buffed:
 
 
 func sell_material(mat_id: String, qty: int = 1) -> void:
+	if ItemRules.is_quest_material(mat_id):
+		mmorpg_feedback.emit("Itens de missão não podem ser vendidos.")
+		return
 	if preview:
 		var have := int(my_materials.get(mat_id, 0))
 		var take := clampi(qty, 1, have)
@@ -9929,7 +10122,7 @@ func server_sell_material(mat_id: String, qty: int) -> void:
 	if not (is_server and multiplayer.is_server()):
 		return
 	var sender := multiplayer.get_remote_sender_id()
-	if not players.has(sender) or not ItemRules.known_material(mat_id):
+	if not players.has(sender) or not ItemRules.known_material(mat_id) or ItemRules.is_quest_material(mat_id):
 		return
 	var w := _server_wallet(sender)
 	var mats: Dictionary = w.get("materials", {})
@@ -9958,7 +10151,9 @@ func accept_npc_quest(qid: String) -> void:
 			my_npc_quests = res["state"]
 			_save_active_to_local_roster()
 			quests_changed.emit()
-			quest_feedback.emit("Missao aceita: %s" % str((QuestRules.NPC_CATALOG[qid] as Dictionary)["title"]))
+			var title := str((QuestRules.NPC_CATALOG[qid] as Dictionary)["title"])
+			quest_feedback.emit("Missao aceita: %s" % title)
+			_emit_toast(1, "quest_accept", "Nova Missão", title)
 		return
 	if is_client_connected():
 		server_accept_npc_quest.rpc_id(1, qid)
@@ -9979,15 +10174,80 @@ func server_accept_npc_quest(qid: String) -> void:
 	_peer_npc_quests[sender] = res["state"]
 	_push_wallet(sender)
 	_srv_persist_peer_character(sender, false)
-	_send_mmorpg_feedback(sender, "Missao aceita: %s" % str((QuestRules.NPC_CATALOG[qid] as Dictionary)["title"]))
+	var title := str((QuestRules.NPC_CATALOG[qid] as Dictionary)["title"])
+	_send_mmorpg_feedback(sender, "Missao aceita: %s" % title)
+	_emit_toast(sender, "quest_accept", "Nova Missão", title)
+
+
+func record_npc_interaction(npc_spec: Dictionary) -> void:
+	var code := str(npc_spec.get("code", npc_spec.get("key", "")))
+	if code.is_empty():
+		return
+	if preview:
+		var changed := false
+		var newly_ready: Array = []
+		var is_own_trainer := SkillProgressionRules.trainer_teaches_class(code, my_class)
+		if is_own_trainer:
+			var r1 := QuestRules.record_npc_action(my_npc_quests, "visit_trainer", "own_trainer")
+			if bool(r1["changed"]):
+				my_npc_quests = r1["state"]
+				changed = true
+				newly_ready.append_array(r1.get("newly_ready", []))
+		var r2 := QuestRules.record_npc_action(my_npc_quests, "visit_npc", code)
+		if bool(r2["changed"]):
+			my_npc_quests = r2["state"]
+			changed = true
+			newly_ready.append_array(r2.get("newly_ready", []))
+		if changed:
+			_save_active_to_local_roster()
+			quests_changed.emit()
+			for rqid in newly_ready:
+				_emit_toast(1, "quest_ready", "Missão Pronta!", str((QuestRules.NPC_CATALOG[str(rqid)] as Dictionary)["title"]))
+		return
+	if is_client_connected():
+		server_record_npc_interaction.rpc_id(1, code)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func server_record_npc_interaction(npc_code: String) -> void:
+	if not (is_server and multiplayer.is_server()):
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not players.has(sender) or npc_code.is_empty():
+		return
+	var cls := str((players[sender] as Dictionary).get("class", "paladin"))
+	var cur: Dictionary = _peer_npc_quests.get(sender, QuestRules.default_npc_state())
+	var changed := false
+	var newly_ready: Array = []
+	if SkillProgressionRules.trainer_teaches_class(npc_code, cls):
+		var r1 := QuestRules.record_npc_action(cur, "visit_trainer", "own_trainer")
+		if bool(r1["changed"]):
+			cur = r1["state"]
+			changed = true
+			newly_ready.append_array(r1.get("newly_ready", []))
+	var r2 := QuestRules.record_npc_action(cur, "visit_npc", npc_code)
+	if bool(r2["changed"]):
+		cur = r2["state"]
+		changed = true
+		newly_ready.append_array(r2.get("newly_ready", []))
+	if changed:
+		_peer_npc_quests[sender] = cur
+		_push_wallet(sender)
+		_srv_persist_peer_character(sender, false)
+		for rqid in newly_ready:
+			var t := str((QuestRules.NPC_CATALOG[str(rqid)] as Dictionary)["title"])
+			_send_mmorpg_feedback(sender, "Missao pronta para entrega: %s" % t)
+			_emit_toast(sender, "quest_ready", "Missão Pronta!", t)
 
 
 func abandon_npc_quest(qid: String) -> void:
 	if preview:
-		var res := QuestRules.abandon_npc_quest(my_npc_quests, qid)
+		var res := QuestRules.abandon_npc_quest(my_npc_quests, qid, my_materials)
 		if bool(res["ok"]):
 			my_npc_quests = res["state"]
+			my_materials = res["materials"]
 			_save_active_to_local_roster()
+			wallet_changed.emit()
 			quests_changed.emit()
 		return
 	if is_client_connected():
@@ -10001,11 +10261,13 @@ func server_abandon_npc_quest(qid: String) -> void:
 	var sender := multiplayer.get_remote_sender_id()
 	if not players.has(sender):
 		return
+	var w := _server_wallet(sender)
 	var cur: Dictionary = _peer_npc_quests.get(sender, QuestRules.default_npc_state())
-	var res := QuestRules.abandon_npc_quest(cur, qid)
+	var res := QuestRules.abandon_npc_quest(cur, qid, w.get("materials", {}))
 	if not bool(res["ok"]):
 		return
 	_peer_npc_quests[sender] = res["state"]
+	w["materials"] = res["materials"]
 	_push_wallet(sender)
 	_srv_persist_peer_character(sender, false)
 
@@ -10026,7 +10288,11 @@ func turnin_npc_quest(qid: String) -> void:
 			_save_active_to_local_roster()
 			wallet_changed.emit()
 			quests_changed.emit()
-			quest_feedback.emit("Missao concluida! +%d EXP +%d Ouro" % [int(rw["exp"]), int(rw["gold"])])
+			var rw_sub := "+%d EXP · +%d Ouro" % [int(rw["exp"]), int(rw["gold"])]
+			if int(rw.get("shards", 0)) > 0:
+				rw_sub += " · +%d ETH" % int(rw["shards"])
+			quest_feedback.emit("Missao concluida! " + rw_sub)
+			_emit_toast(1, "quest_complete", "Missão Concluída!", rw_sub)
 		return
 	if is_client_connected():
 		server_turnin_npc_quest.rpc_id(1, qid)
@@ -10060,7 +10326,11 @@ func server_turnin_npc_quest(qid: String) -> void:
 	grant_character_exp(sender, int(rw.get("exp", 0)), str((QuestRules.NPC_CATALOG[qid] as Dictionary)["title"]))
 	_push_wallet(sender)
 	_srv_persist_peer_character(sender, true)
-	_send_mmorpg_feedback(sender, "Missao concluida! +%d EXP  +%d Ouro" % [int(rw["exp"]), int(rw["gold"])])
+	var rw_sub := "+%d EXP · +%d Ouro" % [int(rw["exp"]), int(rw["gold"])]
+	if int(rw.get("shards", 0)) > 0:
+		rw_sub += " · +%d ETH" % int(rw["shards"])
+	_send_mmorpg_feedback(sender, "Missao concluida! " + rw_sub)
+	_emit_toast(sender, "quest_complete", "Missão Concluída!", rw_sub)
 
 
 ## --- Server-Authoritative Ground Loot & Mob Kill Rewards --------------------
@@ -10081,7 +10351,12 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 
 	if preview:
 		var loot_p := LootRules.roll_mob_loot(creature_code, d_eff if is_dungeon else mob_level, is_boss, _loot_rng, "pdrop", zone_id)
-		_apply_loot_to_local_preview(loot_p)
+		if not LootRules.is_loot_empty(loot_p):
+			_preview_spawn_ground_drop(zone_id, mob_pawn.global_position, LootRules.highest_rarity(loot_p), loot_p)
+		var qmat_p := QuestRules.active_quest_drop_for(my_npc_quests, zone_id, my_materials)
+		if not qmat_p.is_empty() and _loot_rng.randf() <= QuestRules.QUEST_DROP_CHANCE:
+			var qpos_p := mob_pawn.global_position + Vector3(0.75, 0.0, 0.55)
+			_preview_spawn_ground_drop(zone_id, qpos_p, "quest", {"materials": {qmat_p: 1}})
 		var xp_p := TowerData.kill_exp(is_boss, d_eff, d_pvp) if is_dungeon else LevelRules.mob_kill_exp(mob_level, my_level, is_boss, 1)
 		if not is_dungeon and zone_id == ZoneRules.ZONE_HUNT_ABYSS:
 			xp_p *= TowerData.PVP_XP_MULT
@@ -10089,7 +10364,10 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 		var qres_p := QuestRules.record_npc_kill(my_npc_quests, creature_code, zone_id, is_boss)
 		if bool(qres_p["changed"]):
 			my_npc_quests = qres_p["state"]
+			_save_active_to_local_roster()
 			quests_changed.emit()
+			for rqid in qres_p.get("newly_ready", []):
+				_emit_toast(1, "quest_ready", "Missão Pronta!", str((QuestRules.NPC_CATALOG[str(rqid)] as Dictionary)["title"]))
 		if is_dungeon and is_boss:
 			grant_dungeon_clear_rewards(zone_id, d_pvp, d_floor, [1], mob_pawn.global_position)
 		return
@@ -10113,7 +10391,15 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 			_push_wallet(pid)
 			_srv_persist_peer_character(pid, false)
 			for ready_qid in qres.get("newly_ready", []):
-				_send_mmorpg_feedback(pid, "Missao pronta para entrega: %s" % str((QuestRules.NPC_CATALOG[str(ready_qid)] as Dictionary)["title"]))
+				var rtitle := str((QuestRules.NPC_CATALOG[str(ready_qid)] as Dictionary)["title"])
+				_send_mmorpg_feedback(pid, "Missao pronta para entrega: %s" % rtitle)
+				_emit_toast(pid, "quest_ready", "Missão Pronta!", rtitle)
+		# Dedicated active-only quest drops (~70% roll), shining on the ground for walk-over pickup.
+		var qw := _server_wallet(pid)
+		var qmat := QuestRules.active_quest_drop_for(_peer_npc_quests.get(pid, {}), zone_id, qw.get("materials", {}))
+		if not qmat.is_empty() and _loot_rng.randf() <= QuestRules.QUEST_DROP_CHANCE:
+			var offset := Vector3(_loot_rng.randf_range(-0.8, 0.8), 0.0, _loot_rng.randf_range(-0.8, 0.8))
+			_srv_spawn_ground_drop(zone_id, mob_pawn.global_position + offset, pid, {"materials": {qmat: 1}}, "quest")
 
 	# Spawn authoritative ground loot. Gold splits; items go to one random eligible member.
 	var loot := LootRules.roll_mob_loot(creature_code, d_eff if is_dungeon else mob_level, is_boss, _loot_rng, "drop_%d" % _next_drop_id, zone_id)
@@ -10160,14 +10446,92 @@ func _srv_peer_in_drop_band(peer_id: int, zone_id: String, dpos: Vector3) -> boo
 	return absf(pawn.position.y - dpos.y) <= 50.0
 
 
-func _srv_spawn_ground_drop(zone_id: String, pos: Vector3, owner_peer_id: int, loot: Dictionary) -> void:
+func _srv_spawn_ground_drop(zone_id: String, pos: Vector3, owner_peer_id: int, loot: Dictionary, rarity_override: String = "") -> void:
 	var drop_id := _next_drop_id
 	_next_drop_id += 1
 	var drop := LootRules.create_ground_drop(drop_id, zone_id, pos, owner_peer_id, loot, sim_clock)
+	if not rarity_override.is_empty():
+		drop["rarity"] = rarity_override
 	_ground_drops[drop_id] = drop
 	for pid in live_peers():
 		if _srv_peer_in_drop_band(int(pid), zone_id, pos):
 			sync_ground_drop_added.rpc_id(int(pid), drop_id, zone_id, pos, str(drop["rarity"]), loot)
+
+
+func _preview_spawn_ground_drop(zone_id: String, pos: Vector3, rarity: String, loot: Dictionary) -> void:
+	var drop_id := _next_drop_id
+	_next_drop_id += 1
+	c_ground_drops[drop_id] = {
+		"id": drop_id,
+		"zone_id": zone_id,
+		"pos": pos,
+		"rarity": rarity,
+		"loot": loot.duplicate(true),
+		"expires_at": sim_clock + LootRules.DESPAWN_SECONDS,
+	}
+	ground_drops_changed.emit()
+
+
+func _step_preview_ground_drops(capped: float) -> void:
+	_loot_tick_accum += capped
+	if _loot_tick_accum < 0.25:
+		return
+	_loot_tick_accum = 0.0
+	if c_ground_drops.is_empty():
+		return
+	var pawn := _pawn_by_id(1)
+	var picked: Array[int] = []
+	var expired: Array[int] = []
+	for did_v in c_ground_drops.keys():
+		var did := int(did_v)
+		var drop: Dictionary = c_ground_drops[did]
+		if float(drop.get("expires_at", 0.0)) > 0.0 and sim_clock >= float(drop.get("expires_at", 0.0)):
+			expired.append(did)
+			continue
+		if pawn != null and pawn.alive and str(drop.get("zone_id", "")) == my_zone_id:
+			var dpos: Vector3 = drop["pos"]
+			if absf(pawn.position.y - dpos.y) <= 50.0 and Vector2(pawn.position.x - dpos.x, pawn.position.z - dpos.z).length() <= LootRules.AUTO_LOOT_REACH:
+				picked.append(did)
+	for did in expired:
+		c_ground_drops.erase(did)
+	for did in picked:
+		_preview_pickup_drop(did)
+	if not expired.is_empty() or not picked.is_empty():
+		ground_drops_changed.emit()
+
+
+func _preview_pickup_drop(drop_id: int) -> void:
+	if not c_ground_drops.has(drop_id):
+		return
+	var drop: Dictionary = c_ground_drops[drop_id]
+	var loot: Dictionary = drop.get("loot", {})
+	c_ground_drops.erase(drop_id)
+	var prev_mats := my_materials.duplicate(true)
+	_apply_loot_to_local_preview(loot)
+	_notify_quest_material_pickup(1, my_npc_quests, prev_mats, my_materials)
+	quests_changed.emit()
+	ground_drops_changed.emit()
+
+
+func _notify_quest_material_pickup(peer_id: int, npc_state: Dictionary, prev_mats: Dictionary, next_mats: Dictionary) -> void:
+	for qid in QuestRules.NPC_QUEST_ORDER:
+		if not npc_state.has(qid):
+			continue
+		var row: Dictionary = npc_state[qid]
+		if str(row.get("status", "")) != "active":
+			continue
+		var def: Dictionary = QuestRules.NPC_CATALOG[qid]
+		if str(def.get("kind", "")) != "gather_item":
+			continue
+		var mid := str(def.get("target_code", ""))
+		var target := int(def.get("target", 1))
+		var before := mini(target, int(prev_mats.get(mid, 0)))
+		var after := mini(target, int(next_mats.get(mid, 0)))
+		if after > before:
+			if after >= target:
+				_emit_toast(peer_id, "quest_ready", "Missão Pronta!", "%s (%d/%d)" % [str(def["title"]), after, target])
+			else:
+				_emit_toast(peer_id, "quest_drop", ItemRules.material_name(mid), "%d / %d coletados" % [after, target])
 
 
 func _step_ground_drops(capped: float) -> void:
@@ -10201,6 +10565,9 @@ func _step_ground_drops(capped: float) -> void:
 
 
 func pickup_ground_drop(drop_id: int) -> void:
+	if preview:
+		_preview_pickup_drop(drop_id)
+		return
 	if is_client_connected():
 		server_pickup_drop.rpc_id(1, drop_id)
 
@@ -10236,12 +10603,14 @@ func _srv_pickup_drop_for(peer_id: int, drop_id: int) -> void:
 		record_quest_event(peer_id, "eth_shards", sh)
 		summary.append("+%d ETH Shard" % sh)
 	var mats: Dictionary = w.get("materials", {})
+	var prev_mats := mats.duplicate(true)
 	for mid in (loot.get("materials", {}) as Dictionary).keys():
 		var qty := int((loot["materials"] as Dictionary)[mid])
 		if qty > 0 and ItemRules.known_material(str(mid)):
 			mats[mid] = mini(ItemRules.MAX_MATERIAL_STACK, int(mats.get(mid, 0)) + qty)
 			summary.append("+%dx %s" % [qty, ItemRules.material_name(str(mid))])
 	w["materials"] = mats
+	_notify_quest_material_pickup(peer_id, _peer_npc_quests.get(peer_id, {}), prev_mats, mats)
 	var pots: Dictionary = w.get("potions", {})
 	for sku in (loot.get("potions", {}) as Dictionary).keys():
 		var pqty := int((loot["potions"] as Dictionary)[sku])

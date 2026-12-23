@@ -597,6 +597,10 @@ func _exit_tree() -> void:
 		Game.quests_changed.disconnect(_refresh_quest_marker)
 	if Game.wallet_changed.is_connected(_refresh_quest_marker):
 		Game.wallet_changed.disconnect(_refresh_quest_marker)
+	if Game.players_changed.is_connected(_refresh_quest_marker):
+		Game.players_changed.disconnect(_refresh_quest_marker)
+	if Game.progression_changed.is_connected(_refresh_quest_marker):
+		Game.progression_changed.disconnect(_refresh_quest_marker)
 	# Camera look hides the cursor. Leaving the world (menu, death, disconnect)
 	# must show it again even if the button-up never reached this pawn.
 	if arm != null and Input.mouse_mode == Input.MOUSE_MODE_CAPTURED:
@@ -895,7 +899,8 @@ func _build_tags() -> void:
 	name_tag.outline_size = 10
 	add_child(name_tag)
 
-	if str(info.get("npc_role", "")) == "quest_giver":
+	var npc_role := str(info.get("npc_role", ""))
+	if npc_role == "quest_giver" or npc_role == "skill_trainer":
 		quest_marker_tag = Label3D.new()
 		quest_marker_tag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
 		quest_marker_tag.font_size = 96
@@ -907,6 +912,10 @@ func _build_tags() -> void:
 			Game.quests_changed.connect(_refresh_quest_marker)
 		if not Game.wallet_changed.is_connected(_refresh_quest_marker):
 			Game.wallet_changed.connect(_refresh_quest_marker)
+		if not Game.players_changed.is_connected(_refresh_quest_marker):
+			Game.players_changed.connect(_refresh_quest_marker)
+		if not Game.progression_changed.is_connected(_refresh_quest_marker):
+			Game.progression_changed.connect(_refresh_quest_marker)
 		_refresh_quest_marker()
 
 	class_tag = Label3D.new()
@@ -947,8 +956,24 @@ func _refresh_quest_marker() -> void:
 	if quest_marker_tag == null or not is_instance_valid(quest_marker_tag):
 		return
 	var npc_key := str(info.get("npc_key", ""))
+	var npc_role := str(info.get("npc_role", ""))
 	if npc_key.is_empty():
 		quest_marker_tag.visible = false
+		return
+	if npc_role == "skill_trainer":
+		if not SkillProgressionRules.trainer_teaches_class(npc_key, Game.my_class):
+			quest_marker_tag.visible = false
+			return
+		var pending := SkillProgressionRules.pending_trainer_actions(
+			Game.my_class, Game.my_learned_skills, Game.my_evolutions, Game.my_skill_level()
+		)
+		var q_visit := QuestRules.has_active_trainer_quest(Game.my_npc_quests)
+		if pending > 0 or q_visit:
+			quest_marker_tag.text = "!"
+			quest_marker_tag.modulate = Color(1.0, 0.88, 0.25)
+			quest_marker_tag.visible = true
+		else:
+			quest_marker_tag.visible = false
 		return
 	var marker := QuestRules.npc_marker_for(npc_key, Game.my_npc_quests, Game.my_level, Game.my_materials)
 	match marker:
@@ -4054,7 +4079,7 @@ func _server_die(killer_name: String, killer_player_id: int = 0, attacker_id: in
 	var killer_id := last_hitter_id
 	if is_mob:
 		var is_boss := bool(info.get("boss", false))
-		if Game.mmorpg and Game.is_server and multiplayer.is_server():
+		if Game.mmorpg and (Game.preview or (Game.is_server and multiplayer.is_server())):
 			Game.on_mmorpg_mob_killed(self, killer_id, killer_name)
 		elif Game.tower and Game.is_server and multiplayer.is_server():
 			Game.grant_tower_mob_kill(self, killer_id, killer_name)
@@ -4819,6 +4844,10 @@ func engage_skill(slot: int) -> void:
 			_hint_no_shard()
 		if block == "level":
 			_hint_skill_locked(slot)
+		if block == "unlearned":
+			var hint_hud := get_tree().get_first_node_in_group("hud")
+			if hint_hud != null and hint_hud.has_method("hint"):
+				hint_hud.hint(Locale.line(Game.lang, "unlearned"))
 		if block == "cooldown" or block == "cc":
 			_buffered_slot = slot
 			_buffered_until = Game.clock() + BattleMotion.INPUT_BUFFER_WINDOW
@@ -5250,6 +5279,7 @@ func _gated_caster(caster: Dictionary) -> Dictionary:
 		return caster
 	var view := caster.duplicate()
 	view["level"] = lv
+	view["learned_skills"] = Game.pawn_learned_skills(owner_id)
 	return view
 
 
@@ -5412,6 +5442,9 @@ func _is_shopkeeper_npc() -> bool:
 
 ## A tower creature's name is its whole tag; its class is only its rules.
 func _class_tag_text() -> String:
+	var npc_title := str(info.get("npc_title", ""))
+	if not npc_title.is_empty():
+		return npc_title
 	if _is_bystander() or info.has("creature"):
 		return ""
 	return SkillData.display_name(class_code)

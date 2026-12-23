@@ -673,6 +673,25 @@ func _spawn_preview() -> void:
 		pawn.rotation.y = WarCastleLayout.spawn_yaw(Game.my_faction)
 		players_root.add_child(pawn)
 		Game.init_solo_war_castle()
+	elif Game.mmorpg:
+		pawn.position = ZoneRules.spawn_point(ZoneRules.ZONE_CASTLE, 1, Game.my_faction)
+		var near_npc := {}
+		if not OS.has_feature("template"):
+			for a in OS.get_cmdline_user_args():
+				if a.begins_with("--near-npc="):
+					near_npc = CastleLayout.npc_by_code(a.substr(11))
+					if near_npc.is_empty():
+						near_npc = ZoneRules.zone_npc_by_code(a.substr(11))
+		if not near_npc.is_empty():
+			var npos: Vector3 = near_npc["pos"]
+			pawn.position = npos + Vector3(0.0, 0.0, -3.2 if npos.z > 0.0 else 3.2)
+		players_root.add_child(pawn)
+		if not near_npc.is_empty():
+			pawn.set("_cam_yaw", PI if (near_npc["pos"] as Vector3).z > 0.0 else 0.0)
+		_sync_castle_npcs(true)
+		_boot_mmorpg_preview()
+		if not OS.has_feature("template"):
+			_apply_preview_dev_args()
 	else:
 		pawn.position = SPAWNS["aethor"]
 		players_root.add_child(pawn)
@@ -774,6 +793,8 @@ func _sync_castle_npcs(should_exist: bool) -> void:
 		var extra := {
 			"no_weapon": true,
 			"npc_role": str(npc["role"]),
+			"npc_key": str(npc["code"]),
+			"npc_title": str(npc.get("title", "")),
 			"mesh_path": str(npc.get("mesh_path", "")),
 		}
 		body.custom_info = {
@@ -782,6 +803,8 @@ func _sync_castle_npcs(should_exist: bool) -> void:
 			"class": str(npc["class"]),
 			"no_weapon": true,
 			"npc_role": str(npc["role"]),
+			"npc_key": str(npc["code"]),
+			"npc_title": str(npc.get("title", "")),
 			"mesh_path": str(npc.get("mesh_path", "")),
 		}
 		var npos: Vector3 = npc["pos"]
@@ -3493,6 +3516,26 @@ func enter_mmorpg_zone_client(zone_id: String, _floor_n: int = 1) -> void:
 
 
 ## Solo preview with --mmorpg: the local pawn owns the zones, no network.
+## Dev-only solo hub shortcuts: --level=N and --npc-quest=qid (force-accept).
+func _apply_preview_dev_args() -> void:
+	for a in OS.get_cmdline_user_args():
+		if a.begins_with("--level="):
+			Game.my_level = clampi(int(a.substr(8)), 1, LevelRules.MAX_LEVEL)
+			Game.tower_level = Game.my_level
+			Game.my_learned_skills = SkillProgressionRules.sanitize_learned_skills(Game.my_learned_skills, Game.my_level)
+			Game.progression_changed.emit()
+		elif a.begins_with("--npc-quest="):
+			var qid := a.substr(12)
+			if QuestRules.NPC_CATALOG.has(qid):
+				var st: Dictionary = QuestRules.sanitize_npc_state(Game.my_npc_quests)
+				st[qid] = {"status": "active", "progress": 0, "completions": 0}
+				Game.my_npc_quests = st
+				Game.quests_changed.emit()
+		elif a.begins_with("--start-zone=") and DungeonRules.is_dungeon_zone(a.substr(13)):
+			var dz := a.substr(13)
+			get_tree().create_timer(1.5).timeout.connect(func() -> void: Game.request_dungeon_travel(dz, 1, false))
+
+
 func _boot_mmorpg_preview() -> void:
 	if _mmorpg_server_booted:
 		return
@@ -3727,6 +3770,7 @@ func _spawn_zone_npcs(zone_id: String) -> void:
 			"no_weapon": true,
 			"npc_role": str(spec["role"]),
 			"npc_key": str(spec["code"]),
+			"npc_title": str(spec.get("title", "")),
 			"mesh_path": str(spec.get("mesh_path", "")),
 			"zone_id": zone_id,
 		}
@@ -3805,21 +3849,41 @@ func _sync_ground_drop_visuals() -> void:
 		if _drop_nodes.has(did):
 			continue
 		var drop: Dictionary = live[did]
-		var col := ItemRules.rarity_color(str(drop.get("rarity", "common")))
+		var rarity := str(drop.get("rarity", "common"))
+		var is_quest := rarity == "quest"
+		var col := ItemRules.rarity_color(rarity)
 		var node := Node3D.new()
 		node.name = "Drop_%d" % int(did)
 		node.position = (drop["pos"] as Vector3) + Vector3(0.0, 0.45, 0.0)
-		var gem := _zone_box(node, Vector3.ZERO, Vector3(0.38, 0.38, 0.38), col, 3.0)
+		var gem_sz := 0.46 if is_quest else 0.38
+		var gem := _zone_box(node, Vector3.ZERO, Vector3(gem_sz, gem_sz, gem_sz), col, 4.2 if is_quest else 3.0)
 		gem.name = "Gem"
 		gem.rotation_degrees = Vector3(35.0, 0.0, 35.0)
-		var beam := _zone_cylinder(node, Vector3(0.0, 1.2, 0.0), 0.05, 2.6, Color(col, 0.6), 2.0)
+		var beam_h := 3.8 if is_quest else 2.6
+		var beam := _zone_cylinder(node, Vector3(0.0, beam_h * 0.5, 0.0), 0.08 if is_quest else 0.05, beam_h, Color(col, 0.65), 2.8 if is_quest else 2.0)
 		(beam.material_override as StandardMaterial3D).transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
-		(beam.material_override as StandardMaterial3D).albedo_color = Color(col, 0.45)
+		(beam.material_override as StandardMaterial3D).albedo_color = Color(col, 0.55 if is_quest else 0.45)
 		var glow := OmniLight3D.new()
 		glow.light_color = col
-		glow.light_energy = 1.2
-		glow.omni_range = 5.0
+		glow.light_energy = 2.0 if is_quest else 1.2
+		glow.omni_range = 6.5 if is_quest else 5.0
 		node.add_child(glow)
+		if is_quest:
+			var qtag := Label3D.new()
+			var qmats: Dictionary = (drop.get("loot", {}) as Dictionary).get("materials", {})
+			var qlabel := "Item de Missão"
+			for mid in qmats.keys():
+				qlabel = "★ " + ItemRules.material_name(str(mid))
+				break
+			qtag.text = qlabel
+			qtag.font_size = 38
+			qtag.pixel_size = 0.0085
+			qtag.billboard = BaseMaterial3D.BILLBOARD_ENABLED
+			qtag.modulate = Color(1.0, 0.92, 0.38)
+			qtag.outline_size = 10
+			qtag.outline_modulate = Color(0.04, 0.05, 0.09, 0.95)
+			qtag.position = Vector3(0.0, 1.35, 0.0)
+			node.add_child(qtag)
 		add_child(node)
 		_drop_nodes[did] = node
 
