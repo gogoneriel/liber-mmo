@@ -32,6 +32,10 @@ static func can_cast(caster: Dictionary, skill: Dictionary, slot: int, now: floa
 	# under the Lv 1..50 progression). Mobs, clones and old rows skip it.
 	if caster.has("level") and not SkillProgressionRules.is_skill_unlocked(slot, int(caster["level"])):
 		return "level"
+	if caster.has("learned_skills") and not SkillProgressionRules.is_skill_learned(
+		slot, caster["learned_skills"], int(caster.get("level", LevelRules.MAX_LEVEL))
+	):
+		return "unlearned"
 	var statuses: Dictionary = caster.get("statuses", {})
 	var ignore_cc := bool(skill.get("cast_under_cc", false))
 	if not ignore_cc and not StatusEffects.can_act(statuses, now):

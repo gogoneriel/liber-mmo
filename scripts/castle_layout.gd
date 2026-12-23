@@ -25,7 +25,8 @@ const DUEL_PILLAR_COUNT := 8
 const NPC_INTERACT_REACH := 3.6
 const PEACETIME_DEFAULT_SECONDS := 300.0
 
-## Five core Castle NPCs (IDs 1900000001..1900000005), all faction = "npc".
+## Core Castle NPCs (IDs 1900000001..1900000008), all faction = "npc".
+## Includes the 5 hub specialists + 3 D&D Class Masters in the South Plaza Training Courtyard.
 const NPCS := [
 	{
 		"id": 1900000001,
@@ -76,6 +77,42 @@ const NPCS := [
 		"pos": Vector3(6.5, 1.5, -32.0),
 		"look_at": Vector3(0.0, 1.5, 0.0),
 		"role": "tower",
+	},
+	{
+		"id": 1900000006,
+		"code": "mestre_guerra",
+		"name": "Mestre Vanguarda",
+		"title": "Mestre de Paladino & Guerreiro",
+		"class": "paladin",
+		"mesh_path": "res://assets/castle/npcs/castle_npc_mestre_vanguarda.glb",
+		"pos": Vector3(-9.0, 1.5, 18.0),
+		"look_at": Vector3(0.0, 1.5, 6.0),
+		"role": "skill_trainer",
+		"classes": ["paladin", "warrior"],
+	},
+	{
+		"id": 1900000007,
+		"code": "mestre_sombras",
+		"name": "Mestre das Sombras",
+		"title": "Mestre de Assassino & Arqueiro",
+		"class": "assassin",
+		"mesh_path": "res://assets/castle/npcs/castle_npc_mestre_sombras.glb",
+		"pos": Vector3(0.0, 1.5, 20.0),
+		"look_at": Vector3(0.0, 1.5, 6.0),
+		"role": "skill_trainer",
+		"classes": ["assassin", "archer"],
+	},
+	{
+		"id": 1900000008,
+		"code": "mestre_arcano",
+		"name": "Mestre Arcano",
+		"title": "Mestre de Mago Branco & Mago Negro",
+		"class": "white_mage",
+		"mesh_path": "res://assets/castle/npcs/castle_npc_mestre_arcano.glb",
+		"pos": Vector3(9.0, 1.5, 18.0),
+		"look_at": Vector3(0.0, 1.5, 6.0),
+		"role": "skill_trainer",
+		"classes": ["white_mage", "black_mage"],
 	},
 ]
 
@@ -148,10 +185,18 @@ static func npc_by_id(pawn_id: int) -> Dictionary:
 	return {}
 
 
-## Look up NPC spec by role ("shop", "auction", "arena", "war", "tower").
+## Look up NPC spec by role ("shop", "auction", "arena", "war", "tower", "skill_trainer").
 static func npc_by_role(role: String) -> Dictionary:
 	for row in NPCS:
 		if str(row["role"]) == role:
+			return row
+	return {}
+
+
+## Look up NPC spec by code ("alquimista", "mestre_guerra", etc.), or empty dict.
+static func npc_by_code(code: String) -> Dictionary:
+	for row in NPCS:
+		if str(row.get("code", "")) == code:
 			return row
 	return {}
 

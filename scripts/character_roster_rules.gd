@@ -83,6 +83,7 @@ static func default_slot(
 		"class": clean_class,
 		"appearance": CharacterAppearance.sanitize(appearance),
 		"evolutions": "",
+		"learned_skills": SkillProgressionRules.default_learned_skills(),
 		"tower_level": 1,
 		"tower_exp": 0,
 		"level": 1,
@@ -133,6 +134,10 @@ static func sanitize_slot(raw: Variant, fallback_id: String = "c1") -> Dictionar
 	base["evolutions"] = SkillProgressionRules.filter_evolutions_for_level(
 		str(base["class"]), str(d.get("evolutions", "")).substr(0, 128), clean_lvl
 	)
+	if d.has("learned_skills"):
+		base["learned_skills"] = SkillProgressionRules.sanitize_learned_skills(d.get("learned_skills", []), clean_lvl)
+	else:
+		base["learned_skills"] = SkillProgressionRules.default_learned_skills_for_level(clean_lvl)
 	base["level"] = clean_lvl
 	base["exp"] = clean_exp
 	base["tower_level"] = clean_lvl

@@ -21,9 +21,6 @@ var _tab_skills_btn: Button
 var _tab_activity_btn: Button
 var _helmet_check: CheckButton
 var _evo_hint_lbl: Label
-var _respec_btn: Button
-## "skill=branch" waiting for the second click that makes the pick final.
-var _confirm_pick := ""
 
 
 func _ready() -> void:
@@ -85,7 +82,6 @@ func close_panel() -> void:
 		return
 	_open = false
 	visible = false
-	_confirm_pick = ""
 	closed.emit()
 
 
@@ -128,14 +124,6 @@ func _build_ui() -> void:
 	_evo_hint_lbl.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	_evo_hint_lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	ctrl_row.add_child(_evo_hint_lbl)
-
-	_respec_btn = Button.new()
-	_respec_btn.focus_mode = Control.FOCUS_NONE
-	_respec_btn.custom_minimum_size = Vector2(0, 30)
-	_respec_btn.add_theme_font_size_override("font_size", 11)
-	MenuTheme.apply_button(_respec_btn)
-	_respec_btn.pressed.connect(_on_respec_pressed)
-	ctrl_row.add_child(_respec_btn)
 
 	var tab_row := HBoxContainer.new()
 	tab_row.add_theme_constant_override("separation", 8)
@@ -203,19 +191,15 @@ func refresh() -> void:
 	_helmet_check.set_block_signals(false)
 
 	var skill_lv := Game.my_skill_level()
-	var pending := SkillProgressionRules.pending_evolution_count(Game.my_class, Game.my_evolutions, skill_lv)
+	var tspec := CastleLayout.npc_by_code(SkillProgressionRules.trainer_for_class(Game.my_class))
+	var tname := str(tspec.get("name", "Mestre de Classe"))
+	var pending := SkillProgressionRules.pending_trainer_actions(Game.my_class, Game.my_learned_skills, Game.my_evolutions, skill_lv)
 	if pending > 0:
-		_evo_hint_lbl.text = Locale.line(lang, "hero_evo_pick_hint") % pending
+		_evo_hint_lbl.text = Locale.line(lang, "hero_trainer_pending") % [pending, tname]
 		_evo_hint_lbl.add_theme_color_override("font_color", Color(0.45, 0.92, 0.62))
 	else:
-		_evo_hint_lbl.text = Locale.line(lang, "hero_evo_locked")
+		_evo_hint_lbl.text = Locale.line(lang, "hero_trainer_visit") % tname
 		_evo_hint_lbl.add_theme_color_override("font_color", MenuTheme.TEXT_MUTED)
-	var respec_err := SkillProgressionRules.respec_error(Game.my_evolutions, Game.gold, Game.can_respec_evolutions())
-	_respec_btn.text = Locale.line(lang, "hero_respec_confirm" if _confirm_pick == "respec" else "hero_respec_btn") % SkillProgressionRules.RESPEC_GOLD_COST
-	_respec_btn.disabled = not respec_err.is_empty()
-	_respec_btn.tooltip_text = Locale.line(lang, respec_err) if not respec_err.is_empty() else Locale.line(lang, "hero_respec_tip")
-	if not respec_err.is_empty() and _confirm_pick == "respec":
-		_confirm_pick = ""
 
 	for c in _identity_box.get_children():
 		c.queue_free()
@@ -305,11 +289,13 @@ func refresh() -> void:
 		if sk.is_empty():
 			continue
 		var sk_key := str(sk.get("key", ""))
-		var unlocked := SkillProgressionRules.is_skill_unlocked(slot, skill_lv)
-		var evo_open := SkillProgressionRules.is_evolution_unlocked(slot, skill_lv)
+		var level_open := SkillProgressionRules.is_skill_unlocked(slot, skill_lv)
+		var learned := SkillProgressionRules.is_skill_learned(slot, Game.my_learned_skills, skill_lv)
+		var evo_open := learned and SkillProgressionRules.is_evolution_unlocked(slot, skill_lv)
 		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, MenuTheme.BORDER_SUBTLE, 8, 1, 10, 6))
-		card.modulate = Color(1, 1, 1, 1) if unlocked else Color(1, 1, 1, 0.55)
+		var border := MenuTheme.GOLD_DIM if learned else (Color(0.32, 0.88, 0.56, 0.75) if level_open else MenuTheme.BORDER_SUBTLE)
+		card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, border, 8, 1, 10, 6))
+		card.modulate = Color(1, 1, 1, 1) if (learned or level_open) else Color(1, 1, 1, 0.55)
 		var row := HBoxContainer.new()
 		row.add_theme_constant_override("separation", 8)
 		row.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -326,38 +312,34 @@ func refresh() -> void:
 			sk_info.add_child(MenuTheme.make_label(desc, 11, MenuTheme.TEXT_MUTED))
 		var evos: Variant = sk.get("evolutions", {})
 		var has_evos := typeof(evos) == TYPE_DICTIONARY and not (evos as Dictionary).is_empty()
+		var cur_branch := str(parsed_evos.get(sk_key, ""))
 		var gate_text := ""
-		if not unlocked:
+		var gate_col := Color(1.0, 0.70, 0.45)
+		if not level_open:
 			gate_text = Locale.line(lang, "skill_locked_hint") % SkillProgressionRules.skill_unlock_level(slot)
-		elif has_evos and not evo_open:
+		elif not learned:
+			gate_text = Locale.line(lang, "skill_ready_at_trainer") % [tname, SkillProgressionRules.skill_gold_cost(slot)]
+			gate_col = Color(0.35, 0.92, 0.58)
+		elif has_evos and not cur_branch.is_empty():
+			var bpatch: Dictionary = (evos as Dictionary).get(cur_branch, {}) as Dictionary
+			var blbl := str(bpatch.get("label", cur_branch))
+			gate_text = "✓ Evolução: %s" % blbl
+			gate_col = MenuTheme.GOLD_BRIGHT
+		elif has_evos and evo_open:
+			gate_text = Locale.line(lang, "evo_ready_at_trainer") % tname
+			gate_col = Color(0.45, 0.88, 1.0)
+		elif has_evos:
 			gate_text = Locale.line(lang, "hero_evo_at") % SkillProgressionRules.evolution_unlock_level(slot)
 		if not gate_text.is_empty():
-			sk_info.add_child(MenuTheme.make_label(gate_text, 11, Color(1.0, 0.70, 0.45)))
+			sk_info.add_child(MenuTheme.make_label(gate_text, 11, gate_col))
 		row.add_child(sk_info)
 
-		if has_evos:
-			var cur_branch := str(parsed_evos.get(sk_key, ""))
-			for bkey in (evos as Dictionary).keys():
-				var bcode := str(bkey)
-				var patch: Variant = (evos as Dictionary)[bkey]
-				var blabel := bcode.to_upper()
-				if typeof(patch) == TYPE_DICTIONARY and not str((patch as Dictionary).get("label", "")).is_empty():
-					blabel = str((patch as Dictionary).get("label", bcode))
-				var pick_id := "%s=%s" % [sk_key, bcode]
-				var bbtn := Button.new()
-				bbtn.text = blabel
-				if cur_branch == bcode:
-					bbtn.text = blabel + "  ✓"
-				elif _confirm_pick == pick_id:
-					bbtn.text = Locale.line(lang, "hero_evo_confirm")
-				bbtn.custom_minimum_size = Vector2(118, 28)
-				bbtn.add_theme_font_size_override("font_size", 11)
-				bbtn.focus_mode = Control.FOCUS_NONE
-				bbtn.disabled = not evo_open or not cur_branch.is_empty()
-				bbtn.tooltip_text = Locale.line(lang, "hero_evo_pick_tip")
-				MenuTheme.apply_pill(bbtn, cur_branch == bcode or _confirm_pick == pick_id, MenuTheme.GOLD)
-				bbtn.pressed.connect(_on_evo_pressed.bind(sk_key, bcode))
-				row.add_child(bbtn)
+		var status_lbl := MenuTheme.make_label(
+			"✓ Aprendida" if learned else ("★ No Mestre" if level_open else "Nv.%d" % SkillProgressionRules.skill_unlock_level(slot)),
+			11,
+			MenuTheme.GOLD_BRIGHT if learned else (Color(0.35, 0.92, 0.58) if level_open else MenuTheme.TEXT_MUTED)
+		)
+		row.add_child(status_lbl)
 		_skills_box.add_child(card)
 
 	if _tab_skills_btn != null and _tab_activity_btn != null:
@@ -406,27 +388,3 @@ func _refresh_activity_box(lang: String) -> void:
 		msg_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		row.add_child(msg_lbl)
 		_activity_box.add_child(card)
-
-
-## First click arms the branch, the second click makes the pick final.
-func _on_evo_pressed(skill_key: String, branch: String) -> void:
-	AudioDirector.play_ui("ui_click")
-	var pick_id := "%s=%s" % [skill_key, branch]
-	if _confirm_pick != pick_id:
-		_confirm_pick = pick_id
-		refresh()
-		return
-	_confirm_pick = ""
-	Game.pick_my_evolution(skill_key, branch)
-	refresh()
-
-
-func _on_respec_pressed() -> void:
-	AudioDirector.play_ui("ui_click")
-	if _confirm_pick != "respec":
-		_confirm_pick = "respec"
-		refresh()
-		return
-	_confirm_pick = ""
-	Game.respec_my_evolutions()
-	refresh()

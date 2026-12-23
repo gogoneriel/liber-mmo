@@ -16,6 +16,7 @@ const RARITY_COLORS := {
 	"uncommon": Color(0.32, 0.88, 0.48),
 	"rare": Color(0.30, 0.66, 1.00),
 	"epic": Color(0.76, 0.40, 1.00),
+	"quest": Color(1.00, 0.88, 0.28),
 }
 
 const RARITY_MULT := {
@@ -207,6 +208,9 @@ const MATERIAL_CATALOG := {
 	"lumen_essence": {"name": "Lumen Essence", "sell_gold": 18, "tier": 2},
 	"warden_core": {"name": "Warden Core", "sell_gold": 35, "tier": 3},
 	"oracle_lens": {"name": "Oracle Lens", "sell_gold": 45, "tier": 4},
+	"mine_trinket": {"name": "Amuleto dos Goblins", "sell_gold": 0, "tier": 1, "quest_only": true},
+	"elven_seal": {"name": "Selo Élfico", "sell_gold": 0, "tier": 2, "quest_only": true},
+	"forge_spark": {"name": "Núcleo da Forja", "sell_gold": 0, "tier": 3, "quest_only": true},
 }
 
 ## Items sold directly by the Castle Square Alquimista/Quartermaster NPC.
@@ -236,13 +240,22 @@ static func known_material(mat_id: String) -> bool:
 	return MATERIAL_CATALOG.has(mat_id)
 
 
+static func is_quest_material(mat_id: String) -> bool:
+	if not MATERIAL_CATALOG.has(mat_id):
+		return false
+	return bool((MATERIAL_CATALOG[mat_id] as Dictionary).get("quest_only", false))
+
+
 static func normalize_rarity(raw: String) -> String:
 	var r := raw.strip_edges().to_lower()
 	return r if RARITIES.has(r) else "common"
 
 
 static func rarity_color(rarity: String) -> Color:
-	return RARITY_COLORS.get(normalize_rarity(rarity), RARITY_COLORS["common"])
+	var key := rarity.strip_edges().to_lower()
+	if RARITY_COLORS.has(key):
+		return RARITY_COLORS[key]
+	return RARITY_COLORS["common"]
 
 
 static func make_item(item_id: String, rarity: String = "common", uid: String = "") -> Dictionary:

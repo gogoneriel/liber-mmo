@@ -179,12 +179,19 @@ func _process(_delta: float) -> void:
 		_prompt_pill.visible = true
 	elif not _nearest_npc.is_empty():
 		var marker := ""
-		if str(_nearest_npc.get("role", "")) == "quest_giver":
-			var m := QuestRules.npc_marker_for(str(_nearest_npc.get("code", _nearest_npc.get("key", ""))), Game.my_npc_quests, Game.my_level, Game.my_materials)
+		var nrole := str(_nearest_npc.get("role", ""))
+		var ncode := str(_nearest_npc.get("code", _nearest_npc.get("key", "")))
+		if nrole == "quest_giver":
+			var m := QuestRules.npc_marker_for(ncode, Game.my_npc_quests, Game.my_level, Game.my_materials)
 			if m == "turnin":
 				marker = " [?]"
 			elif m == "available" or m == "repeatable":
 				marker = " [!]"
+		elif nrole == "skill_trainer":
+			if SkillProgressionRules.trainer_teaches_class(ncode, Game.my_class):
+				var pend := SkillProgressionRules.pending_trainer_actions(Game.my_class, Game.my_learned_skills, Game.my_evolutions, Game.my_skill_level())
+				if pend > 0 or QuestRules.has_active_trainer_quest(Game.my_npc_quests):
+					marker = " [!]"
 		_prompt_lbl.text = "E  ·  %s%s" % [str(_nearest_npc["name"]), marker]
 		_prompt_pill.visible = true
 	elif not _nearest_portal.is_empty():
@@ -262,6 +269,7 @@ func open_npc_by_id(pawn_id: int) -> bool:
 
 func open_npc_spec(spec: Dictionary) -> void:
 	_open_npc_spec = spec
+	Game.record_npc_interaction(spec)
 	open_npc_by_role(str(spec.get("role", "")))
 
 
@@ -270,6 +278,10 @@ func open_npc_by_role(role: String) -> void:
 		return
 	_close_sibling_modals()
 	match role:
+		"skill_trainer":
+			var tree_ui := get_tree().get_first_node_in_group("skill_tree_ui")
+			if tree_ui != null and tree_ui.has_method("open_for_trainer"):
+				tree_ui.open_for_trainer(_open_npc_spec)
 		"quest_giver":
 			_open_custom("quest_giver")
 		"shop":
@@ -324,7 +336,7 @@ func close_modal() -> void:
 
 func _close_sibling_modals() -> void:
 	close_modal()
-	for grp in ["shop_ui", "duel_ui", "trade_ui", "auction_ui"]:
+	for grp in ["shop_ui", "duel_ui", "trade_ui", "auction_ui", "skill_tree_ui"]:
 		var node := get_tree().get_first_node_in_group(grp)
 		if node == null:
 			continue
@@ -361,7 +373,7 @@ func _rebuild_body() -> void:
 
 
 func _fill_quest_giver() -> void:
-	var npc_key := str(_open_npc_spec.get("key", "comandante_guarda"))
+	var npc_key := str(_open_npc_spec.get("code", _open_npc_spec.get("key", "comandante_guarda")))
 	_title_lbl.text = str(_open_npc_spec.get("name", "Missões"))
 	_sub_lbl.text = str(_open_npc_spec.get("title", "Missões de Aventura"))
 	var qids := QuestRules.npc_quests_for_giver(npc_key)
@@ -393,7 +405,11 @@ func _fill_quest_giver() -> void:
 				status_text = "✓ CONCLUÍDA"
 				status_col = Color(0.45, 0.92, 0.58)
 			_:
-				status_text = "Bloqueada (Nv.%d)" % int(def.get("min_level", 1))
+				var pre := str(def.get("prereq", ""))
+				if Game.my_level >= int(def.get("min_level", 1)) and QuestRules.NPC_CATALOG.has(pre):
+					status_text = "Bloqueada (conclua: %s)" % str((QuestRules.NPC_CATALOG[pre] as Dictionary).get("title", pre))
+				else:
+					status_text = "Bloqueada (Nv.%d)" % int(def.get("min_level", 1))
 		v.add_child(MenuTheme.make_label("%s  —  %s" % [str(def.get("title", qid)), status_text], 14, status_col))
 		var desc := MenuTheme.make_label(str(def.get("desc", "")), 12, MenuTheme.TEXT_PRIMARY)
 		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART

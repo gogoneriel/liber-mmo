@@ -302,7 +302,26 @@ static func claim(state: Dictionary, qid: String) -> Dictionary:
 ## Interactive NPC Quest Givers (Accept -> Track -> Turn-In + Repeatables)
 ## ============================================================================
 
+const QUEST_DROP_CHANCE := 0.70
+
 const NPC_QUEST_ORDER := [
+	# Guided Castle + Live Dungeon Onboarding & Story Chain
+	"q_meet_trainer",
+	"q_mines_hunt",
+	"q_mines_drops",
+	"q_visit_alchemist",
+	"q_mines_boss",
+	"q_learn_skill",
+	"q_castle_trials",
+	"q_elven_hunt",
+	"q_elven_drops",
+	"q_elven_boss",
+	"q_forges_drops",
+	# Repeatable Dungeon Bounties
+	"q_rep_mines_kill",
+	"q_rep_mines_drop",
+	"q_rep_elven_kill",
+	# Legacy Open Hunting Zone Quests (active when --hunt-zones is enabled)
 	"npc_welcome_patrol",
 	"npc_meadow_stones",
 	"npc_stalker_hunt",
@@ -316,6 +335,244 @@ const NPC_QUEST_ORDER := [
 ]
 
 const NPC_CATALOG := {
+	"q_meet_trainer": {
+		"giver": "comandante_guarda",
+		"title": "O Chamado do Mestre",
+		"desc": "Visite seu Mestre de Classe no Pátio de Treino (Praça Sul) para conhecer sua Árvore de Habilidades.",
+		"min_level": 1,
+		"prereq": "",
+		"repeatable": false,
+		"kind": "visit_trainer",
+		"target_code": "own_trainer",
+		"zone_id": "castle",
+		"target": 1,
+		"reward_exp": 40,
+		"reward_gold": 40,
+		"reward_shards": 0,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+	"q_mines_hunt": {
+		"giver": "comandante_guarda",
+		"title": "Batismo nas Minas",
+		"desc": "Entre no portal de Lower Mines (Pátio Norte) e derrote 5 criaturas nas minas.",
+		"min_level": 1,
+		"prereq": "q_meet_trainer",
+		"repeatable": false,
+		"kind": "kill_mob",
+		"target_code": "any",
+		"zone_id": "dungeon_lower_mines",
+		"target": 5,
+		"reward_exp": 95,
+		"reward_gold": 65,
+		"reward_shards": 1,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+	"q_mines_drops": {
+		"giver": "comandante_guarda",
+		"title": "Troféus dos Goblins",
+		"desc": "Derrote criaturas em Lower Mines e passe sobre os cristais dourados para coletar 3 Amuletos dos Goblins.",
+		"min_level": 2,
+		"prereq": "q_mines_hunt",
+		"repeatable": false,
+		"kind": "gather_item",
+		"target_code": "mine_trinket",
+		"zone_id": "dungeon_lower_mines",
+		"target": 3,
+		"reward_exp": 135,
+		"reward_gold": 90,
+		"reward_shards": 2,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+	"q_visit_alchemist": {
+		"giver": "comandante_guarda",
+		"title": "Segredos do Alquimista",
+		"desc": "Converse com o Alquimista no Mercado Oeste para conhecer poções, equipamentos e Relíquias ETH.",
+		"min_level": 2,
+		"prereq": "q_mines_drops",
+		"repeatable": false,
+		"kind": "visit_npc",
+		"target_code": "alquimista",
+		"zone_id": "castle",
+		"target": 1,
+		"reward_exp": 80,
+		"reward_gold": 60,
+		"reward_shards": 2,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+	"q_mines_boss": {
+		"giver": "comandante_guarda",
+		"title": "O Chefe das Minas",
+		"desc": "Alcance o 5º andar de Lower Mines e derrote o chefe Mine Warchief.",
+		"min_level": 4,
+		"prereq": "q_visit_alchemist",
+		"repeatable": false,
+		"kind": "clear_boss",
+		"target_code": "dungeon_lower_mines",
+		"zone_id": "dungeon_lower_mines",
+		"target": 1,
+		"reward_exp": 240,
+		"reward_gold": 180,
+		"reward_shards": 4,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+	"q_learn_skill": {
+		"giver": "comandante_guarda",
+		"title": "Despertar do Poder",
+		"desc": "Ao alcançar o Nível 5, visite seu Mestre de Classe na Praça Sul e aprenda uma nova habilidade na Árvore.",
+		"min_level": 5,
+		"prereq": "q_mines_boss",
+		"repeatable": false,
+		"kind": "learn_skill",
+		"target_code": "any",
+		"zone_id": "castle",
+		"target": 1,
+		"reward_exp": 160,
+		"reward_gold": 110,
+		"reward_shards": 2,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+	"q_castle_trials": {
+		"giver": "comandante_guarda",
+		"title": "Estandarte de Guerra",
+		"desc": "Fale com o Arauto da Guerra no Terraço Norte para conhecer a Guerra de Nações de Castelo Magnolia.",
+		"min_level": 5,
+		"prereq": "q_learn_skill",
+		"repeatable": false,
+		"kind": "visit_npc",
+		"target_code": "arauto_guerra",
+		"zone_id": "castle",
+		"target": 1,
+		"reward_exp": 120,
+		"reward_gold": 90,
+		"reward_shards": 2,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+	"q_elven_hunt": {
+		"giver": "comandante_guarda",
+		"title": "Sombras do Bosque Élfico",
+		"desc": "Entre em Elven Containment Ward (Nv. 9-15) e derrote 6 criaturas.",
+		"min_level": 9,
+		"prereq": "",
+		"repeatable": false,
+		"kind": "kill_mob",
+		"target_code": "any",
+		"zone_id": "dungeon_elven_ward",
+		"target": 6,
+		"reward_exp": 300,
+		"reward_gold": 220,
+		"reward_shards": 3,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+	"q_elven_drops": {
+		"giver": "comandante_guarda",
+		"title": "Selos da Contenção",
+		"desc": "Colete 4 Selos Élficos derrubados pelas criaturas de Elven Containment Ward.",
+		"min_level": 10,
+		"prereq": "q_elven_hunt",
+		"repeatable": false,
+		"kind": "gather_item",
+		"target_code": "elven_seal",
+		"zone_id": "dungeon_elven_ward",
+		"target": 4,
+		"reward_exp": 380,
+		"reward_gold": 280,
+		"reward_shards": 4,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+	"q_elven_boss": {
+		"giver": "comandante_guarda",
+		"title": "Guardião das Raízes",
+		"desc": "Derrote o chefe Ward Treant no 5º andar de Elven Containment Ward.",
+		"min_level": 12,
+		"prereq": "q_elven_drops",
+		"repeatable": false,
+		"kind": "clear_boss",
+		"target_code": "dungeon_elven_ward",
+		"zone_id": "dungeon_elven_ward",
+		"target": 1,
+		"reward_exp": 560,
+		"reward_gold": 420,
+		"reward_shards": 6,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+	"q_forges_drops": {
+		"giver": "comandante_guarda",
+		"title": "Chama das Forjas",
+		"desc": "Colete 4 Núcleos da Forja das criaturas em Construct Forges (Nv. 16-22).",
+		"min_level": 16,
+		"prereq": "",
+		"repeatable": false,
+		"kind": "gather_item",
+		"target_code": "forge_spark",
+		"zone_id": "dungeon_construct_forges",
+		"target": 4,
+		"reward_exp": 680,
+		"reward_gold": 520,
+		"reward_shards": 6,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+	"q_rep_mines_kill": {
+		"giver": "comandante_guarda",
+		"title": "[Repetível] Limpeza das Minas",
+		"desc": "Derrote 6 criaturas quaisquer em Lower Mines.",
+		"min_level": 1,
+		"prereq": "",
+		"repeatable": true,
+		"kind": "kill_mob",
+		"target_code": "any",
+		"zone_id": "dungeon_lower_mines",
+		"target": 6,
+		"reward_exp": 110,
+		"reward_gold": 75,
+		"reward_shards": 1,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+	"q_rep_mines_drop": {
+		"giver": "comandante_guarda",
+		"title": "[Repetível] Amuletos da Mina",
+		"desc": "Colete 4 Amuletos dos Goblins derrubados por criaturas em Lower Mines.",
+		"min_level": 2,
+		"prereq": "",
+		"repeatable": true,
+		"kind": "gather_item",
+		"target_code": "mine_trinket",
+		"zone_id": "dungeon_lower_mines",
+		"target": 4,
+		"reward_exp": 130,
+		"reward_gold": 90,
+		"reward_shards": 2,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
+	"q_rep_elven_kill": {
+		"giver": "comandante_guarda",
+		"title": "[Repetível] Patrulha Élfica",
+		"desc": "Derrote 6 criaturas quaisquer em Elven Containment Ward.",
+		"min_level": 9,
+		"prereq": "",
+		"repeatable": true,
+		"kind": "kill_mob",
+		"target_code": "any",
+		"zone_id": "dungeon_elven_ward",
+		"target": 6,
+		"reward_exp": 240,
+		"reward_gold": 150,
+		"reward_shards": 2,
+		"reward_item": "",
+		"reward_rarity": "common",
+	},
 	"npc_welcome_patrol": {
 		"giver": "comandante_guarda",
 		"title": "Patrulha do Prado",
@@ -611,16 +868,178 @@ static func accept_npc_quest(npc_state: Dictionary, qid: String, player_level: i
 	return {"ok": true, "error": "", "state": next}
 
 
-static func abandon_npc_quest(npc_state: Dictionary, qid: String) -> Dictionary:
+static func abandon_npc_quest(npc_state: Dictionary, qid: String, materials: Dictionary = {}) -> Dictionary:
 	var next := sanitize_npc_state(npc_state)
+	var mats := ItemRules.sanitize_materials(materials)
 	if not next.has(qid) or str((next[qid] as Dictionary).get("status", "")) != "active":
-		return {"ok": false, "error": "not_active", "state": next}
+		return {"ok": false, "error": "not_active", "state": next, "materials": mats}
 	var comps := int((next[qid] as Dictionary).get("completions", 0))
 	if comps > 0:
 		next[qid] = {"status": "completed", "progress": 0, "completions": comps}
 	else:
 		next.erase(qid)
-	return {"ok": true, "error": "", "state": next}
+	mats = cleanup_quest_materials(next, mats, qid)
+	return {"ok": true, "error": "", "state": next, "materials": mats}
+
+
+## Drop quest-only materials for `qid` when no other active quest still needs them.
+static func cleanup_quest_materials(npc_state: Dictionary, materials: Dictionary, qid: String) -> Dictionary:
+	var mats := ItemRules.sanitize_materials(materials)
+	if not NPC_CATALOG.has(qid):
+		return mats
+	var def: Dictionary = NPC_CATALOG[qid]
+	if str(def.get("kind", "")) != "gather_item":
+		return mats
+	var mat_id := str(def.get("target_code", ""))
+	if not ItemRules.is_quest_material(mat_id):
+		return mats
+	for other_qid in NPC_QUEST_ORDER:
+		if str(other_qid) == qid or not npc_state.has(other_qid):
+			continue
+		var orow: Dictionary = npc_state[other_qid]
+		if str(orow.get("status", "")) != "active":
+			continue
+		var odef: Dictionary = NPC_CATALOG[other_qid]
+		if str(odef.get("kind", "")) == "gather_item" and str(odef.get("target_code", "")) == mat_id:
+			return mats
+	mats.erase(mat_id)
+	return mats
+
+
+## Record a non-combat NPC quest action ("visit_trainer", "visit_npc", "learn_skill").
+static func record_npc_action(npc_state: Dictionary, action_kind: String, code: String = "") -> Dictionary:
+	var next := sanitize_npc_state(npc_state)
+	var changed := false
+	var newly_ready: Array = []
+	for qid in NPC_QUEST_ORDER:
+		if not next.has(qid):
+			continue
+		var row: Dictionary = next[qid]
+		if str(row.get("status", "")) != "active":
+			continue
+		var def: Dictionary = NPC_CATALOG[qid]
+		if str(def.get("kind", "")) != action_kind:
+			continue
+		var target := int(def.get("target", 1))
+		var prev := int(row.get("progress", 0))
+		if prev >= target:
+			continue
+		var want_code := str(def.get("target_code", ""))
+		var matched := want_code.is_empty() or want_code == "any" or want_code == code
+		if action_kind == "visit_trainer" and want_code == "own_trainer":
+			matched = code == "own_trainer"
+		if matched:
+			row["progress"] = mini(target, prev + 1)
+			next[qid] = row
+			changed = true
+			if int(row["progress"]) >= target:
+				newly_ready.append(qid)
+	return {"changed": changed, "newly_ready": newly_ready, "state": next}
+
+
+## Returns the quest-only material ID that should roll as a shining drop in `zone_id`
+## for a player whose active gather quest still needs more of it, or "".
+static func active_quest_drop_for(npc_state: Dictionary, zone_id: String, materials: Dictionary = {}) -> String:
+	for qid in NPC_QUEST_ORDER:
+		if not npc_state.has(qid):
+			continue
+		var row: Dictionary = npc_state[qid]
+		if str(row.get("status", "")) != "active":
+			continue
+		var def: Dictionary = NPC_CATALOG[qid]
+		if str(def.get("kind", "")) != "gather_item":
+			continue
+		var want_zone := str(def.get("zone_id", ""))
+		if not want_zone.is_empty() and want_zone != zone_id:
+			continue
+		var mat_id := str(def.get("target_code", ""))
+		if not ItemRules.is_quest_material(mat_id):
+			continue
+		var target := int(def.get("target", 1))
+		if int(materials.get(mat_id, 0)) < target:
+			return mat_id
+	return ""
+
+
+## True when an active quest specifically asks the player to visit or train at their Class Master.
+static func has_active_trainer_quest(npc_state: Dictionary) -> bool:
+	for qid in NPC_QUEST_ORDER:
+		if not npc_state.has(qid):
+			continue
+		var row: Dictionary = npc_state[qid]
+		if str(row.get("status", "")) != "active":
+			continue
+		var def: Dictionary = NPC_CATALOG[qid]
+		var kind := str(def.get("kind", ""))
+		if (kind == "visit_trainer" or kind == "learn_skill") and int(row.get("progress", 0)) < int(def.get("target", 1)):
+			return true
+	return false
+
+
+## Compute the highest-priority guided objective for the HUD directional compass.
+## Returns {"kind": "npc"|"portal"|"", "code": String, "label": String, "qid": String, "ready": bool}.
+static func tracked_objective(
+	npc_state: Dictionary,
+	player_level: int,
+	materials: Dictionary,
+	player_class: String
+) -> Dictionary:
+	# 1. Any active quest ready to turn in -> point back to its Quest Giver NPC.
+	for qid in open_npc_quest_order():
+		if npc_quest_status(npc_state, qid, player_level, materials) == "ready_to_turn_in":
+			var def: Dictionary = NPC_CATALOG[qid]
+			return {
+				"kind": "npc",
+				"code": str(def.get("giver", "comandante_guarda")),
+				"label": "Entregar: " + str(def.get("title", qid)),
+				"qid": qid,
+				"ready": true,
+			}
+	# 2. First active in-progress quest -> point to its trainer, NPC, or dungeon portal.
+	for qid in open_npc_quest_order():
+		if npc_quest_status(npc_state, qid, player_level, materials) == "active":
+			var def: Dictionary = NPC_CATALOG[qid]
+			var kind := str(def.get("kind", ""))
+			var zid := str(def.get("zone_id", ""))
+			if kind == "visit_trainer" or kind == "learn_skill":
+				var tcode := SkillProgressionRules.trainer_for_class(player_class)
+				return {
+					"kind": "npc",
+					"code": tcode,
+					"label": str(def.get("title", qid)),
+					"qid": qid,
+					"ready": false,
+				}
+			if kind == "visit_npc":
+				return {
+					"kind": "npc",
+					"code": str(def.get("target_code", "alquimista")),
+					"label": str(def.get("title", qid)),
+					"qid": qid,
+					"ready": false,
+				}
+			if DungeonRules.is_dungeon_zone(zid):
+				return {
+					"kind": "portal",
+					"code": zid,
+					"label": "Portal: " + str(DungeonRules.dungeon_spec(zid).get("name", zid)),
+					"qid": qid,
+					"ready": false,
+				}
+	# 3. No active quest, but a non-repeatable quest is available on Comandante da Guarda -> guide to him!
+	for qid in open_npc_quest_order():
+		var def: Dictionary = NPC_CATALOG[qid]
+		if bool(def.get("repeatable", false)):
+			continue
+		if npc_quest_status(npc_state, qid, player_level, materials) == "available":
+			return {
+				"kind": "npc",
+				"code": str(def.get("giver", "comandante_guarda")),
+				"label": "Nova Missão: " + str(def.get("title", qid)),
+				"qid": qid,
+				"ready": false,
+			}
+	return {}
 
 
 ## Record a mob/boss kill across all active NPC quests.
@@ -682,6 +1101,7 @@ static func turnin_npc_quest(npc_state: Dictionary, qid: String, materials: Dict
 			mats[mat_id] = left
 	var comps := int(row.get("completions", 0)) + 1
 	next[qid] = {"status": "completed", "progress": target, "completions": comps}
+	mats = cleanup_quest_materials(next, mats, qid)
 	return {
 		"ok": true,
 		"error": "",
