@@ -82,8 +82,8 @@ static func _test_y_band_and_id_isolation(failures: Array[String]) -> void:
 		var b := int(round(float(yv) / 100.0))
 		_ok(failures, not seen_buckets.has(b), "unique 100m pawn-sync bucket for y=%.0f" % float(yv))
 		seen_buckets[b] = true
-		var aim_y := AimIndicator.floor_ground_y(float(yv) + 1.5)
-		_ok(failures, absf(aim_y - (float(yv) + AimIndicator.GROUND_Y)) < 0.01, "AimIndicator.floor_ground_y matches y=%.0f" % float(yv))
+		var aim_y := AimRules.floor_ground_y(float(yv) + 1.5, false, true, 0.04)
+		_ok(failures, absf(aim_y - (float(yv) + 0.04)) < 0.01, "AimRules.floor_ground_y matches y=%.0f" % float(yv))
 	for i in range(1, seen_ys.size()):
 		_ok(failures, float(seen_ys[i]) - float(seen_ys[i - 1]) >= DungeonRules.Y_GAP - 0.01, "Y bands separated by >= Y_GAP")
 
