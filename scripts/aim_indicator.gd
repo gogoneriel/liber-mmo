@@ -14,23 +14,9 @@ extends Node3D
 const GROUND_Y := 0.04
 
 
-## Marker height on the floor under `world_y`. War stays at GROUND_Y.
-## Tower floors and unified MMORPG dungeon/hunt/war bands sit at distinct Y planes,
-## and a pawn's origin sits about 0.9 m above that surface.
+## Marker height on the floor under `world_y` for the running mode.
 static func floor_ground_y(world_y: float = 0.0) -> float:
-	if Game.tower:
-		var n := maxi(1, int(floor((world_y + 1.0) / TowerData.FLOOR_Y_GAP)) + 1)
-		return TowerData.floor_y(n) + GROUND_Y
-	if Game.is_mmorpg_active() or absf(world_y) >= 50.0:
-		var dec := DungeonRules.decode_y(world_y)
-		if bool(dec.get("ok", false)):
-			return DungeonRules.band_y(str(dec["dungeon_id"]), bool(dec["pvp"]), int(dec["floor"])) + GROUND_Y
-		var zid := ZoneRules.zone_for_y(world_y)
-		if zid == ZoneRules.ZONE_TOWER:
-			var tn := maxi(1, int(floor((world_y + 1.0) / TowerData.FLOOR_Y_GAP)) + 1)
-			return TowerData.floor_y(tn) + GROUND_Y
-		return ZoneRules.zone_y(zid) + GROUND_Y
-	return GROUND_Y
+	return AimRules.floor_ground_y(world_y, Game.tower, Game.is_mmorpg_active(), GROUND_Y)
 const SEGMENTS := 48
 const GOLD := Color(1.0, 0.85, 0.3)
 const INVALID := Color(0.55, 0.55, 0.6)

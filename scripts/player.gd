@@ -578,14 +578,14 @@ func _refresh_info() -> void:
 		var g_tag := GuildRules.format_tag(str(info.get("guild_tag", "")))
 		name_tag.text = ("%s %s" % [g_tag, base_nm]) if not g_tag.is_empty() else base_nm
 		name_tag.modulate = Game.nation_color(str(info.get("faction", "aethor")))
-		name_tag.position.y = _body_height + NAME_TAG_DY
+		name_tag.position.y = _head_top() + NAME_TAG_DY
 	if class_tag != null:
 		class_tag.text = _class_tag_text()
-		class_tag.position.y = _body_height + CLASS_TAG_DY
+		class_tag.position.y = _head_top() + CLASS_TAG_DY
 	if status_tag != null:
-		status_tag.position.y = _body_height + STATUS_TAG_DY
+		status_tag.position.y = _head_top() + STATUS_TAG_DY
 	if hp_bar_root != null:
-		hp_bar_root.position.y = _body_height + OVERHEAD_BAR_DY
+		hp_bar_root.position.y = _head_top() + OVERHEAD_BAR_DY
 	_apply_visual_state()
 
 
@@ -895,7 +895,7 @@ func _build_tags() -> void:
 	name_tag.modulate = color
 	name_tag.font_size = 48
 	name_tag.pixel_size = 0.0085
-	name_tag.position = Vector3(0, _body_height + NAME_TAG_DY, 0)
+	name_tag.position = Vector3(0, _head_top() + NAME_TAG_DY, 0)
 	name_tag.outline_size = 10
 	add_child(name_tag)
 
@@ -906,7 +906,7 @@ func _build_tags() -> void:
 		quest_marker_tag.font_size = 96
 		quest_marker_tag.pixel_size = 0.011
 		quest_marker_tag.outline_size = 16
-		quest_marker_tag.position = Vector3(0, _body_height + NAME_TAG_DY + 0.65, 0)
+		quest_marker_tag.position = Vector3(0, _head_top() + NAME_TAG_DY + 0.65, 0)
 		add_child(quest_marker_tag)
 		if not Game.quests_changed.is_connected(_refresh_quest_marker):
 			Game.quests_changed.connect(_refresh_quest_marker)
@@ -924,7 +924,7 @@ func _build_tags() -> void:
 	class_tag.modulate = Color(1, 1, 1, 0.78)
 	class_tag.font_size = 32
 	class_tag.pixel_size = 0.008
-	class_tag.position = Vector3(0, _body_height + CLASS_TAG_DY, 0)
+	class_tag.position = Vector3(0, _head_top() + CLASS_TAG_DY, 0)
 	class_tag.outline_size = 8
 	add_child(class_tag)
 
@@ -934,7 +934,7 @@ func _build_tags() -> void:
 	status_tag.modulate = Color(1.0, 0.92, 0.55)
 	status_tag.font_size = 28
 	status_tag.pixel_size = 0.0075
-	status_tag.position = Vector3(0, _body_height + STATUS_TAG_DY, 0)
+	status_tag.position = Vector3(0, _head_top() + STATUS_TAG_DY, 0)
 	status_tag.outline_size = 8
 	status_tag.visible = false
 	add_child(status_tag)
@@ -999,7 +999,7 @@ func _refresh_quest_marker() -> void:
 
 func _build_overhead_bar() -> void:
 	hp_bar_root = Node3D.new()
-	hp_bar_root.position = Vector3(0, _body_height + OVERHEAD_BAR_DY, 0)
+	hp_bar_root.position = Vector3(0, _head_top() + OVERHEAD_BAR_DY, 0)
 	add_child(hp_bar_root)
 
 	hp_bar_bg = MeshInstance3D.new()
@@ -5733,7 +5733,7 @@ func _update_target_marker() -> void:
 		var tint := Color(0.45, 0.75, 1.0) if ally else Color(1.0, 0.85, 0.3)
 		_target_marker.modulate = tint
 		_target_marker.visible = true
-		_target_marker.global_position = locked.position + Vector3(0, locked._body_height + MARKER_DY, 0)
+		_target_marker.global_position = locked.position + Vector3(0, locked._head_top() + MARKER_DY, 0)
 		var lock_scale := clampf(locked._body_height / 2.2, 1.0, 2.6)
 		_show_ring(_lock_ring, tint, 0.95, locked.position, true, lock_scale)
 	_update_hover_ring(locked)
@@ -6108,14 +6108,21 @@ func _update_overhead_bar() -> void:
 
 ## Scale overhead labels and HP bar smoothly with camera distance so zooming
 ## in shrinks tags instead of letting them balloon over the pawn.
+## Top of the visible head in this node's space. The node origin rests at
+## the capsule center, 0.9 m above the floor, while `_body_height` counts
+## from the mesh's feet at `_body_y`.
+func _head_top() -> float:
+	return _body_y + _body_height
+
+
 func _update_overhead_scale() -> void:
 	var cam := get_viewport().get_camera_3d()
 	if cam == null:
 		return
-	var anchor := global_position + Vector3(0.0, _body_height + 0.5, 0.0)
+	var anchor := global_position + Vector3(0.0, _head_top() + 0.5, 0.0)
 	var dist := cam.global_position.distance_to(anchor)
 	var s := UiScaleRules.overhead_scale(dist)
-	var stack := UiScaleRules.overhead_stack_y(_body_height, s)
+	var stack := UiScaleRules.overhead_stack_y(_head_top(), s)
 	var sv := Vector3.ONE * s
 	if class_tag != null:
 		class_tag.scale = sv

@@ -69,3 +69,24 @@ static func chase_window(class_code: String) -> Vector2:
 	if code == "archer" or code == "white_mage" or code == "black_mage":
 		return Vector2(SkillData.BASIC_ARROW_RANGE, CHASE_ARROW_STOP)
 	return Vector2(SkillData.ATTACK_RANGE, CHASE_MELEE_STOP)
+
+
+## Ground marker height on the floor under `world_y`. The War field stays at
+## `ground_y`. Tower floors and the unified MMORPG dungeon, hunt and war bands
+## sit at distinct Y planes, and a pawn's origin is about 0.9 m above that
+## surface. `tower` and `mmorpg` are the running mode, passed in so the rule
+## needs no scene state.
+static func floor_ground_y(world_y: float, tower: bool, mmorpg: bool, ground_y: float) -> float:
+	if tower:
+		var n := maxi(1, int(floor((world_y + 1.0) / TowerData.FLOOR_Y_GAP)) + 1)
+		return TowerData.floor_y(n) + ground_y
+	if mmorpg or absf(world_y) >= 50.0:
+		var dec := DungeonRules.decode_y(world_y)
+		if bool(dec.get("ok", false)):
+			return DungeonRules.band_y(str(dec["dungeon_id"]), bool(dec["pvp"]), int(dec["floor"])) + ground_y
+		var zid := ZoneRules.zone_for_y(world_y)
+		if zid == ZoneRules.ZONE_TOWER:
+			var tn := maxi(1, int(floor((world_y + 1.0) / TowerData.FLOOR_Y_GAP)) + 1)
+			return TowerData.floor_y(tn) + ground_y
+		return ZoneRules.zone_y(zid) + ground_y
+	return ground_y

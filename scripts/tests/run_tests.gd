@@ -9,7 +9,33 @@ extends SceneTree
 ## The project import (godot --headless --import) must run once before, so
 ## the global class cache knows the class_name modules. No FileAccess, no
 ## DirAccess: the module list is static. A module that exists but fails to
-## load or has no run() counts as a failure, never as a hang.
+## load or has no run() counts as a failure, never as a hang. So does a module
+## that logs any engine or script error while it loads or runs: a runtime
+## error aborts the test function before it can record a failure.
+
+
+class ErrorCounter extends Logger:
+	var count := 0
+	var first := ""
+	var _lock := Mutex.new()
+
+	func _log_error(function: String, file: String, line: int, code: String, rationale: String,
+			_editor_notify: bool, _error_type: int, _script_backtraces: Array[ScriptBacktrace]) -> void:
+		_lock.lock()
+		count += 1
+		if first.is_empty():
+			var what := rationale if not rationale.is_empty() else code
+			first = "%s (%s:%d in %s)" % [what, file, line, function]
+		_lock.unlock()
+
+	func take() -> Dictionary:
+		_lock.lock()
+		var out := {"count": count, "first": first}
+		count = 0
+		first = ""
+		_lock.unlock()
+		return out
+
 
 const TEST_MODULES := [
 	"res://scripts/tests/test_skill_data.gd",
@@ -93,9 +119,12 @@ const TEST_MODULES := [
 func _init() -> void:
 	var present := 0
 	var passed := 0
+	var errors := ErrorCounter.new()
+	OS.add_logger(errors)
 	for path in TEST_MODULES:
 		if not ResourceLoader.exists(path):
 			continue
+		errors.take()
 		var module: GDScript = load(path)
 		present += 1
 		if module == null:
@@ -105,6 +134,10 @@ func _init() -> void:
 			print("unittest: FAIL %s (module has no run())" % path)
 			continue
 		var result: Variant = module.run()
+		var logged := errors.take()
+		if int(logged["count"]) > 0:
+			print("unittest: FAIL %s (%d engine/script errors, first: %s)" % [path, int(logged["count"]), str(logged["first"])])
+			continue
 		if typeof(result) == TYPE_DICTIONARY and result.get("pass", false) == true:
 			print("unittest: pass %s" % path)
 			passed += 1
@@ -114,6 +147,7 @@ func _init() -> void:
 			if typeof(failures) == TYPE_ARRAY:
 				for failure in failures:
 					print("unittest:   - %s" % str(failure))
+	OS.remove_logger(errors)
 	if present == passed:
 		print("unittests: pass %d/%d" % [passed, present])
 		quit(0)
