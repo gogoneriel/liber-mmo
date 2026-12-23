@@ -1,5 +1,33 @@
 [
   {
+    "build": "40",
+    "date": "2026-12-23",
+    "title": {
+      "pt-BR": "Relíquia Ethereum Elemental, Combos Paraelementais e Efeitos 3D",
+      "en": "Elemental Ethereum Rework, Paraelemental Combos & 3D VFX"
+    },
+    "summary": {
+      "pt-BR": "A Relíquia Ethereum foi reformulada: refinar dá +1% de HP, MP, ATK e DEF por nível (+1 a +20); a partir de +7 ela desperta em Fogo, Água, Ar ou Terra com chance igual ao nível de refino para disparar efeitos elementais de ataque, buffs de 5 s em curas/buffs e combos paraelementais em equipe (Gelo, Lodo, Magma e Cinza), todos com 12 novos efeitos 3D.",
+      "en": "The Ethereum Relic has been reworked: refining now grants +1% HP, MP, ATK, and DEF per level (+1 to +20); from +7 it awakens as Fire, Water, Air, or Earth with a refine-equal chance to trigger elemental attack procs, 5 s buffs on heals/buffs, and team paraelemental combos (Ice, Ooze, Magma, Ash) with 12 new 3D VFX meshes."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Refino +1 a +20 agora dá +1% de HP, MP, ATK e DEF por nível (até +20% no +20); elementos a partir de +7 são Fogo, Água, Ar e Terra, com migração automática de relíquias antigas (Gelo → Água, Raio → Ar, Éter → Terra)",
+        "Ciclo de vantagem elemental (+25% em andares e masmorras): Água vence Fogo, Fogo vence Ar, Ar vence Terra e Terra vence Água",
+        "Efeito de ataque (chance = nível de refino, 1 rolagem por magia de área): +50% do golpe em dano mágico bônus (Bola de Fogo, Onda, Ondas de Terra ou Tornado) e aplica marca elemental por 2 s",
+        "Combos paraelementais entre dois jogadores (3 s, metade em chefes, 8 s de imunidade): Ar+Água = Gelo (congela), Água+Terra = Lodo (prende + 50% lentidão), Terra+Fogo = Magma (queimadura pesada), Fogo+Ar = Cinza (cega e impede magias)",
+        "Efeito em curas e buffs (em combate nos últimos 10 s): chance igual ao refino de conceder buff elemental de 5 s com força igual ao refino (Fogo +ATK, Água +HP máx. e cura, Terra +DEF, Ar recarga e velocidade)"
+      ],
+      "en": [
+        "Refining +1 to +20 now grants +1% HP, MP, ATK, and DEF per level (+20% at +20); elements from +7 are Fire, Water, Air, and Earth with automatic migration of saved relics (Ice → Water, Lightning → Air, Ether → Earth)",
+        "Elemental counter cycle (+25% floor & dungeon weakness): Water beats Fire, Fire beats Air, Air beats Earth, Earth beats Water",
+        "Attack procs (chance = refine level, once per AoE cast): deals +50% bonus magic damage (Fireball, Water Wave, converging Earth Waves, or Tornado) and leaves a 2 s elemental mark",
+        "Team paraelemental combos across two players (3 s, half on bosses, 8 s immunity): Air+Water = Ice (freeze), Water+Earth = Ooze (root + 50% slow), Earth+Fire = Magma (heavy burn), Fire+Air = Ash (blind + cast lock)",
+        "Heal/buff procs (target in combat within the last 10 s): refine% chance to grant a 5 s buff equal to refine% (Fire +ATK, Water +max HP & heal, Earth +DEF, Air faster cooldowns & move speed)"
+      ]
+    }
+  },
+  {
     "build": "39",
     "date": "2026-12-23",
     "title": {

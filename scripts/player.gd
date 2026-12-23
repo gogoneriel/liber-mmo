@@ -248,7 +248,7 @@ var _lock_tint := Color(-1, -1, -1)
 var _hover_tint := Color(-1, -1, -1)
 var _aim_indicator: AimIndicator
 ## Change-detection mirrors (server: last sent; client: last received).
-var _flag_mirror := {"stun": false, "root": false, "polymorph": false, "stealth": false, "sleep": false, "shrink": false}
+var _flag_mirror := {"stun": false, "freeze": false, "root": false, "polymorph": false, "stealth": false, "sleep": false, "shrink": false}
 var _status_mirror: Dictionary = {}
 var _vitals_mirror := {"hp": -1, "alive": true, "invuln": false}
 ## Hundredths of one HP waiting for the next passive tick. Not synced.
@@ -6489,6 +6489,8 @@ func _apply_visual_state() -> void:
 			name_tag.text = "† %s" % display
 		elif bool(_flag_mirror.get("stun", false)):
 			name_tag.text = "%s (atordoado)" % display
+		elif bool(_flag_mirror.get("freeze", false)):
+			name_tag.text = "%s (congelado)" % display
 		elif bool(_flag_mirror.get("sleep", false)):
 			name_tag.text = "%s (sono)" % display
 		elif bool(_flag_mirror.get("root", false)):
