@@ -198,10 +198,10 @@ func _populate_relics() -> int:
 		var elem := str(eq.get("element", ""))
 		var title := "ETH Relic +%d%s  [%s]" % [lvl, (" · " + elem.to_upper()) if not elem.is_empty() else "", Locale.line(lang, "bag_equipped")]
 		info.add_child(MenuTheme.make_label(title, 13, MenuTheme.GOLD_BRIGHT))
-		var eq_nft := ("  ·  NFT #%s" % str(eq.get("token_id", ""))) if EthRelicRules.is_onchain_nft(eq) else ("  ·  NFT" if EthRelicRules.is_nft(eq) else "")
+		var eq_nft := ("  ·  NFT #%s" % str(eq.get("token_id", ""))) if EthRelicRules.is_onchain_nft(eq) else ""
 		var eq_stored := EthRelicRules.stored_sleth(eq)
 		var eq_sleth := ("  ·  " + EthRelicRules.format_sleth_usd(eq_stored, Game.wallet_sleth_price_cents)) if eq_stored > 0 else ""
-		info.add_child(MenuTheme.make_label("+%d%% HP/MP/ATK%s%s" % [int(round(lvl * EthRelicRules.DMG_PER_REFINE * 100.0)), eq_nft, eq_sleth], 11, MenuTheme.TEXT_MUTED))
+		info.add_child(MenuTheme.make_label("+%d%% HP/MP/ATK/DEF%s%s" % [int(round(lvl * EthRelicRules.DMG_PER_REFINE * 100.0)), eq_nft, eq_sleth], 11, MenuTheme.TEXT_MUTED))
 		hbox.add_child(info)
 		var uneq := Button.new()
 		uneq.text = "↓"
@@ -229,10 +229,10 @@ func _populate_relics() -> int:
 		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 		var title := "ETH Relic +%d%s" % [lvl, (" · " + elem.to_upper()) if not elem.is_empty() else ""]
 		info.add_child(MenuTheme.make_label(title, 13, MenuTheme.TEXT_PRIMARY))
-		var sp_nft := ("  ·  NFT #%s" % str(sp.get("token_id", ""))) if EthRelicRules.is_onchain_nft(sp) else ("  ·  NFT" if EthRelicRules.is_nft(sp) else "")
+		var sp_nft := ("  ·  NFT #%s" % str(sp.get("token_id", ""))) if EthRelicRules.is_onchain_nft(sp) else ""
 		var sp_stored := EthRelicRules.stored_sleth(sp)
 		var sp_sleth := ("  ·  " + EthRelicRules.format_sleth_usd(sp_stored, Game.wallet_sleth_price_cents)) if sp_stored > 0 else ""
-		info.add_child(MenuTheme.make_label("+%d%% HP/MP/ATK%s%s" % [int(round(lvl * EthRelicRules.DMG_PER_REFINE * 100.0)), sp_nft, sp_sleth], 11, MenuTheme.TEXT_MUTED))
+		info.add_child(MenuTheme.make_label("+%d%% HP/MP/ATK/DEF%s%s" % [int(round(lvl * EthRelicRules.DMG_PER_REFINE * 100.0)), sp_nft, sp_sleth], 11, MenuTheme.TEXT_MUTED))
 		hbox.add_child(info)
 
 		var eq_btn := Button.new()

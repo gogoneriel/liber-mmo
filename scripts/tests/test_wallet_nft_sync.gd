@@ -89,6 +89,32 @@ static func run() -> Dictionary:
 	if EthRelicRules.refine_level(r7.get("equipped", {})) != 5 or bool(r7.get("changed", true)):
 		failures.append("unminted off-chain +5 must remain untouched when wallet has 0 locked NFTs")
 
+	# 7b. Legacy pre-onchain un-ID'd spares with refine > 5 or sleth > 0 are pruned
+	# when the wallet holds a locked onchain NFT, while regular +0..+5 spares stay intact.
+	var eq_nft1 := EthRelicRules.new_relic(9, "air", 3520, "1")
+	var legacy_phantom := EthRelicRules.new_relic(9, "earth", 740)
+	var legacy_sleth_p5 := EthRelicRules.new_relic(5, "", 160)
+	var regular_p4 := EthRelicRules.new_relic(4, "")
+	var regular_p5 := EthRelicRules.new_relic(5, "")
+	var claim_nft1_air := _make_verified(1000, [
+		{"id": "1", "lv": 9, "el": "air", "ss": 3520, "locked": true},
+	])
+	var r7b := WalletNftSyncRules.reconcile_relic_bag(
+		eq_nft1,
+		[legacy_phantom, legacy_sleth_p5, regular_p4, regular_p5],
+		claim_nft1_air,
+		[]
+	)
+	var sp7b: Array = r7b.get("spares", [])
+	if not bool(r7b.get("changed", false)) or sp7b.size() != 2:
+		failures.append("locked-NFT wallet must prune legacy >+5/sleth>0 spares and keep +0..+5 clean spares, got: " + str(sp7b))
+	elif EthRelicRules.refine_level(sp7b[0] as Dictionary) != 4 or EthRelicRules.refine_level(sp7b[1] as Dictionary) != 5:
+		failures.append("clean off-chain +4 and +5 spares must stay in order, got: " + str(sp7b))
+	# Same legacy spare on a wallet with 0 locked NFTs is untouched.
+	var r7c := WalletNftSyncRules.reconcile_relic_bag({}, [legacy_phantom], claim_empty, [])
+	if (r7c.get("spares", []) as Array).size() != 1:
+		failures.append("wallet without locked NFTs must not prune legacy spares")
+
 	# 8. ServerStore ConfigFile snapshot & sync request round-trip (Gate-1 clean).
 	var store := ServerStore.new()
 	store.wallet_nfts_path = "user://test_wallet_nfts_unit.cfg"

@@ -1,5 +1,31 @@
 [
   {
+    "build": "41",
+    "date": "2026-12-23",
+    "title": {
+      "pt-BR": "Combate de Mobs, Buff do Ar (1,5%/nv) e Limpeza de Relíquias",
+      "en": "Mob Combat Pose Fix, Wind Buff (1.5%/lv) & Relic Cleanup"
+    },
+    "summary": {
+      "pt-BR": "Corrigimos os 8 mobs das Forjas dos Construtos e da Ala de Contenção Élfica que caíam ou afundavam no chão ao receber golpes (e o drop de conjuração do Arqueiro de Éter), aumentamos o buff do Ar para 1,5% por nível (30% no +20), fizemos os procs de ataque ativarem também o buff elemental no atacante e limpamos relíquias legadas fora da cadeia em carteiras com NFT.",
+      "en": "Fixed all 8 Construct Forges and Elven Containment Ward mobs that fell or sank into the floor on hit (plus Ether Fletcher's cast drop), buffed Air to 1.5% per refine level (30% at +20), made attack procs also activate the attacker's 5 s elemental buff, and cleaned up legacy off-chain spare artifacts on NFT wallets."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Mobs das Forjas dos Construtos (Colosso, Costurado, Golem de Barro, Artífice) e da Ala Élfica (Arqueiro, Lâmina, Sentinela, Ente) agora permanecem de pé ao sofrer golpes, sem afundar ou deitar no chão",
+        "Ar (Vento) fortalecido: buff elemental agora escala em 1,5% por nível de refino — até 30% de redução de recarga e velocidade de movimento no +20",
+        "Procs elementais de ataque agora também ativam imediatamente o buff elemental de 5 s no atacante (curas e buffs seguem concedendo apenas o buff)",
+        "Bolsa e painel do Herói atualizados para exibir +X% HP/MP/ATK/DEF e selo NFT apenas em relíquias on-chain com ID, além de limpeza automática de sobras legadas (>+5 ou com sLETH sem ID) em carteiras com NFT trancado"
+      ],
+      "en": [
+        "All 8 Construct Forges and Elven Containment Ward mobs now stay upright during hit flinches instead of collapsing into the floor, and Ether Fletcher's cast drop is clamped",
+        "Wind (Air) buff boosted to 1.5% per refine level — up to 30% faster skill cooldowns and movement speed at +20",
+        "Elemental attack procs now also activate the attacker's 5 s elemental buff immediately (heal/buff procs remain buff-only)",
+        "Bag and Hero UI now display +X% HP/MP/ATK/DEF and reserve the NFT badge for real onchain token IDs, while wallets with locked NFTs automatically prune legacy un-ID'd pre-onchain spares"
+      ]
+    }
+  },
+  {
     "build": "40",
     "date": "2026-12-23",
     "title": {

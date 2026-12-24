@@ -144,12 +144,17 @@ static func run() -> Dictionary:
 				or not is_equal_approx(float(ap.get("damage_ratio", 0.0)), 0.50):
 			failures.append("element %s has invalid attack_proc_spec" % el)
 		var bp := EthRelicRules.buff_spec({"refine": 15, "element": el})
+		var want_val := 0.225 if el == "air" else 0.15
 		if str(bp.get("element", "")) != el \
 				or not is_equal_approx(float(bp.get("chance", 0.0)), 0.15) \
-				or not is_equal_approx(float(bp.get("value", 0.0)), 0.15) \
+				or not is_equal_approx(float(bp.get("value", 0.0)), want_val) \
 				or not is_equal_approx(float(bp.get("duration", 0.0)), 5.0) \
 				or str(bp.get("status", "")) != "eth_" + el:
 			failures.append("element %s has invalid buff_spec" % el)
+	var air20 := EthRelicRules.buff_spec({"refine": 20, "element": "air"})
+	if not is_equal_approx(float(air20.get("chance", 0.0)), 0.20) \
+			or not is_equal_approx(float(air20.get("value", 0.0)), 0.30):
+		failures.append("air +20 buff_spec must be 20% chance and 30% cooldown/speed value")
 
 	# Paraelemental combos (order-independent, opposites & duplicates return {})
 	var c_ice := EthRelicRules.combo_for("air", "water")
