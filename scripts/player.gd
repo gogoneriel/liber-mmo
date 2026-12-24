@@ -201,6 +201,10 @@ var _dialogue_focus := Vector3.ZERO
 var _dialogue_cam: Camera3D
 var _dialogue_from := Transform3D.IDENTITY
 var _face_tween: Tween
+## Cosmetic talk facing: while locked, the NPC keeps looking at the local player.
+var _face_lock_on := false
+var _face_returning := false
+var _face_lock_pos := Vector3.ZERO
 
 ## The authoritative engine state (server mutates, clients mirror syncs).
 var state := {}
@@ -1496,6 +1500,8 @@ func _physics_process(delta: float) -> void:
 	if not visible and arm == null:
 		return
 	_apply_camera_rig()
+	if _dialogue_cam_on:
+		_hold_dialogue_camera()
 	_face_overhead_bar()
 	_update_overhead_scale()
 	_update_overhead_bar()
@@ -1697,7 +1703,12 @@ func _tick_visuals(delta: float) -> void:
 		var tilt_blend := 1.0 - exp(-14.0 * dt)
 		_rig_pitch = lerpf(_rig_pitch, want_tilt.x + travel_lean, tilt_blend)
 		_rig_roll = lerpf(_rig_roll, want_tilt.y, tilt_blend)
-		_body_pivot.rotation = Vector3(_rig_pitch + atk_imp.x, atk_imp.y, _rig_roll)
+		# Castle NPCs keep a cosmetic yaw: talk lock looks at the player,
+		# otherwise the pivot holds its last facing instead of snapping home.
+		var face_yaw := atk_imp.y
+		if _is_bystander() or _face_lock_on or _face_returning:
+			face_yaw = _npc_face_yaw(dt)
+		_body_pivot.rotation = Vector3(_rig_pitch + atk_imp.x, face_yaw, _rig_roll)
 		var sq := _land_squash
 		_body_pivot.scale = Vector3(1.0 + sq * 0.45, 1.0 - sq, 1.0 + sq * 0.45)
 	if arm != null:
@@ -1744,11 +1755,16 @@ func start_dialogue_camera(npc_pos: Vector3) -> void:
 	if _dialogue_cam == null:
 		_dialogue_cam = Camera3D.new()
 		_dialogue_cam.fov = 72.0
+		_dialogue_cam.top_level = true
 		add_child(_dialogue_cam)
+	_dialogue_cam.top_level = true
 	_dialogue_from = _cam_node.global_transform if _cam_node != null else global_transform
 	_dialogue_blend = 0.0
 	_dialogue_cam_on = true
+	if _cam_node != null:
+		_cam_node.current = false
 	_dialogue_cam.current = true
+	_dialogue_cam.make_current()
 	set_local_body_hidden(true)
 
 
@@ -1769,10 +1785,23 @@ func stop_dialogue_camera() -> void:
 func set_local_body_hidden(hidden: bool) -> void:
 	if _body_pivot != null:
 		_body_pivot.visible = not hidden
+	if knight != null:
+		knight.visible = not hidden
 	if _eth_companion != null and is_instance_valid(_eth_companion):
 		_eth_companion.visible = not hidden
 	if flash_mesh != null and is_instance_valid(flash_mesh):
 		flash_mesh.visible = false if hidden else flash_mesh.visible
+
+
+## Keep the talk camera current and the local body hidden. Physics and the
+## visual pass can otherwise hand the viewport back to the orbit rig.
+func _hold_dialogue_camera() -> void:
+	if _cam_node != null:
+		_cam_node.current = false
+	if _dialogue_cam != null:
+		_dialogue_cam.visible = true
+		_dialogue_cam.current = true
+	set_local_body_hidden(true)
 
 
 ## Blends the dedicated dialogue camera between the captured orbit pose and
@@ -1785,8 +1814,7 @@ func _tick_dialogue_camera(dt: float) -> void:
 		_dialogue_blend = minf(1.0, _dialogue_blend + dt / DIALOGUE_CAM_IN)
 		var w := ease(_dialogue_blend, 0.35)
 		_dialogue_cam.global_transform = _dialogue_from.interpolate_with(_dialogue_pose(), w)
-		_dialogue_cam.visible = true
-		_dialogue_cam.current = true
+		_hold_dialogue_camera()
 	elif _dialogue_blend > 0.0:
 		_dialogue_blend = maxf(0.0, _dialogue_blend - dt / DIALOGUE_CAM_OUT)
 		if _dialogue_blend <= 0.0:
@@ -1823,23 +1851,39 @@ func npc_face_toward(world_pos: Vector3) -> void:
 	if _body_pivot == null:
 		return
 	_kill_face_tween()
-	var flat := world_pos - global_position
-	flat.y = 0.0
-	if flat.length() < 0.05:
-		return
-	var want := wrapf(atan2(flat.x, flat.z) - rotation.y, -PI, PI)
-	_face_tween = create_tween()
-	_face_tween.tween_property(_body_pivot, "rotation:y", want, 0.45).\
-		set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_face_lock_on = true
+	_face_returning = false
+	_face_lock_pos = world_pos
 
 
 func npc_face_reset() -> void:
 	if _body_pivot == null:
 		return
 	_kill_face_tween()
-	_face_tween = create_tween()
-	_face_tween.tween_property(_body_pivot, "rotation:y", 0.0, 0.35).\
-		set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+	_face_lock_on = false
+	_face_returning = true
+
+
+## Castle NPC meshes face +X. Yaw `atan2(dx, dz) - PI/2` turns that face
+## toward the look target. Spawn uses the same offset.
+func _npc_face_yaw(dt: float) -> float:
+	var current := _body_pivot.rotation.y if _body_pivot != null else 0.0
+	var want := current
+	if _face_lock_on:
+		var flat := _face_lock_pos - global_position
+		flat.y = 0.0
+		if flat.length() >= 0.05:
+			want = wrapf(atan2(flat.x, flat.z) - PI * 0.5 - rotation.y, -PI, PI)
+	elif _face_returning:
+		want = 0.0
+	else:
+		return current
+	var blend := 1.0 - exp(-12.0 * dt)
+	var next := lerp_angle(current, want, blend)
+	if _face_returning and absf(wrapf(next, -PI, PI)) < 0.01:
+		_face_returning = false
+		return 0.0
+	return next
 
 
 func _kill_face_tween() -> void:
@@ -2453,8 +2497,12 @@ func _present_swing(variant: int, hit_ids: Array, hps: Dictionary, bleeds: Array
 		_play_swing_fx(variant, rotation.y)
 		_queue_melee_hit_stop(variant, hit_ids, crits, killeds)
 		_spill_blood(hit_ids, bleeds, crits, killeds)
+		if owner_id == 1 and not hit_ids.is_empty():
+			Game.notify_combat_skill_used(1, 1)
 		return
 	Game.broadcast_pawn_swing(owner_id, hit_ids, hps, position, rotation.y, variant, bleeds, crits, killeds)
+	if not is_mob and not hit_ids.is_empty() and Game.is_server and multiplayer.is_server():
+		Game.notify_combat_skill_used(owner_id, 1)
 
 
 func _spill_blood(hit_ids: Array, bleeds: Array, crits: Array, killeds: Array) -> void:
@@ -2578,8 +2626,12 @@ func _server_cast_step(now: float, phase_running: bool) -> void:
 	# every other class stays on the strike.
 	if Game.preview:
 		_play_cast_anim(slot, fx_ctx)
+		if owner_id == 1:
+			Game.notify_combat_skill_used(1, slot)
 	else:
 		Game.broadcast_pawn_cast_anim(owner_id, slot, fx_ctx)
+		if not is_mob and Game.is_server and multiplayer.is_server():
+			Game.notify_combat_skill_used(owner_id, slot)
 
 
 ## The field-driven kit resolution. Every branch reads the skill dictionary
@@ -6584,7 +6636,7 @@ func _apply_visual_state() -> void:
 	var ghost := stealthed() and (is_local or same_faction)
 	var hidden := stealthed() and not ghost
 	var hide_overhead := hidden or _clone_deception_active() or Game.ui_modal_open
-	knight.visible = not hidden
+	knight.visible = not hidden and not _dialogue_cam_on
 	if name_tag != null:
 		name_tag.visible = not hide_overhead
 	if class_tag != null:

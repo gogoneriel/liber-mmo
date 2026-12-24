@@ -6,6 +6,7 @@ extends RefCounted
 
 const CATEGORIES := [
 	"level_progress",
+	"quests",
 	"items_gold",
 	"combat_skills",
 	"network_zone",
@@ -98,7 +99,8 @@ static func build_snapshot(
 	build_id: String,
 	server_port: int,
 	zone_id: String,
-	recent_activity: Array = []
+	recent_activity: Array = [],
+	extra_diag: Dictionary = {}
 ) -> Dictionary:
 	var clean := CharacterRosterRules.sanitize_slot(slot, str(slot.get("id", "c1"))) if not slot.is_empty() else {}
 	var trimmed_events: Array = []
@@ -106,6 +108,22 @@ static func build_snapshot(
 	for i in range(start, recent_activity.size()):
 		if typeof(recent_activity[i]) == TYPE_DICTIONARY:
 			trimmed_events.append((recent_activity[i] as Dictionary).duplicate(true))
+	var clean_pos := {}
+	if typeof(extra_diag.get("player_pos", null)) == TYPE_DICTIONARY:
+		var pd: Dictionary = extra_diag["player_pos"]
+		clean_pos = {
+			"x": snappedf(float(pd.get("x", 0.0)), 0.1),
+			"y": snappedf(float(pd.get("y", 0.0)), 0.1),
+			"z": snappedf(float(pd.get("z", 0.0)), 0.1),
+		}
+	var clean_feedback: Array = []
+	var raw_fb: Variant = extra_diag.get("recent_feedback", [])
+	if typeof(raw_fb) == TYPE_ARRAY:
+		var fb_start := maxi(0, (raw_fb as Array).size() - 8)
+		for i in range(fb_start, (raw_fb as Array).size()):
+			var line := AuditRules.sanitize_text(str((raw_fb as Array)[i]), 140)
+			if not line.is_empty():
+				clean_feedback.append(line)
 	return {
 		"account_key": AuditRules.sanitize_text(account_key, 64),
 		"char_id": str(clean.get("id", "")),
@@ -119,6 +137,9 @@ static func build_snapshot(
 		"safeguards": int(clean.get("safeguards", 0)),
 		"best_floor": int(clean.get("best_floor", 0)),
 		"zone_id": ZoneRules.normalize_zone(zone_id if not zone_id.is_empty() else str(clean.get("zone_id", ZoneRules.ZONE_CASTLE))),
+		"dungeon_floor": clampi(int(extra_diag.get("dungeon_floor", 1)), 1, 5),
+		"dungeon_pvp": bool(extra_diag.get("dungeon_pvp", false)),
+		"player_pos": clean_pos,
 		"build_id": AuditRules.sanitize_text(build_id, 24),
 		"server_port": maxi(0, server_port),
 		"equipment": (clean.get("equipment", {}) as Dictionary).duplicate(true),
@@ -127,6 +148,9 @@ static func build_snapshot(
 		"potions": (clean.get("potions", {}) as Dictionary).duplicate(true),
 		"eth_equipped": (clean.get("eth_equipped", {}) as Dictionary).duplicate(true),
 		"eth_spares": (clean.get("eth_spares", []) as Array).duplicate(true),
+		"npc_quests": (clean.get("npc_quests", {}) as Dictionary).duplicate(true),
+		"quests": (clean.get("quests", {}) as Dictionary).duplicate(true),
+		"recent_feedback": clean_feedback,
 		"recent_events": trimmed_events,
 	}
 
@@ -141,9 +165,11 @@ static func make_ticket(
 	body: String,
 	snapshot: Dictionary,
 	now_unix: int,
-	screenshot_b64: String = ""
+	screenshot_b64: String = "",
+	video_meta: Dictionary = {}
 ) -> Dictionary:
 	var clean_shot := sanitize_screenshot_b64(screenshot_b64)
+	var has_video := bool(video_meta.get("has_video", false)) and int(video_meta.get("frames", 0)) > 0
 	return {
 		"ticket_id": AuditRules.sanitize_text(ticket_id, 48),
 		"status": "open",
@@ -158,6 +184,9 @@ static func make_ticket(
 		"snapshot": snapshot.duplicate(true) if typeof(snapshot) == TYPE_DICTIONARY else {},
 		"screenshot_b64": clean_shot,
 		"has_screenshot": not clean_shot.is_empty(),
+		"has_video": has_video,
+		"video_frames": maxi(0, int(video_meta.get("frames", 0))) if has_video else 0,
+		"video_fps": clampi(int(video_meta.get("fps", BugClipRules.CLIP_FPS)), 1, 10) if has_video else 0,
 		"resolution_note": "",
 		"resolved_by": "",
 	}

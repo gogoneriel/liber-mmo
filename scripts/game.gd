@@ -85,6 +85,7 @@ signal ground_drops_changed
 signal mmorpg_feedback(message: String)
 signal celebration_toast(kind: String, title: String, subtitle: String)
 signal bug_report_result(ok: bool, ticket_id: String, error: String)
+signal bug_report_progress(sent: int, total: int)
 signal activity_log_received(entries: Array)
 
 var my_activity_log: Array = []
@@ -92,6 +93,9 @@ var _gm_poll_accum := 0.0
 var _presence_accum := 0.0
 var _bug_last_submit := {}
 var _next_bug_seq := 1
+var _bug_clip_uploads := {}
+var _next_clip_upload_seq := 1
+var _recent_bug_feedback: Array[String] = []
 
 var is_server := false
 var autotest := false
@@ -418,6 +422,7 @@ var my_equipment: Dictionary = ItemRules.empty_equipment()
 var my_inventory: Array = []
 var my_materials: Dictionary = {}
 var my_npc_quests: Dictionary = QuestRules.default_npc_state()
+var focused_npc_quest_id := ""
 var my_zone_id := ZoneRules.ZONE_CASTLE
 var my_dungeon_pvp := false
 var my_dungeon_floor := 1
@@ -466,6 +471,8 @@ func _ready() -> void:
 	if not _env_server_host_override:
 		server_address = ServerRegionRules.host_for_region(server_region, DEFAULT_SERVER_HOST)
 	_voice_setup()
+	mmorpg_feedback.connect(_note_bug_feedback)
+	quest_feedback.connect(_note_bug_feedback)
 	if not ("--lang=" in " ".join(OS.get_cmdline_user_args())):
 		lang = str(settings.get("lang", Locale.DEFAULT))
 	if DisplayServer.get_name() != "headless":
@@ -1424,6 +1431,7 @@ func register(p_name: String, p_faction: String, p_class: String, p_evolutions: 
 			"daily_day": int(saved_slot.get("daily_day", 0)),
 			"xp_buff_until": int(saved_slot.get("xp_buff_until", 0)),
 		})
+		_srv_sync_npc_retroactive(sender)
 		if is_peer_live(sender):
 			_push_wallet(sender)
 	elif require_auth:
@@ -3082,6 +3090,7 @@ func forge_eth_relic() -> String:
 		else:
 			eth_spares.append(forged)
 		wallet_changed.emit()
+		_record_npc_action_for(1, "forge_or_potion", "forge")
 		return ""
 	if (tower or is_peacetime_castle()) and is_client_connected():
 		server_forge_eth.rpc_id(1)
@@ -3115,6 +3124,7 @@ func server_forge_eth() -> void:
 		sp.append(forged)
 	_push_wallet(sender)
 	record_quest_event(sender, "eth_forge", 1)
+	_record_npc_action_for(sender, "forge_or_potion", "forge")
 	_srv_persist_peer_character(sender)
 
 
@@ -3742,6 +3752,7 @@ func drink_local(pawn: Node, index: int) -> String:
 	if reason == "":
 		wallet_changed.emit()
 		AudioDirector.play_pawn("potion_drink", pawn)
+		_record_npc_action_for(1, "forge_or_potion", "potion")
 	return reason
 
 
@@ -3753,6 +3764,7 @@ func drink_authoritative(peer_id: int, pawn: Node, index: int) -> String:
 	if reason == "":
 		_push_wallet(peer_id)
 		send_pawn_potion_drank(peer_id)
+		_record_npc_action_for(peer_id, "forge_or_potion", "potion")
 	return reason
 
 
@@ -6804,6 +6816,7 @@ func apply_character_slot(slot: Dictionary) -> void:
 	xp_buff_until = int(clean["xp_buff_until"])
 	my_quests = QuestRules.sanitize_state(clean["quests"])
 	my_npc_quests = QuestRules.sanitize_npc_state(clean["npc_quests"])
+	_sync_npc_retroactive_local()
 	my_pinned_quests = QuestRules.sanitize_pinned(clean["pinned_quests"])
 	my_zone_id = ZoneRules.playable_zone(str(clean["zone_id"]))
 	my_guild_id = str(clean["guild_id"])
@@ -7005,6 +7018,18 @@ func _dispatch_pending_roster_op() -> void:
 			_roster_pending_op.get("appearance", {})
 		)
 	elif kind == "bug_report":
+		var r_clip_json := str(_roster_pending_op.get("clip_json", ""))
+		var r_upload_id := ""
+		if not r_clip_json.is_empty():
+			var chunks := BugClipRules.split_chunks(r_clip_json)
+			if not chunks.is_empty():
+				r_upload_id = "rc_%d_%d" % [Time.get_ticks_msec(), _next_clip_upload_seq]
+				_next_clip_upload_seq += 1
+				var total := chunks.size()
+				for i in total:
+					roster_bug_clip_chunk.rpc_id(1, r_upload_id, i, total, str(chunks[i]))
+					bug_report_progress.emit(i + 1, total)
+		var r_diag: Variant = _roster_pending_op.get("extra_diag", {})
 		roster_bug_report_request.rpc_id(
 			1,
 			auth_ticket,
@@ -7013,7 +7038,9 @@ func _dispatch_pending_roster_op() -> void:
 			str(_roster_pending_op.get("category", "ui_other")),
 			str(_roster_pending_op.get("title", "")),
 			str(_roster_pending_op.get("body", "")),
-			str(_roster_pending_op.get("screenshot_b64", ""))
+			str(_roster_pending_op.get("screenshot_b64", "")),
+			r_upload_id,
+			r_diag if typeof(r_diag) == TYPE_DICTIONARY else {}
 		)
 
 
@@ -7510,12 +7537,14 @@ func _record_duel_outcome(winner_id: int, loser_id: int) -> void:
 		_peer_duel_stats[winner_id] = ws
 		record_quest_event(winner_id, "duel_complete", 1)
 		record_quest_event(winner_id, "duel_win", 1)
+		_record_npc_action_for(winner_id, "arena_action", "duel")
 		_srv_persist_peer_character(winner_id)
 	if players.has(loser_id):
 		var ls: Dictionary = _peer_duel_stats.get(loser_id, {"wins": 0, "losses": 0})
 		ls["losses"] = int(ls.get("losses", 0)) + 1
 		_peer_duel_stats[loser_id] = ls
 		record_quest_event(loser_id, "duel_complete", 1)
+		_record_npc_action_for(loser_id, "arena_action", "duel")
 		_srv_persist_peer_character(loser_id)
 
 
@@ -10156,16 +10185,109 @@ func server_sell_material(mat_id: String, qty: int) -> void:
 
 ## --- Interactive NPC Quest Giver RPCs ---------------------------------------
 
+func set_focused_npc_quest(qid: String) -> void:
+	var clean := qid.strip_edges()
+	if not clean.is_empty() and not QuestRules.NPC_CATALOG.has(clean):
+		return
+	if focused_npc_quest_id == clean:
+		return
+	focused_npc_quest_id = clean
+	quests_changed.emit()
+
+
+func _sync_npc_retroactive_local() -> Array:
+	var has_rel := EthRelicRules.has_relic(eth_equipped) or eth_spares.size() > 0
+	var sres := QuestRules.sync_retroactive_progress(my_npc_quests, my_learned_skills, has_rel, my_best_floor)
+	if bool(sres["changed"]):
+		my_npc_quests = sres["state"]
+	return sres.get("newly_ready", [])
+
+
+func _srv_sync_npc_retroactive(peer_id: int) -> Array:
+	if not players.has(peer_id):
+		return []
+	var w := _server_wallet(peer_id)
+	var has_rel := EthRelicRules.has_relic(w.get("eth_equipped", {})) or (w.get("eth_spares", []) as Array).size() > 0
+	var bf := int(_peer_best_floor.get(peer_id, 0))
+	var cur: Dictionary = _peer_npc_quests.get(peer_id, QuestRules.default_npc_state())
+	var sres := QuestRules.sync_retroactive_progress(cur, pawn_learned_skills(peer_id), has_rel, bf)
+	if bool(sres["changed"]):
+		_peer_npc_quests[peer_id] = sres["state"]
+	return sres.get("newly_ready", [])
+
+
+func _record_npc_action_for(peer_id: int, action_kind: String, code: String = "") -> void:
+	if preview:
+		if peer_id != 1:
+			return
+		var ares := QuestRules.record_npc_action(my_npc_quests, action_kind, code)
+		if bool(ares["changed"]):
+			my_npc_quests = ares["state"]
+			_save_active_to_local_roster()
+			quests_changed.emit()
+			for rqid in ares.get("newly_ready", []):
+				var qt := QuestRules.quest_title(str(rqid), lang)
+				_emit_toast(1, "quest_ready", "Missão Pronta!", qt)
+		return
+	if not (is_server and multiplayer.is_server()) or not players.has(peer_id):
+		return
+	var cur: Dictionary = _peer_npc_quests.get(peer_id, QuestRules.default_npc_state())
+	var ares := QuestRules.record_npc_action(cur, action_kind, code)
+	if not bool(ares["changed"]):
+		return
+	_peer_npc_quests[peer_id] = ares["state"]
+	_push_wallet(peer_id)
+	_srv_persist_peer_character(peer_id, false)
+	for rqid in ares.get("newly_ready", []):
+		var qt := str((QuestRules.NPC_CATALOG[str(rqid)] as Dictionary).get("title", str(rqid)))
+		_send_mmorpg_feedback(peer_id, "Missão pronta para entrega: %s" % qt)
+		_emit_toast(peer_id, "quest_ready", "Missão Pronta!", qt)
+
+
+func _record_npc_floor_for(peer_id: int, zone_id: String, floor_num: int) -> void:
+	if preview:
+		if peer_id != 1:
+			return
+		var fres := QuestRules.record_npc_floor(my_npc_quests, zone_id, floor_num)
+		if bool(fres["changed"]):
+			my_npc_quests = fres["state"]
+			_save_active_to_local_roster()
+			quests_changed.emit()
+			for rqid in fres.get("newly_ready", []):
+				_emit_toast(1, "quest_ready", "Missão Pronta!", QuestRules.quest_title(str(rqid), lang))
+		return
+	if not (is_server and multiplayer.is_server()) or not players.has(peer_id):
+		return
+	var cur: Dictionary = _peer_npc_quests.get(peer_id, QuestRules.default_npc_state())
+	var fres := QuestRules.record_npc_floor(cur, zone_id, floor_num)
+	if not bool(fres["changed"]):
+		return
+	_peer_npc_quests[peer_id] = fres["state"]
+	_push_wallet(peer_id)
+	_srv_persist_peer_character(peer_id, false)
+	for rqid in fres.get("newly_ready", []):
+		var qt := str((QuestRules.NPC_CATALOG[str(rqid)] as Dictionary).get("title", str(rqid)))
+		_send_mmorpg_feedback(peer_id, "Missão pronta para entrega: %s" % qt)
+		_emit_toast(peer_id, "quest_ready", "Missão Pronta!", qt)
+
+
+func notify_combat_skill_used(peer_id: int, slot: int = 1) -> void:
+	_record_npc_action_for(peer_id, "use_skill", str(slot))
+
+
 func accept_npc_quest(qid: String) -> void:
 	if preview:
 		var res := QuestRules.accept_npc_quest(my_npc_quests, qid, my_level)
 		if bool(res["ok"]):
 			my_npc_quests = res["state"]
+			var retro_ready := _sync_npc_retroactive_local()
 			_save_active_to_local_roster()
 			quests_changed.emit()
-			var title := str((QuestRules.NPC_CATALOG[qid] as Dictionary)["title"])
+			var title := QuestRules.quest_title(qid, lang)
 			quest_feedback.emit("Missão aceita: %s" % title)
 			_emit_toast(1, "quest_accept", "Nova Missão", title)
+			for rqid in retro_ready:
+				_emit_toast(1, "quest_ready", "Missão Pronta!", QuestRules.quest_title(str(rqid), lang))
 		return
 	if is_client_connected():
 		server_accept_npc_quest.rpc_id(1, qid)
@@ -10184,11 +10306,16 @@ func server_accept_npc_quest(qid: String) -> void:
 		_send_mmorpg_feedback(sender, "Missão indisponível (%s)." % str(res["error"]))
 		return
 	_peer_npc_quests[sender] = res["state"]
+	var retro_ready := _srv_sync_npc_retroactive(sender)
 	_push_wallet(sender)
 	_srv_persist_peer_character(sender, false)
 	var title := str((QuestRules.NPC_CATALOG[qid] as Dictionary)["title"])
 	_send_mmorpg_feedback(sender, "Missão aceita: %s" % title)
 	_emit_toast(sender, "quest_accept", "Nova Missão", title)
+	for rqid in retro_ready:
+		var qt := str((QuestRules.NPC_CATALOG[str(rqid)] as Dictionary).get("title", str(rqid)))
+		_send_mmorpg_feedback(sender, "Missão pronta para entrega: %s" % qt)
+		_emit_toast(sender, "quest_ready", "Missão Pronta!", qt)
 
 
 func record_npc_interaction(npc_spec: Dictionary) -> void:
@@ -10210,11 +10337,17 @@ func record_npc_interaction(npc_spec: Dictionary) -> void:
 			my_npc_quests = r2["state"]
 			changed = true
 			newly_ready.append_array(r2.get("newly_ready", []))
+		if code == "mestre_arena":
+			var r3 := QuestRules.record_npc_action(my_npc_quests, "arena_action", "arena_board")
+			if bool(r3["changed"]):
+				my_npc_quests = r3["state"]
+				changed = true
+				newly_ready.append_array(r3.get("newly_ready", []))
 		if changed:
 			_save_active_to_local_roster()
 			quests_changed.emit()
 			for rqid in newly_ready:
-				_emit_toast(1, "quest_ready", "Missão Pronta!", str((QuestRules.NPC_CATALOG[str(rqid)] as Dictionary)["title"]))
+				_emit_toast(1, "quest_ready", "Missão Pronta!", QuestRules.quest_title(str(rqid), lang))
 		return
 	if is_client_connected():
 		server_record_npc_interaction.rpc_id(1, code)
@@ -10242,6 +10375,12 @@ func server_record_npc_interaction(npc_code: String) -> void:
 		cur = r2["state"]
 		changed = true
 		newly_ready.append_array(r2.get("newly_ready", []))
+	if npc_code == "mestre_arena":
+		var r3 := QuestRules.record_npc_action(cur, "arena_action", "arena_board")
+		if bool(r3["changed"]):
+			cur = r3["state"]
+			changed = true
+			newly_ready.append_array(r3.get("newly_ready", []))
 	if changed:
 		_peer_npc_quests[sender] = cur
 		_push_wallet(sender)
@@ -10253,6 +10392,8 @@ func server_record_npc_interaction(npc_code: String) -> void:
 
 
 func abandon_npc_quest(qid: String) -> void:
+	if focused_npc_quest_id == qid:
+		focused_npc_quest_id = ""
 	if preview:
 		var res := QuestRules.abandon_npc_quest(my_npc_quests, qid, my_materials)
 		if bool(res["ok"]):
@@ -10285,8 +10426,10 @@ func server_abandon_npc_quest(qid: String) -> void:
 
 
 func turnin_npc_quest(qid: String) -> void:
+	if focused_npc_quest_id == qid:
+		focused_npc_quest_id = ""
 	if preview:
-		var res := QuestRules.turnin_npc_quest(my_npc_quests, qid, my_materials)
+		var res := QuestRules.turnin_npc_quest(my_npc_quests, qid, my_materials, my_class)
 		if bool(res["ok"]):
 			my_npc_quests = res["state"]
 			my_materials = res["materials"]
@@ -10294,8 +10437,11 @@ func turnin_npc_quest(qid: String) -> void:
 			gold = mini(GOLD_CAP, gold + int(rw.get("gold", 0)))
 			eth_shards = mini(EthRelicRules.SHARDS_CAP, eth_shards + int(rw.get("shards", 0)))
 			var item_id := str(rw.get("item_id", ""))
+			var granted_gear := ""
 			if not item_id.is_empty() and my_inventory.size() < ItemRules.MAX_BAG_ITEMS:
-				my_inventory.append(ItemRules.make_item(item_id, str(rw.get("item_rarity", "uncommon")), "q_%s_%d" % [qid, Time.get_ticks_msec()]))
+				var it := ItemRules.make_item(item_id, str(rw.get("item_rarity", "uncommon")), "q_%s_%d" % [qid, Time.get_ticks_msec()])
+				my_inventory.append(it)
+				granted_gear = str((ItemRules.GEAR_CATALOG.get(item_id, {}) as Dictionary).get("name", item_id))
 			grant_character_exp(1, int(rw.get("exp", 0)))
 			_save_active_to_local_roster()
 			wallet_changed.emit()
@@ -10303,6 +10449,8 @@ func turnin_npc_quest(qid: String) -> void:
 			var rw_sub := "+%d EXP · +%d Ouro" % [int(rw["exp"]), int(rw["gold"])]
 			if int(rw.get("shards", 0)) > 0:
 				rw_sub += " · +%d ETH" % int(rw["shards"])
+			if not granted_gear.is_empty():
+				rw_sub += " · " + granted_gear
 			quest_feedback.emit("Missão concluída! " + rw_sub)
 			_emit_toast(1, "quest_complete", "Missão Concluída!", rw_sub)
 		return
@@ -10318,8 +10466,9 @@ func server_turnin_npc_quest(qid: String) -> void:
 	if not players.has(sender):
 		return
 	var w := _server_wallet(sender)
+	var cls := str((players[sender] as Dictionary).get("class", "paladin"))
 	var cur: Dictionary = _peer_npc_quests.get(sender, QuestRules.default_npc_state())
-	var res := QuestRules.turnin_npc_quest(cur, qid, w.get("materials", {}))
+	var res := QuestRules.turnin_npc_quest(cur, qid, w.get("materials", {}), cls)
 	if not bool(res["ok"]):
 		_send_mmorpg_feedback(sender, "Objetivos da missão ainda incompletos.")
 		return
@@ -10329,18 +10478,22 @@ func server_turnin_npc_quest(qid: String) -> void:
 	w["gold"] = mini(GOLD_CAP, int(w.get("gold", 0)) + int(rw.get("gold", 0)))
 	w["eth_shards"] = mini(EthRelicRules.SHARDS_CAP, int(w.get("eth_shards", 0)) + int(rw.get("shards", 0)))
 	var item_id := str(rw.get("item_id", ""))
+	var granted_gear := ""
 	if not item_id.is_empty():
 		var inv: Array = w.get("inventory", [])
 		if inv.size() < ItemRules.MAX_BAG_ITEMS:
 			var uid := "q_%s_%d_%d" % [qid, sender, int(Time.get_unix_time_from_system())]
 			inv.append(ItemRules.make_item(item_id, str(rw.get("item_rarity", "uncommon")), uid))
 			w["inventory"] = inv
+			granted_gear = str((ItemRules.GEAR_CATALOG.get(item_id, {}) as Dictionary).get("name", item_id))
 	grant_character_exp(sender, int(rw.get("exp", 0)), str((QuestRules.NPC_CATALOG[qid] as Dictionary)["title"]))
 	_push_wallet(sender)
 	_srv_persist_peer_character(sender, true)
 	var rw_sub := "+%d EXP · +%d Ouro" % [int(rw["exp"]), int(rw["gold"])]
 	if int(rw.get("shards", 0)) > 0:
 		rw_sub += " · +%d ETH" % int(rw["shards"])
+	if not granted_gear.is_empty():
+		rw_sub += " · " + granted_gear
 	_send_mmorpg_feedback(sender, "Missão concluída! " + rw_sub)
 	_emit_toast(sender, "quest_complete", "Missão Concluída!", rw_sub)
 
@@ -10841,6 +10994,7 @@ func request_dungeon_travel(dungeon_id: String, local_floor: int = 1, pvp: bool 
 				world.enter_mmorpg_dungeon_client(did, fl, pvp)
 		zone_changed.emit(did)
 		dungeon_floor_changed.emit(did, fl, pvp, my_dungeon_portal_until)
+		_record_npc_floor_for(1, did, fl)
 		return
 	if is_client_connected():
 		server_travel_dungeon.rpc_id(1, did, fl, pvp)
@@ -10912,6 +11066,7 @@ func _srv_travel_dungeon_peer(sender: int, did: String, fl: int, pvp: bool) -> v
 	if pawn.has_method("_note_position"):
 		pawn._note_position()
 	print("[game] peer %d dungeon_travel zone=%s floor=%d pvp=%s y=%.0f" % [sender, did, fl, str(pvp), dest.y])
+	_record_npc_floor_for(sender, did, fl)
 	_push_wallet(sender)
 	_srv_persist_peer_character(sender, false)
 	if DungeonRules.is_dungeon_zone(prev_zone) and world != null and world.has_method("prune_empty_mmorpg_dungeons"):
@@ -11494,13 +11649,58 @@ func server_autotest_castle_war_cmd(cmd: String, arg: Dictionary = {}) -> void:
 
 
 ## --- Client & Server Bug Reports + Self Activity Log + GM Notices -----------
-func request_submit_bug_report(host: String, category: String, title: String, body: String, screenshot_b64: String = "") -> void:
+func _note_bug_feedback(message: String) -> void:
+	var clean := message.strip_edges()
+	if clean.is_empty():
+		return
+	_recent_bug_feedback.append(clean.substr(0, 140))
+	while _recent_bug_feedback.size() > 8:
+		_recent_bug_feedback.pop_front()
+
+
+func _collect_client_bug_diag() -> Dictionary:
+	var pos := {"x": 0.0, "y": 0.0, "z": 0.0}
+	var lp := _pawn_by_id(local_peer_id())
+	if lp != null and is_instance_valid(lp):
+		var p: Vector3 = lp.global_position
+		pos = {"x": snappedf(p.x, 0.1), "y": snappedf(p.y, 0.1), "z": snappedf(p.z, 0.1)}
+	var fb: Array = []
+	for line in _recent_bug_feedback:
+		fb.append(line)
+	return {
+		"player_pos": pos,
+		"dungeon_floor": my_dungeon_floor,
+		"dungeon_pvp": my_dungeon_pvp,
+		"recent_feedback": fb,
+	}
+
+
+func _sanitize_bug_clip_json(clip_json: String) -> String:
+	if clip_json.is_empty():
+		return ""
+	var decoded := BugClipRules.decode_clip_json(clip_json)
+	return BugClipRules.encode_clip_json(decoded)
+
+
+func request_submit_bug_report(host: String, category: String, title: String, body: String, screenshot_b64: String = "", clip_json: String = "") -> void:
 	if preview or (not is_client_connected() and host.is_empty()):
 		bug_report_result.emit(false, "", "server_unreachable")
 		return
 	var clean_shot := BugReportRules.sanitize_screenshot_b64(screenshot_b64)
+	var clean_clip := _sanitize_bug_clip_json(clip_json)
+	var extra_diag := _collect_client_bug_diag()
 	if is_client_connected() and not _roster_mode:
-		submit_bug_report_world.rpc_id(1, category, title, body, clean_shot)
+		var upload_id := ""
+		if not clean_clip.is_empty():
+			var chunks := BugClipRules.split_chunks(clean_clip)
+			if not chunks.is_empty():
+				upload_id = "wc_%d_%d" % [Time.get_ticks_msec(), _next_clip_upload_seq]
+				_next_clip_upload_seq += 1
+				var total := chunks.size()
+				for i in total:
+					submit_bug_clip_chunk.rpc_id(1, upload_id, i, total, str(chunks[i]))
+					bug_report_progress.emit(i + 1, total)
+		submit_bug_report_world.rpc_id(1, category, title, body, clean_shot, upload_id, extra_diag)
 		return
 	_start_roster_op(host, {
 		"kind": "bug_report",
@@ -11509,6 +11709,8 @@ func request_submit_bug_report(host: String, category: String, title: String, bo
 		"title": title,
 		"body": body,
 		"screenshot_b64": clean_shot,
+		"clip_json": clean_clip,
+		"extra_diag": extra_diag,
 	})
 
 
@@ -11519,7 +11721,84 @@ func request_my_activity_log() -> void:
 	request_my_activity_log_rpc.rpc_id(1)
 
 
-func _srv_record_bug_report(acc_key: String, cid: String, slot: Dictionary, zone_id: String, category: String, title: String, body: String, screenshot_b64: String = "") -> Dictionary:
+func _srv_prune_bug_clip_uploads() -> void:
+	var now := unix_now()
+	var stale: Array = []
+	for k in _bug_clip_uploads.keys():
+		var rec: Variant = _bug_clip_uploads[k]
+		if typeof(rec) != TYPE_DICTIONARY or now - int((rec as Dictionary).get("created_at", 0)) > BugClipRules.UPLOAD_TTL_SECONDS:
+			stale.append(k)
+	for k in stale:
+		_bug_clip_uploads.erase(k)
+
+
+func _srv_accept_bug_clip_chunk(sender: int, upload_id: String, chunk_idx: int, total_chunks: int, chunk_str: String) -> void:
+	var uid := upload_id.strip_edges().substr(0, 48)
+	if uid.is_empty():
+		return
+	if total_chunks <= 0 or total_chunks > BugClipRules.MAX_CHUNKS:
+		return
+	if chunk_idx < 0 or chunk_idx >= total_chunks:
+		return
+	if chunk_str.length() > BugClipRules.CHUNK_SIZE + 64:
+		return
+	_srv_prune_bug_clip_uploads()
+	var key := "%d:%s" % [sender, uid]
+	if not _bug_clip_uploads.has(key):
+		if _bug_clip_uploads.size() >= BugClipRules.MAX_PENDING_UPLOADS:
+			return
+		_bug_clip_uploads[key] = {
+			"peer": sender,
+			"created_at": unix_now(),
+			"total": total_chunks,
+			"chunks": {},
+		}
+	var rec: Dictionary = _bug_clip_uploads[key]
+	if int(rec.get("total", 0)) != total_chunks:
+		return
+	var chunks: Dictionary = rec["chunks"]
+	chunks[chunk_idx] = chunk_str
+
+
+func _srv_consume_bug_clip(sender: int, upload_id: String) -> Dictionary:
+	var uid := upload_id.strip_edges().substr(0, 48)
+	if uid.is_empty():
+		return {"clip_json": "", "summary": {}}
+	var key := "%d:%s" % [sender, uid]
+	if not _bug_clip_uploads.has(key):
+		return {"clip_json": "", "summary": {}}
+	var rec: Dictionary = _bug_clip_uploads[key]
+	_bug_clip_uploads.erase(key)
+	var total := int(rec.get("total", 0))
+	var raw_json := BugClipRules.reassemble_chunks(rec.get("chunks", {}), total)
+	if raw_json.is_empty():
+		return {"clip_json": "", "summary": {}}
+	var decoded := BugClipRules.decode_clip_json(raw_json)
+	var clean_json := BugClipRules.encode_clip_json(decoded)
+	if clean_json.is_empty():
+		return {"clip_json": "", "summary": {}}
+	return {"clip_json": clean_json, "summary": BugClipRules.clip_summary(decoded)}
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func submit_bug_clip_chunk(upload_id: String, chunk_idx: int, total_chunks: int, chunk_str: String) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	if not is_peer_connected(sender) or not players.has(sender):
+		return
+	_srv_accept_bug_clip_chunk(sender, upload_id, chunk_idx, total_chunks, chunk_str)
+
+
+@rpc("any_peer", "call_remote", "reliable")
+func roster_bug_clip_chunk(upload_id: String, chunk_idx: int, total_chunks: int, chunk_str: String) -> void:
+	if not multiplayer.is_server():
+		return
+	var sender := multiplayer.get_remote_sender_id()
+	_srv_accept_bug_clip_chunk(sender, upload_id, chunk_idx, total_chunks, chunk_str)
+
+
+func _srv_record_bug_report(acc_key: String, cid: String, slot: Dictionary, zone_id: String, category: String, title: String, body: String, screenshot_b64: String = "", clip_json: String = "", video_meta: Dictionary = {}, extra_diag: Dictionary = {}) -> Dictionary:
 	var now := unix_now()
 	var last_ts := int(_bug_last_submit.get(acc_key, 0))
 	var check := BugReportRules.validate_submission(category, title, body, last_ts, now)
@@ -11530,25 +11809,30 @@ func _srv_record_bug_report(acc_key: String, cid: String, slot: Dictionary, zone
 	_next_bug_seq += 1
 	var store := _srv_ensure_store()
 	var recent := store.get_activity(acc_key, cid, 10)
-	var snap := BugReportRules.build_snapshot(slot, acc_key, BUILD_ID, server_port, zone_id, recent)
+	var snap := BugReportRules.build_snapshot(slot, acc_key, BUILD_ID, server_port, zone_id, recent, extra_diag)
 	var cname := str(slot.get("name", ""))
 	var clean_shot := BugReportRules.sanitize_screenshot_b64(screenshot_b64)
+	var saved_clip := false
+	if not clip_json.is_empty():
+		saved_clip = store.save_bug_clip(tid, clip_json, now)
 	var ticket := BugReportRules.make_ticket(
 		tid, acc_key, cid, cname,
 		str(check["category"]), str(check["title"]), str(check["body"]),
-		snap, now, clean_shot
+		snap, now, clean_shot, video_meta if saved_clip else {}
 	)
 	store.add_bug_report(ticket)
 	_srv_emit_audit(acc_key, cid, cname, "bug_report", str(check["title"]), {
 		"ticket_id": tid,
 		"category": str(check["category"]),
 		"has_screenshot": not clean_shot.is_empty(),
+		"has_video": saved_clip,
+		"video_frames": int(video_meta.get("frames", 0)) if saved_clip else 0,
 	}, AuditRules.slot_summary(slot) if not slot.is_empty() else {}, true, "Bug reported: %s (%s)" % [str(check["title"]), tid])
 	return {"ok": true, "ticket_id": tid, "error": ""}
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func submit_bug_report_world(category: String, title: String, body: String, screenshot_b64: String = "") -> void:
+func submit_bug_report_world(category: String, title: String, body: String, screenshot_b64: String = "", clip_upload_id: String = "", client_diag: Dictionary = {}) -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
@@ -11559,17 +11843,30 @@ func submit_bug_report_world(category: String, title: String, body: String, scre
 	var cid := str(_peer_char_ids.get(sender, ""))
 	var roster := _srv_load_account_roster(acc_key, false)
 	var slot := CharacterRosterRules.find_slot(roster, cid)
-	var res := _srv_record_bug_report(acc_key, cid, slot, player_zone(sender), category, title, body, screenshot_b64)
+	var clip_res := _srv_consume_bug_clip(sender, clip_upload_id)
+	var diag: Dictionary = client_diag.duplicate(true) if typeof(client_diag) == TYPE_DICTIONARY else {}
+	diag["dungeon_floor"] = player_dungeon_floor(sender)
+	diag["dungeon_pvp"] = player_dungeon_pvp(sender)
+	for p in _live_pawns():
+		if p.peer_id == sender:
+			var gp: Vector3 = p.global_position
+			diag["player_pos"] = {"x": snappedf(gp.x, 0.1), "y": snappedf(gp.y, 0.1), "z": snappedf(gp.z, 0.1)}
+			break
+	var res := _srv_record_bug_report(
+		acc_key, cid, slot, player_zone(sender), category, title, body, screenshot_b64,
+		str(clip_res.get("clip_json", "")), clip_res.get("summary", {}), diag
+	)
 	bug_report_reply.rpc_id(sender, bool(res.get("ok", false)), str(res.get("ticket_id", "")), str(res.get("error", "")))
 
 
 @rpc("any_peer", "call_remote", "reliable")
-func roster_bug_report_request(p_auth_ticket: String, p_fallback_name: String, char_id: String, category: String, title: String, body: String, screenshot_b64: String = "") -> void:
+func roster_bug_report_request(p_auth_ticket: String, p_fallback_name: String, char_id: String, category: String, title: String, body: String, screenshot_b64: String = "", clip_upload_id: String = "", client_diag: Dictionary = {}) -> void:
 	if not multiplayer.is_server():
 		return
 	var sender := multiplayer.get_remote_sender_id()
 	var acc := _srv_resolve_roster_account(p_auth_ticket, p_fallback_name)
 	if not bool(acc["ok"]):
+		_srv_consume_bug_clip(sender, clip_upload_id)
 		roster_bug_report_reply.rpc_id(sender, false, "", str(acc["error"]))
 		return
 	var acc_key := str(acc["key"])
@@ -11578,7 +11875,12 @@ func roster_bug_report_request(p_auth_ticket: String, p_fallback_name: String, c
 	if slot.is_empty() and not roster.is_empty():
 		slot = roster[0]
 	var cid := str(slot.get("id", char_id))
-	var res := _srv_record_bug_report(acc_key, cid, slot, str(slot.get("zone_id", ZoneRules.ZONE_CASTLE)), category, title, body, screenshot_b64)
+	var clip_res := _srv_consume_bug_clip(sender, clip_upload_id)
+	var diag: Dictionary = client_diag.duplicate(true) if typeof(client_diag) == TYPE_DICTIONARY else {}
+	var res := _srv_record_bug_report(
+		acc_key, cid, slot, str(slot.get("zone_id", ZoneRules.ZONE_CASTLE)), category, title, body, screenshot_b64,
+		str(clip_res.get("clip_json", "")), clip_res.get("summary", {}), diag
+	)
 	roster_bug_report_reply.rpc_id(sender, bool(res.get("ok", false)), str(res.get("ticket_id", "")), str(res.get("error", "")))
 
 

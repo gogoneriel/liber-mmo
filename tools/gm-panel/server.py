@@ -16,7 +16,10 @@ import json
 import mimetypes
 import os
 import secrets
+import shutil
 import sqlite3
+import subprocess
+import tempfile
 import threading
 import time
 from http import cookies
@@ -164,6 +167,65 @@ class GmApp:
         self.admin_wallets = {w.strip().lower() for w in (admin_wallets or set()) if w.strip()}
         self._cookie_secret = secrets.token_bytes(32)
         self._queue_lock = threading.Lock()
+        self._mp4_cache: dict[str, bytes] = {}
+        self._mp4_lock = threading.Lock()
+
+    def transcode_clip_mp4(self, ticket_id: str, clip: dict[str, Any]) -> bytes | None:
+        ffmpeg = shutil.which("ffmpeg")
+        if not ffmpeg:
+            return None
+        with self._mp4_lock:
+            cached = self._mp4_cache.get(ticket_id)
+            if cached is not None:
+                return cached
+        frames = clip.get("frames", [])
+        if not isinstance(frames, list) or not frames:
+            return None
+        fps = max(1, min(10, int(clip.get("fps", 4))))
+        with tempfile.TemporaryDirectory(prefix="liber_bug_mp4_") as tmpdir:
+            tmp = Path(tmpdir)
+            written = 0
+            for idx, b64 in enumerate(frames):
+                if not isinstance(b64, str) or not b64:
+                    continue
+                try:
+                    raw = base64.b64decode(b64, validate=True)
+                except Exception:
+                    continue
+                (tmp / f"frame_{written:04d}.jpg").write_bytes(raw)
+                written += 1
+            if written == 0:
+                return None
+            out_path = tmp / "clip.mp4"
+            cmd = [
+                ffmpeg,
+                "-y",
+                "-loglevel",
+                "error",
+                "-framerate",
+                str(fps),
+                "-i",
+                str(tmp / "frame_%04d.jpg"),
+                "-vf",
+                "pad=ceil(iw/2)*2:ceil(ih/2)*2",
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                str(out_path),
+            ]
+            proc = subprocess.run(cmd, capture_output=True, timeout=20)
+            if proc.returncode != 0 or not out_path.is_file():
+                return None
+            mp4_bytes = out_path.read_bytes()
+        with self._mp4_lock:
+            if len(self._mp4_cache) >= 20:
+                oldest = next(iter(self._mp4_cache))
+                self._mp4_cache.pop(oldest, None)
+            self._mp4_cache[ticket_id] = mp4_bytes
+        return mp4_bytes
 
     def sign_session(self, actor: str) -> str:
         exp = int(time.time()) + SESSION_TTL_SECONDS
@@ -678,9 +740,77 @@ def make_handler(app: GmApp) -> type[BaseHTTPRequestHandler]:
                         d = dict(r)
                         d["snapshot"] = json.loads(d.pop("snapshot_json"))
                         shot = d.pop("screenshot_b64", "") or ""
+                        vjson = d.pop("video_json", "") or ""
                         d["has_screenshot"] = bool(shot)
+                        d["has_video"] = bool(vjson)
+                        d["video_frames"] = int(d.get("video_frames", 0) or 0)
+                        d["video_fps"] = int(d.get("video_fps", 0) or 0)
                         out.append(d)
-                    _json_response(self, 200, {"items": out})
+                    _json_response(self, 200, {"items": out, "ffmpeg_available": bool(shutil.which("ffmpeg"))})
+                    return
+
+                if path.startswith("/api/bugs/") and path.endswith("/video"):
+                    ticket_id = unquote(path[len("/api/bugs/") : -len("/video")]).strip("/")
+                    row = conn.execute(
+                        "SELECT video_json FROM bug_tickets WHERE ticket_id=?",
+                        (ticket_id,),
+                    ).fetchone()
+                    vjson = str(row["video_json"]).strip() if row is not None else ""
+                    if not vjson:
+                        _json_response(self, 404, {"error": "video_not_found"})
+                        return
+                    try:
+                        clip = json.loads(vjson)
+                    except Exception:
+                        _json_response(self, 404, {"error": "invalid_video"})
+                        return
+                    if not isinstance(clip, dict) or not isinstance(clip.get("frames"), list) or not clip["frames"]:
+                        _json_response(self, 404, {"error": "invalid_video"})
+                        return
+                    _json_response(
+                        self,
+                        200,
+                        {
+                            "ticket_id": ticket_id,
+                            "fps": max(1, min(10, int(clip.get("fps", 4)))),
+                            "w": int(clip.get("w", 426)),
+                            "h": int(clip.get("h", 240)),
+                            "frames": clip["frames"],
+                        },
+                        {"Cache-Control": "private, max-age=300"},
+                    )
+                    return
+
+                if path.startswith("/api/bugs/") and path.endswith("/video.mp4"):
+                    if not shutil.which("ffmpeg"):
+                        _json_response(self, 501, {"error": "ffmpeg_unavailable"})
+                        return
+                    ticket_id = unquote(path[len("/api/bugs/") : -len("/video.mp4")]).strip("/")
+                    row = conn.execute(
+                        "SELECT video_json FROM bug_tickets WHERE ticket_id=?",
+                        (ticket_id,),
+                    ).fetchone()
+                    vjson = str(row["video_json"]).strip() if row is not None else ""
+                    if not vjson:
+                        _json_response(self, 404, {"error": "video_not_found"})
+                        return
+                    try:
+                        clip = json.loads(vjson)
+                    except Exception:
+                        _json_response(self, 404, {"error": "invalid_video"})
+                        return
+                    mp4_bytes = app.transcode_clip_mp4(ticket_id, clip)
+                    if not mp4_bytes:
+                        _json_response(self, 500, {"error": "transcode_failed"})
+                        return
+                    safe_name = "".join(c for c in ticket_id if c.isalnum() or c in ("-", "_")) or "bug_clip"
+                    self.send_response(200)
+                    self.send_header("Content-Type", "video/mp4")
+                    self.send_header("Content-Length", str(len(mp4_bytes)))
+                    self.send_header("Content-Disposition", f'attachment; filename="{safe_name}.mp4"')
+                    self.send_header("Cache-Control", "private, max-age=300")
+                    self.end_headers()
+                    self.wfile.write(mp4_bytes)
                     return
 
                 if path.startswith("/api/bugs/") and path.endswith("/screenshot"):

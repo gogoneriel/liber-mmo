@@ -324,6 +324,64 @@ class IndexerAndApiTests(unittest.TestCase):
         self.assertEqual(bres["status"], "resolved")
         self.assertIsNotNone(bres["notice_action"])
 
+    def test_bug_clip_indexing_video_endpoint_and_quests_category(self) -> None:
+        sample_jpg = "/9j/4AAQSkZJRgABAQAAAQABAAD/2wBDAAgGBgcGBQgHBwcJCQgKDBQNDAsLDBkSEw8UHRofHh0aHBwgJC4nICIsIxwcKDcpLDAxNDQ0Hyc5PTgyPC4zNDL/wAALCAABAAEBAREA/8QAFAABAAAAAAAAAAAAAAAAAAAACf/EABQQAQAAAAAAAAAAAAAAAAAAAAD/2gAIAQEAAD8AVN//2Q=="
+        clip_payload = json.dumps({"fps": 4, "w": 426, "h": 240, "frames": [sample_jpg, sample_jpg]})
+        bugs_cfg = load_cfg(self.userdata / "server_bug_reports.cfg")
+        bugs_cfg["tickets"]["bug_101"] = {
+            "ticket_id": "bug_101",
+            "status": "open",
+            "created_at": 1700000150,
+            "updated_at": 1700000150,
+            "account_key": "w_owner",
+            "char_id": "c2",
+            "char_name": "Erza",
+            "category": "quests",
+            "title": "Lower Mines quest compass",
+            "body": "Clip shows stairs indicator on floor 2.",
+            "snapshot": {"zone_id": "dungeon_lower_mines", "dungeon_floor": 2, "player_pos": {"x": 1.0, "y": 0.0, "z": 2.0}},
+            "screenshot_b64": sample_jpg,
+            "has_video": True,
+            "video_frames": 2,
+            "video_fps": 4,
+        }
+        write_cfg_atomic(self.userdata / "server_bug_reports.cfg", bugs_cfg)
+        write_cfg_atomic(
+            self.userdata / "server_bug_clips.cfg",
+            {
+                "clips": {
+                    "bug_101": {
+                        "ticket_id": "bug_101",
+                        "created_at": 1700000150,
+                        "clip_json": clip_payload,
+                    }
+                }
+            },
+        )
+        stats = self.indexer.scan_once(now_unix=1700000500)
+        self.assertEqual(stats["bugs_added"], 1)
+        self.assertEqual(stats["clips_synced"], 1)
+
+        # Category filter returns only the quests ticket with video metadata (no inline video_json)
+        code, q_bugs = self._req("/api/bugs?category=quests")
+        self.assertEqual(code, 200)
+        self.assertEqual(len(q_bugs["items"]), 1)
+        item = q_bugs["items"][0]
+        self.assertEqual(item["ticket_id"], "bug_101")
+        self.assertTrue(item["has_video"])
+        self.assertEqual(item["video_frames"], 2)
+        self.assertEqual(item["video_fps"], 4)
+        self.assertNotIn("video_json", item)
+
+        # /api/bugs/<id>/video returns frames JSON; ticket without video returns 404
+        code, v_res = self._req("/api/bugs/bug_101/video")
+        self.assertEqual(code, 200)
+        self.assertEqual(v_res["fps"], 4)
+        self.assertEqual(len(v_res["frames"]), 2)
+
+        code_404, _ = self._req("/api/bugs/bug_100/video")
+        self.assertEqual(code_404, 404)
+
 
 if __name__ == "__main__":
     unittest.main()

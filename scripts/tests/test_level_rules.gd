@@ -83,7 +83,11 @@ static func run() -> Dictionary:
 	if LevelRules.mob_kill_exp(1, 99) < 4:
 		failures.append("mob XP has a floor of 4")
 	for qid in QuestRules.NPC_CATALOG.keys():
-		if not str((QuestRules.NPC_CATALOG[qid] as Dictionary).get("reward_item", "")).is_empty():
-			failures.append("NPC quest %s must not reward gear" % str(qid))
+		var def: Dictionary = QuestRules.NPC_CATALOG[qid]
+		var r_item := str(def.get("reward_item", ""))
+		if bool(def.get("repeatable", false)) and not r_item.is_empty():
+			failures.append("Repeatable NPC quest %s must not reward gear" % str(qid))
+		if not r_item.is_empty() and not ItemRules.known_gear(r_item):
+			failures.append("NPC quest %s rewards unknown gear %s" % [str(qid), r_item])
 
 	return {"pass": failures.is_empty(), "failures": failures}

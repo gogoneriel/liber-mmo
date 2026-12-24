@@ -416,10 +416,15 @@ func _fill_quest_giver() -> void:
 					status_text = "Bloqueada (conclua: %s)" % str((QuestRules.NPC_CATALOG[pre] as Dictionary).get("title", pre))
 				else:
 					status_text = "Bloqueada (Nv.%d)" % int(def.get("min_level", 1))
-		v.add_child(MenuTheme.make_label("%s  —  %s" % [str(def.get("title", qid)), status_text], 14, status_col))
-		var desc := MenuTheme.make_label(str(def.get("desc", "")), 12, MenuTheme.TEXT_PRIMARY)
+		v.add_child(MenuTheme.make_label("%s  —  %s" % [QuestRules.quest_title(str(qid), Game.lang), status_text], 14, status_col))
+		var desc := MenuTheme.make_label(QuestRules.quest_desc(str(qid), Game.lang), 12, MenuTheme.TEXT_PRIMARY)
 		desc.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		v.add_child(desc)
+		var qtip := QuestRules.quest_tip(str(qid), Game.lang)
+		if not qtip.is_empty():
+			var tip_lbl := MenuTheme.make_label("Dica: " + qtip, 11, Color(0.55, 0.88, 1.0))
+			tip_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			v.add_child(tip_lbl)
 
 		var rw_parts: Array[String] = []
 		if int(def.get("reward_exp", 0)) > 0:
@@ -428,9 +433,9 @@ func _fill_quest_giver() -> void:
 			rw_parts.append("+%d Ouro" % int(def["reward_gold"]))
 		if int(def.get("reward_shards", 0)) > 0:
 			rw_parts.append("+%d ETH" % int(def["reward_shards"]))
-		var rgear_item := str(def.get("reward_item", ""))
+		var rgear_item := QuestRules.reward_gear_for_class(str(qid), Game.my_class)
 		if not rgear_item.is_empty() and ItemRules.known_gear(rgear_item):
-			rw_parts.append("Item: " + ItemRules.item_name(ItemRules.make_item(rgear_item)))
+			rw_parts.append("Item: " + ItemRules.item_name(ItemRules.make_item(rgear_item, str(def.get("reward_rarity", "uncommon")))))
 		v.add_child(MenuTheme.make_label("Recompensa: " + " · ".join(rw_parts), 11, GOLD))
 
 		var act_row := HBoxContainer.new()

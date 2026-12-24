@@ -11,7 +11,7 @@ const TYPE_CPS := 34.0
 const OFFER_DELAY := 1.5
 const BAR_MAX_WIDTH := 920.0
 const BAR_HEIGHT := 236.0
-const QUEST_LIST_HEIGHT := 108.0
+const QUEST_LIST_HEIGHT := 128.0
 
 const GOLD := MenuTheme.GOLD
 const GOLD_BRIGHT := MenuTheme.GOLD_BRIGHT
@@ -27,6 +27,8 @@ var _bar: PanelContainer
 var _name_lbl: Label
 var _title_lbl: Label
 var _text_lbl: Label
+var _detail_lbl: Label
+var _tip_lbl: Label
 var _hint_lbl: Label
 var _quest_scroll: ScrollContainer
 var _quest_box: VBoxContainer
@@ -40,6 +42,7 @@ var _voice_dur := 0.0
 var _last_turnin_qid := ""
 var _offer_qid := ""
 var _offer_at := 0.0
+var _selected_qid := ""
 
 
 func _ready() -> void:
@@ -93,7 +96,61 @@ func open_dialogue(spec: Dictionary) -> void:
 		_attach_face_light()
 	if Game.my_zone_id == ZoneRules.ZONE_CASTLE:
 		AudioDirector.play_hum("mythallar_hum")
-	_speak(NpcDialogue.greeting(_npc_code()), "greet")
+	_selected_qid = ""
+	_speak_contextual_open()
+	_rebuild()
+	_layout()
+
+
+## Pick the highest-priority contextual line when greeting this NPC:
+## 1) ready_to_turn_in -> "ready"
+## 2) available non-repeatable campaign quest -> "intro" (voiced!)
+## 3) active quest -> "active"
+## 4) fallback -> NPC greeting ("greet")
+func _speak_contextual_open() -> void:
+	var code := _npc_code()
+	var qids := QuestRules.npc_quests_for_giver(code)
+	for qid in qids:
+		var q := str(qid)
+		if QuestRules.npc_quest_status(Game.my_npc_quests, q, Game.my_level, Game.my_materials) == "ready_to_turn_in":
+			_selected_qid = q
+			_speak(NpcDialogue.quest_line(code, q, "ready"), "%s_ready" % q)
+			return
+	for qid in qids:
+		var q := str(qid)
+		var def: Dictionary = QuestRules.NPC_CATALOG.get(q, {})
+		if bool(def.get("repeatable", false)):
+			continue
+		if QuestRules.npc_quest_status(Game.my_npc_quests, q, Game.my_level, Game.my_materials) == "available":
+			_selected_qid = q
+			_speak(NpcDialogue.quest_line(code, q, "intro"), "%s_intro" % q)
+			return
+	for qid in qids:
+		var q := str(qid)
+		if QuestRules.npc_quest_status(Game.my_npc_quests, q, Game.my_level, Game.my_materials) == "active":
+			_selected_qid = q
+			_speak(NpcDialogue.quest_line(code, q, "active"), "%s_active" % q)
+			return
+	_speak(NpcDialogue.greeting(code), "greet")
+
+
+func _preview_quest(qid: String) -> void:
+	if not QuestRules.NPC_CATALOG.has(qid):
+		return
+	_selected_qid = qid
+	var code := _npc_code()
+	var st := QuestRules.npc_quest_status(Game.my_npc_quests, qid, Game.my_level, Game.my_materials)
+	var line_state := "intro"
+	match st:
+		"ready_to_turn_in":
+			line_state = "ready"
+		"active":
+			line_state = "active"
+		"completed":
+			line_state = "done"
+		_:
+			line_state = "intro"
+	_speak(NpcDialogue.quest_line(code, qid, line_state), "%s_%s" % [qid, line_state])
 	_rebuild()
 	_layout()
 
@@ -135,6 +192,10 @@ func _process(delta: float) -> void:
 		_hint_lbl.text = "Clique para acelerar"
 	else:
 		_hint_lbl.text = ""
+	# Keep every talk NPC looking at the local player for the whole conversation.
+	if _npc_pawn != null and is_instance_valid(_npc_pawn) \
+			and _local_pawn != null and is_instance_valid(_local_pawn):
+		_npc_pawn.npc_face_toward(_local_pawn.global_position)
 	# Auto-offer the next chain quest a beat after a turn-in.
 	if not _offer_qid.is_empty() and Game.clock() >= _offer_at:
 		var qid := _offer_qid
@@ -223,6 +284,23 @@ func _rebuild() -> void:
 		c.queue_free()
 	var qids := QuestRules.npc_quests_for_giver(_npc_code())
 	_quest_scroll.visible = not qids.is_empty()
+	if not _selected_qid.is_empty() and not qids.has(_selected_qid):
+		_selected_qid = ""
+	if _detail_lbl != null and _tip_lbl != null:
+		if not _selected_qid.is_empty() and QuestRules.NPC_CATALOG.has(_selected_qid):
+			var d_txt := QuestRules.quest_desc(_selected_qid, Game.lang)
+			_detail_lbl.text = d_txt
+			_detail_lbl.visible = not d_txt.is_empty()
+			var t_txt := QuestRules.quest_tip(_selected_qid, Game.lang)
+			if not t_txt.is_empty():
+				var tip_fmt := Locale.line(Game.lang, "quest_tip_prefix")
+				_tip_lbl.text = (tip_fmt % t_txt) if not tip_fmt.is_empty() else ("Dica: " + t_txt)
+				_tip_lbl.visible = true
+			else:
+				_tip_lbl.visible = false
+		else:
+			_detail_lbl.visible = false
+			_tip_lbl.visible = false
 	for qid in qids:
 		_quest_box.add_child(_make_quest_row(str(qid)))
 	# Action row: service panel + replay + close.
@@ -242,7 +320,8 @@ func _rebuild() -> void:
 		)
 		_action_row.add_child(svc_btn)
 	var close_btn := Button.new()
-	close_btn.text = "Encerrar conversa (Esc)"
+	var close_lbl := Locale.line(Game.lang, "quest_talk_close")
+	close_btn.text = close_lbl if not close_lbl.is_empty() else "Encerrar conversa (Esc)"
 	close_btn.custom_minimum_size = Vector2(190, 34)
 	close_btn.focus_mode = Control.FOCUS_NONE
 	MenuTheme.apply_button(close_btn, GOLD, 8, 14, 6)
@@ -283,12 +362,23 @@ func _make_quest_row(qid: String) -> PanelContainer:
 	var repeatable := bool(def.get("repeatable", false))
 
 	var card := PanelContainer.new()
+	var is_sel := (_selected_qid == qid)
 	var border := Color(0.45, 0.92, 0.58, 0.9) if st == "ready_to_turn_in" else Color(GOLD.r, GOLD.g, GOLD.b, 0.55 if st == "available" else 0.25)
-	if st == "completed":
+	if is_sel:
+		border = GOLD_BRIGHT
+	elif st == "completed":
 		border = Color(0.45, 0.90, 0.58, 0.35)
 	elif repeatable and st == "available":
 		border = Color(0.38, 0.82, 1.0, 0.7)
-	card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, border, 8, 1, 10, 6))
+	var bg := Color(0.11, 0.125, 0.20, 0.96) if is_sel else MenuTheme.PANEL_INNER
+	card.add_theme_stylebox_override("panel", MenuTheme.flat_box(bg, border, 8, 2 if is_sel else 1, 10, 6))
+	card.mouse_filter = Control.MOUSE_FILTER_STOP
+	card.gui_input.connect(func(ev: InputEvent) -> void:
+		if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+			AudioDirector.play_ui("ui_click")
+			_preview_quest(qid)
+			get_viewport().set_input_as_handled()
+	)
 
 	var row := HBoxContainer.new()
 	row.add_theme_constant_override("separation", 8)
@@ -319,7 +409,7 @@ func _make_quest_row(qid: String) -> PanelContainer:
 	var title_row := HBoxContainer.new()
 	title_row.add_theme_constant_override("separation", 6)
 	var rep_tag := " · Repetível" if repeatable else ""
-	title_row.add_child(MenuTheme.make_label(str(def.get("title", qid)) + rep_tag, 13, MenuTheme.TEXT_PRIMARY))
+	title_row.add_child(MenuTheme.make_label(QuestRules.quest_title(qid, Game.lang) + rep_tag, 13, MenuTheme.TEXT_PRIMARY))
 	if st == "active" or st == "ready_to_turn_in":
 		title_row.add_child(MenuTheme.make_label("(%d/%d)" % [prog, target], 11, GOLD))
 	info.add_child(title_row)
@@ -330,31 +420,34 @@ func _make_quest_row(qid: String) -> PanelContainer:
 		rw_parts.append("+%d Ouro" % int(def["reward_gold"]))
 	if int(def.get("reward_shards", 0)) > 0:
 		rw_parts.append("+%d ETH" % int(def["reward_shards"]))
-	var reward_item := str(def.get("reward_item", ""))
+	var reward_item := QuestRules.reward_gear_for_class(qid, Game.my_class)
 	if not reward_item.is_empty() and ItemRules.known_gear(reward_item):
-		rw_parts.append("Item: " + ItemRules.item_name(ItemRules.make_item(reward_item)))
+		rw_parts.append("Item: " + ItemRules.item_name(ItemRules.make_item(reward_item, str(def.get("reward_rarity", "uncommon")))))
 	info.add_child(MenuTheme.make_label(" · ".join(rw_parts), 10, MenuTheme.TEXT_SUBTLE))
 	row.add_child(info)
 
+	var accept_txt := Locale.line(Game.lang, "quest_accept")
+	var turnin_txt := Locale.line(Game.lang, "quest_turnin")
+	var abandon_txt := Locale.line(Game.lang, "quest_abandon")
 	match st:
 		"available":
-			row.add_child(_action_button(qid, "Aceitar", GOLD, 96, 30))
+			row.add_child(_action_button(qid, "accept", accept_txt if not accept_txt.is_empty() else "Aceitar", GOLD, 96, 30))
 		"ready_to_turn_in":
-			row.add_child(_action_button(qid, "Entregar", Color(0.32, 0.85, 0.50), 110, 30))
+			row.add_child(_action_button(qid, "turnin", turnin_txt if not turnin_txt.is_empty() else "Entregar", Color(0.32, 0.85, 0.50), 110, 30))
 		"active":
-			row.add_child(_action_button(qid, "Abandonar", MenuTheme.DANGER, 96, 26))
+			row.add_child(_action_button(qid, "abandon", abandon_txt if not abandon_txt.is_empty() else "Abandonar", MenuTheme.DANGER, 96, 26))
 		"locked":
 			var pre := str(def.get("prereq", ""))
 			var lock_txt := "Bloqueada (Nv.%d)" % int(def.get("min_level", 1))
 			if Game.my_level >= int(def.get("min_level", 1)) and QuestRules.NPC_CATALOG.has(pre):
-				lock_txt = "Após: %s" % str((QuestRules.NPC_CATALOG[pre] as Dictionary).get("title", pre))
+				lock_txt = "Após: %s" % QuestRules.quest_title(pre, Game.lang)
 			var lock_lbl := MenuTheme.make_label(lock_txt, 10, MenuTheme.TEXT_SUBTLE)
 			lock_lbl.custom_minimum_size = Vector2(120, 0)
 			row.add_child(lock_lbl)
 	return card
 
 
-func _action_button(qid: String, label: String, accent: Color, w: float, h: float) -> Button:
+func _action_button(qid: String, action_id: String, label: String, accent: Color, w: float, h: float) -> Button:
 	var btn := Button.new()
 	btn.text = label
 	btn.custom_minimum_size = Vector2(w, h)
@@ -364,23 +457,24 @@ func _action_button(qid: String, label: String, accent: Color, w: float, h: floa
 	else:
 		MenuTheme.apply_cta(btn, accent)
 	btn.pressed.connect(func() -> void:
-		_use_quest_action(qid, label)
+		_use_quest_action(qid, action_id)
 	)
 	return btn
 
 
-func _use_quest_action(qid: String, action: String) -> void:
-	match action:
-		"Aceitar":
+func _use_quest_action(qid: String, action_id: String) -> void:
+	_selected_qid = qid
+	match action_id:
+		"accept":
 			AudioDirector.play_ui("quest_accept")
 			_speak(NpcDialogue.quest_line(_npc_code(), qid, "accept"), "%s_accept" % qid)
 			Game.accept_npc_quest(qid)
-		"Entregar":
+		"turnin":
 			AudioDirector.play_ui("quest_complete")
 			_speak(NpcDialogue.quest_line(_npc_code(), qid, "done"), "%s_done" % qid)
 			_last_turnin_qid = qid
 			Game.turnin_npc_quest(qid)
-		"Abandonar":
+		"abandon":
 			AudioDirector.play_ui("ui_click")
 			Game.abandon_npc_quest(qid)
 			_speak(NpcDialogue.quest_line(_npc_code(), qid, "intro"), "%s_intro" % qid)
@@ -521,9 +615,23 @@ func _build_ui() -> void:
 	_text_lbl.add_theme_font_size_override("font_size", 16)
 	_text_lbl.add_theme_color_override("font_color", MenuTheme.TEXT_PRIMARY)
 	_text_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
-	_text_lbl.custom_minimum_size = Vector2(0, 66)
+	_text_lbl.custom_minimum_size = Vector2(0, 56)
 	_text_lbl.vertical_alignment = VERTICAL_ALIGNMENT_TOP
 	col.add_child(_text_lbl)
+
+	_detail_lbl = Label.new()
+	_detail_lbl.add_theme_font_size_override("font_size", 12)
+	_detail_lbl.add_theme_color_override("font_color", Color(0.84, 0.87, 0.96))
+	_detail_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_detail_lbl.visible = false
+	col.add_child(_detail_lbl)
+
+	_tip_lbl = Label.new()
+	_tip_lbl.add_theme_font_size_override("font_size", 11)
+	_tip_lbl.add_theme_color_override("font_color", Color(0.55, 0.88, 1.0))
+	_tip_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	_tip_lbl.visible = false
+	col.add_child(_tip_lbl)
 
 	_hint_lbl = Label.new()
 	_hint_lbl.add_theme_font_size_override("font_size", 10)
@@ -545,23 +653,29 @@ func _build_ui() -> void:
 
 
 func _layout() -> void:
-	var view := get_viewport().get_visible_rect().size
-	var bw := minf(BAR_MAX_WIDTH, view.x - 40.0)
-	# The quest list is the flexible part of the bar: it scrolls, so when the
-	# full content would run past the bottom edge the list shrinks (down to a
-	# two-card minimum) and the whole bar, footer included, stays on screen.
-	var max_bh := view.y - 110.0
+	# Layout against this overlay's own rect. The viewport size can disagree
+	# with the HUD after a window resize, and that mismatch parked the bar
+	# past the bottom edge.
+	if size.x < 32.0 or size.y < 32.0:
+		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	var view := size
+	if view.x < 32.0 or view.y < 32.0:
+		view = get_viewport().get_visible_rect().size
+	var margin := 16.0
+	var bw := minf(BAR_MAX_WIDTH, view.x - margin * 2.0)
+	# Width first: wrapped dialogue text reports a real height only after
+	# the bar has a usable width.
+	_bar.size = Vector2(bw, maxf(_bar.size.y, 150.0))
+	var max_bh := maxf(168.0, view.y - margin * 2.0 - 48.0)
 	var ps := _bar.get_combined_minimum_size()
 	if ps.y > max_bh:
 		var shrink_by := ps.y - max_bh
-		var qh := maxf(56.0, QUEST_LIST_HEIGHT - shrink_by)
+		var qh := maxf(48.0, _quest_scroll.custom_minimum_size.y - shrink_by)
 		_quest_scroll.custom_minimum_size = Vector2(0, qh)
 		ps = _bar.get_combined_minimum_size()
-	elif _quest_scroll.custom_minimum_size.y < QUEST_LIST_HEIGHT:
+	elif _quest_scroll.visible and _quest_scroll.custom_minimum_size.y < QUEST_LIST_HEIGHT:
 		_quest_scroll.custom_minimum_size = Vector2(0, QUEST_LIST_HEIGHT)
 		ps = _bar.get_combined_minimum_size()
-	var bh := maxf(150.0, ps.y)
+	var bh := minf(max_bh, maxf(150.0, ps.y))
 	_bar.size = Vector2(bw, bh)
-	_bar.position = Vector2((view.x - bw) * 0.5, view.y - bh - 26.0)
-	if size.x < view.x * 0.9 or size.y < view.y * 0.9:
-		set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	_bar.position = Vector2((view.x - bw) * 0.5, view.y - bh - margin)

@@ -86,6 +86,12 @@ class GmIndexer:
                 cols = {row["name"] for row in conn.execute("PRAGMA table_info(bug_tickets)").fetchall()}
                 if "screenshot_b64" not in cols:
                     conn.execute("ALTER TABLE bug_tickets ADD COLUMN screenshot_b64 TEXT NOT NULL DEFAULT ''")
+                if "video_json" not in cols:
+                    conn.execute("ALTER TABLE bug_tickets ADD COLUMN video_json TEXT NOT NULL DEFAULT ''")
+                if "video_frames" not in cols:
+                    conn.execute("ALTER TABLE bug_tickets ADD COLUMN video_frames INTEGER NOT NULL DEFAULT 0")
+                if "video_fps" not in cols:
+                    conn.execute("ALTER TABLE bug_tickets ADD COLUMN video_fps INTEGER NOT NULL DEFAULT 0")
                 conn.commit()
             finally:
                 conn.close()
@@ -144,6 +150,7 @@ class GmIndexer:
         auction_cfg = load_cfg_with_backup(self.userdata_dir / "server_auction.cfg")
         econ_cfg = load_cfg_with_backup(self.userdata_dir / "server_economy.cfg")
         bugs_cfg = load_cfg_with_backup(self.userdata_dir / "server_bug_reports.cfg")
+        clips_cfg = load_cfg_with_backup(self.userdata_dir / "server_bug_clips.cfg")
         queue_cfg = load_cfg(self.userdata_dir / "server_gm_queue.cfg")
         receipts_cfg = load_cfg(self.userdata_dir / "server_gm_receipts.cfg")
 
@@ -172,7 +179,7 @@ class GmIndexer:
                         online_map[(ak, cid)] = (port, str(entry.get("zone_id", "")))
         self.server_presence = port_status
 
-        stats = {"accounts": 0, "characters": 0, "snapshots_added": 0, "bugs_added": 0, "receipts_synced": 0}
+        stats = {"accounts": 0, "characters": 0, "snapshots_added": 0, "bugs_added": 0, "clips_synced": 0, "receipts_synced": 0}
 
         with self._lock:
             conn = self.connect()
@@ -352,7 +359,28 @@ class GmIndexer:
                     )
                     self._last_econ_ts = now
 
-                # Sync Bug Reports (never overwrite GM status/resolution_note once present).
+                # Sync Bug Reports & short video clips (never overwrite GM status/resolution_note once present).
+                clips_raw = clips_cfg.get("clips", {})
+                clip_by_tid: dict[str, tuple[str, int, int]] = {}
+                if isinstance(clips_raw, dict):
+                    for ctid, cval in clips_raw.items():
+                        cjson = ""
+                        if isinstance(cval, dict):
+                            cjson = str(cval.get("clip_json", "")).strip()
+                            ctid = str(cval.get("ticket_id", ctid)).strip()
+                        elif isinstance(cval, str):
+                            cjson = cval.strip()
+                        if not ctid or not cjson:
+                            continue
+                        try:
+                            parsed_clip = json.loads(cjson)
+                        except Exception:
+                            continue
+                        if isinstance(parsed_clip, dict) and isinstance(parsed_clip.get("frames"), list) and parsed_clip["frames"]:
+                            cfps = max(1, min(10, int(parsed_clip.get("fps", 4))))
+                            cframes = len(parsed_clip["frames"])
+                            clip_by_tid[ctid] = (cjson, cframes, cfps)
+
                 tickets = bugs_cfg.get("tickets", {})
                 if isinstance(tickets, dict):
                     for tid, t in tickets.items():
@@ -360,14 +388,19 @@ class GmIndexer:
                             continue
                         ticket_id = str(t.get("ticket_id", tid))
                         shot_b64 = str(t.get("screenshot_b64", "")).strip()
+                        cjson, cframes, cfps = clip_by_tid.get(
+                            ticket_id,
+                            ("", int(t.get("video_frames", 0)), int(t.get("video_fps", 0))),
+                        )
                         cur = conn.execute(
                             """
                             INSERT OR IGNORE INTO bug_tickets (
                                 ticket_id, status, created_at, updated_at,
                                 account_key, char_id, char_name, category,
                                 title, body, snapshot_json, screenshot_b64,
+                                video_json, video_frames, video_fps,
                                 resolution_note, resolved_by
-                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                             """,
                             (
                                 ticket_id,
@@ -382,17 +415,38 @@ class GmIndexer:
                                 str(t.get("body", "")),
                                 json.dumps(t.get("snapshot", {}), sort_keys=True, ensure_ascii=False),
                                 shot_b64,
+                                cjson,
+                                cframes,
+                                cfps,
                                 str(t.get("resolution_note", "")),
                                 str(t.get("resolved_by", "")),
                             ),
                         )
                         if cur.rowcount > 0:
                             stats["bugs_added"] += 1
-                        elif shot_b64:
-                            conn.execute(
-                                "UPDATE bug_tickets SET screenshot_b64=? WHERE ticket_id=? AND screenshot_b64=''",
-                                (shot_b64, ticket_id),
-                            )
+                            if cjson:
+                                stats["clips_synced"] += 1
+                        else:
+                            if shot_b64:
+                                conn.execute(
+                                    "UPDATE bug_tickets SET screenshot_b64=? WHERE ticket_id=? AND screenshot_b64=''",
+                                    (shot_b64, ticket_id),
+                                )
+                            if cjson:
+                                ucur = conn.execute(
+                                    "UPDATE bug_tickets SET video_json=?, video_frames=?, video_fps=? WHERE ticket_id=? AND video_json=''",
+                                    (cjson, cframes, cfps, ticket_id),
+                                )
+                                if ucur.rowcount > 0:
+                                    stats["clips_synced"] += 1
+                # Also backfill clips whose tickets were indexed on an earlier scan.
+                for ctid, (cjson, cframes, cfps) in clip_by_tid.items():
+                    ucur = conn.execute(
+                        "UPDATE bug_tickets SET video_json=?, video_frames=?, video_fps=? WHERE ticket_id=? AND video_json=''",
+                        (cjson, cframes, cfps, ctid),
+                    )
+                    if ucur.rowcount > 0:
+                        stats["clips_synced"] += 1
 
                 # Sync queued GM actions + Godot server receipts.
                 actions_sec = queue_cfg.get("actions", {})

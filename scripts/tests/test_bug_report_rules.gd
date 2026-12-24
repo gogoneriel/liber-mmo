@@ -56,4 +56,83 @@ static func run() -> Dictionary:
 	if not bool(shot_ticket.get("has_screenshot", false)) or str(shot_ticket.get("screenshot_b64", "")) != valid_jpg:
 		failures.append("make_ticket must preserve sanitized screenshot_b64")
 
+	# Quests category + enriched diagnostics snapshot
+	var q_ok := BugReportRules.validate_submission("quests", "Compass stuck", "Quest compass points wrong way in Lower Mines.", 0, 2000)
+	if not bool(q_ok.get("ok", false)) or str(q_ok.get("category", "")) != "quests":
+		failures.append("quests category must be accepted verbatim")
+	slot["npc_quests"] = {"q_mines_hunt": {"status": "active", "progress": 2}}
+	var rich_snap := BugReportRules.build_snapshot(slot, "w_owner", "21", 7777, "dungeon_lower_mines", [], {
+		"player_pos": {"x": 12.5, "y": 0.0, "z": -18.2},
+		"dungeon_floor": 2,
+		"dungeon_pvp": true,
+		"recent_feedback": ["Entered Floor 2", "Quest updated 2/5"],
+	})
+	if int(rich_snap.get("dungeon_floor", 0)) != 2 or not bool(rich_snap.get("dungeon_pvp", false)):
+		failures.append("rich snapshot must include dungeon_floor and dungeon_pvp")
+	if not (rich_snap.get("npc_quests", {}) as Dictionary).has("q_mines_hunt"):
+		failures.append("rich snapshot must include npc_quests state")
+	if (rich_snap.get("recent_feedback", []) as Array).size() != 2:
+		failures.append("rich snapshot must carry recent_feedback")
+
+	# BugClipRules: validation, encoding/decoding, chunking, and summary
+	var raw_clip := {
+		"fps": 4,
+		"w": 426,
+		"h": 240,
+		"frames": [valid_jpg, "<html>bad</html>", valid_jpg],
+	}
+	var clean_clip := BugClipRules.sanitize_clip(raw_clip)
+	if (clean_clip.get("frames", []) as Array).size() != 2:
+		failures.append("sanitize_clip must drop invalid frames and keep valid JPEG frames")
+	var clip_json := BugClipRules.encode_clip_json(clean_clip)
+	if clip_json.is_empty():
+		failures.append("encode_clip_json must serialize valid clip")
+	var decoded := BugClipRules.decode_clip_json(clip_json)
+	if (decoded.get("frames", []) as Array).size() != 2 or int(decoded.get("fps", 0)) != 4:
+		failures.append("decode_clip_json must roundtrip clip cleanly")
+	var chunks := BugClipRules.split_chunks(clip_json, 32)
+	if chunks.size() < 2:
+		failures.append("split_chunks must split clip_json into multiple chunks with small chunk size")
+	var chunk_map := {}
+	for ci in chunks.size():
+		chunk_map[ci] = chunks[ci]
+	if BugClipRules.reassemble_chunks(chunk_map, chunks.size()) != clip_json:
+		failures.append("reassemble_chunks must reconstruct original clip_json")
+	var summary := BugClipRules.clip_summary(decoded)
+	if not bool(summary.get("has_video", false)) or int(summary.get("frames", 0)) != 2:
+		failures.append("clip_summary must report has_video=true and frame count")
+	var vid_ticket := BugReportRules.make_ticket("bug_3", "w_owner", "c2", "Erza", "quests", "Clip test", "Has video attached.", rich_snap, 2005, valid_jpg, summary)
+	if not bool(vid_ticket.get("has_video", false)) or int(vid_ticket.get("video_frames", 0)) != 2:
+		failures.append("make_ticket must record video metadata")
+
+	# ServerStore rolling 50-clip eviction
+	var tmp_clips_path := "user://test_bug_clips_%d.cfg" % Time.get_ticks_usec()
+	var store := ServerStore.new(
+		ServerStore.DEFAULT_ROSTER_PATH,
+		ServerStore.DEFAULT_AUCTION_PATH,
+		ServerStore.DEFAULT_NAMES_PATH,
+		true,
+		ServerStore.DEFAULT_ECONOMY_PATH,
+		ServerStore.DEFAULT_GM_QUEUE_PATH,
+		ServerStore.DEFAULT_GM_NOTICES_PATH,
+		ServerStore.DEFAULT_PRESENCE_PATH,
+		ServerStore.DEFAULT_BUG_REPORTS_PATH,
+		ServerStore.DEFAULT_ACTIVITY_PATH,
+		ServerStore.DEFAULT_GM_RECEIPTS_PATH,
+		ServerStore.DEFAULT_CASTLE_WAR_PATH,
+		tmp_clips_path
+	)
+	for n in (BugClipRules.MAX_STORED_CLIPS + 5):
+		var saved := store.save_bug_clip("bug_evict_%03d" % n, clip_json, 1700000000 + n)
+		if not saved:
+			failures.append("save_bug_clip failed at index %d" % n)
+			break
+	var kept_ids := store.list_bug_clip_ids()
+	if kept_ids.size() != BugClipRules.MAX_STORED_CLIPS:
+		failures.append("server_bug_clips.cfg must cap stored clips at %d (got %d)" % [BugClipRules.MAX_STORED_CLIPS, kept_ids.size()])
+	if not store.get_bug_clip("bug_evict_000").is_empty():
+		failures.append("oldest clip must be evicted beyond cap")
+	if (store.get_bug_clip("bug_evict_%03d" % (BugClipRules.MAX_STORED_CLIPS + 4)).get("frames", []) as Array).size() != 2:
+		failures.append("newest clip must remain readable")
+
 	return {"pass": failures.is_empty(), "failures": failures}

@@ -477,6 +477,8 @@ func _process(_delta: float) -> void:
 	# aside so the bottom talk bar reads clean.
 	if skill_block != null:
 		skill_block.visible = not Game.dialogue_active
+	if chat_panel != null:
+		chat_panel.visible = not Game.dialogue_active
 	_refresh_ping(_delta)
 	minimap.queue_redraw()
 	if _floor_map_open and _floor_map_canvas != null:
@@ -3547,6 +3549,10 @@ func _build_hud_modals() -> void:
 	)
 	var cfg := _hud_panels["config"] as ConfigUI
 	cfg.replay_intro_requested.connect(_open_intro_replay)
+	if DisplayServer.get_name() != "headless" and not Game.autotest:
+		var replay_buf := BugReplayBuffer.new()
+		replay_buf.name = "BugReplayBuffer"
+		add_child(replay_buf)
 
 
 func _open_intro_replay() -> void:
@@ -3686,7 +3692,13 @@ func _on_dialogue_changed(active: bool) -> void:
 			_quest_tracker_panel.visible = false
 		if _compass_center != null:
 			_compass_center.visible = false
+		if chat_panel != null:
+			chat_panel.visible = false
+		if skill_block != null:
+			skill_block.visible = false
 	else:
+		if chat_panel != null:
+			chat_panel.visible = true
 		_refresh_quest_tracker()
 		_refresh_objective_compass()
 
@@ -3726,16 +3738,36 @@ func _refresh_quest_tracker() -> void:
 	if _quest_tracker_collapsed:
 		_layout_fixed()
 		return
+	var focused_qid := Game.focused_npc_quest_id
+	var tip_shown := false
 	for nqid in active_npc:
-		var def: Dictionary = QuestRules.NPC_CATALOG[nqid]
-		var st := QuestRules.npc_quest_status(Game.my_npc_quests, nqid, Game.my_level, Game.my_materials)
-		var prog := QuestRules.npc_quest_progress(Game.my_npc_quests, nqid, Game.my_materials)
+		var q_str := str(nqid)
+		var def: Dictionary = QuestRules.NPC_CATALOG[q_str]
+		var st := QuestRules.npc_quest_status(Game.my_npc_quests, q_str, Game.my_level, Game.my_materials)
+		var prog := QuestRules.npc_quest_progress(Game.my_npc_quests, q_str, Game.my_materials)
 		var target := int(def.get("target", 1))
 		var ready := st == "ready_to_turn_in"
-		var txt := "%s %s (%d/%d)%s" % ["?" if ready else "•", str(def.get("title", nqid)), prog, target, " — " + Locale.line(lang, "quest_turnin_short") if ready else ""]
-		var lbl := _label(txt, 11, Color(1.0, 0.86, 0.36) if ready else Color(0.76, 0.90, 1.0))
+		var is_focused := (focused_qid == q_str) or (focused_qid.is_empty() and not tip_shown)
+		var prefix := "► " if focused_qid == q_str else ("? " if ready else "• ")
+		var qtitle := QuestRules.quest_title(q_str, lang)
+		var txt := "%s%s (%d/%d)%s" % [prefix, qtitle, prog, target, " — " + Locale.line(lang, "quest_turnin_short") if ready else ""]
+		var lbl := _label(txt, 11, Color(1.0, 0.88, 0.36) if ready else (Color(0.98, 0.92, 0.68) if focused_qid == q_str else Color(0.76, 0.90, 1.0)))
 		lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		lbl.mouse_filter = Control.MOUSE_FILTER_STOP
+		lbl.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		lbl.gui_input.connect(func(ev: InputEvent) -> void:
+			if ev is InputEventMouseButton and (ev as InputEventMouseButton).pressed and (ev as InputEventMouseButton).button_index == MOUSE_BUTTON_LEFT:
+				AudioDirector.play_ui("ui_click")
+				Game.set_focused_npc_quest("" if Game.focused_npc_quest_id == q_str else q_str)
+		)
 		_quest_tracker_body.add_child(lbl)
+		if is_focused and not ready and not tip_shown:
+			var qtip := QuestRules.quest_tip(q_str, lang)
+			if not qtip.is_empty():
+				var tip_lbl := _label("  ↳ " + qtip, 10, Color(0.55, 0.88, 1.0))
+				tip_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+				_quest_tracker_body.add_child(tip_lbl)
+				tip_shown = true
 	if not starter_hint.is_empty():
 		var hint_lbl := _label("! " + starter_hint, 11, Color(1.0, 0.88, 0.34))
 		hint_lbl.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
@@ -3797,15 +3829,29 @@ func _build_objective_compass() -> void:
 
 
 func _resolve_compass_target() -> Dictionary:
-	var obj := QuestRules.tracked_objective(Game.my_npc_quests, Game.my_level, Game.my_materials, Game.my_class)
+	var lang := Game.lang
+	var obj := QuestRules.tracked_objective(
+		Game.my_npc_quests,
+		Game.my_level,
+		Game.my_materials,
+		Game.my_class,
+		Game.focused_npc_quest_id
+	)
 	if obj.is_empty():
 		if Game.skill_progression_enforced() and SkillProgressionRules.pending_trainer_actions(Game.my_class, Game.my_learned_skills, Game.my_evolutions, Game.my_skill_level()) > 0:
 			var tcode := SkillProgressionRules.trainer_for_class(Game.my_class)
-			obj = {"kind": "npc", "code": tcode, "label": Locale.line(Game.lang, "compass_train_skill"), "ready": false}
+			obj = {"kind": "npc", "code": tcode, "label": Locale.line(lang, "compass_train_skill"), "ready": false}
 		else:
 			return {}
 	var zone := Game.my_zone_id
 	var kind := str(obj.get("kind", ""))
+	var qid := str(obj.get("qid", ""))
+	var qtitle := QuestRules.quest_title(qid, lang) if not qid.is_empty() else str(obj.get("label", ""))
+	var prog := int(obj.get("progress", 0))
+	var target_n := int(obj.get("target", 1))
+	var qkind := str(obj.get("quest_kind", ""))
+	var prog_tag := (" · %d/%d" % [prog, target_n]) if target_n > 1 else ""
+
 	if kind == "npc":
 		var code := str(obj.get("code", ""))
 		if zone == ZoneRules.ZONE_CASTLE:
@@ -3816,10 +3862,19 @@ func _resolve_compass_target() -> Dictionary:
 				var pos: Vector3 = spec.get("pos", Vector3.ZERO)
 				var npc_name := str(spec.get("name", code))
 				var prefix := "? " if bool(obj.get("ready", false)) else ""
-				return {"pos": pos, "text": prefix + npc_name, "color": Color(1.0, 0.88, 0.34) if bool(obj.get("ready", false)) else Color(0.95, 0.88, 0.66)}
+				var suffix := (" · " + qtitle) if not qtitle.is_empty() and qtitle != npc_name else ""
+				return {
+					"pos": pos,
+					"text": prefix + npc_name + suffix,
+					"color": Color(1.0, 0.88, 0.34) if bool(obj.get("ready", false)) else Color(0.95, 0.88, 0.66),
+				}
 		elif DungeonRules.is_dungeon_zone(zone):
 			var ret := DungeonRules.entrance_return_portal_pos(zone, Game.my_dungeon_pvp, Game.my_dungeon_floor)
-			return {"pos": ret, "text": Locale.line(Game.lang, "compass_return_castle"), "color": Color(1.0, 0.88, 0.34)}
+			var ret_txt := Locale.line(lang, "compass_return_castle")
+			if bool(obj.get("ready", false)) and not qtitle.is_empty():
+				var rfmt := Locale.line(lang, "compass_return_npc")
+				ret_txt = (rfmt % qtitle) if not rfmt.is_empty() else ("? " + ret_txt)
+			return {"pos": ret, "text": ret_txt, "color": Color(1.0, 0.88, 0.34)}
 	elif kind == "portal":
 		var target_zone := str(obj.get("code", ""))
 		if zone == ZoneRules.ZONE_CASTLE:
@@ -3828,11 +3883,35 @@ func _resolve_compass_target() -> Dictionary:
 				if str(pd.get("dungeon_id", "")) == target_zone:
 					return {
 						"pos": pd.get("pos", Vector3.ZERO),
-						"text": Locale.line(Game.lang, "compass_portal_prefix") + str(pd.get("name", target_zone)),
+						"text": Locale.line(lang, "compass_portal_prefix") + str(pd.get("name", target_zone)) + prog_tag,
 						"color": Color(0.48, 0.90, 1.0),
 					}
-		elif zone == target_zone:
-			return {"no_arrow": true, "text": str(obj.get("label", target_zone)), "color": Color(0.55, 0.94, 1.0)}
+		elif DungeonRules.is_dungeon_zone(zone):
+			var in_right_dungeon := (zone == target_zone) or (qkind == "reach_floor")
+			if not in_right_dungeon:
+				var ret2 := DungeonRules.entrance_return_portal_pos(zone, Game.my_dungeon_pvp, Game.my_dungeon_floor)
+				return {"pos": ret2, "text": Locale.line(lang, "compass_return_castle"), "color": Color(1.0, 0.88, 0.34)}
+			if qkind == "clear_boss" or qkind == "reach_floor":
+				var want_floor := DungeonRules.FLOORS_PER_DUNGEON if qkind == "clear_boss" else clampi(target_n, 1, DungeonRules.FLOORS_PER_DUNGEON)
+				var cur_fl := Game.my_dungeon_floor
+				if cur_fl < want_floor:
+					var st_pos := DungeonRules.stairs_portal_pos(zone, Game.my_dungeon_pvp, cur_fl)
+					var portal_open := Game.my_dungeon_portal_until > Game.clock()
+					var sfmt := Locale.line(lang, "compass_stairs_next" if portal_open else "compass_clear_stairs")
+					var stxt := (sfmt % cur_fl) if not sfmt.is_empty() else ("Andar %d/5" % cur_fl)
+					return {
+						"pos": st_pos,
+						"text": "%s · %s" % [qtitle, stxt],
+						"color": Color(0.42, 0.96, 0.64) if portal_open else Color(0.55, 0.90, 1.0),
+					}
+				var bfmt := Locale.line(lang, "compass_boss_here")
+				var btxt := (bfmt % cur_fl) if not bfmt.is_empty() else ("Andar %d/5 · Chefe!" % cur_fl)
+				return {"no_arrow": true, "text": "%s · %s" % [qtitle, btxt], "color": Color(1.0, 0.72, 0.36)}
+			return {
+				"no_arrow": true,
+				"text": qtitle + prog_tag,
+				"color": Color(0.55, 0.94, 1.0),
+			}
 	return {}
 
 
