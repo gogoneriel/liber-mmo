@@ -211,6 +211,9 @@ const MATERIAL_CATALOG := {
 	"mine_trinket": {"name": "Amuleto dos Goblins", "sell_gold": 0, "tier": 1, "quest_only": true},
 	"elven_seal": {"name": "Selo Élfico", "sell_gold": 0, "tier": 2, "quest_only": true},
 	"forge_spark": {"name": "Núcleo da Forja", "sell_gold": 0, "tier": 3, "quest_only": true},
+	"breach_ichor": {"name": "Icor da Brecha", "sell_gold": 0, "tier": 4, "quest_only": true},
+	"vault_scroll": {"name": "Pergaminho Rúnico", "sell_gold": 0, "tier": 5, "quest_only": true},
+	"sanctum_ether": {"name": "Essência de Mythallar", "sell_gold": 0, "tier": 6, "quest_only": true},
 }
 
 ## Items sold directly by the Castle Square Alquimista/Quartermaster NPC.

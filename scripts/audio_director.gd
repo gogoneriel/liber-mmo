@@ -12,7 +12,10 @@ var _music_on: AudioStreamPlayer
 var _music_off: AudioStreamPlayer
 var _intro_active := false
 var _ambience: AudioStreamPlayer
+var _ambience_cue := ""
+var _hum: AudioStreamPlayer
 var _ui: AudioStreamPlayer
+var _voice: AudioStreamPlayer
 var _sfx: Array[AudioStreamPlayer] = []
 var _sfx_i := 0
 var _world: Array[AudioStreamPlayer3D] = []
@@ -122,6 +125,30 @@ func play_at(cue: String, at: Vector3) -> void:
 	_play(cue, false, at, false)
 
 
+## Plays one pre-generated PT-BR NPC voice line on the UI bus and returns its
+## duration in seconds (0.0 when the cue is empty, inaudible or missing), so
+## the dialogue typewriter can sync to the speech.
+func play_voice(cue: String) -> float:
+	if cue == "" or not audible() or not _built:
+		return 0.0
+	var stream := _stream(cue)
+	if stream == null:
+		return 0.0
+	_voice.stream = stream
+	_voice.play()
+	print("audio: cue=voice/%s" % cue.get_file().get_basename())
+	return stream.get_length()
+
+
+func voice_playing() -> bool:
+	return _voice != null and _voice.playing
+
+
+func stop_voice() -> void:
+	if _voice != null and _voice.playing:
+		_voice.stop()
+
+
 func dip() -> void:
 	_dipped = true
 
@@ -159,13 +186,41 @@ func _process(delta: float) -> void:
 		_set_bed("menu")
 
 
+func _zone_ambience_cue() -> String:
+	if Game.my_zone_id == ZoneRules.ZONE_CASTLE and _stream("ambience_castle") != null:
+		return "ambience_castle"
+	return "ambience"
+
+
+## The low Mythallar drone under a first-person NPC talk in the Castle.
+func play_hum(cue: String) -> void:
+	if cue == "" or not audible() or not _built:
+		return
+	var stream := _stream(cue)
+	if stream == null:
+		return
+	_hum.stream = stream
+	_hum.play()
+	print("audio: cue=%s" % cue)
+
+
+func stop_hum() -> void:
+	if _hum != null and _hum.playing:
+		_hum.stop()
+
+
 func _tick_field() -> void:
-	if _ambience != null and not _ambience.playing:
-		var wind := _stream("ambience")
-		if wind != null:
-			_ambience.stream = wind
-			_ambience.play()
-			print("audio: cue=ambience")
+	if _ambience != null:
+		# Zone-aware wind: the Castle Square hums with its own Netheriel bed.
+		var want := _zone_ambience_cue()
+		if want != _ambience_cue or not _ambience.playing:
+			var stream := _stream(want)
+			if stream != null:
+				_ambience.stop()
+				_ambience.stream = stream
+				_ambience.play()
+				_ambience_cue = want
+				print("audio: cue=%s" % want)
 	var holder := _holder()
 	if holder != "" and _holder_was == "":
 		play_at("relic_take", Vector3(0.0, 1.2, 0.0))
@@ -237,7 +292,7 @@ func _set_bed(cue: String) -> void:
 ## Music and SFX follow the Config sliders every frame. The relic, a dip and
 ## someone talking on voice only subtract from that base.
 func _apply_buses(delta: float) -> void:
-	var talking := Game.voice_peer != null and (Game.voice_peer.transmitting or not Game.voice_peer.speaking_peers().is_empty())
+	var talking := (Game.voice_peer != null and (Game.voice_peer.transmitting or not Game.voice_peer.speaking_peers().is_empty())) or voice_playing()
 	# Duck in quickly, release slowly so a pause between words does not pump.
 	_duck = move_toward(_duck, 1.0 if talking else 0.0, delta * (8.0 if talking else 1.5))
 	var m_idx := AudioServer.get_bus_index("Music")
@@ -340,8 +395,12 @@ func _build_players() -> void:
 	_ambience.volume_db = -14.0
 	for _i in 6:
 		_sfx.append(_flat("SFX"))
+	_hum = _flat("SFX")
+	_hum.volume_db = -16.0
 	_ui = _flat("UI")
 	_ui.max_polyphony = 4
+	_voice = _flat("UI")
+	_voice.max_polyphony = 1
 	for _i in 8:
 		var voice := AudioStreamPlayer3D.new()
 		voice.bus = "SFX"

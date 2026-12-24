@@ -181,17 +181,17 @@ func _process(_delta: float) -> void:
 		var marker := ""
 		var nrole := str(_nearest_npc.get("role", ""))
 		var ncode := str(_nearest_npc.get("code", _nearest_npc.get("key", "")))
-		if nrole == "quest_giver":
-			var m := QuestRules.npc_marker_for(ncode, Game.my_npc_quests, Game.my_level, Game.my_materials)
-			if m == "turnin":
-				marker = " [?]"
-			elif m == "available" or m == "repeatable":
-				marker = " [!]"
-		elif nrole == "skill_trainer":
-			if SkillProgressionRules.trainer_teaches_class(ncode, Game.my_class):
-				var pend := SkillProgressionRules.pending_trainer_actions(Game.my_class, Game.my_learned_skills, Game.my_evolutions, Game.my_skill_level())
-				if pend > 0 or QuestRules.has_active_trainer_quest(Game.my_npc_quests):
-					marker = " [!]"
+		# Hub NPCs carry campaign quests on top of their service role, so the
+		# overhead prompt marker mirrors the pawn marker: turn-in > available.
+		var m := QuestRules.npc_marker_for(ncode, Game.my_npc_quests, Game.my_level, Game.my_materials)
+		if nrole == "skill_trainer" and SkillProgressionRules.trainer_teaches_class(ncode, Game.my_class):
+			var pend := SkillProgressionRules.pending_trainer_actions(Game.my_class, Game.my_learned_skills, Game.my_evolutions, Game.my_skill_level())
+			if (pend > 0 or QuestRules.has_active_trainer_quest(Game.my_npc_quests)) and (m == "" or m == "active"):
+				m = "available"
+		if m == "turnin":
+			marker = " [?]"
+		elif m == "available" or m == "repeatable":
+			marker = " [!]"
 		_prompt_lbl.text = "E  ·  %s%s" % [str(_nearest_npc["name"]), marker]
 		_prompt_pill.visible = true
 	elif not _nearest_portal.is_empty():
@@ -270,6 +270,12 @@ func open_npc_by_id(pawn_id: int) -> bool:
 func open_npc_spec(spec: Dictionary) -> void:
 	_open_npc_spec = spec
 	Game.record_npc_interaction(spec)
+	# The immersive first-person talk view owns every NPC open: quests are
+	# offered inside the dialogue bar and the service panel is a button there.
+	var dlg := get_tree().get_first_node_in_group("npc_dialogue_ui")
+	if dlg != null and dlg.has_method("open_dialogue"):
+		dlg.open_dialogue(spec)
+		return
 	open_npc_by_role(str(spec.get("role", "")))
 
 
@@ -422,10 +428,9 @@ func _fill_quest_giver() -> void:
 			rw_parts.append("+%d Ouro" % int(def["reward_gold"]))
 		if int(def.get("reward_shards", 0)) > 0:
 			rw_parts.append("+%d ETH" % int(def["reward_shards"]))
-		var rgear: Dictionary = def.get("reward_gear", {})
-		if not rgear.is_empty():
-			var sample := ItemRules.make_item(str(rgear.get("id", "")), str(rgear.get("rarity", "common")))
-			rw_parts.append("Item: " + ItemRules.item_name(sample))
+		var rgear_item := str(def.get("reward_item", ""))
+		if not rgear_item.is_empty() and ItemRules.known_gear(rgear_item):
+			rw_parts.append("Item: " + ItemRules.item_name(ItemRules.make_item(rgear_item)))
 		v.add_child(MenuTheme.make_label("Recompensa: " + " · ".join(rw_parts), 11, GOLD))
 
 		var act_row := HBoxContainer.new()

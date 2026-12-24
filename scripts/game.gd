@@ -67,6 +67,7 @@ signal roster_changed
 signal roster_feedback(message: String)
 signal quests_changed
 signal quest_feedback(message: String)
+signal dialogue_changed(active: bool)
 signal guild_changed
 signal trade_chat_received(sender_name: String, faction: String, text: String)
 signal guild_feedback(message: String)
@@ -285,6 +286,9 @@ var _next_clone_id := CloneRules.CLONE_ID_BASE
 ## True while a centered modal (Alquimista shop, Tower card) is open so 3D
 ## world nameplates do not bleed behind the panel.
 var ui_modal_open := false
+## True while the first-person NPC dialogue view owns the camera and the
+## movement keys, so the pawn stands still for the talk.
+var dialogue_active := false
 ## Client only: single-shot registration/world-ready guards and net clock offset.
 var _registered_self := false
 var _world_ready_sent := false
@@ -7265,6 +7269,7 @@ func is_near_my_class_trainer(peer_id: int = -1) -> bool:
 
 func _emit_toast(peer_id: int, kind: String, title: String, subtitle: String = "") -> void:
 	if preview or (peer_id == local_peer_id() and not (is_server and multiplayer.is_server())):
+		_play_quest_toast_cue(kind)
 		celebration_toast.emit(kind, title, subtitle)
 		return
 	if is_server and multiplayer.is_server() and is_peer_live(peer_id):
@@ -7273,7 +7278,14 @@ func _emit_toast(peer_id: int, kind: String, title: String, subtitle: String = "
 
 @rpc("authority", "call_remote", "reliable")
 func sync_celebration_toast(kind: String, title: String, subtitle: String) -> void:
+	_play_quest_toast_cue(kind)
 	celebration_toast.emit(kind, title, subtitle)
+
+
+## The crystal chime that rings when a quest objective completes.
+func _play_quest_toast_cue(kind: String) -> void:
+	if kind == "quest_ready":
+		AudioDirector.play_ui("quest_update")
 
 
 ## A respec clears every pick. It runs only at the player's Class Master in the peacetime Castle.
@@ -10152,7 +10164,7 @@ func accept_npc_quest(qid: String) -> void:
 			_save_active_to_local_roster()
 			quests_changed.emit()
 			var title := str((QuestRules.NPC_CATALOG[qid] as Dictionary)["title"])
-			quest_feedback.emit("Missao aceita: %s" % title)
+			quest_feedback.emit("Missão aceita: %s" % title)
 			_emit_toast(1, "quest_accept", "Nova Missão", title)
 		return
 	if is_client_connected():
@@ -10169,13 +10181,13 @@ func server_accept_npc_quest(qid: String) -> void:
 	var cur: Dictionary = _peer_npc_quests.get(sender, QuestRules.default_npc_state())
 	var res := QuestRules.accept_npc_quest(cur, qid, player_level(sender))
 	if not bool(res["ok"]):
-		_send_mmorpg_feedback(sender, "Missao indisponivel (%s)." % str(res["error"]))
+		_send_mmorpg_feedback(sender, "Missão indisponível (%s)." % str(res["error"]))
 		return
 	_peer_npc_quests[sender] = res["state"]
 	_push_wallet(sender)
 	_srv_persist_peer_character(sender, false)
 	var title := str((QuestRules.NPC_CATALOG[qid] as Dictionary)["title"])
-	_send_mmorpg_feedback(sender, "Missao aceita: %s" % title)
+	_send_mmorpg_feedback(sender, "Missão aceita: %s" % title)
 	_emit_toast(sender, "quest_accept", "Nova Missão", title)
 
 
@@ -10236,7 +10248,7 @@ func server_record_npc_interaction(npc_code: String) -> void:
 		_srv_persist_peer_character(sender, false)
 		for rqid in newly_ready:
 			var t := str((QuestRules.NPC_CATALOG[str(rqid)] as Dictionary)["title"])
-			_send_mmorpg_feedback(sender, "Missao pronta para entrega: %s" % t)
+			_send_mmorpg_feedback(sender, "Missão pronta para entrega: %s" % t)
 			_emit_toast(sender, "quest_ready", "Missão Pronta!", t)
 
 
@@ -10291,7 +10303,7 @@ func turnin_npc_quest(qid: String) -> void:
 			var rw_sub := "+%d EXP · +%d Ouro" % [int(rw["exp"]), int(rw["gold"])]
 			if int(rw.get("shards", 0)) > 0:
 				rw_sub += " · +%d ETH" % int(rw["shards"])
-			quest_feedback.emit("Missao concluida! " + rw_sub)
+			quest_feedback.emit("Missão concluída! " + rw_sub)
 			_emit_toast(1, "quest_complete", "Missão Concluída!", rw_sub)
 		return
 	if is_client_connected():
@@ -10309,7 +10321,7 @@ func server_turnin_npc_quest(qid: String) -> void:
 	var cur: Dictionary = _peer_npc_quests.get(sender, QuestRules.default_npc_state())
 	var res := QuestRules.turnin_npc_quest(cur, qid, w.get("materials", {}))
 	if not bool(res["ok"]):
-		_send_mmorpg_feedback(sender, "Objetivos da missao ainda incompletos.")
+		_send_mmorpg_feedback(sender, "Objetivos da missão ainda incompletos.")
 		return
 	_peer_npc_quests[sender] = res["state"]
 	w["materials"] = res["materials"]
@@ -10329,7 +10341,7 @@ func server_turnin_npc_quest(qid: String) -> void:
 	var rw_sub := "+%d EXP · +%d Ouro" % [int(rw["exp"]), int(rw["gold"])]
 	if int(rw.get("shards", 0)) > 0:
 		rw_sub += " · +%d ETH" % int(rw["shards"])
-	_send_mmorpg_feedback(sender, "Missao concluida! " + rw_sub)
+	_send_mmorpg_feedback(sender, "Missão concluída! " + rw_sub)
 	_emit_toast(sender, "quest_complete", "Missão Concluída!", rw_sub)
 
 
@@ -10392,7 +10404,7 @@ func on_mmorpg_mob_killed(mob_pawn: CharacterBody3D, killer_id: int, _killer_nam
 			_srv_persist_peer_character(pid, false)
 			for ready_qid in qres.get("newly_ready", []):
 				var rtitle := str((QuestRules.NPC_CATALOG[str(ready_qid)] as Dictionary)["title"])
-				_send_mmorpg_feedback(pid, "Missao pronta para entrega: %s" % rtitle)
+				_send_mmorpg_feedback(pid, "Missão pronta para entrega: %s" % rtitle)
 				_emit_toast(pid, "quest_ready", "Missão Pronta!", rtitle)
 		# Dedicated active-only quest drops (~70% roll), shining on the ground for walk-over pickup.
 		var qw := _server_wallet(pid)

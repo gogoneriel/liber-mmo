@@ -123,7 +123,9 @@ func refresh() -> void:
 		c.queue_free()
 
 	var shown := 0
-	# NPC Story / Hunting Quests section
+	# Campanha de Netheriel + Recompensas Repetíveis sections.
+	var campaign: Array = []
+	var repeatables: Array = []
 	for nqid in QuestRules.open_npc_quest_order():
 		var st := QuestRules.npc_quest_status(Game.my_npc_quests, nqid, Game.my_level, Game.my_materials)
 		var show_in_tab := false
@@ -133,48 +135,32 @@ func refresh() -> void:
 			show_in_tab = st == "completed"
 		if not show_in_tab:
 			continue
-		shown += 1
-		var def: Dictionary = QuestRules.NPC_CATALOG[nqid]
-		var prog := QuestRules.npc_quest_progress(Game.my_npc_quests, nqid, Game.my_materials)
-		var target := int(def.get("target", 1))
-		var ready := st == "ready_to_turn_in"
-		var card := PanelContainer.new()
-		card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, MenuTheme.GOLD if ready else Color(0.45, 0.78, 1.0, 0.55), 10, 1, 12, 8))
-		var row := HBoxContainer.new()
-		row.add_theme_constant_override("separation", 10)
-		row.alignment = BoxContainer.ALIGNMENT_CENTER
-		card.add_child(row)
-		var info := VBoxContainer.new()
-		info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-		info.add_theme_constant_override("separation", 3)
-		info.add_child(MenuTheme.make_label("[NPC]  %s%s" % [str(def.get("title", nqid)), "  [? Entregar ao NPC]" if ready else ""], 13, MenuTheme.GOLD_BRIGHT if ready else MenuTheme.TEXT_PRIMARY))
-		info.add_child(MenuTheme.make_label(str(def.get("desc", "")), 11, MenuTheme.TEXT_MUTED))
-		var bar_row := HBoxContainer.new()
-		bar_row.add_theme_constant_override("separation", 8)
-		var bar := ProgressBar.new()
-		bar.max_value = float(target)
-		bar.value = float(prog)
-		bar.show_percentage = false
-		bar.custom_minimum_size = Vector2(180, 10)
-		bar_row.add_child(bar)
-		bar_row.add_child(MenuTheme.make_label("%d/%d  ·  +%d EXP · +%d Ouro" % [prog, target, int(def.get("reward_exp", 0)), int(def.get("reward_gold", 0))], 11, MenuTheme.GOLD))
-		info.add_child(bar_row)
-		row.add_child(info)
-		if st == "active":
-			var ab := Button.new()
-			ab.text = "Abandonar"
-			ab.custom_minimum_size = Vector2(92, 28)
-			ab.focus_mode = Control.FOCUS_NONE
-			MenuTheme.apply_button(ab, MenuTheme.DANGER, 6, 8, 4)
-			ab.pressed.connect(func() -> void:
-				AudioDirector.play_ui("ui_click")
-				Game.abandon_npc_quest(nqid)
-			)
-			row.add_child(ab)
-		elif st == "completed":
-			row.add_child(MenuTheme.make_label("✓ Concluída", 11, Color(0.45, 0.90, 0.58)))
-		_list_box.add_child(card)
+		if bool((QuestRules.NPC_CATALOG[nqid] as Dictionary).get("repeatable", false)):
+			repeatables.append(nqid)
+		else:
+			campaign.append(nqid)
+	if not campaign.is_empty():
+		shown += campaign.size()
+		_list_box.add_child(_section_label("Campanha de Netheriel"))
+		for nqid in campaign:
+			_add_npc_quest_card(str(nqid))
+	if not repeatables.is_empty():
+		shown += repeatables.size()
+		_list_box.add_child(_section_label("Recompensas Repetíveis"))
+		for nqid in repeatables:
+			_add_npc_quest_card(str(nqid))
 
+	var legacy_count := 0
+	for qid in QuestRules.ORDER:
+		var claimed_l := QuestRules.is_claimed(Game.my_quests, qid)
+		if _active_tab == "active" and claimed_l:
+			continue
+		if _active_tab == "done" and not claimed_l:
+			continue
+		legacy_count += 1
+	if legacy_count > 0:
+		shown += legacy_count
+		_list_box.add_child(_section_label("Conquistas do Reino"))
 	for qid in QuestRules.ORDER:
 		var claimed := QuestRules.is_claimed(Game.my_quests, qid)
 		if _active_tab == "active" and claimed:
@@ -261,3 +247,66 @@ func refresh() -> void:
 
 	if shown == 0:
 		_list_box.add_child(MenuTheme.make_label(Locale.line(lang, "bag_empty"), 13, MenuTheme.TEXT_MUTED, HORIZONTAL_ALIGNMENT_CENTER))
+
+
+func _section_label(text: String) -> Label:
+	var lbl := MenuTheme.make_label("—  %s  —" % text, 11, MenuTheme.GOLD_DIM)
+	lbl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	return lbl
+
+
+## One NPC quest card for the journal: giver, title, description, progress
+## bar, rewards, and the abandon action while it runs.
+func _add_npc_quest_card(nqid: String) -> void:
+	var def: Dictionary = QuestRules.NPC_CATALOG[nqid]
+	var st := QuestRules.npc_quest_status(Game.my_npc_quests, nqid, Game.my_level, Game.my_materials)
+	var prog := QuestRules.npc_quest_progress(Game.my_npc_quests, nqid, Game.my_materials)
+	var target := int(def.get("target", 1))
+	var ready := st == "ready_to_turn_in"
+	var card := PanelContainer.new()
+	card.add_theme_stylebox_override("panel", MenuTheme.flat_box(MenuTheme.PANEL_INNER, MenuTheme.GOLD if ready else Color(0.45, 0.78, 1.0, 0.55), 10, 1, 12, 8))
+	var row := HBoxContainer.new()
+	row.add_theme_constant_override("separation", 10)
+	row.alignment = BoxContainer.ALIGNMENT_CENTER
+	card.add_child(row)
+	var info := VBoxContainer.new()
+	info.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	info.add_theme_constant_override("separation", 3)
+	info.add_child(MenuTheme.make_label("%s%s" % [str(def.get("title", nqid)), "  [? Entregar ao NPC]" if ready else ""], 13, MenuTheme.GOLD_BRIGHT if ready else MenuTheme.TEXT_PRIMARY))
+	info.add_child(MenuTheme.make_label("De: %s" % QuestRules.giver_name(str(def.get("giver", ""))), 10, MenuTheme.TEXT_SUBTLE))
+	info.add_child(MenuTheme.make_label(str(def.get("desc", "")), 11, MenuTheme.TEXT_MUTED))
+	var bar_row := HBoxContainer.new()
+	bar_row.add_theme_constant_override("separation", 8)
+	var bar := ProgressBar.new()
+	bar.max_value = float(target)
+	bar.value = float(prog)
+	bar.show_percentage = false
+	bar.custom_minimum_size = Vector2(180, 10)
+	bar_row.add_child(bar)
+	var rw_parts: Array[String] = ["%d/%d" % [prog, target]]
+	if int(def.get("reward_exp", 0)) > 0:
+		rw_parts.append("+%d EXP" % int(def["reward_exp"]))
+	if int(def.get("reward_gold", 0)) > 0:
+		rw_parts.append("+%d Ouro" % int(def["reward_gold"]))
+	if int(def.get("reward_shards", 0)) > 0:
+		rw_parts.append("+%d ETH" % int(def["reward_shards"]))
+	var reward_item := str(def.get("reward_item", ""))
+	if not reward_item.is_empty() and ItemRules.known_gear(reward_item):
+		rw_parts.append(ItemRules.item_name(ItemRules.make_item(reward_item)))
+	bar_row.add_child(MenuTheme.make_label("  ·  ".join(rw_parts), 11, MenuTheme.GOLD))
+	info.add_child(bar_row)
+	row.add_child(info)
+	if st == "active":
+		var ab := Button.new()
+		ab.text = "Abandonar"
+		ab.custom_minimum_size = Vector2(92, 28)
+		ab.focus_mode = Control.FOCUS_NONE
+		MenuTheme.apply_button(ab, MenuTheme.DANGER, 6, 8, 4)
+		ab.pressed.connect(func() -> void:
+			AudioDirector.play_ui("ui_click")
+			Game.abandon_npc_quest(nqid)
+		)
+		row.add_child(ab)
+	elif st == "completed":
+		row.add_child(MenuTheme.make_label("✓ Concluída", 11, Color(0.45, 0.90, 0.58)))
+	_list_box.add_child(card)

@@ -151,4 +151,80 @@ static func _run_open() -> Dictionary:
 		failures.append("cleanup_quest_materials must remove only the quest_only material")
 	ZoneRules.hunt_enabled = prev_hunt
 
+	# --- The full -1500 Netheriel saga: walk every campaign quest in order,
+	# completing each and verifying the chain unlocks the next one.
+	var saga := QuestRules.default_npc_state()
+	var saga_mats := {}
+	var saga_level := 50
+	var last_qid := ""
+	for qid in QuestRules.NPC_QUEST_ORDER:
+		var def: Dictionary = QuestRules.NPC_CATALOG[qid]
+		if bool(def.get("repeatable", false)) or not str(qid).begins_with("q_"):
+			continue
+		if QuestRules.npc_quest_status(saga, qid, saga_level, saga_mats) != "available":
+			failures.append("saga: %s must be available after %s" % [qid, last_qid])
+			break
+		var acc2 := QuestRules.accept_npc_quest(saga, qid, saga_level)
+		if not bool(acc2["ok"]):
+			failures.append("saga: accepting %s failed" % qid)
+			break
+		saga = acc2["state"]
+		var kind := str(def["kind"])
+		var target := int(def["target"])
+		if kind == "visit_trainer" or kind == "learn_skill":
+			var act := QuestRules.record_npc_action(saga, kind, "own_trainer")
+			saga = act["state"]
+		elif kind == "visit_npc":
+			var act2 := QuestRules.record_npc_action(saga, "visit_npc", str(def["target_code"]))
+			saga = act2["state"]
+		elif kind == "kill_mob":
+			for _i in target:
+				saga = QuestRules.record_npc_kill(saga, "crypt_brute", str(def["zone_id"]), false)["state"]
+		elif kind == "clear_boss":
+			saga = QuestRules.record_npc_kill(saga, "the_boss", str(def["target_code"]), true)["state"]
+		elif kind == "gather_item":
+			saga_mats[str(def["target_code"])] = target
+		if QuestRules.npc_quest_status(saga, qid, saga_level, saga_mats) != "ready_to_turn_in":
+			failures.append("saga: %s (%s) must be ready after its objective" % [qid, kind])
+			break
+		var turn := QuestRules.turnin_npc_quest(saga, qid, saga_mats)
+		if not bool(turn["ok"]):
+			failures.append("saga: turning in %s failed (%s)" % [qid, str(turn["error"])])
+			break
+		saga = turn["state"]
+		saga_mats = turn["materials"]
+		last_qid = qid
+	if failures.is_empty():
+		for qid in QuestRules.NPC_QUEST_ORDER:
+			var def2: Dictionary = QuestRules.NPC_CATALOG[qid]
+			if bool(def2.get("repeatable", false)) or not str(qid).begins_with("q_"):
+				continue
+			if QuestRules.npc_quest_status(saga, qid, saga_level, {}) != "completed":
+				failures.append("saga: %s should read completed at the end" % qid)
+
+	# The five campaign givers each carry part of the saga, and every
+	# campaign quest has full PT-BR dialogue lines.
+	var givers := {}
+	for qid in QuestRules.NPC_QUEST_ORDER:
+		var def3: Dictionary = QuestRules.NPC_CATALOG[qid]
+		if bool(def3.get("repeatable", false)) or not str(qid).begins_with("q_"):
+			continue
+		var giver := str(def3["giver"])
+		givers[giver] = int(givers.get(giver, 0)) + 1
+		for line_key in ["intro", "accept", "done"]:
+			if NpcDialogue.quest_line(giver, qid, line_key).is_empty():
+				failures.append("dialogue: %s/%s has no %s line" % [giver, qid, line_key])
+	for wanted in ["comandante_guarda", "guardiao_torre", "arauto_guerra", "mestre_arcano", "alquimista"]:
+		if not givers.has(wanted):
+			failures.append("saga: giver %s carries no campaign quest" % wanted)
+		elif NpcDialogue.greeting(wanted).is_empty():
+			failures.append("dialogue: %s has no greeting" % wanted)
+
+	# The tier 4-6 quest materials exist and are quest-only.
+	for mat in ["breach_ichor", "vault_scroll", "sanctum_ether"]:
+		if not ItemRules.known_material(mat):
+			failures.append("material %s must exist" % mat)
+		elif not ItemRules.is_quest_material(mat):
+			failures.append("material %s must be quest_only" % mat)
+
 	return {"pass": failures.is_empty(), "failures": failures}
