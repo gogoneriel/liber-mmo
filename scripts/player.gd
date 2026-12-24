@@ -4535,6 +4535,10 @@ func _trigger_eth_element_proc(target_pawn: CharacterBody3D, result: Dictionary,
 	var ev: Dictionary = target_pawn._hit_payload(proc_res, owner_id, position, false)
 	ev["eth_fx"] = fx_data
 	target_pawn._emit_hit_event(owner_id, ev)
+	# Attack procs also activate the attacker's 5 s elemental buff (heal/buff procs never trigger attacks).
+	var self_buff := EthRelicRules.buff_spec(eth_relic)
+	if not self_buff.is_empty():
+		_apply_eth_buff(self, self_buff, now)
 	if bool(proc_res.get("killed", false)) and target_pawn.alive:
 		target_pawn.after_damage(str(info.get("name", "?")), proc_res, owner_id, position, "magic", false)
 		return
@@ -4596,7 +4600,7 @@ func _trigger_eth_element_proc(target_pawn: CharacterBody3D, result: Dictionary,
 
 ## Heal/buff elemental proc (+7..+20): when healing or buffing a target who
 ## dealt or took damage in the last 10 s, refine% chance to grant a 5 s buff
-## of strength equal to refine% to whoever was healed or buffed.
+## to whoever was healed or buffed. Never triggers an attack proc.
 func _trigger_eth_buff_proc(target_pawn: CharacterBody3D, now: float) -> void:
 	if is_mob or is_clone or not EthRelicRules.is_elemental(eth_relic):
 		return
@@ -4608,6 +4612,12 @@ func _trigger_eth_buff_proc(target_pawn: CharacterBody3D, now: float) -> void:
 	if spec.is_empty():
 		return
 	if rng.randf() >= float(spec.get("chance", 0.0)):
+		return
+	_apply_eth_buff(target_pawn, spec, now)
+
+
+func _apply_eth_buff(target_pawn: CharacterBody3D, spec: Dictionary, now: float) -> void:
+	if target_pawn == null or not target_pawn.alive or spec.is_empty():
 		return
 	if _eth_companion != null and is_instance_valid(_eth_companion):
 		_eth_companion.pulse_attack(true)

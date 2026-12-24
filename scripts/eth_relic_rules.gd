@@ -50,6 +50,7 @@ const COMBO_TIME := 3.0
 const COMBO_IMMUNE := 8.0
 const BUFF_TIME := 5.0
 const COMBAT_WINDOW := 10.0
+const AIR_BUFF_PER_REFINE := 0.015
 const OOZE_SLOW := 0.50
 const MAGMA_BURN_RATIO := 0.35
 const MAGMA_MIN_DPS := 12.0
@@ -473,17 +474,21 @@ static func element_proc_spec(relic: Dictionary) -> Dictionary:
 	return attack_proc_spec(relic)
 
 
-## Elemental heal/buff proc specification: 5 s buff with strength equal to
-## refine level (+7 -> 7%, +20 -> 20%) on whoever was healed or buffed.
+## Elemental heal/buff proc specification: 5 s buff on whoever was healed or
+## buffed (and on the attacker when an attack proc triggers). Fire/Water/Earth
+## scale at 1%/refine (+20 -> 20%); Air scales at 1.5%/refine (+20 -> 30%) for
+## both skill cooldown reduction and movement speed.
 static func buff_spec(relic: Dictionary) -> Dictionary:
 	if not is_elemental(relic):
 		return {}
 	var el := relic_element(relic)
+	var lvl := refine_level(relic)
 	var pct := proc_chance(relic)
+	var val := float(lvl) * AIR_BUFF_PER_REFINE if el == "air" else pct
 	return {
 		"element": el,
 		"chance": pct,
-		"value": pct,
+		"value": val,
 		"duration": BUFF_TIME,
 		"status": "eth_" + el,
 	}

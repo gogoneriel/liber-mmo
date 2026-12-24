@@ -123,6 +123,7 @@ static func reconcile_relic_bag(
 	var seen_ids := {}
 	var next_eq: Dictionary = EthRelicRules.empty_relic()
 	var replaced_offchain_equipped := false
+	var has_locked_nft := not locked_ids.is_empty()
 
 	if EthRelicRules.is_onchain_nft(old_eq):
 		var tid := str(old_eq.get("token_id", ""))
@@ -136,6 +137,13 @@ static func reconcile_relic_bag(
 			EthRelicRules.refine_level(old_eq) >= EthRelicRules.NFT_MIN_REFINE
 			and legacy_replacements_left > 0
 		)
+		var legacy_pre_onchain := (
+			has_locked_nft
+			and (
+				EthRelicRules.refine_level(old_eq) > EthRelicRules.NFT_MIN_REFINE
+				or EthRelicRules.stored_sleth(old_eq) > 0
+			)
+		)
 		if exact_minted:
 			replaced_offchain_equipped = true
 			if legacy_replacements_left > 0:
@@ -143,6 +151,8 @@ static func reconcile_relic_bag(
 		elif legacy_minted:
 			replaced_offchain_equipped = true
 			legacy_replacements_left -= 1
+		elif legacy_pre_onchain:
+			replaced_offchain_equipped = true
 		else:
 			next_eq = old_eq.duplicate(true)
 
@@ -162,6 +172,12 @@ static func reconcile_relic_bag(
 				continue
 			if EthRelicRules.refine_level(sd) >= EthRelicRules.NFT_MIN_REFINE and legacy_replacements_left > 0:
 				legacy_replacements_left -= 1
+				continue
+			# Prune legacy pre-onchain un-ID'd >+5 or sLETH-bearing spares once the wallet holds a locked onchain NFT.
+			if has_locked_nft and (
+				EthRelicRules.refine_level(sd) > EthRelicRules.NFT_MIN_REFINE
+				or EthRelicRules.stored_sleth(sd) > 0
+			):
 				continue
 			new_spares.append(sd.duplicate(true))
 

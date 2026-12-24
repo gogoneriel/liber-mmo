@@ -102,9 +102,11 @@ chat. Nations, colors and classes stay exactly as in `vision.md`.
     (Fire + Water, Air + Earth) do nothing extra.
   - **Heal / buff proc:** when healing or buffing a target who dealt or took
     damage in the last 10 s, rolls the same refine% chance for a **5 s buff**
-    with strength equal to the refine% (Fire = +damage, Water = +max HP and
-    heals that delta, Earth = +DEF, Air = faster skill cooldowns and movement
-    speed).
+    (Fire = +1%/refine damage, Water = +1%/refine max HP and heals that delta,
+    Earth = +1%/refine DEF, Air = +1.5%/refine faster skill cooldowns and
+    movement speed — 30% at +20). When an attack proc triggers, it also
+    activates this 5 s self-buff on the attacker; heal/buff procs never trigger
+    an attack proc.
 
 ## 5. SLETH protection (real Arbitrum sLETH + SlethStakingV3)
 
