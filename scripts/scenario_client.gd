@@ -452,6 +452,14 @@ func _cond_met(cond: String) -> bool:
 			return pawn != null and Game.my_zone_id == "castle" and pawn.position.y > -10.0
 		"mmorpg_quest_active":
 			return str((Game.my_npc_quests.get("npc_welcome_patrol", {}) as Dictionary).get("status", "")) == "active"
+		"nq_meet_trainer_active":
+			return QuestRules.npc_quest_status(Game.my_npc_quests, "q_meet_trainer", Game.my_level, Game.my_materials) == "active"
+		"nq_meet_trainer_ready":
+			return QuestRules.npc_quest_status(Game.my_npc_quests, "q_meet_trainer", Game.my_level, Game.my_materials) == "ready_to_turn_in"
+		"nq_meet_trainer_done":
+			return QuestRules.npc_quest_status(Game.my_npc_quests, "q_meet_trainer", Game.my_level, Game.my_materials) == "completed"
+		"nq_mines_hunt_active":
+			return QuestRules.npc_quest_status(Game.my_npc_quests, "q_mines_hunt", Game.my_level, Game.my_materials) == "active"
 		"mmorpg_exp_gained":
 			return Game.my_level > 1 or Game.my_exp > 0
 		"mmorpg_drop_visible":
@@ -668,6 +676,22 @@ func _check(name: String) -> Dictionary:
 			if kills < 1:
 				return {"pass": false, "line": "", "done": true}
 			return {"pass": true, "line": "selftest: mmorpg ok zone=%s level=%d exp=%d kills=%d gold=%d" % [Game.my_zone_id, Game.my_level, Game.my_exp, kills, Game.gold], "done": true}
+		"nq_record_gold":
+			notes["nq_gold_before"] = Game.gold
+			return {"pass": true, "line": "", "done": false}
+		"netheriel_final":
+			# The -1500 Netheriel chain works end to end: the trainer talk
+			# completed and paid, the follow-up mines hunt is accepted, and
+			# the level-2 drop quest stays locked for a fresh character.
+			if QuestRules.npc_quest_status(Game.my_npc_quests, "q_meet_trainer", Game.my_level, Game.my_materials) != "completed":
+				return {"pass": false, "line": "", "done": true}
+			if QuestRules.npc_quest_status(Game.my_npc_quests, "q_mines_hunt", Game.my_level, Game.my_materials) != "active":
+				return {"pass": false, "line": "", "done": true}
+			if QuestRules.npc_quest_status(Game.my_npc_quests, "q_mines_drops", Game.my_level, Game.my_materials) != "locked":
+				return {"pass": false, "line": "", "done": true}
+			if Game.gold <= int(notes.get("nq_gold_before", -1)):
+				return {"pass": false, "line": "", "done": true}
+			return {"pass": true, "line": "selftest: netheriel-quests ok chain=trainer->mines gold=%d exp=%d" % [Game.gold, Game.my_exp], "done": true}
 		"cw_record_base_hp":
 			var p := me()
 			notes["cw_base_hp"] = int(p.state.get("max_hp", 0)) if p != null else 0
@@ -986,6 +1010,8 @@ func _build_plan() -> void:
 			_plan_chat_voice_ui()
 		"mmorpg":
 			_plan_mmorpg()
+		"netheriel-quests":
+			_plan_netheriel_quests()
 		"castle-war":
 			_plan_castle_war()
 		"tower-pvp":
@@ -1412,6 +1438,26 @@ func _plan_tower_pvp_companion() -> void:
 	]
 
 
+## The -1500 Netheriel campaign chain on a single --mmorpg server: accept the
+## Comandante's trainer quest, talk to the class master, turn it in with
+## rewards, accept the follow-up mines hunt, and verify chain gating.
+func _plan_netheriel_quests() -> void:
+	steps = [
+		_wait_pawn(),
+		{"type": "wait_until", "cond": "mmorpg_castle", "timeout": 30.0},
+		{"type": "act", "act": "accept_quest", "qid": "q_meet_trainer"},
+		{"type": "wait_until", "cond": "nq_meet_trainer_active", "timeout": 10.0},
+		{"type": "act", "act": "npc_interact", "npc": "own_trainer"},
+		{"type": "wait_until", "cond": "nq_meet_trainer_ready", "timeout": 10.0},
+		{"type": "check", "check": "nq_record_gold"},
+		{"type": "act", "act": "turnin_quest", "qid": "q_meet_trainer"},
+		{"type": "wait_until", "cond": "nq_meet_trainer_done", "timeout": 10.0},
+		{"type": "act", "act": "accept_quest", "qid": "q_mines_hunt"},
+		{"type": "wait_until", "cond": "nq_mines_hunt_active", "timeout": 10.0},
+		{"type": "check", "check": "netheriel_final", "timeout": 10.0},
+	]
+
+
 ## Unified MMORPG: one client walks the whole loop on a single --mmorpg server:
 ## castle -> accept NPC quest -> portal to the Prado -> kill a hunting mob
 ## (XP + quest kill + ground drop) -> pick the loot up -> portal back home.
@@ -1466,6 +1512,13 @@ func _do_act(act: String, step: Dictionary) -> void:
 	match act:
 		"accept_quest":
 			Game.accept_npc_quest(str(step["qid"]))
+		"npc_interact":
+			var npc_code := str(step.get("npc", ""))
+			if npc_code == "own_trainer":
+				npc_code = SkillProgressionRules.trainer_for_class(Game.my_class)
+			Game.record_npc_interaction({"code": npc_code})
+		"turnin_quest":
+			Game.turnin_npc_quest(str(step["qid"]))
 		"travel":
 			Game.request_zone_travel(str(step["zone"]))
 		"pickup_all":

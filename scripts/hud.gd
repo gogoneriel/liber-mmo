@@ -304,6 +304,8 @@ func _ready() -> void:
 		Game.players_changed.connect(_reskin_skill_bar)
 	if not Game.progression_changed.is_connected(_reskin_skill_bar):
 		Game.progression_changed.connect(_reskin_skill_bar)
+	if not Game.dialogue_changed.is_connected(_on_dialogue_changed):
+		Game.dialogue_changed.connect(_on_dialogue_changed)
 	_build_portrait()
 	_build_status_row()
 	_build_target_frame()
@@ -331,6 +333,9 @@ func _ready() -> void:
 		var castle_npc := preload("res://scripts/castle_npc_ui.gd").new()
 		castle_npc.name = "CastleNpcUI"
 		add_child(castle_npc)
+		var npc_dialogue := preload("res://scripts/npc_dialogue_ui.gd").new()
+		npc_dialogue.name = "NpcDialogueUI"
+		add_child(npc_dialogue)
 		var skill_tree := preload("res://scripts/skill_tree_ui.gd").new()
 		skill_tree.name = "SkillTreeUI"
 		add_child(skill_tree)
@@ -341,6 +346,9 @@ func _ready() -> void:
 		var castle_npc := preload("res://scripts/castle_npc_ui.gd").new()
 		castle_npc.name = "CastleNpcUI"
 		add_child(castle_npc)
+		var npc_dialogue := preload("res://scripts/npc_dialogue_ui.gd").new()
+		npc_dialogue.name = "NpcDialogueUI"
+		add_child(npc_dialogue)
 		var skill_tree := preload("res://scripts/skill_tree_ui.gd").new()
 		skill_tree.name = "SkillTreeUI"
 		add_child(skill_tree)
@@ -445,6 +453,7 @@ func _exit_tree() -> void:
 
 func _process(_delta: float) -> void:
 	_refresh_chat_mic()
+
 	_track_local_pawn()
 	_refresh_portrait()
 	_refresh_status_row()
@@ -464,6 +473,10 @@ func _process(_delta: float) -> void:
 	_refresh_tower_exp()
 	_refresh_gold(_delta)
 	_refresh_skill_bar()
+	# The cinematic dialogue view owns the screen: the shortcut bar steps
+	# aside so the bottom talk bar reads clean.
+	if skill_block != null:
+		skill_block.visible = not Game.dialogue_active
 	_refresh_ping(_delta)
 	minimap.queue_redraw()
 	if _floor_map_open and _floor_map_canvas != null:
@@ -3665,6 +3678,19 @@ func _build_quest_tracker() -> void:
 	add_child(_quest_tracker_panel)
 
 
+## The cinematic dialogue view owns the screen: the tracker and compass
+## step aside for the talk and come back when it closes.
+func _on_dialogue_changed(active: bool) -> void:
+	if active:
+		if _quest_tracker_panel != null:
+			_quest_tracker_panel.visible = false
+		if _compass_center != null:
+			_compass_center.visible = false
+	else:
+		_refresh_quest_tracker()
+		_refresh_objective_compass()
+
+
 func _refresh_quest_tracker() -> void:
 	if _quest_tracker_panel == null or _quest_tracker_body == null:
 		return
@@ -3695,7 +3721,7 @@ func _refresh_quest_tracker() -> void:
 	if Game.skill_progression_enforced():
 		pending_train = SkillProgressionRules.pending_trainer_actions(Game.my_class, Game.my_learned_skills, Game.my_evolutions, Game.my_skill_level())
 	var has_content := (not active_npc.is_empty()) or (not active_pins.is_empty()) or (not starter_hint.is_empty()) or (pending_train > 0)
-	_quest_tracker_panel.visible = has_content and not Game.autotest
+	_quest_tracker_panel.visible = has_content and not Game.autotest and not Game.dialogue_active
 	_quest_tracker_body.visible = not _quest_tracker_collapsed
 	if _quest_tracker_collapsed:
 		_layout_fixed()
@@ -3813,7 +3839,7 @@ func _resolve_compass_target() -> Dictionary:
 func _refresh_objective_compass() -> void:
 	if _compass_center == null or _compass_pill == null:
 		return
-	if Game.autotest or Game.uses_war_castle_at_origin() or not Game.is_mmorpg_active() or local_pawn == null or not is_instance_valid(local_pawn):
+	if Game.autotest or Game.uses_war_castle_at_origin() or not Game.is_mmorpg_active() or Game.dialogue_active or local_pawn == null or not is_instance_valid(local_pawn):
 		_compass_center.visible = false
 		return
 	var target := _resolve_compass_target()

@@ -29,13 +29,31 @@ const CUES := {
 	"ui_fail": "res://assets/audio/ui_fail.ogg",
 	"page_turn": "res://assets/audio/page_turn.ogg",
 	"floor_reward": "res://assets/audio/floor_reward.ogg",
+	"quest_accept": "res://assets/audio/quest_accept.mp3",
+	"quest_update": "res://assets/audio/quest_update.mp3",
+	"quest_complete": "res://assets/audio/quest_complete.mp3",
+	"mythallar_hum": "res://assets/audio/mythallar_hum.mp3",
+	"ambience_castle": "res://assets/audio/ambience_castle.mp3",
 	"coin_pickup": "res://assets/audio/coin_pickup.wav",
 	"potion_drink": "res://assets/audio/potion_drink.wav",
 	"shop_buy": "res://assets/audio/shop_buy.wav",
 	"shop_open": "res://assets/audio/shop_open.wav",
 }
 
-const LOOP_CUES := ["menu", "intro_epic", "field", "relic", "ambience"]
+const LOOP_CUES := ["menu", "intro_epic", "field", "relic", "ambience", "ambience_castle", "mythallar_hum"]
+
+## Pre-generated PT-BR NPC voice line: assets/audio/voices/<npc>/<line>.ogg
+## (or .mp3/.wav). Returns "" when none ships; the dialogue UI then falls
+## back to a plain typewriter pace. No HTTP at runtime — every line is an
+## imported asset (check-gates rule).
+static func voice_path(npc_code: String, line_key: String) -> String:
+	if npc_code.is_empty() or line_key.is_empty():
+		return ""
+	for ext in ["ogg", "mp3", "wav"]:
+		var p := "res://assets/audio/voices/%s/%s.%s" % [npc_code, line_key, ext]
+		if ResourceLoader.exists(p):
+			return p
+	return ""
 
 ## Warrior and Paladin share steel. Assassin and Archer share the light
 ## Golpe. White Mage and Black Mage are split so one sample is not both.

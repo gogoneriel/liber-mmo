@@ -5,6 +5,7 @@
 #   tools/run-test.sh scenarios    -> the twelve headless scenarios (M2 + class)
 #   tools/run-test.sh tower-pvp    -> only the Infinity Tower PvP scenario
 #   tools/run-test.sh mmorpg       -> only the unified MMORPG server scenario
+#   tools/run-test.sh netheriel-quests -> only the Netheriel quest-chain scenario
 #   tools/run-test.sh all          -> everything
 #
 #   GODOT=/path/to/Godot tools/run-test.sh
@@ -228,6 +229,9 @@ run_scenarios() {
   # Unified MMORPG server (--mmorpg): castle -> NPC quest -> hunting-zone
   # portal -> mob kill (XP + quest kill + loot drop) -> pickup -> back home.
   run_mmorpg || failed=1
+  # The -1500 Netheriel campaign chain: trainer talk -> turn-in -> chain
+  # unlock -> locked-quest gating on a fresh character.
+  run_netheriel_quests || failed=1
 
   # Weekly Sunday Castle War (--mmorpg): 500g guild enlistment -> roster lock ->
   # ZONE_WAR entry -> 3-nation relic capture + superchat -> payout + +20% buff.
@@ -241,6 +245,11 @@ run_scenarios() {
 run_mmorpg() {
   run_scenario mmorpg 120 "--class=warrior --hunt-zones" "-" \
     "selftest: mmorpg ok" --mmorpg --hunt-zones
+}
+
+run_netheriel_quests() {
+  run_scenario netheriel-quests 90 "--class=warrior" "-" \
+    "selftest: netheriel-quests ok" --mmorpg
 }
 
 run_castle_war() {
@@ -259,6 +268,9 @@ case "$MODE" in
   mmorpg)
     run_mmorpg
     ;;
+  netheriel-quests)
+    run_netheriel_quests
+    ;;
   castle-war)
     run_castle_war
     ;;
@@ -272,7 +284,7 @@ case "$MODE" in
     run_scenarios
     ;;
   *)
-    echo "usage: tools/run-test.sh [default|scenarios|tower-pvp|mmorpg|all]"
+    echo "usage: tools/run-test.sh [default|scenarios|tower-pvp|mmorpg|netheriel-quests|all]"
     exit 2
     ;;
 esac

@@ -33,7 +33,7 @@ const NPCS := [
 		"code": "alquimista",
 		"name": "Alquimista",
 		"class": "black_mage",
-		"mesh_path": "",
+		"mesh_path": "res://assets/castle/npcs/castle_npc_alquimista.glb",
 		"pos": Vector3(-30.5, 1.5, -8.5),
 		"look_at": Vector3(0.0, 1.5, -8.5),
 		"role": "shop",

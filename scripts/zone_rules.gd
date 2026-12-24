@@ -277,6 +277,7 @@ const ZONE_NPCS := [
 		"name": "Comandante da Guarda",
 		"title": "Comandante da Guarda · Missões",
 		"class": "paladin",
+		"mesh_path": "res://assets/castle/npcs/castle_npc_comandante_guarda.glb",
 		"zone_id": ZONE_CASTLE,
 		"hunt_only": false,
 		"pos": Vector3(9.5, 1.5, -14.5),

@@ -25,6 +25,17 @@ const RMB_DRAG_THRESHOLD := 6.0
 const CAM_DIST_MIN := 4.0
 const CAM_DIST_MAX := 14.0
 const CAM_DIST := 9.0
+## First-person NPC dialogue camera. The eye sits above the resting origin
+## (the capsule center rests 0.9 above the ground), nudged toward the NPC,
+## and the blend seconds shape the cinematic dive in and the way back out.
+const DIALOGUE_EYE_UP := 0.72
+const DIALOGUE_EYE_FORWARD := 0.16
+const DIALOGUE_FACE_UP := 0.78
+## The eye never sits farther than this from the NPC's face, so the talk
+## always reads as a close-up even when E was pressed from across the plaza.
+const DIALOGUE_MAX_DIST := 2.2
+const DIALOGUE_CAM_IN := 0.55
+const DIALOGUE_CAM_OUT := 0.45
 ## Body table: mesh id -> scene path, child Y offset at the rest origin,
 ## base scale and visual height. Scenes load lazily in _build_body: the six
 ## class meshes together are tens of megabytes, and preloading all of them
@@ -179,6 +190,17 @@ var _cam_pitch := CAM_PITCH
 var _rmb_down := false
 var _rmb_dragging := false
 var _rmb_press_pos := Vector2.ZERO
+## Overhead quest-marker animation clock and rest height.
+var _marker_anim_t := 0.0
+var _marker_base_y := 0.0
+## First-person NPC dialogue camera state (local pawn only) plus the
+## cosmetic NPC face-turn tween (remote NPC pawns only).
+var _dialogue_cam_on := false
+var _dialogue_blend := 0.0
+var _dialogue_focus := Vector3.ZERO
+var _dialogue_cam: Camera3D
+var _dialogue_from := Transform3D.IDENTITY
+var _face_tween: Tween
 
 ## The authoritative engine state (server mutates, clients mirror syncs).
 var state := {}
@@ -910,6 +932,7 @@ func _build_tags() -> void:
 		quest_marker_tag.pixel_size = 0.011
 		quest_marker_tag.outline_size = 16
 		quest_marker_tag.position = Vector3(0, _head_top() + NAME_TAG_DY + 0.65, 0)
+		_marker_base_y = quest_marker_tag.position.y
 		add_child(quest_marker_tag)
 		if not Game.quests_changed.is_connected(_refresh_quest_marker):
 			Game.quests_changed.connect(_refresh_quest_marker)
@@ -955,6 +978,19 @@ func _on_voice_speaking(peer_id: int, speaking: bool) -> void:
 	name_tag.outline_size = 24 if speaking else 10
 
 
+## The overhead ! / ? bobs and pulses so it reads alive from across the plaza.
+func _tick_quest_marker(dt: float) -> void:
+	if quest_marker_tag == null or not is_instance_valid(quest_marker_tag) or not quest_marker_tag.visible:
+		return
+	_marker_anim_t += dt
+	var bob := sin(_marker_anim_t * 2.4) * 0.08
+	var pulse := 0.78 + 0.22 * (0.5 + 0.5 * sin(_marker_anim_t * 3.2))
+	quest_marker_tag.position = Vector3(0.0, _marker_base_y + bob, 0.0)
+	var c := quest_marker_tag.modulate
+	c.a = pulse
+	quest_marker_tag.modulate = c
+
+
 func _refresh_quest_marker() -> void:
 	if quest_marker_tag == null or not is_instance_valid(quest_marker_tag):
 		return
@@ -963,22 +999,18 @@ func _refresh_quest_marker() -> void:
 	if npc_key.is_empty():
 		quest_marker_tag.visible = false
 		return
-	if npc_role == "skill_trainer":
-		if not SkillProgressionRules.trainer_teaches_class(npc_key, Game.my_class):
-			quest_marker_tag.visible = false
-			return
+	# Hub NPCs carry campaign quests on top of their service role (Guardião
+	# da Torre, Arauto da Guerra, Mestre Arcano, Alquimista), and the class
+	# masters carry both trainer duties and quests: the strongest marker of
+	# the two wins (turn-in > available/repeatable > active).
+	var marker := QuestRules.npc_marker_for(npc_key, Game.my_npc_quests, Game.my_level, Game.my_materials)
+	if npc_role == "skill_trainer" and SkillProgressionRules.trainer_teaches_class(npc_key, Game.my_class):
 		var pending := SkillProgressionRules.pending_trainer_actions(
 			Game.my_class, Game.my_learned_skills, Game.my_evolutions, Game.my_skill_level()
 		)
 		var q_visit := QuestRules.has_active_trainer_quest(Game.my_npc_quests)
-		if pending > 0 or q_visit:
-			quest_marker_tag.text = "!"
-			quest_marker_tag.modulate = Color(1.0, 0.88, 0.25)
-			quest_marker_tag.visible = true
-		else:
-			quest_marker_tag.visible = false
-		return
-	var marker := QuestRules.npc_marker_for(npc_key, Game.my_npc_quests, Game.my_level, Game.my_materials)
+		if (pending > 0 or q_visit) and (marker == "" or marker == "active"):
+			marker = "available"
 	match marker:
 		"turnin":
 			quest_marker_tag.text = "?"
@@ -1601,6 +1633,7 @@ func _local_step(capped: float) -> void:
 
 func _tick_visuals(delta: float) -> void:
 	var dt := minf(delta, 0.1)
+	_tick_quest_marker(dt)
 	_tick_relic_shine_and_shield(dt)
 	if flash_left > 0.0:
 		flash_left = maxf(0.0, flash_left - dt)
@@ -1697,9 +1730,127 @@ func _tick_camera_visuals(dt: float) -> void:
 		shake_x = randf_range(-_cam_shake_amp, _cam_shake_amp) * decay
 		shake_y = randf_range(-_cam_shake_amp, _cam_shake_amp) * decay
 	_cam_node.position = Vector3(shake_x, shake_y, _cam_smooth_dist - hit_len)
+	_tick_dialogue_camera(dt)
+
+
+## --- First-person NPC dialogue camera --------------------------------------
+
+## The local pawn enters the cinematic NPC view: a dedicated eye-level camera
+## takes over the viewport, blending from the orbit rig pose to a framing of
+## the NPC's face while the body hides. The pawn's own SpringArm rig is left
+## untouched, so leaving the talk snaps straight back to the exact orbit.
+func start_dialogue_camera(npc_pos: Vector3) -> void:
+	_dialogue_focus = npc_pos + Vector3.UP * DIALOGUE_FACE_UP
+	if _dialogue_cam == null:
+		_dialogue_cam = Camera3D.new()
+		_dialogue_cam.fov = 72.0
+		add_child(_dialogue_cam)
+	_dialogue_from = _cam_node.global_transform if _cam_node != null else global_transform
+	_dialogue_blend = 0.0
+	_dialogue_cam_on = true
+	_dialogue_cam.current = true
+	set_local_body_hidden(true)
+
+
+func stop_dialogue_camera() -> void:
+	if not _dialogue_cam_on and _dialogue_blend <= 0.0:
+		return
+	_dialogue_cam_on = false
+	if _dialogue_cam != null:
+		_dialogue_cam.current = false
+		_dialogue_cam.visible = false
+	if _cam_node != null:
+		_cam_node.current = true
+	set_local_body_hidden(false)
+
+
+## The first-person body, its floating Eth companion and the hit-flash shell
+## would block the dialogue framing, so the local pawn hides them for the talk.
+func set_local_body_hidden(hidden: bool) -> void:
+	if _body_pivot != null:
+		_body_pivot.visible = not hidden
+	if _eth_companion != null and is_instance_valid(_eth_companion):
+		_eth_companion.visible = not hidden
+	if flash_mesh != null and is_instance_valid(flash_mesh):
+		flash_mesh.visible = false if hidden else flash_mesh.visible
+
+
+## Blends the dedicated dialogue camera between the captured orbit pose and
+## the eye-level framing. Runs after the rig tick so the hand-back on close
+## eases into the exact orbit the player had.
+func _tick_dialogue_camera(dt: float) -> void:
+	if _dialogue_cam == null:
+		return
+	if _dialogue_cam_on:
+		_dialogue_blend = minf(1.0, _dialogue_blend + dt / DIALOGUE_CAM_IN)
+		var w := ease(_dialogue_blend, 0.35)
+		_dialogue_cam.global_transform = _dialogue_from.interpolate_with(_dialogue_pose(), w)
+		_dialogue_cam.visible = true
+		_dialogue_cam.current = true
+	elif _dialogue_blend > 0.0:
+		_dialogue_blend = maxf(0.0, _dialogue_blend - dt / DIALOGUE_CAM_OUT)
+		if _dialogue_blend <= 0.0:
+			_dialogue_cam.visible = false
+			return
+		var pose := _dialogue_pose()
+		_dialogue_cam.global_transform = pose.interpolate_with(_dialogue_from, 1.0 - ease(_dialogue_blend, 0.35))
+
+
+## Eye-level transform looking at the NPC's face and upper torso. When the
+## player opened the talk from farther away, the eye slides in along the
+## line to the NPC so the framing stays an intimate close-up.
+func _dialogue_pose() -> Transform3D:
+	var head := global_position + Vector3.UP * DIALOGUE_EYE_UP
+	var flat := _dialogue_focus - head
+	flat.y = 0.0
+	var d := flat.length()
+	var fwd := flat.normalized() if d > 0.05 else (Vector3.FORWARD.rotated(Vector3.UP, rotation.y))
+	var eye := head + fwd * DIALOGUE_EYE_FORWARD
+	if d > DIALOGUE_MAX_DIST:
+		eye = _dialogue_focus - fwd * DIALOGUE_MAX_DIST
+		eye.y = head.y
+	var look := _dialogue_focus
+	# Aim between the face and the chest so tall bosses still frame well.
+	look.y = lerpf(head.y, _dialogue_focus.y, 0.72)
+	var basis := Basis.looking_at(look - eye, Vector3.UP)
+	return Transform3D(basis, eye)
+
+
+## Cosmetic, client-side only: an NPC pawn turns its body to face the local
+## player for the talk and returns to its post orientation afterwards. The
+## pawn's own rotation (set at spawn, mirrored by syncs) is never touched.
+func npc_face_toward(world_pos: Vector3) -> void:
+	if _body_pivot == null:
+		return
+	_kill_face_tween()
+	var flat := world_pos - global_position
+	flat.y = 0.0
+	if flat.length() < 0.05:
+		return
+	var want := wrapf(atan2(flat.x, flat.z) - rotation.y, -PI, PI)
+	_face_tween = create_tween()
+	_face_tween.tween_property(_body_pivot, "rotation:y", want, 0.45).\
+		set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+
+func npc_face_reset() -> void:
+	if _body_pivot == null:
+		return
+	_kill_face_tween()
+	_face_tween = create_tween()
+	_face_tween.tween_property(_body_pivot, "rotation:y", 0.0, 0.35).\
+		set_trans(Tween.TRANS_SINE).set_ease(Tween.EASE_OUT)
+
+
+func _kill_face_tween() -> void:
+	if _face_tween != null and _face_tween.is_valid():
+		_face_tween.kill()
+	_face_tween = null
 
 
 func _read_keys() -> Vector2:
+	if Game.dialogue_active:
+		return Vector2.ZERO
 	var dir := Vector2.ZERO
 	if Input.is_key_pressed(KEY_W) or Input.is_key_pressed(KEY_UP):
 		dir.y -= 1.0
