@@ -177,6 +177,11 @@ static func _run_open() -> Dictionary:
 		elif kind == "visit_npc":
 			var act2 := QuestRules.record_npc_action(saga, "visit_npc", str(def["target_code"]))
 			saga = act2["state"]
+		elif kind == "use_skill" or kind == "forge_or_potion" or kind == "arena_action":
+			for _i in target:
+				saga = QuestRules.record_npc_action(saga, kind, str(def["target_code"]))["state"]
+		elif kind == "reach_floor":
+			saga = QuestRules.record_npc_floor(saga, str(def.get("zone_id", "")), target)["state"]
 		elif kind == "kill_mob":
 			for _i in target:
 				saga = QuestRules.record_npc_kill(saga, "crypt_brute", str(def["zone_id"]), false)["state"]
@@ -187,10 +192,14 @@ static func _run_open() -> Dictionary:
 		if QuestRules.npc_quest_status(saga, qid, saga_level, saga_mats) != "ready_to_turn_in":
 			failures.append("saga: %s (%s) must be ready after its objective" % [qid, kind])
 			break
-		var turn := QuestRules.turnin_npc_quest(saga, qid, saga_mats)
+		var turn := QuestRules.turnin_npc_quest(saga, qid, saga_mats, "warrior")
 		if not bool(turn["ok"]):
 			failures.append("saga: turning in %s failed (%s)" % [qid, str(turn["error"])])
 			break
+		if qid == "q_mines_boss":
+			var rw: Dictionary = turn["reward"]
+			if str(rw.get("item_id", "")).is_empty() or not ItemRules.known_gear(str(rw.get("item_id", ""))):
+				failures.append("q_mines_boss turn-in must award valid class gear")
 		saga = turn["state"]
 		saga_mats = turn["materials"]
 		last_qid = qid
@@ -202,7 +211,41 @@ static func _run_open() -> Dictionary:
 			if QuestRules.npc_quest_status(saga, qid, saga_level, {}) != "completed":
 				failures.append("saga: %s should read completed at the end" % qid)
 
-	# The five campaign givers each carry part of the saga, and every
+	# Retroactive soft-lock prevention: learning a skill / forging a relic / reaching Floor 3
+	# BEFORE accepting the quest must credit it automatically via sync_retroactive_progress.
+	var retro := {
+		"q_learn_skill": {"status": "active", "progress": 0},
+		"q_alchemist_brew": {"status": "active", "progress": 0},
+		"q_warstone_oath": {"status": "active", "progress": 0},
+	}
+	var retro_res := QuestRules.sync_retroactive_progress(retro, ["strike", "cleave"], true, 3)
+	if not bool(retro_res["changed"]):
+		failures.append("sync_retroactive_progress must credit already-earned skill/relic/floor")
+	var r_after: Dictionary = retro_res["state"]
+	for rq in ["q_learn_skill", "q_alchemist_brew", "q_warstone_oath"]:
+		if QuestRules.npc_quest_status(r_after, rq, 10) != "ready_to_turn_in":
+			failures.append("retroactive sync failed to ready %s" % rq)
+
+	# Class-appropriate milestone weapon rewards across all 6 classes
+	for cls in ["paladin", "warrior", "assassin", "archer", "white_mage", "black_mage"]:
+		var g1 := QuestRules.reward_gear_for_class("q_mines_boss", cls)
+		if g1.is_empty() or not ItemRules.known_gear(g1):
+			failures.append("q_mines_boss must resolve valid gear for %s" % cls)
+
+	# Localization helpers (PT-BR + EN) & focused compass tracking
+	if QuestRules.quest_title("q_combat_drill", "pt").is_empty() or QuestRules.quest_title("q_combat_drill", "en").is_empty():
+		failures.append("quest_title must return non-empty PT and EN titles for q_combat_drill")
+	if QuestRules.quest_tip("q_combat_drill", "en").is_empty():
+		failures.append("quest_tip must return control hint for q_combat_drill")
+	var focus_state := {
+		"q_mines_hunt": {"status": "active", "progress": 2},
+		"q_combat_drill": {"status": "active", "progress": 1},
+	}
+	var focus_obj := QuestRules.tracked_objective(focus_state, 2, {}, "paladin", "q_combat_drill")
+	if str(focus_obj.get("qid", "")) != "q_combat_drill" or int(focus_obj.get("progress", -1)) != 1 or int(focus_obj.get("target", 0)) != 3:
+		failures.append("tracked_objective must honor focused_qid and expose progress/target")
+
+	# The six campaign givers each carry part of the saga, and every
 	# campaign quest has full PT-BR dialogue lines.
 	var givers := {}
 	for qid in QuestRules.NPC_QUEST_ORDER:
@@ -214,7 +257,7 @@ static func _run_open() -> Dictionary:
 		for line_key in ["intro", "accept", "done"]:
 			if NpcDialogue.quest_line(giver, qid, line_key).is_empty():
 				failures.append("dialogue: %s/%s has no %s line" % [giver, qid, line_key])
-	for wanted in ["comandante_guarda", "guardiao_torre", "arauto_guerra", "mestre_arcano", "alquimista"]:
+	for wanted in ["comandante_guarda", "guardiao_torre", "arauto_guerra", "mestre_arcano", "alquimista", "mestre_arena"]:
 		if not givers.has(wanted):
 			failures.append("saga: giver %s carries no campaign quest" % wanted)
 		elif NpcDialogue.greeting(wanted).is_empty():

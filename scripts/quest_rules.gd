@@ -305,19 +305,24 @@ static func claim(state: Dictionary, qid: String) -> Dictionary:
 const QUEST_DROP_CHANCE := 0.70
 
 const NPC_QUEST_ORDER := [
-	# Campanha de Netheriel — Tier 1: Batismo nas Minas (Comandante da Guarda)
+	# Campanha de Netheriel — Tier 1: Batismo nas Minas (Comandante da Guarda & Alquimista)
 	"q_meet_trainer",
 	"q_mines_hunt",
+	"q_combat_drill",
 	"q_mines_drops",
 	"q_visit_alchemist",
+	"q_alchemist_brew",
 	"q_mines_boss",
 	"q_learn_skill",
 	"q_castle_trials",
+	# Ponte Nv. 5-9: Arena das Três Nações & Pedra da Guerra
+	"q_arena_duel",
+	"q_warstone_oath",
 	# Tier 2: Contenção Élfica (Guardião da Torre)
 	"q_elven_hunt",
 	"q_elven_drops",
 	"q_elven_boss",
-	# Tier 3: Forjas de Construtos (Guardião da Torre)
+	# Tier 3: Forjas dos Construtos (Guardião da Torre)
 	"q_forges_drops",
 	"q_forges_boss",
 	# Tier 4: Fenda do Subterrâneo (Arauto da Guerra)
@@ -328,7 +333,7 @@ const NPC_QUEST_ORDER := [
 	"q_vault_hunt",
 	"q_vault_drops",
 	"q_vault_boss",
-	# Tier 6: Sanctum do Mythallar (Alquimista)
+	# Tier 6: Santuário do Mythallar (Alquimista)
 	"q_sanctum_hunt",
 	"q_sanctum_drops",
 	"q_sanctum_boss",
@@ -353,11 +358,48 @@ const NPC_QUEST_ORDER := [
 	"npc_alquimista_shards",
 ]
 
+## Class-appropriate weapon table by gear tier (1..4) for boss milestone rewards.
+const CLASS_REWARD_WEAPONS := {
+	1: {
+		"paladin": "iron_blade",
+		"warrior": "iron_blade",
+		"assassin": "shadow_fang",
+		"archer": "oak_longbow",
+		"white_mage": "ether_rod",
+		"black_mage": "ether_rod",
+	},
+	2: {
+		"paladin": "crypt_greatsword",
+		"warrior": "crypt_greatsword",
+		"assassin": "obsidian_dirk",
+		"archer": "fletcher_bow",
+		"white_mage": "ash_scepter",
+		"black_mage": "ash_scepter",
+	},
+	3: {
+		"paladin": "sunseal_warblade",
+		"warrior": "sunseal_warblade",
+		"assassin": "nightshard_blades",
+		"archer": "kintsugi_recurve",
+		"white_mage": "lumen_staff",
+		"black_mage": "lumen_staff",
+	},
+	4: {
+		"paladin": "sovereign_ether_blade",
+		"warrior": "sovereign_ether_blade",
+		"assassin": "void_reaper_fangs",
+		"archer": "starfall_ether_bow",
+		"white_mage": "astral_dominion_staff",
+		"black_mage": "astral_dominion_staff",
+	},
+}
+
 const NPC_CATALOG := {
 	"q_meet_trainer": {
 		"giver": "comandante_guarda",
 		"title": "O Chamado do Mestre",
-		"desc": "Um século após a Libertação dos Gnomos, Netheriel ainda flutua sobre os picos invertidos, sustentada pelos Mythallars. Visite seu Mestre de Classe no Pátio de Treino (Praça Sul) e conheça a Árvore de Habilidades que desperta sua arma quasimágica.",
+		"desc": "Um século após a Libertação dos Gnomos, Netheriel ainda flutua sobre os picos invertidos, sustentada pelos Mythallars. Visite seu Mestre de Classe no Pátio de Treino (Praça Sul) e desperte a Trama de Ether em sua arma quasimágica.",
+		"tip_key": "qtip_meet_trainer",
 		"min_level": 1,
 		"prereq": "",
 		"repeatable": false,
@@ -374,7 +416,8 @@ const NPC_CATALOG := {
 	"q_mines_hunt": {
 		"giver": "comandante_guarda",
 		"title": "Batismo nas Minas",
-		"desc": "Goblins saqueadores cavaram túneis sob a cidade arcana. Entre no portal de Lower Mines (Pátio Norte) e derrote 5 criaturas para provar seu valor à Guarda.",
+		"desc": "Goblins saqueadores cavaram túneis sob os alicerces da cidade arcana. Atravesse o portal das Minas Inferiores (Pátio Norte) e derrote 5 criaturas para provar seu valor à Guarda.",
+		"tip_key": "qtip_mines_hunt",
 		"min_level": 1,
 		"prereq": "q_meet_trainer",
 		"repeatable": false,
@@ -388,10 +431,29 @@ const NPC_CATALOG := {
 		"reward_item": "",
 		"reward_rarity": "common",
 	},
+	"q_combat_drill": {
+		"giver": "comandante_guarda",
+		"title": "Sinfonia do Éter",
+		"desc": "Uma arma quasimágica responde à disciplina. Nas Minas Inferiores, trave um inimigo com Tab ou clique esquerdo, ligue o Auto-Ataque (tecla 1) e acerte 3 ataques ou habilidades em combate.",
+		"tip_key": "qtip_combat_drill",
+		"min_level": 1,
+		"prereq": "q_meet_trainer",
+		"repeatable": false,
+		"kind": "use_skill",
+		"target_code": "any",
+		"zone_id": "dungeon_lower_mines",
+		"target": 3,
+		"reward_exp": 70,
+		"reward_gold": 55,
+		"reward_shards": 1,
+		"reward_item": "amber_signet",
+		"reward_rarity": "common",
+	},
 	"q_mines_drops": {
 		"giver": "comandante_guarda",
 		"title": "Troféus dos Goblins",
-		"desc": "Derrote criaturas em Lower Mines e passe sobre os cristais dourados para coletar 3 Amuletos dos Goblins — relíquias roubadas dos altares de Netheriel.",
+		"desc": "Derrote criaturas nas Minas Inferiores e caminhe sobre os cristais dourados (ou pressione E) para coletar 3 Amuletos dos Goblins — relíquias roubadas dos altares de Netheriel.",
+		"tip_key": "qtip_mines_drops",
 		"min_level": 2,
 		"prereq": "q_mines_hunt",
 		"repeatable": false,
@@ -409,6 +471,7 @@ const NPC_CATALOG := {
 		"giver": "comandante_guarda",
 		"title": "Segredos do Alquimista",
 		"desc": "Converse com o Alquimista no Mercado Oeste para conhecer poções, equipamentos e as Relíquias ETH forjadas com a Trama de Ether.",
+		"tip_key": "qtip_visit_alchemist",
 		"min_level": 2,
 		"prereq": "q_mines_drops",
 		"repeatable": false,
@@ -422,10 +485,29 @@ const NPC_CATALOG := {
 		"reward_item": "",
 		"reward_rarity": "common",
 	},
+	"q_alchemist_brew": {
+		"giver": "alquimista",
+		"title": "Alquimia e Relíquias",
+		"desc": "Todo aventureiro de Netheriel precisa dominar seus frascos e sua forja. Compre e beba uma poção (atalhos F1–F6) ou forje uma Relíquia ETH na Loja do Alquimista.",
+		"tip_key": "qtip_alchemist_brew",
+		"min_level": 2,
+		"prereq": "q_visit_alchemist",
+		"repeatable": false,
+		"kind": "forge_or_potion",
+		"target_code": "any",
+		"zone_id": "castle",
+		"target": 1,
+		"reward_exp": 110,
+		"reward_gold": 85,
+		"reward_shards": 3,
+		"reward_item": "wanderer_boots",
+		"reward_rarity": "uncommon",
+	},
 	"q_mines_boss": {
 		"giver": "comandante_guarda",
 		"title": "O Chefe das Minas",
-		"desc": "Alcance o 5º andar de Lower Mines e derrote o chefe Mine Warchief, o senhor da guerra que comanda os saqueadores das minas.",
+		"desc": "Alcance o 5º andar das Minas Inferiores e derrote o Chefe de Guerra das Minas, o senhor da guerra que comanda os saqueadores sob os alicerces da cidade.",
+		"tip_key": "qtip_boss_floor5",
 		"min_level": 4,
 		"prereq": "q_visit_alchemist",
 		"repeatable": false,
@@ -436,13 +518,15 @@ const NPC_CATALOG := {
 		"reward_exp": 240,
 		"reward_gold": 180,
 		"reward_shards": 4,
-		"reward_item": "",
-		"reward_rarity": "common",
+		"reward_item": "scout_cuirass",
+		"reward_rarity": "uncommon",
+		"reward_class_weapon_tier": 1,
 	},
 	"q_learn_skill": {
 		"giver": "comandante_guarda",
 		"title": "Despertar do Poder",
 		"desc": "Ao alcançar o Nível 5, visite seu Mestre de Classe na Praça Sul e aprenda uma nova habilidade na Árvore — a aura dos Mythallars cresce em você.",
+		"tip_key": "qtip_learn_skill",
 		"min_level": 5,
 		"prereq": "q_mines_boss",
 		"repeatable": false,
@@ -460,6 +544,7 @@ const NPC_CATALOG := {
 		"giver": "comandante_guarda",
 		"title": "Estandarte de Guerra",
 		"desc": "Fale com o Arauto da Guerra no Terraço Norte e conheça a Guerra de Facções de Castelo Magnolia, onde Rocket, Arbone e Uni disputam o Mythallar Primordial.",
+		"tip_key": "qtip_castle_trials",
 		"min_level": 5,
 		"prereq": "q_learn_skill",
 		"repeatable": false,
@@ -473,10 +558,46 @@ const NPC_CATALOG := {
 		"reward_item": "",
 		"reward_rarity": "common",
 	},
+	"q_arena_duel": {
+		"giver": "mestre_arena",
+		"title": "Honra das Três Nações",
+		"desc": "Os campeões de Rocket, Arbone e Uni afiam o aço na Praça antes da guerra. Abra o quadro da Arena com o Mestre da Arena ou conclua um duelo na Praça.",
+		"tip_key": "qtip_arena_duel",
+		"min_level": 5,
+		"prereq": "q_castle_trials",
+		"repeatable": false,
+		"kind": "arena_action",
+		"target_code": "any",
+		"zone_id": "castle",
+		"target": 1,
+		"reward_exp": 220,
+		"reward_gold": 160,
+		"reward_shards": 3,
+		"reward_item": "iron_cap",
+		"reward_rarity": "uncommon",
+	},
+	"q_warstone_oath": {
+		"giver": "guardiao_torre",
+		"title": "O Juramento da Pedra da Guerra",
+		"desc": "Antes de enfrentar os selos élficos, prove resistência nas profundezas. Examine a Pedra da Guerra no Pátio Norte (PvE seguro ou PvP 2x XP) e alcance o 3º andar de qualquer masmorra.",
+		"tip_key": "qtip_warstone_oath",
+		"min_level": 6,
+		"prereq": "q_castle_trials",
+		"repeatable": false,
+		"kind": "reach_floor",
+		"target_code": "any",
+		"zone_id": "dungeon_lower_mines",
+		"target": 3,
+		"reward_exp": 340,
+		"reward_gold": 240,
+		"reward_shards": 4,
+		"reward_item": "teal_crystal_band",
+		"reward_rarity": "uncommon",
+	},
 	"q_elven_hunt": {
 		"giver": "guardiao_torre",
 		"title": "Sombras do Bosque Élfico",
-		"desc": "Os selos do Elven Containment Ward (Nv. 9-15) enfraqueceram. Entre pelo portal do Pátio Norte e derrote 6 criaturas da contenção.",
+		"desc": "Os selos da Ala de Contenção Élfica (Nv. 9–15) enfraqueceram. Entre pelo portal do Pátio Norte e derrote 6 criaturas da contenção.",
 		"min_level": 9,
 		"prereq": "",
 		"repeatable": false,
@@ -493,7 +614,7 @@ const NPC_CATALOG := {
 	"q_elven_drops": {
 		"giver": "guardiao_torre",
 		"title": "Selos da Contenção",
-		"desc": "Colete 4 Selos Élficos derrubados pelas criaturas do Elven Containment Ward para restaurar os vínculos que mantêm o bosque contido.",
+		"desc": "Colete 4 Selos Élficos (cristais dourados) derrubados pelas criaturas da Ala de Contenção Élfica para restaurar os vínculos que mantêm o bosque contido.",
 		"min_level": 10,
 		"prereq": "q_elven_hunt",
 		"repeatable": false,
@@ -510,7 +631,8 @@ const NPC_CATALOG := {
 	"q_elven_boss": {
 		"giver": "guardiao_torre",
 		"title": "Guardião das Raízes",
-		"desc": "Derrote o chefe Ward Treant no 5º andar do Elven Containment Ward — o guardião ancestral cujas raízes enlouqueceram com o excesso de Ether.",
+		"desc": "Derrote o Ent Guardião no 5º andar da Ala de Contenção Élfica — o guardião ancestral cujas raízes enlouqueceram com o excesso de Ether.",
+		"tip_key": "qtip_boss_floor5",
 		"min_level": 12,
 		"prereq": "q_elven_drops",
 		"repeatable": false,
@@ -521,13 +643,14 @@ const NPC_CATALOG := {
 		"reward_exp": 560,
 		"reward_gold": 420,
 		"reward_shards": 6,
-		"reward_item": "",
-		"reward_rarity": "common",
+		"reward_item": "stoneguard_plate",
+		"reward_rarity": "uncommon",
+		"reward_class_weapon_tier": 2,
 	},
 	"q_forges_drops": {
 		"giver": "guardiao_torre",
 		"title": "Chama das Forjas",
-		"desc": "Colete 4 Núcleos da Forja das criaturas em Construct Forges (Nv. 16-22) — o coração ardente que anima os construtos.",
+		"desc": "Colete 4 Núcleos da Forja das criaturas nas Forjas dos Construtos (Nv. 16–22) — o coração ardente que anima os golens arcanos.",
 		"min_level": 16,
 		"prereq": "",
 		"repeatable": false,
@@ -544,7 +667,8 @@ const NPC_CATALOG := {
 	"q_forges_boss": {
 		"giver": "guardiao_torre",
 		"title": "O Colosso Desperto",
-		"desc": "Derrote o chefe Forge Colossus no 5º andar de Construct Forges — um golem de bronze com um núcleo de Mythallar aceso no peito.",
+		"desc": "Derrote o Colosso da Forja no 5º andar das Forjas dos Construtos — um golem de bronze com um núcleo de Mythallar aceso no peito.",
+		"tip_key": "qtip_boss_floor5",
 		"min_level": 18,
 		"prereq": "q_forges_drops",
 		"repeatable": false,
@@ -555,13 +679,13 @@ const NPC_CATALOG := {
 		"reward_exp": 850,
 		"reward_gold": 650,
 		"reward_shards": 8,
-		"reward_item": "",
-		"reward_rarity": "common",
+		"reward_item": "warden_visage",
+		"reward_rarity": "rare",
 	},
 	"q_breach_hunt": {
 		"giver": "arauto_guerra",
 		"title": "A Fenda Sussurra",
-		"desc": "Uma fenda do Subterrâneo rasgou os alicerces da cidade flutuante. Entre em Underdark Breach (Nv. 23-28) e derrote 6 invasores.",
+		"desc": "Uma fenda do Subterrâneo rasgou os alicerces da cidade flutuante. Entre na Fenda do Subterrâneo (Nv. 23–28) e derrote 6 invasores.",
 		"min_level": 23,
 		"prereq": "",
 		"repeatable": false,
@@ -578,7 +702,7 @@ const NPC_CATALOG := {
 	"q_breach_drops": {
 		"giver": "arauto_guerra",
 		"title": "Icor da Fenda",
-		"desc": "Colete 4 Icores da Brecha derrubados pelas criaturas de Underdark Breach — o veneno psônico que corrói a Trama de Ether.",
+		"desc": "Colete 4 Icores da Brecha derrubados pelas criaturas da Fenda do Subterrâneo — o veneno psiônico que corrói a Trama de Ether.",
 		"min_level": 24,
 		"prereq": "q_breach_hunt",
 		"repeatable": false,
@@ -595,7 +719,8 @@ const NPC_CATALOG := {
 	"q_breach_boss": {
 		"giver": "arauto_guerra",
 		"title": "A Goela do Abismo",
-		"desc": "Derrote o chefe Breach Maw no 5º andar de Underdark Breach — o parasita flutuante que devora a aura dos Mythallars.",
+		"desc": "Derrote a Goela da Fenda no 5º andar da Fenda do Subterrâneo — o parasita flutuante que devora a aura dos Mythallars.",
+		"tip_key": "qtip_boss_floor5",
 		"min_level": 26,
 		"prereq": "q_breach_drops",
 		"repeatable": false,
@@ -606,13 +731,14 @@ const NPC_CATALOG := {
 		"reward_exp": 1600,
 		"reward_gold": 1200,
 		"reward_shards": 10,
-		"reward_item": "",
-		"reward_rarity": "common",
+		"reward_item": "gilded_aegis_mail",
+		"reward_rarity": "rare",
+		"reward_class_weapon_tier": 3,
 	},
 	"q_vault_hunt": {
 		"giver": "mestre_arcano",
 		"title": "Sentinelas de Basalto",
-		"desc": "Os construtos dos Scroll Vaults (Nv. 29-35) despertaram. Derrote 6 sentinelas que guardam os pergaminhos proibidos dos arcanistas.",
+		"desc": "Os construtos dos Cofres dos Pergaminhos (Nv. 29–35) despertaram. Derrote 6 sentinelas que guardam os grimórios proibidos dos arcanistas.",
 		"min_level": 29,
 		"prereq": "",
 		"repeatable": false,
@@ -629,7 +755,7 @@ const NPC_CATALOG := {
 	"q_vault_drops": {
 		"giver": "mestre_arcano",
 		"title": "Pergaminhos Rúnicos",
-		"desc": "Colete 4 Pergaminhos Rúnicos derrubados pelas criaturas de Scroll Vaults — páginas perdidas que os Mestres Arcanos precisam desvendar.",
+		"desc": "Colete 4 Pergaminhos Rúnicos derrubados pelas criaturas dos Cofres dos Pergaminhos — páginas perdidas que os Mestres Arcanos precisam decifrar.",
 		"min_level": 30,
 		"prereq": "q_vault_hunt",
 		"repeatable": false,
@@ -646,7 +772,8 @@ const NPC_CATALOG := {
 	"q_vault_boss": {
 		"giver": "mestre_arcano",
 		"title": "O Guardião Sem Face",
-		"desc": "Derrote o chefe Vault Maw Colossus no 5º andar de Scroll Vaults — o sentinela de granito com uma goela cheia de runas antigas.",
+		"desc": "Derrote o Colosso dos Cofres no 5º andar dos Cofres dos Pergaminhos — o sentinela de granito com uma goela cheia de runas antigas.",
+		"tip_key": "qtip_boss_floor5",
 		"min_level": 32,
 		"prereq": "q_vault_drops",
 		"repeatable": false,
@@ -657,13 +784,13 @@ const NPC_CATALOG := {
 		"reward_exp": 2300,
 		"reward_gold": 1700,
 		"reward_shards": 13,
-		"reward_item": "",
-		"reward_rarity": "common",
+		"reward_item": "oracle_eye_amulet",
+		"reward_rarity": "rare",
 	},
 	"q_sanctum_hunt": {
 		"giver": "alquimista",
 		"title": "Ecos do Mythallar",
-		"desc": "Sombras e demônios infestaram o Mythallar Sanctum (Nv. 36-42). Derrote 6 criaturas para silenciar os ecos que corrompem o coração da cidade.",
+		"desc": "Sombras e demônios infestaram o Santuário do Mythallar (Nv. 36–42). Derrote 6 criaturas para silenciar os ecos que corrompem o coração da cidade.",
 		"min_level": 36,
 		"prereq": "",
 		"repeatable": false,
@@ -680,7 +807,7 @@ const NPC_CATALOG := {
 	"q_sanctum_drops": {
 		"giver": "alquimista",
 		"title": "Essência do Mythallar",
-		"desc": "Colete 4 Essências de Mythallar derrubadas pelas criaturas do Sanctum — Ether cristalizado que o Alquimista precisa destilar.",
+		"desc": "Colete 4 Essências de Mythallar derrubadas pelas criaturas do Santuário do Mythallar — Ether cristalizado que o Alquimista precisa destilar.",
 		"min_level": 37,
 		"prereq": "q_sanctum_hunt",
 		"repeatable": false,
@@ -696,8 +823,9 @@ const NPC_CATALOG := {
 	},
 	"q_sanctum_boss": {
 		"giver": "alquimista",
-		"title": "O Horror do Sanctum",
-		"desc": "Derrote o chefe Sanctum Horror no 5º andar de Mythallar Sanctum — a batalha que devolverá o Mythallar Primordial a Netheriel.",
+		"title": "O Horror do Santuário",
+		"desc": "Derrote o Horror do Mythallar no 5º andar do Santuário do Mythallar — a batalha decisiva que devolverá o Mythallar Primordial a Netheriel.",
+		"tip_key": "qtip_boss_floor5",
 		"min_level": 39,
 		"prereq": "q_sanctum_drops",
 		"repeatable": false,
@@ -708,13 +836,14 @@ const NPC_CATALOG := {
 		"reward_exp": 3200,
 		"reward_gold": 2400,
 		"reward_shards": 16,
-		"reward_item": "",
-		"reward_rarity": "common",
+		"reward_item": "abyssal_plate",
+		"reward_rarity": "epic",
+		"reward_class_weapon_tier": 4,
 	},
 	"q_rep_mines_kill": {
 		"giver": "comandante_guarda",
 		"title": "[Repetível] Limpeza das Minas",
-		"desc": "Derrote 6 criaturas quaisquer em Lower Mines.",
+		"desc": "Derrote 6 criaturas quaisquer nas Minas Inferiores.",
 		"min_level": 1,
 		"prereq": "",
 		"repeatable": true,
@@ -731,7 +860,7 @@ const NPC_CATALOG := {
 	"q_rep_mines_drop": {
 		"giver": "comandante_guarda",
 		"title": "[Repetível] Amuletos da Mina",
-		"desc": "Colete 4 Amuletos dos Goblins derrubados por criaturas em Lower Mines.",
+		"desc": "Colete 4 Amuletos dos Goblins derrubados por criaturas nas Minas Inferiores.",
 		"min_level": 2,
 		"prereq": "",
 		"repeatable": true,
@@ -748,7 +877,7 @@ const NPC_CATALOG := {
 	"q_rep_elven_kill": {
 		"giver": "guardiao_torre",
 		"title": "[Repetível] Patrulha Élfica",
-		"desc": "Derrote 6 criaturas quaisquer em Elven Containment Ward.",
+		"desc": "Derrote 6 criaturas quaisquer na Ala de Contenção Élfica.",
 		"min_level": 9,
 		"prereq": "",
 		"repeatable": true,
@@ -765,7 +894,7 @@ const NPC_CATALOG := {
 	"q_rep_forges_kill": {
 		"giver": "guardiao_torre",
 		"title": "[Repetível] Fogo na Forja",
-		"desc": "Derrote 6 criaturas quaisquer em Construct Forges.",
+		"desc": "Derrote 6 criaturas quaisquer nas Forjas dos Construtos.",
 		"min_level": 16,
 		"prereq": "",
 		"repeatable": true,
@@ -782,7 +911,7 @@ const NPC_CATALOG := {
 	"q_rep_breach_kill": {
 		"giver": "arauto_guerra",
 		"title": "[Repetível] Vigília da Fenda",
-		"desc": "Derrote 6 criaturas quaisquer em Underdark Breach.",
+		"desc": "Derrote 6 criaturas quaisquer na Fenda do Subterrâneo.",
 		"min_level": 23,
 		"prereq": "",
 		"repeatable": true,
@@ -799,7 +928,7 @@ const NPC_CATALOG := {
 	"q_rep_vault_kill": {
 		"giver": "mestre_arcano",
 		"title": "[Repetível] Ronda dos Cofres",
-		"desc": "Derrote 6 criaturas quaisquer em Scroll Vaults.",
+		"desc": "Derrote 6 criaturas quaisquer nos Cofres dos Pergaminhos.",
 		"min_level": 29,
 		"prereq": "",
 		"repeatable": true,
@@ -815,8 +944,8 @@ const NPC_CATALOG := {
 	},
 	"q_rep_sanctum_kill": {
 		"giver": "alquimista",
-		"title": "[Repetível] Purificação do Sanctum",
-		"desc": "Derrote 6 criaturas quaisquer em Mythallar Sanctum.",
+		"title": "[Repetível] Purificação do Santuário",
+		"desc": "Derrote 6 criaturas quaisquer no Santuário do Mythallar.",
 		"min_level": 36,
 		"prereq": "",
 		"repeatable": true,
@@ -1242,57 +1371,256 @@ static func has_active_trainer_quest(npc_state: Dictionary) -> bool:
 	return false
 
 
-## Compute the highest-priority guided objective for the HUD directional compass.
-## Returns {"kind": "npc"|"portal"|"", "code": String, "label": String, "qid": String, "ready": bool}.
-static func tracked_objective(
+## Localized title/description/control tip for an NPC quest.
+## Falls back cleanly to the PT-BR catalog text when no Locale key exists.
+static func quest_title(qid: String, lang: String = "pt-BR") -> String:
+	if not NPC_CATALOG.has(qid):
+		return qid
+	var key := "nq_%s_title" % qid
+	var loc := Locale.line(lang, key)
+	if not loc.is_empty() and loc != key:
+		return loc
+	return str((NPC_CATALOG[qid] as Dictionary).get("title", qid))
+
+
+static func quest_desc(qid: String, lang: String = "pt-BR") -> String:
+	if not NPC_CATALOG.has(qid):
+		return ""
+	var key := "nq_%s_desc" % qid
+	var loc := Locale.line(lang, key)
+	if not loc.is_empty() and loc != key:
+		return loc
+	return str((NPC_CATALOG[qid] as Dictionary).get("desc", ""))
+
+
+static func quest_tip(qid: String, lang: String = "pt-BR") -> String:
+	if not NPC_CATALOG.has(qid):
+		return ""
+	var tkey := str((NPC_CATALOG[qid] as Dictionary).get("tip_key", ""))
+	if tkey.is_empty():
+		return ""
+	var loc := Locale.line(lang, tkey)
+	return "" if loc == tkey else loc
+
+
+## Resolve the gear reward ID for `qid`, picking the player's class-appropriate
+## weapon when `reward_class_weapon_tier` is set, otherwise `reward_item`.
+static func reward_gear_for_class(qid: String, player_class: String = "") -> String:
+	if not NPC_CATALOG.has(qid):
+		return ""
+	var def: Dictionary = NPC_CATALOG[qid]
+	var tier := int(def.get("reward_class_weapon_tier", 0))
+	if tier > 0 and CLASS_REWARD_WEAPONS.has(tier) and not player_class.is_empty():
+		var table: Dictionary = CLASS_REWARD_WEAPONS[tier]
+		var w := str(table.get(player_class, ""))
+		if not w.is_empty() and ItemRules.known_gear(w):
+			return w
+	return str(def.get("reward_item", ""))
+
+
+## Auto-credit active quests whose prerequisite milestone was already achieved
+## before acceptance (prevents soft-locking q_learn_skill, q_alchemist_brew,
+## and q_warstone_oath for returning or fast-leveling players).
+static func sync_retroactive_progress(
+	npc_state: Dictionary,
+	learned_skills: Array = [],
+	has_relic: bool = false,
+	best_floor: int = 0
+) -> Dictionary:
+	var next := sanitize_npc_state(npc_state)
+	var changed := false
+	var newly_ready: Array = []
+	for qid in NPC_QUEST_ORDER:
+		if not next.has(qid):
+			continue
+		var row: Dictionary = next[qid]
+		if str(row.get("status", "")) != "active":
+			continue
+		var def: Dictionary = NPC_CATALOG[qid]
+		var target := int(def.get("target", 1))
+		var prev := int(row.get("progress", 0))
+		if prev >= target:
+			continue
+		var kind := str(def.get("kind", ""))
+		var updated := prev
+		if kind == "learn_skill":
+			# Slot 1 is unlocked at Lv 1; having >= 2 learned skills means the player already trained one.
+			if learned_skills.size() >= 2:
+				updated = target
+		elif kind == "forge_or_potion":
+			if has_relic:
+				updated = target
+		elif kind == "reach_floor":
+			if best_floor > prev:
+				updated = mini(target, best_floor)
+		if updated != prev:
+			row["progress"] = updated
+			next[qid] = row
+			changed = true
+			if updated >= target:
+				newly_ready.append(qid)
+	return {"changed": changed, "newly_ready": newly_ready, "state": next}
+
+
+## Record reaching a dungeon floor across active `reach_floor` NPC quests.
+static func record_npc_floor(npc_state: Dictionary, zone_id: String, floor_num: int) -> Dictionary:
+	var next := sanitize_npc_state(npc_state)
+	var changed := false
+	var newly_ready: Array = []
+	if floor_num <= 0:
+		return {"changed": false, "newly_ready": newly_ready, "state": next}
+	for qid in NPC_QUEST_ORDER:
+		if not next.has(qid):
+			continue
+		var row: Dictionary = next[qid]
+		if str(row.get("status", "")) != "active":
+			continue
+		var def: Dictionary = NPC_CATALOG[qid]
+		if str(def.get("kind", "")) != "reach_floor":
+			continue
+		var want_code := str(def.get("target_code", ""))
+		if not want_code.is_empty() and want_code != "any" and want_code != zone_id:
+			continue
+		var target := int(def.get("target", 1))
+		var prev := int(row.get("progress", 0))
+		var updated := clampi(maxi(prev, floor_num), 0, target)
+		if updated != prev:
+			row["progress"] = updated
+			next[qid] = row
+			changed = true
+			if prev < target and updated >= target:
+				newly_ready.append(qid)
+	return {"changed": changed, "newly_ready": newly_ready, "state": next}
+
+
+## Helper: build a structured compass objective dictionary for one active/ready quest.
+static func _objective_for_active(
+	qid: String,
 	npc_state: Dictionary,
 	player_level: int,
 	materials: Dictionary,
 	player_class: String
 ) -> Dictionary:
+	if not NPC_CATALOG.has(qid):
+		return {}
+	var st := npc_quest_status(npc_state, qid, player_level, materials)
+	if st != "ready_to_turn_in" and st != "active":
+		return {}
+	var def: Dictionary = NPC_CATALOG[qid]
+	var prog := npc_quest_progress(npc_state, qid, materials)
+	var target := int(def.get("target", 1))
+	var kind := str(def.get("kind", ""))
+	var zid := str(def.get("zone_id", ""))
+	var tip_key := str(def.get("tip_key", ""))
+	if st == "ready_to_turn_in":
+		return {
+			"kind": "npc",
+			"code": str(def.get("giver", "comandante_guarda")),
+			"label": "Entregar: " + str(def.get("title", qid)),
+			"qid": qid,
+			"ready": true,
+			"progress": prog,
+			"target": target,
+			"quest_kind": kind,
+			"zone_id": zid,
+			"tip_key": tip_key,
+		}
+	if kind == "visit_trainer" or kind == "learn_skill":
+		var tcode := SkillProgressionRules.trainer_for_class(player_class)
+		return {
+			"kind": "npc",
+			"code": tcode,
+			"label": str(def.get("title", qid)),
+			"qid": qid,
+			"ready": false,
+			"progress": prog,
+			"target": target,
+			"quest_kind": kind,
+			"zone_id": zid,
+			"tip_key": tip_key,
+		}
+	if kind == "visit_npc":
+		return {
+			"kind": "npc",
+			"code": str(def.get("target_code", "alquimista")),
+			"label": str(def.get("title", qid)),
+			"qid": qid,
+			"ready": false,
+			"progress": prog,
+			"target": target,
+			"quest_kind": kind,
+			"zone_id": zid,
+			"tip_key": tip_key,
+		}
+	if kind == "forge_or_potion":
+		return {
+			"kind": "npc",
+			"code": str(def.get("giver", "alquimista")),
+			"label": str(def.get("title", qid)),
+			"qid": qid,
+			"ready": false,
+			"progress": prog,
+			"target": target,
+			"quest_kind": kind,
+			"zone_id": zid,
+			"tip_key": tip_key,
+		}
+	if kind == "arena_action":
+		return {
+			"kind": "npc",
+			"code": "mestre_arena",
+			"label": str(def.get("title", qid)),
+			"qid": qid,
+			"ready": false,
+			"progress": prog,
+			"target": target,
+			"quest_kind": kind,
+			"zone_id": zid,
+			"tip_key": tip_key,
+		}
+	if DungeonRules.is_dungeon_zone(zid):
+		return {
+			"kind": "portal",
+			"code": zid,
+			"label": "Portal: " + str(DungeonRules.dungeon_spec(zid).get("name", zid)),
+			"qid": qid,
+			"ready": false,
+			"progress": prog,
+			"target": target,
+			"quest_kind": kind,
+			"zone_id": zid,
+			"tip_key": tip_key,
+		}
+	return {}
+
+
+## Compute the highest-priority guided objective for the HUD directional compass.
+## Honors `focused_qid` when that quest is active or ready to turn in.
+static func tracked_objective(
+	npc_state: Dictionary,
+	player_level: int,
+	materials: Dictionary,
+	player_class: String,
+	focused_qid: String = ""
+) -> Dictionary:
+	# 0. Player-focused active/ready quest takes top priority.
+	if not focused_qid.is_empty() and npc_quest_open(focused_qid):
+		var fobj := _objective_for_active(focused_qid, npc_state, player_level, materials, player_class)
+		if not fobj.is_empty():
+			return fobj
 	# 1. Any active quest ready to turn in -> point back to its Quest Giver NPC.
 	for qid in open_npc_quest_order():
 		if npc_quest_status(npc_state, qid, player_level, materials) == "ready_to_turn_in":
-			var def: Dictionary = NPC_CATALOG[qid]
-			return {
-				"kind": "npc",
-				"code": str(def.get("giver", "comandante_guarda")),
-				"label": "Entregar: " + str(def.get("title", qid)),
-				"qid": qid,
-				"ready": true,
-			}
+			var obj := _objective_for_active(str(qid), npc_state, player_level, materials, player_class)
+			if not obj.is_empty():
+				return obj
 	# 2. First active in-progress quest -> point to its trainer, NPC, or dungeon portal.
 	for qid in open_npc_quest_order():
 		if npc_quest_status(npc_state, qid, player_level, materials) == "active":
-			var def: Dictionary = NPC_CATALOG[qid]
-			var kind := str(def.get("kind", ""))
-			var zid := str(def.get("zone_id", ""))
-			if kind == "visit_trainer" or kind == "learn_skill":
-				var tcode := SkillProgressionRules.trainer_for_class(player_class)
-				return {
-					"kind": "npc",
-					"code": tcode,
-					"label": str(def.get("title", qid)),
-					"qid": qid,
-					"ready": false,
-				}
-			if kind == "visit_npc":
-				return {
-					"kind": "npc",
-					"code": str(def.get("target_code", "alquimista")),
-					"label": str(def.get("title", qid)),
-					"qid": qid,
-					"ready": false,
-				}
-			if DungeonRules.is_dungeon_zone(zid):
-				return {
-					"kind": "portal",
-					"code": zid,
-					"label": "Portal: " + str(DungeonRules.dungeon_spec(zid).get("name", zid)),
-					"qid": qid,
-					"ready": false,
-				}
-	# 3. No active quest, but a non-repeatable quest is available on Comandante da Guarda -> guide to him!
+			var obj := _objective_for_active(str(qid), npc_state, player_level, materials, player_class)
+			if not obj.is_empty():
+				return obj
+	# 3. No active quest, but a non-repeatable quest is available -> guide to its giver!
 	for qid in open_npc_quest_order():
 		var def: Dictionary = NPC_CATALOG[qid]
 		if bool(def.get("repeatable", false)):
@@ -1304,6 +1632,11 @@ static func tracked_objective(
 				"label": "Nova Missão: " + str(def.get("title", qid)),
 				"qid": qid,
 				"ready": false,
+				"progress": 0,
+				"target": int(def.get("target", 1)),
+				"quest_kind": str(def.get("kind", "")),
+				"zone_id": str(def.get("zone_id", "")),
+				"tip_key": str(def.get("tip_key", "")),
 			}
 	return {}
 
@@ -1345,7 +1678,7 @@ static func record_npc_kill(npc_state: Dictionary, creature_code: String, zone_i
 
 
 ## Turn in a ready NPC quest, deducting gather materials if required and returning rewards.
-static func turnin_npc_quest(npc_state: Dictionary, qid: String, materials: Dictionary = {}) -> Dictionary:
+static func turnin_npc_quest(npc_state: Dictionary, qid: String, materials: Dictionary = {}, player_class: String = "") -> Dictionary:
 	var next := sanitize_npc_state(npc_state)
 	var mats := ItemRules.sanitize_materials(materials)
 	if not NPC_CATALOG.has(qid):
@@ -1377,7 +1710,7 @@ static func turnin_npc_quest(npc_state: Dictionary, qid: String, materials: Dict
 			"exp": int(def.get("reward_exp", 0)),
 			"gold": int(def.get("reward_gold", 0)),
 			"shards": int(def.get("reward_shards", 0)),
-			"item_id": str(def.get("reward_item", "")),
+			"item_id": reward_gear_for_class(qid, player_class),
 			"item_rarity": str(def.get("reward_rarity", "common")),
 		},
 	}

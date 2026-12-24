@@ -15,6 +15,7 @@ const DEFAULT_GM_RECEIPTS_PATH := "user://server_gm_receipts.cfg"
 const DEFAULT_GM_NOTICES_PATH := "user://server_gm_notices.cfg"
 const DEFAULT_PRESENCE_PATH := "user://server_heartbeat.cfg"
 const DEFAULT_BUG_REPORTS_PATH := "user://server_bug_reports.cfg"
+const DEFAULT_BUG_CLIPS_PATH := "user://server_bug_clips.cfg"
 const DEFAULT_ACTIVITY_PATH := "user://server_activity.cfg"
 const DEFAULT_MINT_GRANTS_PATH := "user://server_mint_grants.cfg"
 const DEFAULT_WALLET_NFTS_PATH := "user://server_wallet_nfts.cfg"
@@ -33,6 +34,7 @@ var gm_receipts_path := DEFAULT_GM_RECEIPTS_PATH
 var gm_notices_path := DEFAULT_GM_NOTICES_PATH
 var presence_path := DEFAULT_PRESENCE_PATH
 var bug_reports_path := DEFAULT_BUG_REPORTS_PATH
+var bug_clips_path := DEFAULT_BUG_CLIPS_PATH
 var activity_path := DEFAULT_ACTIVITY_PATH
 var mint_grants_path := DEFAULT_MINT_GRANTS_PATH
 var wallet_nfts_path := DEFAULT_WALLET_NFTS_PATH
@@ -82,7 +84,8 @@ func _init(
 	p_bug_reports_path: String = DEFAULT_BUG_REPORTS_PATH,
 	p_activity_path: String = DEFAULT_ACTIVITY_PATH,
 	p_gm_receipts_path: String = DEFAULT_GM_RECEIPTS_PATH,
-	p_castle_war_path: String = DEFAULT_CASTLE_WAR_PATH
+	p_castle_war_path: String = DEFAULT_CASTLE_WAR_PATH,
+	p_bug_clips_path: String = DEFAULT_BUG_CLIPS_PATH
 ) -> void:
 	roster_path = p_roster_path
 	auction_path = p_auction_path
@@ -93,6 +96,7 @@ func _init(
 	gm_notices_path = p_gm_notices_path
 	presence_path = p_presence_path
 	bug_reports_path = p_bug_reports_path
+	bug_clips_path = p_bug_clips_path
 	activity_path = p_activity_path
 	castle_war_path = p_castle_war_path
 	_enabled = p_enabled
@@ -953,6 +957,67 @@ func list_bug_reports() -> Array:
 	out.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
 		return int(a.get("created_at", 0)) > int(b.get("created_at", 0))
 	)
+	return out
+
+
+func save_bug_clip(ticket_id: String, clip_json: String, created_at: int = 0) -> bool:
+	if not _enabled:
+		return false
+	var tid := ticket_id.strip_edges()
+	if tid.is_empty():
+		return false
+	var decoded := BugClipRules.decode_clip_json(clip_json)
+	var clean_json := BugClipRules.encode_clip_json(decoded)
+	if clean_json.is_empty():
+		return false
+	var ts := created_at if created_at > 0 else int(Time.get_unix_time_from_system())
+	var cfg := _load_cfg_with_backup(bug_clips_path)
+	cfg.set_value("clips", tid, {
+		"ticket_id": tid,
+		"created_at": ts,
+		"clip_json": clean_json,
+	})
+	var keys := cfg.get_section_keys("clips") if cfg.has_section("clips") else PackedStringArray()
+	if keys.size() > BugClipRules.MAX_STORED_CLIPS:
+		var rows: Array = []
+		for k in keys:
+			var v: Variant = cfg.get_value("clips", k, {})
+			var kts := int((v as Dictionary).get("created_at", 0)) if typeof(v) == TYPE_DICTIONARY else 0
+			rows.append({"id": str(k), "ts": kts})
+		rows.sort_custom(func(a: Dictionary, b: Dictionary) -> bool:
+			return int(a["ts"]) < int(b["ts"])
+		)
+		var to_drop := keys.size() - BugClipRules.MAX_STORED_CLIPS
+		for i in mini(to_drop, rows.size()):
+			cfg.erase_section_key("clips", str((rows[i] as Dictionary)["id"]))
+	_save_cfg_with_backup(bug_clips_path, cfg)
+	return true
+
+
+func get_bug_clip(ticket_id: String) -> Dictionary:
+	if not _enabled:
+		return {}
+	var tid := ticket_id.strip_edges()
+	if tid.is_empty():
+		return {}
+	var cfg := _load_cfg_with_backup(bug_clips_path)
+	if not cfg.has_section_key("clips", tid):
+		return {}
+	var v: Variant = cfg.get_value("clips", tid, {})
+	if typeof(v) != TYPE_DICTIONARY:
+		return {}
+	return BugClipRules.decode_clip_json(str((v as Dictionary).get("clip_json", "")))
+
+
+func list_bug_clip_ids() -> Array:
+	if not _enabled:
+		return []
+	var cfg := _load_cfg_with_backup(bug_clips_path)
+	if not cfg.has_section("clips"):
+		return []
+	var out: Array = []
+	for k in cfg.get_section_keys("clips"):
+		out.append(str(k))
 	return out
 
 

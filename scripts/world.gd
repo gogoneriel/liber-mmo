@@ -810,7 +810,7 @@ func _sync_castle_npcs(should_exist: bool) -> void:
 		var npos: Vector3 = npc["pos"]
 		var nlook: Vector3 = npc.get("look_at", Vector3.ZERO)
 		body.position = npos
-		body.rotation.y = atan2(nlook.x - npos.x, nlook.z - npos.z)
+		body.rotation.y = atan2(nlook.x - npos.x, nlook.z - npos.z) - PI * 0.5
 		if server:
 			Game.register_npc(nid, str(npc["name"]), "npc", str(npc["class"]), extra)
 			players_root.add_child(body, true)
@@ -3778,7 +3778,7 @@ func _spawn_zone_npcs(zone_id: String) -> void:
 		var npos: Vector3 = spec["pos"]
 		var nlook: Vector3 = spec.get("look_at", Vector3.ZERO)
 		body.position = npos
-		body.rotation.y = atan2(nlook.x - npos.x, nlook.z - npos.z)
+		body.rotation.y = atan2(nlook.x - npos.x, nlook.z - npos.z) - PI * 0.5
 		if server:
 			Game.register_npc(nid, str(spec["name"]), "npc", str(spec["class"]), info)
 			players_root.add_child(body, true)

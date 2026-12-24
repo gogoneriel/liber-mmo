@@ -582,7 +582,267 @@ async function loadAuctions() {
     .join("") || `<tr><td colspan="3" class="muted">No unclaimed mailboxes.</td></tr>`;
 }
 
+function fmtBugDiagBadges(snap) {
+  if (!snap || typeof snap !== "object") return "";
+  const pills = [];
+  if (snap.zone_id) {
+    let z = `Zone: ${snap.zone_id}`;
+    if (snap.dungeon_floor && Number(snap.dungeon_floor) > 0) {
+      z += ` · F${snap.dungeon_floor} (${snap.dungeon_pvp ? "PvP" : "PvE"})`;
+    }
+    pills.push(z);
+  }
+  const pos = snap.player_pos;
+  if (pos && typeof pos === "object" && (pos.x || pos.y || pos.z)) {
+    pills.push(`Pos: ${Number(pos.x || 0).toFixed(1)}, ${Number(pos.y || 0).toFixed(1)}, ${Number(pos.z || 0).toFixed(1)}`);
+  }
+  const nq = snap.npc_quests;
+  if (nq && typeof nq === "object") {
+    const activeIds = nq.active && typeof nq.active === "object"
+      ? Object.keys(nq.active)
+      : Object.entries(nq)
+          .filter(([, v]) => v && typeof v === "object" && (v.status === "active" || v.status === "ready_to_turn_in"))
+          .map(([k]) => k);
+    if (activeIds.length) {
+      pills.push(`Quests (${activeIds.length}): ${activeIds.slice(0, 3).join(", ")}${activeIds.length > 3 ? "…" : ""}`);
+    }
+  }
+  if (Array.isArray(snap.recent_feedback) && snap.recent_feedback.length) {
+    pills.push(`Last toast: ${String(snap.recent_feedback[snap.recent_feedback.length - 1]).slice(0, 48)}`);
+  }
+  if (!pills.length) return "";
+  return `<div class="bug-diag-row">${pills.map((p) => `<span class="badge muted">${esc(p)}</span>`).join("")}</div>`;
+}
+
+const activeBugPlayers = new Map();
+
+function stopAllBugPlayers() {
+  activeBugPlayers.forEach((p) => p.destroy());
+  activeBugPlayers.clear();
+}
+
+function mountBugClipPlayer(container, ticketId, ffmpegAvailable) {
+  const img = container.querySelector(".clip-frame");
+  const btnPlay = container.querySelector(".clip-play");
+  const btnLoop = container.querySelector(".clip-loop");
+  const btnSpeed = container.querySelector(".clip-speed");
+  const btnPrev = container.querySelector(".clip-prev");
+  const btnNext = container.querySelector(".clip-next");
+  const btnExpand = container.querySelector(".clip-expand");
+  const slider = container.querySelector(".clip-scrub");
+  const meta = container.querySelector(".clip-meta");
+  const dlLink = container.querySelector(".clip-dl");
+
+  const speeds = [0.5, 1, 2];
+  let speedIdx = 1;
+  let loop = true;
+  let playing = false;
+  let loaded = false;
+  let loading = false;
+  let clip = null;
+  let idx = 0;
+  let timer = null;
+
+  function renderFrame() {
+    if (!clip || !clip.frames.length) return;
+    idx = Math.max(0, Math.min(clip.frames.length - 1, idx));
+    img.src = `data:image/jpeg;base64,${clip.frames[idx]}`;
+    slider.value = String(idx);
+    const curSec = (idx / clip.fps).toFixed(1);
+    const totSec = (clip.frames.length / clip.fps).toFixed(1);
+    meta.textContent = `${idx + 1}/${clip.frames.length} · ${curSec}s / ${totSec}s · ${clip.fps}fps`;
+  }
+
+  function stopTimer() {
+    if (timer) {
+      clearInterval(timer);
+      timer = null;
+    }
+  }
+
+  function startTimer() {
+    stopTimer();
+    if (!clip || !clip.frames.length) return;
+    const ms = Math.max(60, Math.round(1000 / (clip.fps * speeds[speedIdx])));
+    timer = setInterval(() => {
+      if (idx + 1 >= clip.frames.length) {
+        if (loop) {
+          idx = 0;
+        } else {
+          playing = false;
+          btnPlay.textContent = "Play";
+          stopTimer();
+          return;
+        }
+      } else {
+        idx += 1;
+      }
+      renderFrame();
+    }, ms);
+  }
+
+  async function ensureLoaded() {
+    if (loaded) return true;
+    if (loading) return false;
+    loading = true;
+    meta.textContent = "Loading clip…";
+    try {
+      clip = await api(`/api/bugs/${encodeURIComponent(ticketId)}/video`);
+      loaded = true;
+      slider.max = String(Math.max(0, clip.frames.length - 1));
+      slider.disabled = false;
+      idx = 0;
+      renderFrame();
+      return true;
+    } catch (err) {
+      meta.textContent = `Clip load error: ${err.message}`;
+      return false;
+    } finally {
+      loading = false;
+    }
+  }
+
+  btnPlay.addEventListener("click", async () => {
+    if (!(await ensureLoaded())) return;
+    playing = !playing;
+    btnPlay.textContent = playing ? "Pause" : "Play";
+    if (playing) {
+      if (idx + 1 >= clip.frames.length) idx = 0;
+      startTimer();
+    } else {
+      stopTimer();
+    }
+  });
+
+  btnLoop.addEventListener("click", () => {
+    loop = !loop;
+    btnLoop.classList.toggle("primary", loop);
+    btnLoop.textContent = loop ? "Loop: On" : "Loop: Off";
+  });
+
+  btnSpeed.addEventListener("click", () => {
+    speedIdx = (speedIdx + 1) % speeds.length;
+    btnSpeed.textContent = `${speeds[speedIdx]}x`;
+    if (playing) startTimer();
+  });
+
+  btnPrev.addEventListener("click", async () => {
+    if (!(await ensureLoaded())) return;
+    playing = false;
+    btnPlay.textContent = "Play";
+    stopTimer();
+    idx = (idx - 1 + clip.frames.length) % clip.frames.length;
+    renderFrame();
+  });
+
+  btnNext.addEventListener("click", async () => {
+    if (!(await ensureLoaded())) return;
+    playing = false;
+    btnPlay.textContent = "Play";
+    stopTimer();
+    idx = (idx + 1) % clip.frames.length;
+    renderFrame();
+  });
+
+  slider.addEventListener("input", () => {
+    if (!loaded) return;
+    idx = Number(slider.value) || 0;
+    renderFrame();
+  });
+
+  btnExpand.addEventListener("click", async () => {
+    if (!(await ensureLoaded())) return;
+    openVideoLightbox(ticketId, clip);
+  });
+
+  if (dlLink && ffmpegAvailable) {
+    dlLink.classList.remove("hidden");
+  }
+
+  // Eagerly fetch first frame so the clip preview card isn't blank.
+  ensureLoaded();
+
+  activeBugPlayers.set(ticketId, {
+    destroy: () => {
+      stopTimer();
+    },
+  });
+}
+
+function openVideoLightbox(ticketId, clip) {
+  let lb = document.getElementById("video-lightbox");
+  if (!lb) {
+    lb = document.createElement("div");
+    lb.id = "video-lightbox";
+    lb.className = "lightbox";
+    lb.innerHTML = `<div class="video-lightbox-box">
+      <div class="video-lightbox-head">
+        <strong class="vlb-title"></strong>
+        <button class="btn sm vlb-close">Close</button>
+      </div>
+      <img class="vlb-img" alt="Bug clip full view" />
+      <div class="clip-controls">
+        <button class="btn sm primary vlb-play">Pause</button>
+        <input class="clip-scrub vlb-scrub" type="range" min="0" max="0" value="0" />
+        <span class="muted vlb-meta"></span>
+      </div>
+    </div>`;
+    document.body.appendChild(lb);
+  }
+  const box = lb.querySelector(".video-lightbox-box");
+  const titleEl = lb.querySelector(".vlb-title");
+  const imgEl = lb.querySelector(".vlb-img");
+  const playBtn = lb.querySelector(".vlb-play");
+  const closeBtn = lb.querySelector(".vlb-close");
+  const scrub = lb.querySelector(".vlb-scrub");
+  const metaEl = lb.querySelector(".vlb-meta");
+
+  let vIdx = 0;
+  let vPlaying = true;
+  if (lb._timer) clearInterval(lb._timer);
+
+  titleEl.textContent = `Bug Clip · ${ticketId}`;
+  scrub.max = String(Math.max(0, clip.frames.length - 1));
+
+  function draw() {
+    imgEl.src = `data:image/jpeg;base64,${clip.frames[vIdx]}`;
+    scrub.value = String(vIdx);
+    metaEl.textContent = `${vIdx + 1}/${clip.frames.length} · ${(vIdx / clip.fps).toFixed(1)}s / ${(clip.frames.length / clip.fps).toFixed(1)}s`;
+  }
+
+  function closeLb() {
+    if (lb._timer) {
+      clearInterval(lb._timer);
+      lb._timer = null;
+    }
+    lb.classList.add("hidden");
+  }
+
+  lb.onclick = (e) => {
+    if (e.target === lb) closeLb();
+  };
+  box.onclick = (e) => e.stopPropagation();
+  closeBtn.onclick = closeLb;
+  playBtn.onclick = () => {
+    vPlaying = !vPlaying;
+    playBtn.textContent = vPlaying ? "Pause" : "Play";
+  };
+  scrub.oninput = () => {
+    vIdx = Number(scrub.value) || 0;
+    draw();
+  };
+
+  draw();
+  lb._timer = setInterval(() => {
+    if (!vPlaying) return;
+    vIdx = (vIdx + 1) % clip.frames.length;
+    draw();
+  }, Math.max(80, Math.round(1000 / clip.fps)));
+  lb.classList.remove("hidden");
+}
+
 async function loadBugs() {
+  stopAllBugPlayers();
   const params = new URLSearchParams();
   const q = document.getElementById("bugs-q").value.trim();
   const status = document.getElementById("bugs-status").value;
@@ -591,6 +851,7 @@ async function loadBugs() {
   if (status) params.set("status", status);
   if (cat) params.set("category", cat);
   const data = await api(`/api/bugs?${params.toString()}`);
+  const ffmpegAvail = Boolean(data.ffmpeg_available);
   const root = document.getElementById("bugs-list");
   root.innerHTML = (data.items || [])
     .map(
@@ -600,6 +861,7 @@ async function loadBugs() {
           <strong>${esc(t.title)}</strong>
           <span class="badge ${t.status === "resolved" ? "green" : t.status === "open" ? "red" : "gold"}">${esc(t.status)}</span>
           <span class="badge muted">${esc(t.category)}</span>
+          ${t.has_video ? `<span class="badge gold">VIDEO ${t.video_frames || ""}f</span>` : ""}
           <div class="muted" style="font-size:12px;margin-top:3px">
             <code>${esc(t.ticket_id)}</code> · ${esc(fmtTs(t.created_at))} · Character: <strong>${esc(t.char_name || t.char_id)}</strong> (<code>${esc(t.account_key)}</code>)
           </div>
@@ -607,10 +869,30 @@ async function loadBugs() {
         <button class="btn sm" data-jump-acc="${esc(t.account_key)}" data-jump-cid="${esc(t.char_id)}">Inspect Character</button>
       </div>
       <div class="bug-body">${esc(t.body)}</div>
-      ${t.has_screenshot ? `<div class="bug-shot-wrap">
-        <div class="muted" style="font-size:12px;margin-bottom:4px">Attached Screenshot (click to enlarge)</div>
-        <img class="bug-shot" src="/api/bugs/${encodeURIComponent(t.ticket_id)}/screenshot" loading="lazy" alt="Bug report screenshot" />
+      ${t.has_screenshot || t.has_video ? `<div class="bug-media-row">
+        ${t.has_screenshot ? `<div class="bug-shot-wrap">
+          <div class="muted" style="font-size:12px;margin-bottom:4px">Attached Screenshot (click to enlarge)</div>
+          <img class="bug-shot" src="/api/bugs/${encodeURIComponent(t.ticket_id)}/screenshot" loading="lazy" alt="Bug report screenshot" />
+        </div>` : ""}
+        ${t.has_video ? `<div class="bug-video-wrap" data-clip-ticket="${esc(t.ticket_id)}">
+          <div class="muted" style="font-size:12px;margin-bottom:4px">Short Gameplay Clip (${t.video_frames || 0} frames @ ${t.video_fps || 4} FPS)</div>
+          <img class="clip-frame" alt="Bug clip preview" />
+          <div class="clip-controls">
+            <button type="button" class="btn sm primary clip-play">Play</button>
+            <button type="button" class="btn sm clip-prev" title="Previous frame">&lt;</button>
+            <button type="button" class="btn sm clip-next" title="Next frame">&gt;</button>
+            <button type="button" class="btn sm primary clip-loop">Loop: On</button>
+            <button type="button" class="btn sm clip-speed">1x</button>
+            <button type="button" class="btn sm clip-expand">Expand</button>
+            <a class="btn sm clip-dl hidden" href="/api/bugs/${encodeURIComponent(t.ticket_id)}/video.mp4" download>MP4</a>
+          </div>
+          <div class="clip-scrub-row">
+            <input class="clip-scrub" type="range" min="0" max="0" value="0" disabled />
+            <span class="muted clip-meta">Loading…</span>
+          </div>
+        </div>` : ""}
       </div>` : ""}
+      ${fmtBugDiagBadges(t.snapshot)}
       <details>
         <summary class="muted" style="cursor:pointer">Auto-attached Character Snapshot</summary>
         <pre class="snap-pre">${esc(JSON.stringify(t.snapshot || {}, null, 2))}</pre>
@@ -632,6 +914,10 @@ async function loadBugs() {
 
   root.querySelectorAll(".bug-shot").forEach((img) => {
     img.addEventListener("click", () => openLightbox(img.src));
+  });
+
+  root.querySelectorAll(".bug-video-wrap").forEach((wrap) => {
+    mountBugClipPlayer(wrap, wrap.dataset.clipTicket, ffmpegAvail);
   });
 
   root.querySelectorAll("[data-jump-acc]").forEach((btn) => {
