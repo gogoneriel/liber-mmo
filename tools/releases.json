@@ -1,5 +1,31 @@
 [
   {
+    "build": "42",
+    "date": "2026-12-24",
+    "title": {
+      "pt-BR": "Saga de -1500 Netheriel, Diálogos Dublados e Vídeo no Reportar Bug",
+      "en": "-1500 Netheriel Quest Saga, Voiced NPC Talks & Bug Report Video Clips"
+    },
+    "summary": {
+      "pt-BR": "A campanha completa de -1500 Netheriel chegou com 6 atos até o Sanctum do Mythallar, diálogos em primeira pessoa dublados em PT-BR, novas missões tutoriais e de transição (Nv. 1–9), recompensas de equipamento por classe, bússola inteligente em masmorras e captura automática de vídeo curto (6–7 s) no botão Reportar Bug.",
+      "en": "The full -1500 Netheriel campaign has arrived with 6 tiers up to the Mythallar Sanctum, first-person PT-BR voiced NPC dialogues, new tutorial and Lv 5–9 bridge quests, class-matched milestone gear rewards, dungeon floor/stairs compass guidance, and automatic 6–7 s short video clips in Report Bug."
+    },
+    "highlights": {
+      "pt-BR": [
+        "Campanha completa de -1500 Netheriel em 6 atos (Minas Inferiores, Ala de Contenção Élfica, Forjas dos Construtos, Fenda do Subterrâneo, Cofres dos Pergaminhos e Sanctum do Mythallar) com diálogos em primeira pessoa, modelos próprios de NPCs e dublagem PT-BR",
+        "4 novas missões de treinamento e ponte Nv. 5–9 (Treino de Combate, Alquimia e Relíquias, Batismo na Arena e Juramento da Pedra de Guerra), correção retroativa para 'Primeira Técnica' e armas/equipamentos de marco adequados à sua classe",
+        "Bússola de objetivo atualizada com progresso ao vivo (x/y), orientação para escadas/chefe/portal de retorno nas masmorras e clique para rastrear qualquer missão no Diário [L] ou no HUD",
+        "Reportar Bug agora grava automaticamente os últimos 6–7 s em RAM (ou permite gravar um clipe manual de 6 s ao vivo), inclui a categoria Missões e anexa coordenadas, andar da masmorra e missões ativas"
+      ],
+      "en": [
+        "Full 6-tier -1500 Netheriel campaign (Lower Mines, Elven Containment Ward, Construct Forges, Underdark Breach, Scroll Vaults, and Mythallar Sanctum) with first-person NPC talks, bespoke NPC meshes, and synced PT-BR voice acting",
+        "4 new hands-on tutorial and Lv 5–9 bridge quests (Combat Drill, Alchemy & Relics, Arena Baptism, and Warstone Oath), retroactive soft-lock fix for First Technique, and class-appropriate milestone gear rewards",
+        "Upgraded Objective Compass with live x/y progress, dungeon stairs/boss/return-portal guidance, and click-to-track focus in the [L] Quest Log and HUD tracker",
+        "Report Bug now captures a rolling 6–7 s in-RAM replay clip (plus a live 6 s manual recorder) alongside painted screenshots, adds the Quests category, and attaches coordinates, dungeon floor, and active quests"
+      ]
+    }
+  },
+  {
     "build": "41",
     "date": "2026-12-23",
     "title": {
