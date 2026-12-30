@@ -1,5 +1,6 @@
 const state = {
   actor: null,
+  role: "owner",
   catalog: null,
   selectedChar: null, // {account_key, char_id}
   inspectorData: null,
@@ -72,8 +73,9 @@ async function boot() {
     return;
   }
   showApp(me.actor);
+  state.role = me.role || "owner";
   state.catalog = await api("/api/catalog");
-  await Promise.all([loadOverview(), loadCharacters(), loadAudit(), loadAuctions(), loadBugs()]);
+  await Promise.all([loadOverview(), loadCharacters(), loadAudit(), loadAuctions(), loadBugs(), loadRace()]);
 }
 
 document.getElementById("login-form").addEventListener("submit", async (e) => {
@@ -90,8 +92,9 @@ document.getElementById("login-form").addEventListener("submit", async (e) => {
     });
     document.getElementById("login-token").value = "";
     showApp(res.actor);
+    state.role = res.role || "owner";
     state.catalog = await api("/api/catalog");
-    await Promise.all([loadOverview(), loadCharacters(), loadAudit(), loadAuctions(), loadBugs()]);
+    await Promise.all([loadOverview(), loadCharacters(), loadAudit(), loadAuctions(), loadBugs(), loadRace()]);
   } catch (err) {
     errEl.textContent = err.message;
     errEl.classList.remove("hidden");
@@ -128,7 +131,51 @@ document.querySelectorAll(".tab").forEach((btn) => {
     if (target === "audit") loadAudit();
     if (target === "auctions") loadAuctions();
     if (target === "bugs") loadBugs();
+    if (target === "race") loadRace();
   });
+});
+
+async function loadRace() {
+  const data = await api("/api/gm-race");
+  const status = document.getElementById("race-status");
+  status.textContent = `Phase: ${data.phase} · day ${data.season_day || 0} · snapshot ${data.snapshot_taken ? "yes" : "no"} · frozen ${data.frozen ? "yes" : "no"}`;
+  const tbody = document.querySelector("#race-table tbody");
+  tbody.innerHTML = (data.board || [])
+    .map((r) => `<tr>
+      <td>${esc(r.rank)}</td>
+      <td>${esc(r.name)}</td>
+      <td>${esc(r.nation)}</td>
+      <td>${esc(r.class_name)}</td>
+      <td><strong>${esc(r.score)}</strong></td>
+      <td>${esc(r.level_delta)}</td>
+      <td>${esc(r.quests_delta)}</td>
+      <td>${esc(r.gold_delta)}</td>
+      <td>${esc(r.floor_delta)}</td>
+      <td>${esc(r.bugs)}</td>
+    </tr>`)
+    .join("") || `<tr><td colspan="10" class="muted">No ranked testers yet.</td></tr>`;
+  const lot = data.lottery;
+  const lotteryEl = document.getElementById("race-lottery");
+  if (lot && lot.winner_name) {
+    lotteryEl.textContent = `Finalists: ${(lot.names || []).join(", ")} · seed ${lot.seed} · drawn GM: ${lot.winner_name} · ${lot.confirmed ? "confirmed" : "waiting for owner confirm"}`;
+  } else {
+    lotteryEl.textContent = "Lottery runs when the 100 days end.";
+  }
+  const confirmBtn = document.getElementById("btn-race-confirm");
+  confirmBtn.disabled = !(data.frozen && lot && lot.winner_name && !lot.confirmed && state.role !== "limited");
+}
+
+document.getElementById("btn-race-confirm").addEventListener("click", async () => {
+  try {
+    const res = await api("/api/gm-race/confirm", { method: "POST", body: "{}" });
+    const out = document.getElementById("race-token-out");
+    out.textContent = `Winner ${res.winner_name}. Limited GM token (copy once): ${res.limited_token}`;
+    out.classList.remove("hidden");
+    showToast(`Confirmed GM candidate ${res.winner_name}`);
+    await loadRace();
+  } catch (err) {
+    showToast(err.message, true);
+  }
 });
 
 async function loadOverview() {

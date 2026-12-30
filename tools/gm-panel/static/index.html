@@ -42,6 +42,7 @@
       <button class="tab" data-tab="audit">Global Audit Ledger</button>
       <button class="tab" data-tab="auctions">Auction House</button>
       <button class="tab" data-tab="bugs">Bug Reports <span id="bugs-badge" class="pill hidden">0</span></button>
+      <button class="tab" data-tab="race">GM Race</button>
     </nav>
 
     <main class="content">
@@ -200,6 +201,27 @@
           <button id="btn-bugs-search" class="btn primary">Filter</button>
         </div>
         <div id="bugs-list" class="bugs-list"></div>
+      </section>
+
+      <section id="tab-race" class="tab-panel">
+        <div class="card">
+          <h2>GM Tester Race</h2>
+          <p class="muted">Top testers by progress gained during the 100 days. After the freeze, confirm the drawn winner to mint a limited GM token (bugs + notices only).</p>
+          <div id="race-status" class="muted">Loading race…</div>
+          <div class="table-wrap" style="margin-top:12px">
+            <table id="race-table">
+              <thead>
+                <tr><th>Rank</th><th>Name</th><th>Nation</th><th>Class</th><th>Score</th><th>Lv</th><th>Quests</th><th>Gold</th><th>Floor</th><th>Bugs</th></tr>
+              </thead>
+              <tbody></tbody>
+            </table>
+          </div>
+          <div id="race-lottery" class="muted" style="margin-top:12px"></div>
+          <div class="form-row" style="margin-top:12px">
+            <button id="btn-race-confirm" class="btn primary">Confirm drawn GM</button>
+          </div>
+          <pre id="race-token-out" class="snap-pre hidden"></pre>
+        </div>
       </section>
     </main>
   </div>

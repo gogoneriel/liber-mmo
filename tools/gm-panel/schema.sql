@@ -150,3 +150,23 @@ CREATE TABLE IF NOT EXISTS gm_actions (
 
 CREATE INDEX IF NOT EXISTS idx_gm_actions_created ON gm_actions (created_at DESC);
 CREATE INDEX IF NOT EXISTS idx_gm_actions_char ON gm_actions (account_key, char_id, created_at DESC);
+
+CREATE TABLE IF NOT EXISTS gm_race_meta (
+    key TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS gm_race_baselines (
+    account_key TEXT NOT NULL,
+    char_id TEXT NOT NULL,
+    name TEXT NOT NULL,
+    faction TEXT NOT NULL,
+    class_code TEXT NOT NULL,
+    level INTEGER NOT NULL,
+    gold INTEGER NOT NULL,
+    best_floor INTEGER NOT NULL,
+    quests INTEGER NOT NULL,
+    peak_gold INTEGER NOT NULL,
+    created_after_start INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (account_key, char_id)
+);

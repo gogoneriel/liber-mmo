@@ -28,8 +28,27 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from gm_race import (
+    confirm_winner,
+    limited_granted,
+    limited_token_hash,
+    mark_limited_granted,
+    owner_payload,
+    public_payload,
+    tick as gm_race_tick,
+)
 from godot_cfg import load_cfg, write_cfg_atomic
 from indexer import GmIndexer, snapshot_diff
+
+LIMITED_GET_PREFIXES = (
+    "/api/catalog",
+    "/api/bugs",
+    "/api/gm-race",
+    "/api/auth/me",
+)
+LIMITED_POST_PATHS = {
+    "/api/auth/logout",
+}
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 COOKIE_NAME = "liber_gm_session"
@@ -227,13 +246,15 @@ class GmApp:
             self._mp4_cache[ticket_id] = mp4_bytes
         return mp4_bytes
 
-    def sign_session(self, actor: str) -> str:
+    def sign_session(self, actor: str, role: str = "owner") -> str:
         exp = int(time.time()) + SESSION_TTL_SECONDS
-        body = base64.urlsafe_b64encode(json.dumps({"actor": actor, "exp": exp}).encode("utf-8")).decode("ascii").rstrip("=")
+        body = base64.urlsafe_b64encode(
+            json.dumps({"actor": actor, "exp": exp, "role": role}).encode("utf-8")
+        ).decode("ascii").rstrip("=")
         sig = hmac.new(self._cookie_secret, body.encode("ascii"), hashlib.sha256).hexdigest()
         return f"{body}.{sig}"
 
-    def verify_session(self, cookie_val: str) -> str | None:
+    def verify_session_data(self, cookie_val: str) -> dict[str, str] | None:
         if not cookie_val or "." not in cookie_val:
             return None
         body, sig = cookie_val.split(".", 1)
@@ -247,17 +268,43 @@ class GmApp:
             return None
         if int(data.get("exp", 0)) < int(time.time()):
             return None
-        return str(data.get("actor", "gm"))
+        role = str(data.get("role", "owner") or "owner")
+        if role not in {"owner", "limited"}:
+            role = "owner"
+        return {"actor": str(data.get("actor", "gm")), "role": role}
 
-    def authenticate_headers(self, headers: Any) -> str | None:
+    def verify_session(self, cookie_val: str) -> str | None:
+        data = self.verify_session_data(cookie_val)
+        if data is None:
+            return None
+        return data["actor"]
+
+    def _limited_token_matches(self, token: str) -> bool:
+        if not token:
+            return False
+        conn = self.indexer.connect()
+        try:
+            if not limited_granted(conn):
+                return False
+            stored = limited_token_hash(conn)
+        finally:
+            conn.close()
+        if not stored:
+            return False
+        digest = hashlib.sha256(token.encode("utf-8")).hexdigest()
+        return hmac.compare_digest(digest, stored)
+
+    def authenticate_identity(self, headers: Any) -> dict[str, str] | None:
         auth = str(headers.get("Authorization", "")).strip()
         if auth.lower().startswith("bearer "):
             tok = auth[7:].strip()
             if self.gm_token and hmac.compare_digest(tok, self.gm_token):
-                return "gm:token"
+                return {"actor": "gm:token", "role": "owner"}
+            if self._limited_token_matches(tok):
+                return {"actor": "gm:limited", "role": "limited"}
             wallet = verify_auth_ticket(tok, self.auth_secret, self.admin_wallets)
             if wallet:
-                return f"gm:{wallet[:10]}"
+                return {"actor": f"gm:{wallet[:10]}", "role": "owner"}
         raw_cookie = headers.get("Cookie", "")
         if raw_cookie:
             jar = cookies.SimpleCookie()
@@ -266,8 +313,14 @@ class GmApp:
             except cookies.CookieError:
                 return None
             if COOKIE_NAME in jar:
-                return self.verify_session(jar[COOKIE_NAME].value)
+                return self.verify_session_data(jar[COOKIE_NAME].value)
         return None
+
+    def authenticate_headers(self, headers: Any) -> str | None:
+        ident = self.authenticate_identity(headers)
+        if ident is None:
+            return None
+        return ident["actor"]
 
     def enqueue_gm_action(
         self,
@@ -369,6 +422,19 @@ class GmApp:
         return entry
 
 
+def _public_json_response(handler: BaseHTTPRequestHandler, status: int, payload: Any) -> None:
+    _json_response(
+        handler,
+        status,
+        payload,
+        {
+            "Access-Control-Allow-Origin": "*",
+            "Access-Control-Allow-Methods": "GET, OPTIONS",
+            "Cache-Control": "no-store",
+        },
+    )
+
+
 def _json_response(handler: BaseHTTPRequestHandler, status: int, payload: Any, extra_headers: dict[str, str] | None = None) -> None:
     raw = json.dumps(payload, ensure_ascii=False).encode("utf-8")
     handler.send_response(status)
@@ -402,12 +468,27 @@ def make_handler(app: GmApp) -> type[BaseHTTPRequestHandler]:
             # Keep stdout/stderr concise under systemd journald.
             pass
 
-        def _require_auth(self) -> str | None:
-            actor = app.authenticate_headers(self.headers)
-            if actor is None:
+        def _require_auth(self) -> dict[str, str] | None:
+            ident = app.authenticate_identity(self.headers)
+            if ident is None:
                 _json_response(self, 401, {"error": "unauthorized"})
                 return None
-            return actor
+            return ident
+
+        def _limited_get_allowed(self, path: str) -> bool:
+            return path == "/api/catalog" or path.startswith("/api/bugs") or path.startswith("/api/gm-race")
+
+        def do_OPTIONS(self) -> None:
+            parsed = urlparse(self.path)
+            if parsed.path == "/api/public/gm-race":
+                self.send_response(204)
+                self.send_header("Access-Control-Allow-Origin", "*")
+                self.send_header("Access-Control-Allow-Methods", "GET, OPTIONS")
+                self.send_header("Access-Control-Allow-Headers", "Content-Type")
+                self.end_headers()
+                return
+            self.send_response(404)
+            self.end_headers()
 
         def do_GET(self) -> None:
             parsed = urlparse(self.path)
@@ -418,17 +499,32 @@ def make_handler(app: GmApp) -> type[BaseHTTPRequestHandler]:
                 _json_response(self, 200, {"ok": True, "ts": int(time.time())})
                 return
 
+            if path == "/api/public/gm-race":
+                now = int(time.time())
+                conn = app.indexer.connect()
+                try:
+                    gm_race_tick(conn, now)
+                    conn.commit()
+                    payload = public_payload(conn, now)
+                finally:
+                    conn.close()
+                _public_json_response(self, 200, payload)
+                return
+
             if path == "/api/auth/me":
-                actor = app.authenticate_headers(self.headers)
-                if actor is None:
+                ident = app.authenticate_identity(self.headers)
+                if ident is None:
                     _json_response(self, 200, {"authenticated": False})
                 else:
-                    _json_response(self, 200, {"authenticated": True, "actor": actor})
+                    _json_response(self, 200, {"authenticated": True, "actor": ident["actor"], "role": ident["role"]})
                 return
 
             if path.startswith("/api/"):
-                actor = self._require_auth()
-                if actor is None:
+                ident = self._require_auth()
+                if ident is None:
+                    return
+                if ident["role"] == "limited" and not self._limited_get_allowed(path):
+                    _json_response(self, 403, {"error": "limited_gm"})
                     return
                 self._handle_api_get(path, qs)
                 return
@@ -448,8 +544,12 @@ def make_handler(app: GmApp) -> type[BaseHTTPRequestHandler]:
                 token = str(body.get("token", "")).strip()
                 ticket = str(body.get("ticket", "")).strip()
                 actor: str | None = None
+                role = "owner"
                 if token and app.gm_token and hmac.compare_digest(token, app.gm_token):
                     actor = str(body.get("actor", "gm")).strip()[:40] or "gm"
+                elif token and app._limited_token_matches(token):
+                    actor = str(body.get("actor", "gm-race")).strip()[:40] or "gm-race"
+                    role = "limited"
                 elif ticket:
                     wallet = verify_auth_ticket(ticket, app.auth_secret, app.admin_wallets)
                     if wallet:
@@ -457,9 +557,9 @@ def make_handler(app: GmApp) -> type[BaseHTTPRequestHandler]:
                 if actor is None:
                     _json_response(self, 401, {"error": "invalid_credentials"})
                     return
-                sess = app.sign_session(actor)
+                sess = app.sign_session(actor, role)
                 cookie_hdr = f"{COOKIE_NAME}={sess}; HttpOnly; SameSite=Strict; Path=/; Max-Age={SESSION_TTL_SECONDS}"
-                _json_response(self, 200, {"ok": True, "actor": actor}, {"Set-Cookie": cookie_hdr})
+                _json_response(self, 200, {"ok": True, "actor": actor, "role": role}, {"Set-Cookie": cookie_hdr})
                 return
 
             if path == "/api/auth/logout":
@@ -468,10 +568,16 @@ def make_handler(app: GmApp) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path.startswith("/api/"):
-                actor = self._require_auth()
-                if actor is None:
+                ident = self._require_auth()
+                if ident is None:
                     return
-                self._handle_api_post(path, actor)
+                if ident["role"] == "limited":
+                    allowed_notice = path == "/api/gm/actions"
+                    allowed_bug = path.startswith("/api/bugs/") and path.endswith("/resolve")
+                    if not (allowed_notice or allowed_bug or path in LIMITED_POST_PATHS):
+                        _json_response(self, 403, {"error": "limited_gm"})
+                        return
+                self._handle_api_post(path, ident["actor"], ident["role"])
                 return
 
             _json_response(self, 404, {"error": "not_found"})
@@ -481,6 +587,13 @@ def make_handler(app: GmApp) -> type[BaseHTTPRequestHandler]:
             try:
                 if path == "/api/catalog":
                     _json_response(self, 200, CATALOG)
+                    return
+
+                if path == "/api/gm-race":
+                    now = int(time.time())
+                    gm_race_tick(conn, now)
+                    conn.commit()
+                    _json_response(self, 200, owner_payload(conn, now))
                     return
 
                 if path == "/api/overview":
@@ -853,11 +966,32 @@ def make_handler(app: GmApp) -> type[BaseHTTPRequestHandler]:
             finally:
                 conn.close()
 
-        def _handle_api_post(self, path: str, actor: str) -> None:
+        def _handle_api_post(self, path: str, actor: str, role: str = "owner") -> None:
             try:
                 body = _read_json_body(self)
             except Exception as exc:
                 _json_response(self, 400, {"error": str(exc)})
+                return
+
+            if path == "/api/gm-race/confirm":
+                if role != "owner":
+                    _json_response(self, 403, {"error": "owner_only"})
+                    return
+                now = int(time.time())
+                conn = app.indexer.connect()
+                try:
+                    gm_race_tick(conn, now)
+                    result = confirm_winner(conn, now)
+                    token = secrets.token_urlsafe(24)
+                    mark_limited_granted(conn, hashlib.sha256(token.encode("utf-8")).hexdigest())
+                    conn.commit()
+                except ValueError as exc:
+                    conn.rollback()
+                    _json_response(self, 400, {"error": str(exc)})
+                    return
+                finally:
+                    conn.close()
+                _json_response(self, 200, {"ok": True, "winner_name": result["winner_name"], "limited_token": token})
                 return
 
             if path == "/api/scan":
@@ -866,11 +1000,15 @@ def make_handler(app: GmApp) -> type[BaseHTTPRequestHandler]:
                 return
 
             if path == "/api/gm/actions":
+                action_type = str(body.get("type", "")).strip().lower()
+                if role == "limited" and action_type != "send_notice":
+                    _json_response(self, 403, {"error": "limited_gm"})
+                    return
                 try:
                     entry = app.enqueue_gm_action(
                         account_key=str(body.get("account_key", "")),
                         char_id=str(body.get("char_id", "")),
-                        action_type=str(body.get("type", "")),
+                        action_type=action_type,
                         reason=str(body.get("reason", "")),
                         params=body.get("params", {}) if isinstance(body.get("params"), dict) else {},
                         gm_actor=actor,

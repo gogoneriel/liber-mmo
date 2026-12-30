@@ -17,6 +17,7 @@ import time
 from pathlib import Path
 from typing import Any
 
+from gm_race import tick as gm_race_tick
 from godot_cfg import load_cfg, load_cfg_with_backup
 
 AUDIT_PREFIX = "LIBER_AUDIT "
@@ -506,6 +507,7 @@ class GmIndexer:
                         if cur.rowcount > 0:
                             stats["receipts_synced"] += 1
 
+                gm_race_tick(conn, now)
                 conn.commit()
             finally:
                 conn.close()
