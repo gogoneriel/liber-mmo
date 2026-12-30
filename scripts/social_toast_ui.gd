@@ -173,6 +173,8 @@ func _build_card(item: Dictionary) -> PanelContainer:
 		title.text = Locale.line(lang, "voice_incoming_title")
 	elif kind == "gm_notice":
 		title.text = Locale.line(lang, "toast_gm_title")
+	elif kind == "gm_race":
+		title.text = Locale.line(lang, "gm_race_toast_title")
 	else:
 		title.text = Locale.line(lang, "toast_tower_title")
 	hdr.add_child(title)
@@ -207,7 +209,7 @@ func _build_card(item: Dictionary) -> PanelContainer:
 		body.text = Locale.line(lang, "toast_party_body") % str(p.get("from_name", "?"))
 	elif kind == "voice_call":
 		body.text = Locale.line(lang, "voice_incoming_body") % str(p.get("from_name", "?"))
-	elif kind == "gm_notice":
+	elif kind == "gm_notice" or kind == "gm_race":
 		body.text = str(p.get("text", ""))
 	else:
 		body.text = Locale.line(lang, "party_tower_ready")

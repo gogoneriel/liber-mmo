@@ -382,6 +382,8 @@ meshes stay untouched.
 
 ## Changelog
 
+- 2026-12-30 — owner override: GM tester race (contract `gm-race.md`):
+  7-day wait, 100-day progress board, top-3 random GM draw.
 - 2026-12-12 — owner override: economy and progression pack (contract
   `economy.md`): global level, tower +25% per floor, daily quest, new refine
   odds, simulated SLETH ledger, gold sink and castle box. Six pull requests.

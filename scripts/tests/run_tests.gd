@@ -113,6 +113,7 @@ const TEST_MODULES := [
 	"res://scripts/tests/test_server_region_rules.gd",
 	"res://scripts/tests/test_travel_rules.gd",
 	"res://scripts/tests/test_dungeon_rules.gd",
+	"res://scripts/tests/test_gm_race_rules.gd",
 ]
 
 

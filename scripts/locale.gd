@@ -4363,6 +4363,9 @@ static func line(code: String, key: String) -> String:
 	var gm_extra: Dictionary = GM_SUPPORT_LINES.get(norm, {})
 	if gm_extra.has(key):
 		return str(gm_extra[key])
+	var race_extra: Dictionary = GM_RACE_LINES.get(norm, {})
+	if race_extra.has(key):
+		return str(race_extra[key])
 	var wc_extra: Dictionary = WAR_CASTLE_LINES.get(norm, {})
 	if wc_extra.has(key):
 		return str(wc_extra[key])
@@ -4680,6 +4683,40 @@ const GM_SUPPORT_LINES := {
 		"hero_tab_activity": "Verlauf",
 		"hero_activity_empty": "Keine aktuellen Ereignisse für diesen Charakter.",
 		"hero_activity_loading": "Verlauf wird geladen...",
+	},
+}
+
+
+const GM_RACE_LINES := {
+	"pt-BR": {
+		"gm_race_toast_title": "Corrida GM",
+		"gm_race_toast_wait": "Os 100 dias começam em breve. Jogue, teste e suba no placar: os melhores testers podem virar GM.",
+		"gm_race_toast_season": "Corrida GM · dia %d de 100. Progresso desta temporada conta para o sorteio de GM.",
+		"gm_race_toast_result": "A corrida GM acabou. Os 3 finalistas entram no sorteio de 1 vaga de GM.",
+	},
+	"en": {
+		"gm_race_toast_title": "GM race",
+		"gm_race_toast_wait": "The 100 days start soon. Play, test, and climb the board: the best testers can become GM.",
+		"gm_race_toast_season": "GM race · day %d of 100. Progress this season counts toward the GM draw.",
+		"gm_race_toast_result": "The GM race is over. The 3 finalists enter the draw for 1 GM seat.",
+	},
+	"es-AR": {
+		"gm_race_toast_title": "Carrera GM",
+		"gm_race_toast_wait": "Los 100 días empiezan pronto. Jugá, testeá y subí en el tablero: los mejores testers pueden ser GM.",
+		"gm_race_toast_season": "Carrera GM · día %d de 100. El progreso de esta temporada cuenta para el sorteo de GM.",
+		"gm_race_toast_result": "La carrera GM terminó. Los 3 finalistas entran al sorteo de 1 puesto de GM.",
+	},
+	"fr": {
+		"gm_race_toast_title": "Course GM",
+		"gm_race_toast_wait": "Les 100 jours commencent bientôt. Jouez, testez et grimpez au classement : les meilleurs testeurs peuvent devenir GM.",
+		"gm_race_toast_season": "Course GM · jour %d sur 100. La progression de cette saison compte pour le tirage GM.",
+		"gm_race_toast_result": "La course GM est terminée. Les 3 finalistes entrent dans le tirage pour 1 place de GM.",
+	},
+	"de": {
+		"gm_race_toast_title": "GM-Rennen",
+		"gm_race_toast_wait": "Die 100 Tage beginnen bald. Spiele, teste und steige auf der Tafel: die besten Tester können GM werden.",
+		"gm_race_toast_season": "GM-Rennen · Tag %d von 100. Fortschritt in dieser Saison zählt für die GM-Ziehung.",
+		"gm_race_toast_result": "Das GM-Rennen ist vorbei. Die 3 Finalisten kommen in die Ziehung um 1 GM-Platz.",
 	},
 }
 

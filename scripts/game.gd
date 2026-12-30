@@ -296,6 +296,7 @@ var dialogue_active := false
 ## Client only: single-shot registration/world-ready guards and net clock offset.
 var _registered_self := false
 var _world_ready_sent := false
+var _gm_race_toast_shown := false
 var _net_clock_offset := 0.0
 var _net_clock_has := false
 var _net_clock_state: Dictionary = NetInterp.new_clock_state()
@@ -807,6 +808,7 @@ func close_peer() -> void:
 	wallet_sync_pending = false
 	_registered_self = false
 	_world_ready_sent = false
+	_gm_race_toast_shown = false
 	_net_clock_has = false
 	_net_clock_offset = 0.0
 	_net_clock_state = NetInterp.new_clock_state()
@@ -1200,6 +1202,7 @@ func _on_connected_to_server() -> void:
 	var world_in_tree := _world_node() != null
 	if world_in_tree:
 		_world_ready_sent = true
+		_maybe_gm_race_toast()
 	register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, world_in_tree, auth_ticket, CharacterAppearance.sanitize(my_appearance), my_char_id, auth_friends_claim, auth_nfts_claim)
 
 
@@ -1213,9 +1216,11 @@ func notify_world_ready() -> void:
 		_registered_self = true
 		_world_ready_sent = true
 		register.rpc_id(1, my_name, my_faction, my_class, my_evolutions, wallet_payload(), tower, BUILD_ID, true, auth_ticket, CharacterAppearance.sanitize(my_appearance), my_char_id, auth_friends_claim, auth_nfts_claim)
+		_maybe_gm_race_toast()
 		return
 	_world_ready_sent = true
 	client_world_ready.rpc_id(1)
+	_maybe_gm_race_toast()
 
 
 func _on_connection_failed() -> void:
@@ -11914,6 +11919,18 @@ func request_my_activity_log_rpc() -> void:
 func my_activity_log_reply(entries: Array) -> void:
 	my_activity_log = entries.duplicate(true)
 	activity_log_received.emit(my_activity_log)
+
+
+func _maybe_gm_race_toast() -> void:
+	if autotest or preview or is_server or _gm_race_toast_shown:
+		return
+	_gm_race_toast_shown = true
+	var now := int(Time.get_unix_time_from_system())
+	var key := GmRaceRules.toast_key(now)
+	var text := Locale.line(lang, key)
+	if key == "gm_race_toast_season":
+		text = text % GmRaceRules.season_day(now)
+	social_toast_received.emit("gm_race", {"text": text})
 
 
 @rpc("authority", "call_remote", "reliable")
